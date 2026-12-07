@@ -1,0 +1,88 @@
+# Rust libraries built into AFLA TWEAKS, by license.
+# Fonts: Archivo and JetBrains Mono, SIL Open Font License 1.1 (assets/fonts).
+# Icons: Lucide (ISC license), Simple Icons (CC0 1.0).
+
+[(Apache-2.0 OR MIT) AND BSD-3-Clause]
+encoding_rs 0.8.44
+
+[(MIT OR Apache-2.0) AND Unicode-3.0]
+unicode-ident 1.0.27, unicode-properties 0.1.5
+
+[0BSD]
+enum-iterator 2.3.0, enum-iterator-derive 1.5.0
+
+[0BSD OR MIT OR Apache-2.0]
+adler2 2.0.1
+
+[Apache-2.0]
+gpui-base 0.11.0, gpui-component 0.11.0, gpui-component-macros 0.11.0, gpui-fast 0.1.19, gpui-fast-macros 0.1.19, gpui-fast-platform 0.1.19, gpui-fast-scheduler 0.1.19, gpui-fast-windows 0.1.19, gpui-kit 0.11.0, gpui-kit-assets 0.11.0, gpui-pre 0.3.14, gpui-pre-collections 0.3.14, gpui-pre-derive-refineable 0.3.14, gpui-pre-http-client 0.3.14, gpui-pre-macros 0.3.14, gpui-pre-platform 0.3.14, gpui-pre-refineable 0.3.14, gpui-pre-scheduler 0.3.14, gpui-pre-shared-string 0.3.14, gpui-pre-sum-tree 0.3.14, gpui-pre-util 0.3.14, gpui-pre-windows 0.3.14, gpui-pre-ztracing 0.3.14, gpui-pre-ztracing-macro 0.3.14, similar 2.7.0, unicode-linebreak 0.1.5
+
+[Apache-2.0 OR BSL-1.0]
+ryu 1.0.23
+
+[Apache-2.0 OR MIT]
+async-channel 2.5.0, async-executor 1.14.1, async-fs 2.2.0, async-io 2.6.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.5.0, async-task 4.7.1, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, const-oid 0.10.3, equivalent 1.0.3, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, futures-lite 2.6.1, idna_adapter 1.2.2, indexmap 2.14.2, kurbo 0.11.3, kurbo 0.13.1, multiversion_no_op 1.0.0, no_std_io2 0.9.4, nohash-hasher 0.2.0, ntapi 0.4.3, parking 2.2.1, pin-project 1.2.0, pin-project-internal 1.2.0, pin-project-lite 0.2.18, polling 3.11.0, resvg 0.45.1, resvg 0.46.0, rustc-hash 2.1.3, simplecss 0.2.2, smol 2.0.2, svgtypes 0.15.3, svgtypes 0.16.2, usvg 0.45.1, usvg 0.46.0, utf_types 1.0.0, utf8_iter 1.1.0, uuid 1.29.3, waker-fn 1.2.0
+
+[Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT]
+rustix 1.1.6
+
+[Apache-2.0/MIT]
+flume 0.12.0, pollster 0.4.0
+
+[BSD-2-Clause]
+arrayref 0.3.9, av1-grain 0.2.5, rav1e 0.8.1, v_frame 0.3.9
+
+[BSD-2-Clause OR Apache-2.0 OR MIT]
+zerocopy 0.8.64, zerocopy-derive 0.8.64
+
+[BSD-3-Clause]
+avif-serialize 0.8.9, exr 1.74.3, instant 0.1.13, lebe 0.5.3, ravif 0.13.0, sha1_smol 1.0.1, tiny-skia 0.11.4, tiny-skia-path 0.11.4
+
+[BSD-3-Clause OR Apache-2.0]
+moxcms 0.8.1, pxfm 0.1.30
+
+[CC0-1.0]
+notify 8.2.2
+
+[CC0-1.0 OR Apache-2.0]
+imgref 1.12.3
+
+[CC0-1.0 OR MIT-0 OR Apache-2.0]
+dunce 1.0.5
+
+[MIT]
+aligned-vec 0.6.4, arg_enum_proc_macro 0.3.4, av-scenechange 0.14.1, base62 2.2.6, bytes 1.12.2, color_quant 1.1.0, convert_case 0.10.0, core_maths 0.1.1, derive_more 2.1.1, derive_more-impl 2.1.1, equator 0.4.2, equator-macro 0.4.2, fax 0.2.7, float-cmp 0.9.0, fluent-uri 0.1.4, fontdb 0.23.0, globwalk 0.8.1, http-body 1.1.0, imagesize 0.13.0, imagesize 0.14.0, libm 0.2.16, loop9 0.1.5, lsp-types 0.97.0, markdown 1.0.0, maybe-rayon 0.1.1, mime_guess 2.0.5, new_debug_unreachable 1.0.6, nom 8.0.0, noop_proc_macro 0.3.0, phf 0.11.3, phf_shared 0.11.3, pico-args 0.5.0, precomputed-hash 0.1.1, rgb 0.8.53, rust-embed 8.14.0, rust-embed-impl 8.14.0, rust-embed-utils 8.14.0, rust-i18n 4.2.4, rust-i18n-macro 4.2.4, rust-i18n-support 4.2.4, rustybuzz 0.20.1, schemars 1.2.3, schemars_derive 1.2.3, seahash 4.1.0, simd_helpers 0.1.0, simd-adler32 0.3.10, slab 0.4.12, spin 0.10.1, spin 0.9.9, strict-num 0.1.1, strum 0.28.0, strum_macros 0.28.0, synstructure 0.14.0, sysinfo 0.31.4, sysinfo 0.40.4, taffy 0.15.1, tiff 0.11.3, tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, which 8.0.6, windows-capture 1.5.0, winnow 0.7.15, winnow 1.0.5, xmlwriter 0.1.0, y4m 0.8.0, zed-scap 0.0.8-zed, zmij 1.0.23
+
+[MIT / Apache-2.0]
+futf 0.1.5
+
+[MIT OR Apache-2.0]
+accesskit 0.24.1, accesskit_consumer 0.38.0, accesskit_windows 0.34.0, aligned 0.4.3, allocator-api2 0.2.21, annotate-snippets 0.12.18, anstyle 1.0.14, anyhow 1.0.105, arc-swap 1.9.5, arrayvec 0.7.8, as-slice 0.2.1, backtrace 0.3.77, base64 0.22.1, base64 0.23.1, bit_field 0.10.4, bitflags 2.13.2, block-buffer 0.12.1, bstr 1.14.0, bumpalo 3.20.4, cfg-if 1.0.5, chrono 0.4.45, cpufeatures 0.3.1, crc32fast 1.5.5, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.2.2, data-url 0.3.2, digest 0.11.3, dirs 6.0.0, dirs-sys 0.5.0, displaydoc 0.2.7, dyn-clone 1.0.20, either 1.19.0, encoding_rs_io 0.1.8, enumn 0.1.14, errno 0.3.15, euclid 0.22.14, fdeflate 0.3.7, flate2 1.1.11, form_urlencoded 1.2.3, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.3.4, getrandom 0.4.3, gif 0.13.3, gif 0.14.2, glob 0.3.4, granit-parser 1.3.0, half 2.7.1, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.2, heapless 0.9.4, heck 0.5.0, html5ever 0.27.0, http 1.5.0, hybrid-array 0.4.15, idna 1.1.0, image 0.25.10, image-webp 0.2.4, inventory 0.3.25, itertools 0.11.0, itertools 0.13.0, itertools 0.14.0, itoa 1.0.19, libc 0.2.191, lock_api 0.4.14, log 0.4.35, lyon_geom 1.0.20, lyon_path 1.0.19, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, memmap2 0.9.12, mime 0.3.18, multiversion 0.8.1, multiversion-macros 0.8.1, normpath 1.5.2, notify-types 2.3.1, num_cpus 1.17.0, num-bigint 0.4.8, num-derive 0.4.2, num-integer 0.1.47, num-rational 0.4.2, num-traits 0.2.19, once_cell 1.21.4, parking_lot 0.12.5, parking_lot_core 0.9.12, paste 1.0.15, pastey 0.1.1, percent-encoding 2.3.2, piper 0.2.5, png 0.17.16, png 0.18.1, polycool 0.4.0, ppv-lite86 0.2.21, proc-macro2 1.0.107, proc-macro-crate 3.5.0, profiling 1.0.18, profiling-procmacros 1.0.18, quote 1.0.47, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.10.1, rand_core 0.9.5, rayon 1.12.0, rayon-core 1.13.0, ref-cast 1.0.27, ref-cast-impl 1.0.27, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, ropey 2.0.0-beta.1, roxmltree 0.20.0, roxmltree 0.21.2, rustversion 1.0.23, scopeguard 1.2.0, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.154, serde_repr 0.1.21, serde_spanned 0.6.9, serde-saphyr 1.3.0, sha2 0.11.1, simdutf8 0.1.5, siphasher 1.0.4, smallvec 1.16.6, smol_str 0.3.7, stable_deref_trait 1.2.1, static_assertions 1.1.0, str_indices 0.4.4, string_cache 0.8.9, syn 2.0.119, syn 3.0.10, sys-locale 0.3.2, target-features 0.1.6, thiserror 2.0.21, thiserror-impl 2.0.21, toml 0.8.23, toml_datetime 0.6.11, toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.22.27, toml_edit 0.25.20+spec-1.1.0, toml_parser 1.1.6+spec-1.1.0, toml_write 0.1.2, triomphe 0.1.17, ttf-parser 0.25.1, typenum 1.20.1, unicase 2.10.0, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-script 0.5.9, unicode-segmentation 1.13.3, unicode-width 0.2.3, url 2.5.9, utf-8 0.7.6, wasm-bindgen 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-time 1.1.0, weezl 0.1.12, windows 0.57.0, windows 0.58.0, windows 0.61.3, windows 0.62.2, windows_x86_64_msvc 0.52.6, windows-collections 0.2.0, windows-collections 0.3.2, windows-core 0.57.0, windows-core 0.58.0, windows-core 0.61.2, windows-core 0.62.2, windows-future 0.2.1, windows-future 0.3.2, windows-implement 0.57.0, windows-implement 0.58.0, windows-implement 0.60.2, windows-interface 0.57.0, windows-interface 0.58.0, windows-interface 0.59.3, windows-link 0.1.3, windows-link 0.2.1, windows-numerics 0.2.0, windows-numerics 0.3.1, windows-registry 0.6.1, windows-result 0.1.2, windows-result 0.2.0, windows-result 0.3.4, windows-result 0.4.1, windows-strings 0.1.0, windows-strings 0.4.2, windows-strings 0.5.1, windows-sys 0.61.2, windows-targets 0.52.6, windows-threading 0.1.0, windows-threading 0.2.1, xml5ever 0.18.1
+
+[MIT OR Apache-2.0 OR Zlib]
+raw-window-handle 0.6.2, zune-core 0.4.12, zune-core 0.5.3, zune-inflate 0.2.54, zune-jpeg 0.4.21, zune-jpeg 0.5.15
+
+[MIT OR Zlib OR Apache-2.0]
+miniz_oxide 0.8.9, miniz_oxide 0.9.1
+
+[MIT/Apache-2.0]
+arraydeque 0.5.1, bitflags 1.3.2, bitstream-io 4.10.0, core_detect 1.0.0, etagere 0.2.15, mac 0.1.1, qoi 0.4.1, quick-error 2.0.1, rustc-demangle 0.1.28, serde_urlencoded 0.7.1, shellexpand 3.1.2, svg_fmt 0.4.5, tendril 0.4.3, unicode-bidi-mirroring 0.4.0, unicode-ccc 0.4.0, unicode-vo 0.1.0, winapi 0.3.9
+
+[MPL-2.0]
+option-ext 0.2.0
+
+[Unicode-3.0]
+icu_collections 2.4.0, icu_locale_core 2.4.0, icu_locale_fallback 2.4.0, icu_locale_fallback_data 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, icu_segmenter 2.4.0, icu_segmenter_data 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
+
+[Unlicense OR MIT]
+aho-corasick 1.1.5, byteorder 1.5.0, byteorder-lite 0.1.0, globset 0.4.22, ignore 0.4.35, jiff 1.0.2, jiff-core 1.0.1, jiff-static 1.0.2, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.3, winapi-util 0.1.11
+
+[Unlicense/MIT]
+same-file 1.0.6, walkdir 2.5.1
+
+[Zlib]
+foldhash 0.2.0, slotmap 1.1.1, zlib-rs 0.6.8
+
+[Zlib OR Apache-2.0 OR MIT]
+bytemuck 1.25.2, bytemuck_derive 1.12.1, tinyvec 1.13.3
+

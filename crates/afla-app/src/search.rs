@@ -1,0 +1,443 @@
+//! The in-app search: every page, setting and optimization, with the words
+//! (Italian and English) that find them.
+
+use afla_core::settings::{Settings, UiMode};
+use afla_core::tweaks::TweakId;
+use gpui_kit::assets::IconName;
+
+use crate::i18n::{Tr, for_language};
+use crate::optimize_page::{tweak_icon, tweak_text};
+use crate::pages::{Page, Section};
+use crate::settings_page::SettingsTab;
+
+/// A setting the search can bring into view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingAnchor {
+    Theme,
+    Font,
+    Glow,
+    TitleLine,
+    Mode,
+    MenuPosition,
+    Sidebar,
+    Shortcut,
+    TitleBar,
+    SearchBar,
+    Profile,
+    Presets,
+    Home,
+    Downloads,
+    Language,
+    TextSize,
+    Animations,
+    Speed,
+    SmoothScroll,
+    Refresh,
+    Permissions,
+    About,
+    Startup,
+    Updates,
+    Reset,
+}
+
+impl SettingAnchor {
+    pub const ALL: [SettingAnchor; 25] = [
+        SettingAnchor::Theme,
+        SettingAnchor::Font,
+        SettingAnchor::Glow,
+        SettingAnchor::TitleLine,
+        SettingAnchor::Mode,
+        SettingAnchor::MenuPosition,
+        SettingAnchor::Sidebar,
+        SettingAnchor::Shortcut,
+        SettingAnchor::TitleBar,
+        SettingAnchor::SearchBar,
+        SettingAnchor::Profile,
+        SettingAnchor::Presets,
+        SettingAnchor::Home,
+        SettingAnchor::Downloads,
+        SettingAnchor::Language,
+        SettingAnchor::TextSize,
+        SettingAnchor::Animations,
+        SettingAnchor::Speed,
+        SettingAnchor::SmoothScroll,
+        SettingAnchor::Refresh,
+        SettingAnchor::Permissions,
+        SettingAnchor::About,
+        SettingAnchor::Startup,
+        SettingAnchor::Updates,
+        SettingAnchor::Reset,
+    ];
+
+    /// The part of Settings that holds it.
+    pub fn tab(self) -> SettingsTab {
+        match self {
+            Self::Theme
+            | Self::Font
+            | Self::Glow
+            | Self::TitleLine
+            | Self::Mode
+            | Self::MenuPosition
+            | Self::Sidebar
+            | Self::Shortcut
+            | Self::TitleBar
+            | Self::SearchBar => SettingsTab::Appearance,
+            Self::Profile | Self::Presets => SettingsTab::Account,
+            Self::Home => SettingsTab::Home,
+            Self::Downloads => SettingsTab::Downloads,
+            Self::Language
+            | Self::TextSize
+            | Self::Animations
+            | Self::Speed
+            | Self::SmoothScroll
+            | Self::Refresh => SettingsTab::Accessibility,
+            Self::Permissions => SettingsTab::Permissions,
+            Self::About | Self::Startup | Self::Updates | Self::Reset => SettingsTab::About,
+        }
+    }
+
+    /// The panel that holds it, as an index of its tab's blocks (0 is the tab's title).
+    pub fn block(self) -> usize {
+        match self {
+            Self::Theme | Self::Font | Self::Glow | Self::TitleLine => 1,
+            Self::Mode => 2,
+            Self::MenuPosition | Self::Sidebar | Self::Shortcut => 3,
+            Self::TitleBar | Self::SearchBar => 4,
+            Self::Profile => 1,
+            Self::Presets => 2,
+            Self::Home | Self::Downloads | Self::Permissions => 1,
+            Self::Language | Self::TextSize => 1,
+            Self::Animations | Self::Speed | Self::SmoothScroll => 2,
+            Self::Refresh => 3,
+            Self::About | Self::Reset => 1,
+            Self::Startup => 2,
+            Self::Updates => 3,
+        }
+    }
+
+    /// Key of the panel that glows after the search lands there.
+    pub fn panel_key(self) -> &'static str {
+        match self {
+            Self::Theme | Self::Font | Self::Glow | Self::TitleLine => "settings-theme",
+            Self::Mode => "settings-mode",
+            Self::MenuPosition | Self::Sidebar | Self::Shortcut => "settings-menu",
+            Self::TitleBar | Self::SearchBar => "settings-title-bar",
+            Self::Profile => "settings-profile",
+            Self::Presets => "settings-presets",
+            Self::Home => "settings-home",
+            Self::Downloads => "settings-downloads",
+            Self::Language | Self::TextSize => "settings-reading",
+            Self::Animations | Self::Speed | Self::SmoothScroll => "settings-animations",
+            Self::Refresh => "settings-monitoring",
+            Self::Permissions => "settings-permissions",
+            Self::About | Self::Reset => "settings-about",
+            Self::Startup => "settings-startup",
+            Self::Updates => "settings-updates",
+        }
+    }
+
+    fn title(self, tr: &'static Tr) -> &'static str {
+        match self {
+            Self::Theme => tr.theme,
+            Self::Font => tr.font,
+            Self::Glow => tr.glow_title,
+            Self::TitleLine => tr.title_line,
+            Self::Mode => tr.mode,
+            Self::MenuPosition => tr.menu_position,
+            Self::Sidebar => tr.sidebar,
+            Self::Shortcut => tr.shortcut,
+            Self::TitleBar => tr.title_bar_title,
+            Self::SearchBar => tr.search_bar,
+            Self::Profile => tr.profile_title,
+            Self::Presets => tr.presets,
+            Self::Home => tr.tab_home,
+            Self::Downloads => tr.tab_downloads,
+            Self::Language => tr.language,
+            Self::TextSize => tr.text_size,
+            Self::Animations => tr.animations,
+            Self::Speed => tr.anim_speed,
+            Self::SmoothScroll => tr.smooth_scroll,
+            Self::Refresh => tr.refresh,
+            Self::Permissions => tr.tab_permissions,
+            Self::About => tr.about,
+            Self::Startup => tr.startup_title,
+            Self::Updates => tr.update_mode,
+            Self::Reset => tr.reset,
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Theme => IconName::Palette,
+            Self::Font => IconName::Type,
+            Self::Glow => IconName::Sun,
+            Self::TitleLine => IconName::Minus,
+            Self::Mode => IconName::SlidersHorizontal,
+            Self::MenuPosition => IconName::PanelTop,
+            Self::Sidebar => IconName::PanelLeft,
+            Self::Shortcut => IconName::Keyboard,
+            Self::TitleBar => IconName::AppWindow,
+            Self::SearchBar => IconName::Search,
+            Self::Profile => IconName::UserRound,
+            Self::Presets => IconName::Bookmark,
+            Self::Home => IconName::House,
+            Self::Downloads => IconName::Download,
+            Self::Language => IconName::Languages,
+            Self::TextSize => IconName::ALargeSmall,
+            Self::Animations | Self::Speed => IconName::Sparkles,
+            Self::SmoothScroll => IconName::MousePointer2,
+            Self::Refresh => IconName::RefreshCw,
+            Self::Permissions => IconName::ShieldCheck,
+            Self::About => IconName::Info,
+            Self::Startup => IconName::Power,
+            Self::Updates => IconName::RefreshCw,
+            Self::Reset => IconName::RotateCcw,
+        }
+    }
+
+    /// Words in both languages that lead here.
+    fn keywords(self) -> &'static str {
+        match self {
+            Self::Theme => {
+                "tema theme scuro dark chiaro light oled nero black colori colors aspetto appearance"
+            }
+            Self::Language => "lingua language italiano italian inglese english",
+            Self::Glow => {
+                "bagliore glow luce light rosso red effetto effect brillare shine neon alone halo"
+            }
+            Self::TitleLine => {
+                "linea line barra bar titolo title separatore separator bordo border grigia grey rossa red finestra window"
+            }
+            Self::Font => {
+                "carattere font tipo typeface scrittura segoe archivo bahnschrift verdana mono"
+            }
+            Self::TextSize => {
+                "dimensione size testo text grande large piccolo small zoom leggibilita readability cursore slider percentuale percent scala scale accessibilita accessibility"
+            }
+            Self::MenuPosition => {
+                "posizione position menu sinistra left destra right alto top barra bar"
+            }
+            Self::Sidebar => {
+                "menu laterale sidebar icone icons fluttuante floating larghezza width nascondi hide"
+            }
+            Self::Shortcut => {
+                "scorciatoia shortcut tasti keys tastiera keyboard menu fluttuante floating ctrl"
+            }
+            Self::TitleBar => {
+                "barra titolo title bar pulsanti buttons personalizza customize ordine order nascondi hide notifiche notifications profilo profile"
+            }
+            Self::SearchBar => "ricerca search barra bar centro center alto top cerca find",
+            Self::Mode => "modalita mode base pro esperto expert semplice simple",
+            Self::Profile => {
+                "profilo profile nome name immagine image picture avatar foto photo account utente user"
+            }
+            Self::Home => {
+                "home pagina iniziale start page saluto greeting discord aiuto help notte night ricerca search contatore counter backup"
+            }
+            Self::Downloads => {
+                "download scaricamenti winget programmi programs installa install aggiorna update"
+            }
+            Self::Animations => {
+                "animazioni animations effetti effects movimento motion windows automatiche automatic accessibilita accessibility"
+            }
+            Self::Speed => "velocita speed animazioni animations veloce fast lento slow",
+            Self::SmoothScroll => {
+                "scorrimento scroll scrolling fluido smooth morbido rotella wheel mouse pagine pages leggere read accessibilita accessibility"
+            }
+            Self::Presets => "preset profili profiles salva save esporta export importa import",
+            Self::Refresh => "aggiornamento refresh frequenza interval monitor dati data",
+            Self::Permissions => {
+                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry"
+            }
+            Self::About => {
+                "informazioni about info versione version licenza license autore author community discord dona donate"
+            }
+            Self::Startup => {
+                "avvio startup automatico automatic windows accesso sign in login background sottofondo ridotta minimized esecuzione automatica"
+            }
+            Self::Updates => {
+                "aggiornamenti updates automatici automatic manuali manual versione version github nuova new"
+            }
+            Self::Reset => "ripristina reset predefinite defaults azzera",
+        }
+    }
+}
+
+/// Where a result takes the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Page(Page),
+    Setting(SettingAnchor),
+    Tweak(TweakId),
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub title: &'static str,
+    /// Where it lives, e.g. "Impostazioni › Aspetto".
+    pub path: String,
+    pub icon: IconName,
+    pub target: Target,
+    /// The page is not built yet.
+    pub soon: bool,
+    keywords: String,
+}
+
+/// Extra words for pages, in both languages.
+fn page_keywords(page: Page) -> &'static str {
+    match page {
+        Page::Dashboard => {
+            "home dashboard panoramica overview inizio start benvenuto welcome ciao hi saluto greeting ottimizzazioni attive active backup"
+        }
+        Page::Monitor => "monitor grafici charts tempo reale live temperature",
+        Page::Processes => {
+            "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
+        }
+        Page::Startup => "avvio startup boot app esecuzione automatica",
+        Page::Services => "servizi services windows",
+        Page::Tasks => "attivita pianificate scheduled tasks",
+        Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
+        Page::Storage => "spazio disco storage disk cartelle folders grandi large",
+        Page::Optimize => {
+            "ottimizzazione optimization tweak prestazioni performance gaming gioco veloce fast"
+        }
+        Page::Power => "energia power batteria battery piano plan",
+        Page::Personalize => "personalizzazione personalization aspetto windows",
+        Page::Debloat => "debloat app preinstallate bloatware rimuovi remove",
+        Page::Network => "rete network internet wifi dns velocita speed",
+        Page::Programs => {
+            "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system"
+        }
+        Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
+        Page::Hardware => "hardware cpu gpu ram scheda video componenti components",
+        Page::Backup => "backup ripristina restore esporta export importa import salva save",
+        Page::Logs => {
+            "logs log registro errori errors cronologia history eventi events codice code"
+        }
+        Page::Settings => "impostazioni settings preferenze preferences opzioni options",
+    }
+}
+
+fn tweak_keywords(id: TweakId) -> &'static str {
+    match id {
+        TweakId::GameMode => "gioco game gaming modalita mode fps prestazioni",
+        TweakId::GameDvr => {
+            "xbox game bar registrazione recording dvr cattura capture gioco gaming"
+        }
+        TweakId::StartupDelay => "avvio startup ritardo delay accesso sign in boot veloce",
+        TweakId::MenuDelay => "menu ritardo delay reattivo snappy veloce fast",
+        TweakId::WindowAnimations => {
+            "animazioni animations finestre windows riduci minimize ingrandisci maximize"
+        }
+        TweakId::PointerPrecision => {
+            "mouse puntatore pointer precisione precision accelerazione acceleration mira aim"
+        }
+        TweakId::AdsSuggestions => {
+            "annunci pubblicita ads suggerimenti suggestions consigli promozioni start blocco lock"
+        }
+        TweakId::SearchHighlights => "ricerca search immagini pictures evidenziazioni highlights",
+        TweakId::FileExtensions => "estensioni extensions file esplora explorer tipo type",
+        TweakId::HiddenFiles => "nascosti hidden file cartelle folders esplora explorer",
+        TweakId::Transparency => "trasparenza transparency effetti effects finestre windows",
+        TweakId::AeroShake => "scuoti shake finestre windows riduci minimize",
+        TweakId::ClassicContextMenu => {
+            "menu contestuale context clic destro right click classico classic"
+        }
+        TweakId::StorageSense => {
+            "sensore memoria storage sense pulizia cleanup spazio space temporanei temp cestino"
+        }
+        TweakId::AccessibilityHotkeys => {
+            "accessibilita accessibility tasti keys maiusc shift permanenti sticky filtri filter"
+        }
+        TweakId::CallDucking => "chiamate calls audio suoni sound volume ducking comunicazioni",
+    }
+}
+
+fn section_title(section: Section, tr: &'static Tr) -> &'static str {
+    section.label(tr)
+}
+
+/// Every searchable item for the current language and mode.
+pub fn entries(s: Settings) -> Vec<Entry> {
+    let tr = for_language(s.language);
+    let settings_title = Page::Settings.info(s.language, s.mode).title;
+    let optimize_title = Page::Optimize.info(s.language, s.mode).title;
+    let mut entries = Vec::new();
+
+    for page in Page::ALL {
+        if !page.visible_in(s.mode) {
+            continue;
+        }
+        let info = page.info(s.language, s.mode);
+        entries.push(Entry {
+            title: info.title,
+            path: section_title(page.section(), tr).to_string(),
+            icon: page.icon(),
+            target: Target::Page(page),
+            soon: !page.ready(),
+            keywords: format!(
+                "{} {} {} {}",
+                info.short,
+                info.description,
+                info.features.join(" "),
+                page_keywords(page)
+            ),
+        });
+    }
+    for anchor in SettingAnchor::ALL {
+        entries.push(Entry {
+            title: anchor.title(tr),
+            path: format!("{settings_title} › {}", anchor.tab().title(tr)),
+            icon: anchor.icon(),
+            target: Target::Setting(anchor),
+            soon: false,
+            keywords: anchor.keywords().to_string(),
+        });
+    }
+    for id in TweakId::ALL {
+        if id.pro_only() && s.mode != UiMode::Pro {
+            continue;
+        }
+        let (title, description) = tweak_text(id, s.language);
+        entries.push(Entry {
+            title,
+            path: optimize_title.to_string(),
+            icon: tweak_icon(id),
+            target: Target::Tweak(id),
+            soon: false,
+            keywords: format!("{description} {}", tweak_keywords(id)),
+        });
+    }
+    entries
+}
+
+/// What to show while nothing has been typed yet.
+const SUGGESTED: [Target; 6] = [
+    Target::Page(Page::Processes),
+    Target::Page(Page::Optimize),
+    Target::Setting(SettingAnchor::Theme),
+    Target::Tweak(TweakId::GameDvr),
+    Target::Setting(SettingAnchor::Mode),
+    Target::Page(Page::Backup),
+];
+
+/// Best matches for `query`, or suggestions when it is empty.
+pub fn results(query: &str, s: Settings) -> Vec<Entry> {
+    let all = entries(s);
+    if query.trim().is_empty() {
+        return SUGGESTED
+            .iter()
+            .filter_map(|target| all.iter().find(|entry| entry.target == *target).cloned())
+            .collect();
+    }
+    let mut scored: Vec<(u32, Entry)> = all
+        .into_iter()
+        .filter_map(|entry| {
+            let score = afla_core::search::score(query, entry.title, &entry.keywords)?;
+            // Things that already work come first.
+            Some((if entry.soon { score / 2 } else { score }, entry))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored.into_iter().take(8).map(|(_, entry)| entry).collect()
+}

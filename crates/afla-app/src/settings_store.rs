@@ -1,0 +1,883 @@
+//! Preferences, presets and backups, stored in %APPDATA%\AFLA TWEAKS.
+//!
+//! settings.json  the current settings
+//! presets.json   named presets
+//! backups\       backup files (settings, presets and which optimizations were on);
+//!                the automatic ones start with "auto-"
+//!
+//! Every change of settings or optimization can be undone with Ctrl+Z (`undo`),
+//! and every result goes to the log (`crate::logs`).
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
+use afla_core::log::LogTag;
+use afla_core::settings::{AnimationLevel, Settings, UiMode};
+use afla_core::tweaks::{TweakId, TweakJournal};
+use afla_core::window_state::WindowState;
+use gpui_kit::{App, Global, PathPromptOptions, SharedString};
+
+use crate::i18n::tr;
+
+pub struct AppSettings(pub Settings);
+impl Global for AppSettings {}
+
+pub struct AppPresets(pub PresetList);
+impl Global for AppPresets {}
+
+/// The result of the last backup, preset, import or export action.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub text: SharedString,
+    pub ok: bool,
+}
+
+pub struct AppNotice(pub Option<Notice>);
+impl Global for AppNotice {}
+
+/// Whether Windows shows animations. Read at startup and again with every
+/// monitor reading, so the app follows a change made while it runs.
+pub struct WindowsAnimations(pub bool);
+impl Global for WindowsAnimations {}
+
+pub fn windows_animations(cx: &App) -> bool {
+    cx.try_global::<WindowsAnimations>().is_none_or(|on| on.0)
+}
+
+/// The animation level in use: the chosen one, or the one Windows suggests.
+pub fn animation_level(cx: &App) -> AnimationLevel {
+    settings(cx).animations.resolve(windows_animations(cx))
+}
+
+/// Re-reads the Windows animation setting; when it changed, the app follows.
+pub fn check_windows_animations(cx: &mut App) {
+    let on = afla_system::desktop::animations_enabled();
+    if on != windows_animations(cx) {
+        cx.set_global(WindowsAnimations(on));
+        let settings = settings(cx);
+        crate::theme::apply(&settings, cx);
+        cx.refresh_windows();
+    }
+}
+
+/// Shown in Settings without the user's folder name.
+pub const SETTINGS_FILE_HINT: &str = r"%APPDATA%\AFLA TWEAKS\settings.json";
+
+pub fn settings(cx: &App) -> Settings {
+    cx.global::<AppSettings>().0
+}
+
+pub fn presets(cx: &App) -> Vec<Preset> {
+    cx.global::<AppPresets>().0.presets.clone()
+}
+
+pub fn notice(cx: &App) -> Option<Notice> {
+    cx.global::<AppNotice>().0.clone()
+}
+
+/// %APPDATA%AFLA TWEAKS. Development builds only: AFLA_DEV_DATA_DIR=<folder> uses
+/// another folder, so tests never touch the real settings or tweak journal.
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    if cfg!(debug_assertions)
+        && let Some(dir) = std::env::var_os("AFLA_DEV_DATA_DIR")
+    {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("AFLA TWEAKS"))
+}
+
+fn settings_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("settings.json"))
+}
+
+fn presets_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("presets.json"))
+}
+
+pub fn backups_dir() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("backups"))
+}
+
+pub(crate) fn read(path: Option<PathBuf>) -> Option<String> {
+    std::fs::read_to_string(path?).ok()
+}
+
+/// Every data file goes through here: temporary file, then one-step swap
+/// (TRD §5.4), so a crash never leaves it half written.
+pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    afla_system::atomic_file::write(path, text.as_bytes())
+}
+
+pub fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// Local date and time, e.g. "23/11/2026 14:05".
+pub fn format_time(unix: u64) -> String {
+    chrono::DateTime::from_timestamp(unix as i64, 0)
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// Loads saved settings and presets and applies them. Call once at startup.
+pub fn init(cx: &mut App) {
+    let settings = read(settings_path())
+        .map(|text| Settings::from_json(&text))
+        .unwrap_or_default();
+    let presets = read(presets_path())
+        .map(|text| PresetList::from_json(&text))
+        .unwrap_or_default();
+    cx.set_global(AppSettings(settings));
+    cx.set_global(AppPresets(presets));
+    cx.set_global(AppNotice(None));
+    let journal = read(tweaks_path())
+        .map(|text| TweakJournal::from_json(&text))
+        .unwrap_or_default();
+    cx.set_global(AppTweaks(journal));
+    cx.set_global(WindowsAnimations(afla_system::desktop::animations_enabled()));
+    crate::theme::apply(&settings, cx);
+}
+
+/// Changes settings, applies them to every window and saves them. Ctrl+Z
+/// brings the previous ones back.
+pub fn update(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
+    let before = settings(cx);
+    let mut settings = before;
+    edit(&mut settings);
+    let settings = settings.sanitized();
+    if settings != before {
+        remember(cx, Undo::Settings(Box::new(before)));
+    }
+    put_settings(cx, settings);
+    // Every change goes to the log, with what it changed, so it can be taken back there.
+    if settings != before {
+        let fields = afla_core::log::changed_settings(&before, &settings).join(", ");
+        let text = format!("{} ({fields})", tr(cx).log_settings_changed);
+        crate::logs::change(
+            cx,
+            LogTag::App,
+            text,
+            afla_core::log::LogUndo::Settings {
+                before: Box::new(before),
+                after: Box::new(settings),
+            },
+        );
+    }
+}
+
+/// Keeps how a page was arranged (sort, column widths) for the next start,
+/// quietly: not in Ctrl+Z or the log, like a window's size.
+pub fn save_view(cx: &mut App, edit: impl FnOnce(&mut Settings)) {
+    let mut settings = settings(cx);
+    edit(&mut settings);
+    let settings = settings.sanitized();
+    if settings != self::settings(cx) {
+        put_settings(cx, settings);
+    }
+}
+
+/// Shows a text size while its slider is dragged: applied everywhere at once,
+/// but not saved, logged or added to Ctrl+Z (the release does that, once).
+pub fn preview_text_scale(cx: &mut App, percent: u16) {
+    let mut settings = settings(cx);
+    settings.text_scale = percent;
+    let settings = settings.sanitized();
+    if settings != self::settings(cx) {
+        cx.set_global(AppSettings(settings));
+        crate::theme::apply(&settings, cx);
+        cx.refresh_windows();
+    }
+}
+
+/// Shows a glow strength while its slider is dragged: applied everywhere at
+/// once, but not saved or logged (the release does that, once).
+pub fn preview_glow(cx: &mut App, percent: u16) {
+    let mut settings = settings(cx);
+    settings.glow = percent;
+    let settings = settings.sanitized();
+    if settings != self::settings(cx) {
+        cx.set_global(AppSettings(settings));
+        crate::theme::apply(&settings, cx);
+        cx.refresh_windows();
+    }
+}
+
+fn put_settings(cx: &mut App, settings: Settings) {
+    cx.set_global(AppSettings(settings));
+    crate::theme::apply(&settings, cx);
+    if let Some(path) = settings_path()
+        && let Err(error) = write(&path, &settings.to_json())
+    {
+        eprintln!("Could not save settings: {error}");
+    }
+    cx.refresh_windows();
+}
+
+/// The result of an action about the app itself, shown under it and written
+/// to the log.
+pub fn set_notice(cx: &mut App, text: impl Into<SharedString>, ok: bool) {
+    set_notice_in(cx, LogTag::App, text, ok);
+}
+
+/// The result of an action, shown under it and written to the log with `tag`.
+pub fn set_notice_in(cx: &mut App, tag: LogTag, text: impl Into<SharedString>, ok: bool) {
+    let text: SharedString = text.into();
+    if ok {
+        crate::logs::info(cx, tag, text.to_string());
+    } else {
+        crate::logs::error(cx, tag, text.to_string());
+    }
+    show_notice(cx, text, ok);
+}
+
+/// Advice shown under an action, not written to the log (nothing was done).
+pub fn show_tip(cx: &mut App, text: impl Into<SharedString>) {
+    show_notice(cx, text.into(), true);
+}
+
+fn show_notice(cx: &mut App, text: SharedString, ok: bool) {
+    cx.set_global(AppNotice(Some(Notice { text, ok })));
+    cx.refresh_windows();
+}
+
+/// A failed action about the app itself (see `set_failure_in`).
+pub fn set_failure(cx: &mut App, detail: impl std::fmt::Display) {
+    set_failure_in(cx, LogTag::App, detail);
+}
+
+/// A failed action: plain words in Base mode, the system's own message in Pro.
+/// The log always keeps the system's message (and its error code), with `tag`.
+pub fn set_failure_in(cx: &mut App, tag: LogTag, detail: impl std::fmt::Display) {
+    let tr = tr(cx);
+    let detail = format!("{} {detail}", tr.operation_failed);
+    crate::logs::error(cx, tag, detail.clone());
+    let text = match settings(cx).mode {
+        UiMode::Base => tr.operation_failed_base.to_string(),
+        UiMode::Pro => detail,
+    };
+    show_notice(cx, text.into(), false);
+}
+
+// ---------------------------------------------------------------- Undo
+
+/// Something Ctrl+Z can take back.
+enum Undo {
+    /// The settings before a change.
+    Settings(Box<Settings>),
+    /// An optimization, and whether it was on before.
+    Tweak(TweakId, bool),
+}
+
+/// The changes Ctrl+Z can take back, newest last.
+#[derive(Default)]
+pub struct UndoStack(Vec<Undo>);
+impl Global for UndoStack {}
+
+/// How many changes Ctrl+Z can go back.
+const UNDO_LIMIT: usize = 50;
+
+fn remember(cx: &mut App, undo: Undo) {
+    if cx.try_global::<UndoStack>().is_none() {
+        cx.set_global(UndoStack::default());
+    }
+    let stack = &mut cx.global_mut::<UndoStack>().0;
+    stack.push(undo);
+    if stack.len() > UNDO_LIMIT {
+        stack.remove(0);
+    }
+}
+
+/// Ctrl+Z: takes back the last change to the settings or to an optimization.
+pub fn undo(cx: &mut App) {
+    let tr = tr(cx);
+    let last = if cx.try_global::<UndoStack>().is_some() {
+        cx.global_mut::<UndoStack>().0.pop()
+    } else {
+        None
+    };
+    match last {
+        None => show_notice(cx, tr.undo_nothing.into(), true),
+        Some(Undo::Settings(before)) => {
+            // How a page is arranged (saved quietly, `save_view`) is not a
+            // change Ctrl+Z takes back.
+            let now = settings(cx);
+            let mut before = *before;
+            before.processes.sort = now.processes.sort;
+            before.processes.widths = now.processes.widths;
+            before.logs = now.logs;
+            put_settings(cx, before);
+            set_notice(cx, tr.undo_settings, true);
+        }
+        Some(Undo::Tweak(id, was_on)) => {
+            apply_tweak(cx, id, was_on, Some(!was_on));
+        }
+    }
+}
+
+fn save_presets(cx: &mut App, list: PresetList) -> std::io::Result<()> {
+    let text = list.to_json();
+    cx.set_global(AppPresets(list));
+    match presets_path() {
+        Some(path) => write(&path, &text),
+        None => Ok(()),
+    }
+}
+
+// ---------------------------------------------------------------- Presets
+
+pub fn save_preset(cx: &mut App, name: &str) {
+    let tr = tr(cx);
+    let mut list = cx.global::<AppPresets>().0.clone();
+    let name = match name.trim() {
+        "" => format!("{} {}", tr.default_preset_name, list.presets.len() + 1),
+        name => name.to_string(),
+    };
+    list.upsert(Preset {
+        name: name.clone(),
+        settings: settings(cx),
+        created_unix: now_unix(),
+    });
+    match save_presets(cx, list) {
+        Ok(()) => set_notice(cx, format!("{}: {name}", tr.preset_saved), true),
+        Err(error) => set_failure(cx, error),
+    }
+}
+
+pub fn apply_preset(cx: &mut App, name: &str) {
+    let Some(preset) = presets(cx).into_iter().find(|preset| preset.name == name) else {
+        return;
+    };
+    // A preset changes the look, never the Internet permissions (PRD §6.8).
+    update(cx, |settings| {
+        let internet = settings.internet;
+        *settings = preset.settings;
+        settings.internet = internet;
+    });
+    let tr = tr(cx);
+    set_notice(cx, format!("{}: {}", tr.preset_applied, preset.name), true);
+}
+
+pub fn delete_preset(cx: &mut App, name: &str) {
+    let tr = tr(cx);
+    let mut list = cx.global::<AppPresets>().0.clone();
+    list.presets.retain(|preset| preset.name != name);
+    match save_presets(cx, list) {
+        Ok(()) => set_notice(cx, format!("{}: {name}", tr.preset_deleted), true),
+        Err(error) => set_failure(cx, error),
+    }
+}
+
+// ---------------------------------------------------------------- Backups
+
+#[derive(Clone, Debug)]
+pub struct BackupFile {
+    pub path: PathBuf,
+    pub created_unix: u64,
+    pub size: u64,
+    pub presets: usize,
+    /// How many optimizations' states it keeps.
+    pub tweaks: usize,
+    /// Made by itself (Settings › Backup); only these are cleaned up by the limits.
+    pub auto: bool,
+    /// The name the user gave it, or "BACKUP n" given when it was made.
+    pub name: Option<String>,
+    /// The original one ("Originale"): the PC as it was before AFLA TWEAKS
+    /// changed anything. Never cleaned up by itself; deleting it asks for a
+    /// typed word.
+    pub first: bool,
+}
+
+/// Which optimizations are on now.
+fn tweak_states() -> Vec<TweakState> {
+    TweakId::ALL
+        .into_iter()
+        .filter_map(|id| {
+            afla_system::tweaks::is_applied(id)
+                .ok()
+                .map(|on| TweakState { id, on })
+        })
+        .collect()
+}
+
+fn current_bundle(cx: &App) -> BackupBundle {
+    let mut bundle = BackupBundle::new(
+        env!("CARGO_PKG_VERSION"),
+        now_unix(),
+        settings(cx),
+        presets(cx),
+    )
+    .with_tweaks(tweak_states());
+    bundle.startup = afla_system::startup::list()
+        .iter()
+        .map(|entry| entry.state())
+        .collect();
+    bundle
+}
+
+/// Backups in the app folder, newest first.
+pub fn list_backups() -> Vec<BackupFile> {
+    let Some(dir) = backups_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<BackupFile> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            let bundle = BackupBundle::from_json(&text).ok()?;
+            let auto = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("auto-"));
+            Some(BackupFile {
+                size: text.len() as u64,
+                created_unix: bundle.created_unix,
+                presets: bundle.presets.len(),
+                tweaks: bundle.tweaks.len(),
+                auto,
+                name: bundle.name,
+                first: bundle.original,
+                path,
+            })
+        })
+        .collect();
+    files.sort_by_key(|file| std::cmp::Reverse(file.created_unix));
+    files
+}
+
+fn write_backup(cx: &App, auto: bool, original: bool) -> std::io::Result<()> {
+    let Some(dir) = backups_dir() else {
+        return Ok(());
+    };
+    let name = format!(
+        "{}backup-{}.json",
+        if auto { "auto-" } else { "" },
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    );
+    // Numbered when made: "BACKUP 1" for the first, and so on.
+    let names: Vec<Option<String>> = list_backups().into_iter().map(|file| file.name).collect();
+    let mut bundle = current_bundle(cx);
+    bundle.name = Some(afla_core::backup::next_backup_name(&names));
+    bundle.original = original;
+    write(&dir.join(name), &bundle.to_json())
+}
+
+/// Gives a backup a new name (empty: back to none); its date and time stay.
+pub fn rename_backup(cx: &mut App, path: &Path, name: &str) {
+    let tr = tr(cx);
+    let result = std::fs::read_to_string(path)
+        .map_err(|error| error.to_string())
+        .and_then(|text| BackupBundle::from_json(&text).map_err(|_| tr.not_a_backup.to_string()))
+        .and_then(|mut bundle| {
+            bundle.name = afla_core::backup::clean_backup_name(name);
+            write(path, &bundle.to_json()).map_err(|error| error.to_string())
+        });
+    match result {
+        Ok(()) => set_notice_in(cx, LogTag::Backup, tr.backup_renamed, true),
+        Err(error) => set_failure_in(cx, LogTag::Backup, error),
+    }
+}
+
+pub fn create_backup(cx: &mut App) {
+    let tr = tr(cx);
+    match write_backup(cx, false, false) {
+        Ok(()) => set_notice_in(cx, LogTag::Backup, tr.backup_created, true),
+        Err(error) => set_failure_in(cx, LogTag::Backup, error),
+    }
+}
+
+/// The backup of the PC as it is before AFLA TWEAKS changes anything (first-run
+/// setup, or accepted before the first change): it becomes "Originale". When
+/// there is one already, a normal backup. Returns whether it was written.
+pub fn create_original_backup(cx: &mut App) -> bool {
+    let tr = tr(cx);
+    let original = !has_original_backup();
+    match write_backup(cx, false, original) {
+        Ok(()) => {
+            answer_original_offer();
+            set_notice_in(cx, LogTag::Backup, tr.backup_created, true);
+            true
+        }
+        Err(error) => {
+            set_failure_in(cx, LogTag::Backup, error);
+            false
+        }
+    }
+}
+
+pub fn has_original_backup() -> bool {
+    list_backups().iter().any(|backup| backup.first)
+}
+
+fn original_offer_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("first-change.json"))
+}
+
+/// The first change to Windows is about to happen with no original backup, and
+/// the user hasn't answered the offer to make one yet (the setup's backup was
+/// skipped). Answered once, it isn't asked again: later backups are normal.
+pub fn original_offer_pending() -> bool {
+    !has_original_backup() && original_offer_path().is_some_and(|path| !path.exists())
+}
+
+/// Notes that the offer was answered (yes or no), in first-change.json.
+pub fn answer_original_offer() {
+    if let Some(path) = original_offer_path()
+        && let Err(error) = write(&path, "{\"answered\": true}\n")
+    {
+        eprintln!("Could not save the backup offer: {error}");
+    }
+}
+
+/// A backup made by itself: quietly (only the log says so), then the oldest
+/// automatic ones beyond the limits of Settings › Backup are deleted.
+pub fn auto_backup(cx: &mut App) {
+    let tr = tr(cx);
+    match write_backup(cx, true, false) {
+        Ok(()) => crate::logs::info(cx, LogTag::Backup, tr.backup_auto_done),
+        Err(error) => {
+            crate::logs::error(
+                cx,
+                LogTag::Backup,
+                format!("{} {error}", tr.backup_auto_failed),
+            );
+            return;
+        }
+    }
+    let options = settings(cx).backups;
+    // The first backup (the PC before any change) is never cleaned up.
+    let autos: Vec<BackupFile> = list_backups()
+        .into_iter()
+        .filter(|file| file.auto && !file.first)
+        .collect();
+    let sizes: Vec<u64> = autos.iter().map(|file| file.size).collect();
+    for index in options.to_prune(&sizes) {
+        let file = &autos[index];
+        match std::fs::remove_file(&file.path) {
+            Ok(()) => crate::logs::info(
+                cx,
+                LogTag::Backup,
+                format!(
+                    "{} {}",
+                    tr.backup_auto_pruned,
+                    format_time(file.created_unix)
+                ),
+            ),
+            Err(error) => crate::logs::error(
+                cx,
+                LogTag::Backup,
+                format!("{} {error}", tr.operation_failed),
+            ),
+        }
+    }
+}
+
+/// Makes an automatic backup when one is due (Settings › Backup).
+pub fn auto_backup_if_due(cx: &mut App) {
+    let newest = list_backups().first().map(|file| file.created_unix);
+    if settings(cx).backups.auto_due(newest, now_unix()) {
+        auto_backup(cx);
+    }
+}
+
+/// Applies a backup file: settings are replaced, presets are added.
+fn restore_from(cx: &mut App, path: &Path, success: &str) {
+    let tr = tr(cx);
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            set_failure_in(cx, LogTag::Backup, error);
+            return;
+        }
+    };
+    match BackupBundle::from_json(&text) {
+        Ok(bundle) => {
+            let mut list = cx.global::<AppPresets>().0.clone();
+            let added = list.merge(bundle.presets);
+            let _ = save_presets(cx, list);
+            // A restore never gives back an Internet permission the user took away (PRD §6.8).
+            update(cx, |settings| {
+                let internet = settings.internet;
+                *settings = bundle.settings;
+                settings.internet = internet;
+            });
+            let mut switched = 0;
+            for state in &bundle.tweaks {
+                if afla_system::tweaks::is_applied(state.id) == Ok(!state.on) {
+                    apply_tweak(cx, state.id, state.on, None);
+                    switched += 1;
+                }
+            }
+            let tr = crate::i18n::tr(cx);
+            let mut message = if added > 0 {
+                format!("{success} · +{added} {}", tr.presets_short)
+            } else {
+                success.to_string()
+            };
+            if switched > 0 {
+                message.push_str(&format!(" · {switched} {}", tr.tweaks_put_back));
+            }
+            // Startup entries back as they were; those that are gone stay gone.
+            let now = afla_system::startup::list();
+            let startup = bundle
+                .startup
+                .iter()
+                .filter(|saved| {
+                    now.iter().any(|entry| {
+                        entry.source == saved.source
+                            && entry.name == saved.name
+                            && entry.enabled != saved.enabled
+                    }) && afla_system::startup::set_enabled(
+                        saved.source,
+                        &saved.name,
+                        saved.enabled,
+                    )
+                    .is_ok()
+                })
+                .count();
+            if startup > 0 {
+                message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
+            }
+            set_notice_in(cx, LogTag::Backup, message, true);
+        }
+        Err(BackupError::TooNew) => set_notice_in(cx, LogTag::Backup, tr.backup_too_new, false),
+        Err(BackupError::NotABackup) => set_notice_in(cx, LogTag::Backup, tr.not_a_backup, false),
+    }
+}
+
+pub fn restore_backup(cx: &mut App, path: &Path) {
+    let message = tr(cx).backup_restored;
+    restore_from(cx, path, message);
+}
+
+pub fn delete_backup(cx: &mut App, path: &Path) {
+    let tr = tr(cx);
+    match std::fs::remove_file(path) {
+        Ok(()) => set_notice_in(cx, LogTag::Backup, tr.backup_deleted, true),
+        Err(error) => set_failure_in(cx, LogTag::Backup, error),
+    }
+}
+
+fn documents_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join("Documents"))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Asks where to save, then writes a backup file there.
+pub fn export_to_file(cx: &mut App) {
+    let name = format!(
+        "AFLA-TWEAKS-backup-{}.json",
+        chrono::Local::now().format("%Y%m%d")
+    );
+    let receiver = cx.prompt_for_new_path(&documents_dir(), Some(&name));
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(path))) = receiver.await else {
+            return;
+        };
+        cx.update(|cx| {
+            let tr = tr(cx);
+            match write(&path, &current_bundle(cx).to_json()) {
+                Ok(()) => set_notice_in(
+                    cx,
+                    LogTag::Backup,
+                    format!("{} {}", tr.exported_to, path.display()),
+                    true,
+                ),
+                Err(error) => set_failure_in(cx, LogTag::Backup, error),
+            }
+        });
+    })
+    .detach();
+}
+
+/// Asks for a backup file, then restores it.
+pub fn import_from_file(cx: &mut App) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(tr(cx).import_file.into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = receiver.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        cx.update(|cx| {
+            let message = tr(cx).imported;
+            restore_from(cx, &path, message);
+        });
+    })
+    .detach();
+}
+
+// ---------------------------------------------------------------- Tweaks
+
+/// Original values of the Windows tweaks applied by AFLA TWEAKS.
+pub struct AppTweaks(pub TweakJournal);
+impl Global for AppTweaks {}
+
+fn tweaks_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("tweaks.json"))
+}
+
+pub fn tweak_journal(cx: &App) -> TweakJournal {
+    cx.global::<AppTweaks>().0.clone()
+}
+
+fn save_journal(cx: &mut App, journal: TweakJournal) -> std::io::Result<()> {
+    let text = journal.to_json();
+    cx.set_global(AppTweaks(journal));
+    match tweaks_path() {
+        Some(path) => write(&path, &text),
+        None => Ok(()),
+    }
+}
+
+fn tweak_title(cx: &App, id: TweakId) -> &'static str {
+    crate::optimize_page::tweak_text(id, settings(cx).language).0
+}
+
+/// Turns a tweak on (saving the original values first) or off (putting them
+/// back). With Settings › Backup › "Before every change" a backup comes first;
+/// Ctrl+Z switches it back.
+pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
+    if settings(cx).backups.before_changes {
+        auto_backup(cx);
+    }
+    let was_on = afla_system::tweaks::is_applied(id).unwrap_or(!on);
+    let done = apply_tweak(cx, id, on, Some(was_on));
+    if done {
+        remember(cx, Undo::Tweak(id, was_on));
+    }
+    done
+}
+
+/// Switches a tweak and says how it went. `was_on` is given for the user's own
+/// changes: they get a notification and a log entry that can be taken back; a
+/// bigger action (a restore) reports for the others. A failure always gets a
+/// notification, with the system's message in Pro mode. Returns whether it worked.
+fn apply_tweak(cx: &mut App, id: TweakId, on: bool, was_on: Option<bool>) -> bool {
+    let tr = tr(cx);
+    let title = tweak_title(cx, id);
+    let mut journal = tweak_journal(cx);
+    let result = if on {
+        // The original is saved to disk before anything changes.
+        afla_system::tweaks::snapshot(id)
+            .and_then(|saved| {
+                journal.record(id, saved, now_unix());
+                save_journal(cx, journal).map_err(|error| error.to_string())
+            })
+            .and_then(|()| afla_system::tweaks::apply(id))
+            .map(|()| tr.opt_applied)
+    } else {
+        let entry = journal.take(id);
+        afla_system::tweaks::restore(id, entry.as_ref().map(|entry| entry.saved.as_slice()))
+            .and_then(|()| save_journal(cx, journal).map_err(|error| error.to_string()))
+            .map(|()| tr.opt_restored)
+    };
+    match result {
+        Ok(done) => {
+            let text = format!("{done}: {title}");
+            match was_on {
+                Some(was_on) => {
+                    show_notice(cx, text.clone().into(), true);
+                    crate::logs::change(
+                        cx,
+                        LogTag::Windows,
+                        text,
+                        afla_core::log::LogUndo::Tweak { id, was_on },
+                    );
+                    crate::notifications::report_tweak(cx, title.to_string(), on, None);
+                }
+                None => crate::logs::info(cx, LogTag::Windows, text),
+            }
+            true
+        }
+        Err(error) => {
+            set_failure_in(cx, LogTag::Windows, format!("{title}: {error}"));
+            crate::notifications::report_tweak(cx, title.to_string(), on, Some(error));
+            false
+        }
+    }
+}
+
+/// Undoes every tweak AFLA TWEAKS applied.
+pub fn restore_all_tweaks(cx: &mut App) {
+    let tr = tr(cx);
+    let mut journal = tweak_journal(cx);
+    let mut errors = Vec::new();
+    for entry in journal.entries.clone() {
+        match afla_system::tweaks::restore(entry.id, Some(&entry.saved)) {
+            Ok(()) => {
+                journal.take(entry.id);
+            }
+            Err(error) => errors.push(format!("{}: {error}", tweak_title(cx, entry.id))),
+        }
+    }
+    let saved = save_journal(cx, journal);
+    if errors.is_empty() && saved.is_ok() {
+        set_notice_in(cx, LogTag::Windows, tr.opt_all_restored, true);
+    } else {
+        let mut detail = errors.join(" · ");
+        if let Err(error) = saved {
+            detail.push_str(&format!(" {error}"));
+        }
+        set_failure_in(cx, LogTag::Windows, detail);
+    }
+}
+
+// ---------------------------------------------------------------- Window
+
+fn window_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("window.json"))
+}
+
+/// Where the window was when the app last closed, if that is still valid.
+pub fn load_window_state() -> Option<WindowState> {
+    WindowState::from_json(&read(window_path())?)
+}
+
+pub fn save_window_state(state: &WindowState) {
+    if let Some(path) = window_path()
+        && let Err(error) = write(&path, &state.to_json())
+    {
+        eprintln!("Could not save the window position: {error}");
+    }
+}
+
+// ---------------------------------------------------------------- First run
+
+fn welcome_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("welcome.json"))
+}
+
+/// The first-run setup was finished or skipped (`welcome.json` exists). Kept
+/// apart from the settings, so resetting them or applying a preset doesn't
+/// bring the setup back.
+pub fn welcome_done() -> bool {
+    welcome_path().is_none_or(|path| path.exists())
+}
+
+pub fn finish_welcome() {
+    if let Some(path) = welcome_path()
+        && let Err(error) = write(&path, "{\"done\": true}\n")
+    {
+        eprintln!("Could not save the first-run state: {error}");
+    }
+}

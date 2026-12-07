@@ -1,0 +1,27 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Debug symbols and crash dumps
+*.pdb
+*.dmp
+
+# Editors and IDEs
+.vscode/
+.idea/
+*.swp
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Logs and local secrets
+*.log
+.env
+.env.*
+
+# Graphify output (knowledge graph, regenerable)
+graphify-out/
+
+# README banner rendered locally (the published one lives on the "stats" branch)
+/assets/banner.png

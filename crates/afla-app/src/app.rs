@@ -1,0 +1,2773 @@
+//! Main window: the title bar (see `title_bar`), the section menu (see `menu`)
+//! and the current page, with back and forward like a browser.
+
+mod autoscroll;
+mod catalog;
+mod menu;
+mod process_menu;
+mod title_bar;
+mod welcome;
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+
+use afla_core::history::History;
+use afla_core::settings::{
+    GLOW_MAX, GLOW_MIN, GLOW_STEP, MenuPosition, SIDEBAR_WIDTH_MIN, SearchBarMode, Settings,
+    Shortcut, SidebarMode, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP,
+    UiMode,
+};
+use afla_core::tweaks::{TweakCount, TweakId};
+use afla_core::window_state::WindowState;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::i18n::{Tr, tr};
+use crate::monitor::Monitor;
+use crate::motion::{Motion, ease_out, reveal};
+use crate::pages::{Page, Section};
+use crate::processes::{ProcessesEvent, ProcessesPage};
+use crate::profile::{AvatarLook, ProfileError};
+use crate::search::{self, Target};
+use crate::settings_store::{self, BackupFile, list_backups, settings};
+use crate::theme::{PANEL_GLOW, Palette};
+use crate::widgets::{
+    GlowKind, Hover, HoverHost, MONO, R_CONTROL, R_PANEL, Rest, Tone, Ui, badge, eyebrow, glow,
+    icon_badge, id2, size_px,
+};
+use crate::{backup_page, coming_soon, home, optimize_page, settings_page};
+pub(crate) use autoscroll::scroll_list;
+pub(crate) use title_bar::TitlePanel;
+pub(crate) use title_bar::modal;
+use welcome::WelcomeStep;
+pub(crate) use welcome::update_choice;
+
+/// Wings, "A" and name together, on a transparent background (home page).
+static HOME_LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../assets/home-logo.png").to_vec(),
+    ))
+});
+
+pub fn home_logo() -> Arc<Image> {
+    HOME_LOGO.clone()
+}
+
+/// Wings and "A" only, no name: a transparent square with the drawing in its
+/// middle half (home page, when the full logo would be too small).
+static EMBLEM: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../../assets/icon-256.png").to_vec(),
+    ))
+});
+
+pub fn emblem() -> Arc<Image> {
+    EMBLEM.clone()
+}
+
+/// The emblem in one color: white for the dark themes, black for the light
+/// one (the default profile picture, on the app's red). 64 px wide for the
+/// title bar's small avatar, 256 px for the others (as the red logo was).
+static EMBLEM_WHITE: LazyLock<Arc<Image>> = LazyLock::new(|| one_color_emblem([255, 255, 255], 64));
+static EMBLEM_BLACK: LazyLock<Arc<Image>> = LazyLock::new(|| one_color_emblem([0, 0, 0], 64));
+static EMBLEM_WHITE_LARGE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| one_color_emblem([255, 255, 255], 256));
+static EMBLEM_BLACK_LARGE: LazyLock<Arc<Image>> =
+    LazyLock::new(|| one_color_emblem([0, 0, 0], 256));
+
+/// The one-color emblem for a picture `size` pixels wide.
+pub fn mono_emblem(dark: bool, size: f32) -> Arc<Image> {
+    match (dark, size <= 32.) {
+        (true, true) => EMBLEM_WHITE.clone(),
+        (false, true) => EMBLEM_BLACK.clone(),
+        (true, false) => EMBLEM_WHITE_LARGE.clone(),
+        (false, false) => EMBLEM_BLACK_LARGE.clone(),
+    }
+}
+
+/// Repaints the emblem's drawing in `rgb`, its thin lines a little bolder,
+/// and makes it `side` px wide with a smooth filter: drawn some 20 px wide,
+/// the 256 px picture came out jagged. Falls back to the red emblem.
+fn one_color_emblem(rgb: [u8; 3], side: u32) -> Arc<Image> {
+    let repainted = image::load_from_memory(include_bytes!("../../../assets/icon-256.png"))
+        .ok()
+        .and_then(|picture| {
+            let mut picture = picture.to_rgba8();
+            for pixel in picture.pixels_mut() {
+                let alpha = (f32::from(pixel.0[3]) * 1.6).min(255.) as u8;
+                pixel.0 = [rgb[0], rgb[1], rgb[2], alpha];
+            }
+            let small = image::imageops::resize(
+                &picture,
+                side,
+                side,
+                image::imageops::FilterType::Lanczos3,
+            );
+            let mut png = std::io::Cursor::new(Vec::new());
+            small
+                .write_to(&mut png, image::ImageFormat::Png)
+                .ok()
+                .map(|_| png.into_inner())
+        });
+    match repainted {
+        Some(bytes) => Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
+        None => EMBLEM.clone(),
+    }
+}
+
+/// Reads a development-only environment variable; always `None` in release builds.
+pub fn dev_env(name: &str) -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var(name).ok()
+    } else {
+        None
+    }
+}
+
+/// Development builds only: `AFLA_DEV_PAGE=processes` opens that page directly,
+/// so screenshots can be taken without clicking.
+pub fn dev_start_page() -> Option<Page> {
+    let id = dev_env("AFLA_DEV_PAGE")?;
+    Page::ALL.into_iter().find(|page| page.id() == id)
+}
+
+const TITLE_BAR_HEIGHT: f32 = 40.;
+/// Space between the window edges and the side menu panel.
+const MENU_MARGIN: f32 = 10.;
+/// Space between the side menu panel and the page; the resize handle lives here.
+const MENU_GAP: f32 = 10.;
+/// Width of the icons-only menu.
+const COMPACT_WIDTH: f32 = 64.;
+/// Dragging the menu edge narrower than this switches to icons only.
+const SNAP_WIDTH: f32 = (COMPACT_WIDTH + SIDEBAR_WIDTH_MIN as f32) / 2.;
+/// Width of the invisible strip on the left edge that opens the floating menu.
+const EDGE_WIDTH: f32 = 12.;
+/// How far right of the floating menu the mouse may go before it closes.
+const FLOATING_SLACK: f32 = 32.;
+/// Width of the search box in the title bar.
+const SEARCH_WIDTH: f32 = 440.;
+/// Width of the search panel in the middle of the window.
+const SEARCH_PANEL_WIDTH: f32 = 620.;
+/// Most results shown by the home page's search; fewer when they wouldn't fit
+/// under the box.
+const HOME_SEARCH_RESULTS: usize = 5;
+/// Most results (or suggestions) shown by the centered search panel (the
+/// user's request, 28/11/2026).
+const CENTER_SEARCH_RESULTS: usize = 5;
+/// Height of a row of search results (pixels at 100% text).
+const SEARCH_ROW_HEIGHT: f32 = 46.;
+/// Where the open search shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SearchPlace {
+    /// Under the box in the title bar.
+    Bar,
+    /// A panel in the middle of the window.
+    Center,
+    /// In place of the search box in the middle of the home page.
+    Home,
+}
+
+pub struct AflaApp {
+    page: Page,
+    /// Samples the system; kept alive here, read through its subscription.
+    _monitor: Entity<Monitor>,
+    processes: Entity<ProcessesPage>,
+    /// Receives Ctrl+K when nothing else has the keyboard.
+    focus: FocusHandle,
+    /// Clickable element under the mouse, for the red glow.
+    pub(crate) hover: Hover,
+    /// The floating menu is open (Floating mode only).
+    floating_open: bool,
+    /// Where the floating menu is on screen, and whether the mouse has been over it.
+    floating_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    floating_entered: Rc<Cell<bool>>,
+    /// Section whose list is open in the top menu.
+    top_open: Option<Section>,
+    /// The mouse is over the open top-menu list.
+    top_list_hovered: bool,
+    /// The top-menu list closes shortly after the mouse left it.
+    top_close_pending: bool,
+    /// The next key combination pressed becomes this action's shortcut.
+    pub recording_shortcut: Option<afla_core::settings::ShortcutAction>,
+    /// Latest window position and size, saved shortly after it stops changing.
+    window_state: Option<WindowState>,
+    window_save_pending: bool,
+    /// Menu width while its edge is being dragged; `COMPACT_WIDTH` means icons only.
+    drag_width: Option<f32>,
+    /// Width (at 100% text) that shows every name of the full side menu whole;
+    /// measured each frame, used until the edge is dragged.
+    menu_fit: Cell<f32>,
+    /// Scroll position of the current page; reset when the page changes.
+    page_scroll: ScrollHandle,
+    /// Scroll position of the side menu's list.
+    nav_scroll: ScrollHandle,
+    /// Scrolling by itself after a click of the wheel button.
+    autoscroll: Option<autoscroll::Autoscroll>,
+    /// Panel or row that glows after a search landed on it.
+    pub highlight: Option<String>,
+    /// Current state of each optimization, read from Windows.
+    tweaks: Vec<(TweakId, Result<bool, String>)>,
+    search_open: bool,
+    /// Opened from the keyboard (Ctrl + K): it then appears at once, with no
+    /// motion (the design skills, 1/12/2026: keyboard actions never animate).
+    search_by_keyboard: bool,
+    search_input: Entity<InputState>,
+    search_results: Vec<search::Entry>,
+    search_selected: usize,
+    search_place: SearchPlace,
+    /// Where the bottom of the home page's search box is (window pixels), and how
+    /// many results fit under it.
+    home_search_bottom: Rc<Cell<Option<f32>>>,
+    home_rows: usize,
+    /// How many results the centered search panel holds (`CENTER_SEARCH_RESULTS`,
+    /// fewer in a window too low for them).
+    center_rows: usize,
+    /// The centered search panel's height as it opened (window pixels), which
+    /// places it; measured on its first frame.
+    center_search_height: Rc<Cell<Option<f32>>>,
+    /// Ctrl + wheel movements not yet a whole text size step.
+    wheel_zoom: crate::zoom_bar::WheelZoom,
+    /// At least one result fits under the home page's search box (it may be
+    /// scrolled out of view at large text sizes); otherwise Ctrl+K opens the usual search.
+    home_box_fits: bool,
+    /// The log entry whose undo choices are open (Logs page).
+    pub(crate) log_menu: Option<usize>,
+    /// A delete waiting for a second click, e.g. "preset:Gaming".
+    pub confirm: Option<SharedString>,
+    /// "What's new" is open (whats_new.rs).
+    pub(crate) show_changelog: bool,
+    /// The change "What's new" shows (see whats_new.rs).
+    pub(crate) whats_new_index: usize,
+    /// Back and forward between pages.
+    history: History<Page>,
+    /// The panel open under a title-bar button.
+    title_panel: Option<TitlePanel>,
+    /// Where the title bar's right-click menu is open.
+    title_menu: Option<Point<Pixels>>,
+    /// The title bar customizer is open.
+    customizing_title: bool,
+    /// The profile editor is open, showing this picture.
+    profile_draft: Option<AvatarLook>,
+    /// The editor's outline for the picture, and the picture being cut.
+    pub(crate) profile_shape: afla_core::profile::AvatarShape,
+    pub(crate) profile_crop: Option<crate::profile::CropDraft>,
+    /// Zoom of the picture cutter, in percent more: 0 (whole) to 200 (3x).
+    pub crop_zoom: Entity<SliderState>,
+    /// The numbers typed next to the zoom bars (zoom_bar.rs): the picture's,
+    /// the text size in Settings and in the profile menu.
+    pub picture_zoom_field: Entity<InputState>,
+    pub text_size_field: Entity<InputState>,
+    pub menu_text_size_field: Entity<InputState>,
+    /// A redraw of the counter's flame is already on its way.
+    flame_pending: bool,
+    /// The text size just changed (when, and which way: 1 bigger, -1
+    /// smaller): a small sign shows the new size.
+    zoom_toast: Option<(std::time::Instant, i8)>,
+    /// The text size the sign last saw: any change, from the keys, the wheel,
+    /// a slider, a field or Ctrl + Z, brings the sign up (28/11/2026).
+    seen_text_scale: u16,
+    /// Development builds only, AFLA_DEV_ZOOM_TOAST=1: the sign stays, for a
+    /// screenshot.
+    zoom_toast_held: bool,
+    /// The actions menu of a process (Processes page), where it was opened.
+    process_menu: Option<process_menu::ProcessMenu>,
+    /// The Processes page's columns menu (right click on a title), where it was opened.
+    columns_menu: Option<Point<Pixels>>,
+    /// An action on a process failed for lack of administrator rights.
+    admin_needed: bool,
+    /// "Restart Windows Explorer" was clicked once, at this time.
+    explorer_armed: Option<std::time::Instant>,
+    /// A new picture was chosen: the zoom bar goes back to 0 on the next frame.
+    pub(crate) crop_zoom_reset: bool,
+    profile_error: Option<ProfileError>,
+    profile_name: Entity<InputState>,
+    /// The name field has the keyboard: it shows how many characters are left.
+    name_focused: bool,
+    /// How many times typing went past the longest name, and when last: the
+    /// field flashes red and the counter shakes.
+    name_rejects: Rc<Cell<Option<(u32, std::time::Instant)>>>,
+    /// The disk space was checked once since launch.
+    disk_checked: bool,
+    /// The Discord button on the home page is offering help.
+    pub(crate) help_hint: bool,
+    /// The help hint already showed (or was closed) since launch: once is enough.
+    help_hint_shown: bool,
+    /// The donation heart on the home page is asking for support (once per launch too).
+    pub(crate) support_hint: bool,
+    support_hint_shown: bool,
+    /// Counts visits to the home page, so a timer from an earlier visit is ignored.
+    home_visit: u32,
+    /// When the home page was first drawn in this visit: its counter counts up from then.
+    home_entered: Option<std::time::Instant>,
+    /// Where the home page's greeting and notifications were drawn last.
+    home_measures: std::rc::Rc<home::HomeMeasures>,
+    /// The first-run setup is open at this step.
+    welcome: Option<WelcomeStep>,
+    /// A backup was made from the first-run setup.
+    pub(crate) welcome_backup_done: bool,
+    /// The last step change went forward (the new step slides in from the right).
+    welcome_forward: bool,
+    /// Where the first-run setup's step is scrolled to; each step starts at the top.
+    welcome_scroll: ScrollHandle,
+    /// The part of Settings on show.
+    pub(crate) settings_tab: settings_page::SettingsTab,
+    pub preset_name: Entity<InputState>,
+    /// The Backup page: a backup being renamed, or the first one waiting for
+    /// the typed word that deletes it; the field both use.
+    pub(crate) backup_edit: Option<crate::backup_page::BackupEdit>,
+    /// The first change to Windows waits for an answer to "make a backup first?"
+    /// (the optimization and the state it is being switched to).
+    pub(crate) backup_offer: Option<(TweakId, bool)>,
+    pub backup_input: Entity<InputState>,
+    /// The search box of the Processes page.
+    pub process_query: Entity<InputState>,
+    /// The Programs page: search, installed programs, selection, icons.
+    pub(crate) programs: crate::programs_page::Programs,
+    /// The Cleanup page: last scan and whether it is busy (PRD §6.3).
+    pub(crate) cleanup: crate::cleanup_page::Cleanup,
+    /// The search box of the Programs page.
+    pub program_query: Entity<InputState>,
+    /// Programs › Installed: the search among the installed programs (28/11/2026).
+    pub installed_query: Entity<InputState>,
+    /// Programs › Startup: the search among the startup entries (PRD §6.4).
+    pub startup_query: Entity<InputState>,
+    /// "Automatic updates" while it is open (schedule.rs).
+    pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
+    /// The fields typed in "Automatic updates" and "Later…" (sched_fields.rs).
+    pub(crate) sched_fields: crate::sched_fields::SchedFields,
+    /// "Start with Windows" as last written to the Run key (schedule.rs).
+    synced_startup: Option<(bool, bool)>,
+    /// The search box of the Logs page.
+    pub log_query: Entity<InputState>,
+    /// The text size slider in Settings.
+    pub text_slider: Entity<SliderState>,
+    /// The same, in the profile menu.
+    pub zoom_slider: Entity<SliderState>,
+    /// A text size slider is being dragged: the app follows it live.
+    pub text_drag: Option<TextDrag>,
+    /// The glow slider in Settings, the number typed next to it, and the glow
+    /// it started from while it is dragged.
+    pub glow_slider: Entity<SliderState>,
+    pub glow_field: Entity<InputState>,
+    glow_drag: Option<u16>,
+    pub backups: Vec<BackupFile>,
+    /// The hidden design catalog (catalog.rs), drawn in place of the page while open.
+    catalog: catalog::Catalog,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl HoverHost for AflaApp {
+    fn hover_mut(&mut self) -> &mut Hover {
+        &mut self.hover
+    }
+}
+
+fn read_tweaks() -> Vec<(TweakId, Result<bool, String>)> {
+    // Development builds only: AFLA_DEV_TWEAKS_OFF=<key,key...|all> shows those
+    // optimizations as off, for screenshots. Nothing in Windows changes, and the
+    // sliders can't be switched while it is set.
+    let shown_off = dev_env("AFLA_DEV_TWEAKS_OFF");
+    TweakId::ALL
+        .into_iter()
+        .map(|id| {
+            let off = shown_off
+                .as_deref()
+                .is_some_and(|keys| keys == "all" || keys.split(',').any(|key| key == id.key()));
+            let state = if off {
+                Ok(false)
+            } else {
+                afla_system::tweaks::is_applied(id)
+            };
+            (id, state)
+        })
+        .collect()
+}
+
+/// Whether the window position is saved and restored. Screenshot runs
+/// (development only) leave it alone unless AFLA_DEV_SAVE_WINDOW is set.
+pub fn remembers_window() -> bool {
+    dev_start_page().is_none() || dev_env("AFLA_DEV_SAVE_WINDOW").is_some()
+}
+
+/// The window's position and size as saved on disk (logical pixels).
+pub fn window_state_of(window: &Window) -> Option<WindowState> {
+    let (bounds, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(bounds) => (bounds, false),
+        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+    };
+    WindowState {
+        x: f32::from(bounds.origin.x),
+        y: f32::from(bounds.origin.y),
+        width: f32::from(bounds.size.width),
+        height: f32::from(bounds.size.height),
+        maximized,
+    }
+    .sanitized()
+}
+
+impl AflaApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.set_global(crate::switch::Switches::from_dev());
+        let monitor = cx.new(Monitor::new);
+        let processes = cx.new(|cx| ProcessesPage::new(window, cx));
+        let processes_subscription = cx.subscribe(
+            &processes,
+            |this: &mut Self, _, event: &ProcessesEvent, cx| this.on_processes_event(event, cx),
+        );
+        let tr = tr(cx);
+        // Typing stops at the longest name allowed; the field shows how many
+        // characters are left, so it redraws on every change. Each attempt to
+        // go past the limit is counted, and the counter shakes.
+        let name_rejects = Rc::new(Cell::new(None));
+        let profile_name = cx.new(|cx| {
+            let rejects = name_rejects.clone();
+            InputState::new(window, cx)
+                .placeholder(tr.profile_name_placeholder)
+                .validate(move |text, cx| {
+                    let fits = text.chars().count() <= afla_core::profile::NAME_MAX_CHARS;
+                    if !fits {
+                        let count = rejects.get().map_or(0, |(count, _)| count);
+                        rejects.set(Some((count + 1, std::time::Instant::now())));
+                        cx.refresh_windows();
+                        // With the animations off the flash is drawn without
+                        // fading: one more redraw takes it away.
+                        cx.spawn(async move |cx| {
+                            cx.background_executor()
+                                .timer(crate::app::title_bar::NAME_FLASH)
+                                .await;
+                            cx.update(|cx| cx.refresh_windows());
+                        })
+                        .detach();
+                    }
+                    fits
+                })
+        });
+        let profile_subscription = cx.subscribe_in(
+            &profile_name,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                // "User" in grey until the field is clicked, then it is empty.
+                InputEvent::Focus | InputEvent::Blur => {
+                    let focused = matches!(event, InputEvent::Focus);
+                    this.name_focused = focused;
+                    let placeholder = if focused {
+                        ""
+                    } else {
+                        crate::i18n::tr(cx).profile_name_placeholder
+                    };
+                    this.profile_name.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder, window, cx)
+                    });
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    if this.welcome.is_some() {
+                        this.welcome_next(window, cx);
+                    } else {
+                        this.save_profile(window, cx);
+                    }
+                }
+            },
+        );
+        let preset_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr.preset_placeholder));
+        // The Logs page's search: the list follows every key typed.
+        let log_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr.logs_search_placeholder));
+        let log_query_subscription =
+            cx.subscribe(&log_query, |_: &mut Self, _, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    cx.notify();
+                }
+            });
+        let backup_input = cx.new(|cx| InputState::new(window, cx));
+        // Enter in it saves the name, or deletes the first backup once the word is right.
+        let backup_input_subscription = cx.subscribe_in(
+            &backup_input,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::PressEnter { .. } => crate::backup_page::submit(this, window, cx),
+                    // The page reads what is typed ("confermo" lights up the delete).
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                }
+            },
+        );
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr.search_placeholder));
+        // The Processes page's own search: the list follows every key typed.
+        // Development builds only: AFLA_DEV_PROCESS_SEARCH=<text> fills it, for screenshots.
+        let dev_query = dev_env("AFLA_DEV_PROCESS_SEARCH").unwrap_or_default();
+        let process_query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr.process_search_placeholder)
+                .default_value(dev_query.clone())
+        });
+        if !dev_query.is_empty() {
+            processes.update(cx, |page, cx| page.set_query(&dev_query, cx));
+        }
+        let process_query_subscription = cx.subscribe(
+            &process_query,
+            |this: &mut Self, input, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    this.processes
+                        .update(cx, |page, cx| page.set_query(&query, cx));
+                    cx.notify();
+                }
+            },
+        );
+
+        // The Programs page's search: WinGet is asked a moment after the last key, or on Enter.
+        // Development builds only: AFLA_DEV_PROGRAM_SEARCH=<text> fills it (and searches).
+        let program_query = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr.program_search_placeholder)
+                .default_value(dev_env("AFLA_DEV_PROGRAM_SEARCH").unwrap_or_default())
+        });
+        let program_query_subscription = cx.subscribe(
+            &program_query,
+            |this: &mut Self, input, event: &InputEvent, cx| {
+                let now = match event {
+                    InputEvent::Change => false,
+                    InputEvent::PressEnter { .. } => true,
+                    _ => return,
+                };
+                let text = input.read(cx).value().to_string();
+                crate::programs_page::search(this, text, now, cx);
+            },
+        );
+
+        // The installed programs filter as the user types.
+        let installed_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr.programs_search_installed));
+        let startup_query = cx.new(|cx| InputState::new(window, cx).placeholder(tr.startup_search));
+        let startup_query_subscription =
+            cx.subscribe(&startup_query, |_: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+        let installed_query_subscription = cx.subscribe(
+            &installed_query,
+            |_: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        );
+
+        let monitor_subscription = cx.observe(&monitor, |this: &mut Self, monitor, cx| {
+            let data = {
+                let monitor = monitor.read(cx);
+                monitor
+                    .latest
+                    .as_ref()
+                    .map(|snapshot| (snapshot.processes.clone(), monitor.exe.clone()))
+            };
+            if let Some((rows, exe)) = data {
+                // Development builds only: AFLA_DEV_PROCESS_MENU=<name> opens that
+                // process's actions menu once, for screenshots without clicking
+                // (with AFLA_DEV_PROCESS_GROUP=1, the menu of its app's row).
+                static DEV_MENU_SHOWN: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if let Some(name) = dev_env("AFLA_DEV_PROCESS_MENU")
+                    && let Some(process) = rows
+                        .iter()
+                        .find(|process| process.name.eq_ignore_ascii_case(&name))
+                        .cloned()
+                    && !DEV_MENU_SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    let group = dev_env("AFLA_DEV_PROCESS_GROUP").map(|_| {
+                        rows.iter()
+                            .filter(|other| other.name.eq_ignore_ascii_case(&name))
+                            .count()
+                    });
+                    this.process_menu = Some(process_menu::ProcessMenu {
+                        process,
+                        group,
+                        position: point(px(700.), px(260.)),
+                        armed: None,
+                        shortcuts: None,
+                    });
+                    this.check_process_shortcuts(cx);
+                }
+                this.processes
+                    .update(cx, |page, cx| page.set_data(rows, exe, cx));
+            }
+            // Once per launch: little free space on the Windows drive is worth a notification.
+            if !this.disk_checked {
+                let low = monitor.read(cx).latest.as_ref().and_then(|snapshot| {
+                    (afla_core::health::Health::of(snapshot)
+                        == afla_core::health::Health::LowDiskSpace)
+                        .then(|| snapshot.system_disk())
+                        .flatten()
+                        .map(|disk| {
+                            (
+                                disk.mount.trim_end_matches('\\').to_string(),
+                                disk.available_bytes,
+                            )
+                        })
+                });
+                if monitor.read(cx).latest.is_some() {
+                    this.disk_checked = true;
+                }
+                if let Some((drive, free)) = low {
+                    crate::notifications::report_low_disk(cx, drive, free);
+                }
+            }
+            // Pages that show the optimizations follow changes made outside the app too.
+            if matches!(this.page, Page::Dashboard | Page::Optimize) {
+                this.refresh_tweaks();
+            }
+            cx.notify();
+        });
+        // Remember where the window is and how big, to reopen it the same way.
+        let bounds_subscription = cx
+            .observe_window_bounds(window, |this: &mut Self, window, cx| {
+                this.window_changed(window, cx)
+            });
+        window.on_window_should_close(cx, |window, _| {
+            if let Some(state) = window_state_of(window)
+                && remembers_window()
+            {
+                settings_store::save_window_state(&state);
+            }
+            true
+        });
+        let search_subscription = cx.subscribe_in(
+            &search_input,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.search_changed(cx),
+                InputEvent::PressEnter { .. } => this.choose(this.search_selected, window, cx),
+                _ => {}
+            },
+        );
+
+        let text_scale = f32::from(settings(cx).text_scale);
+        let text_slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(TEXT_SCALE_MIN))
+                .max(f32::from(TEXT_SCALE_MAX))
+                .step(f32::from(TEXT_SCALE_STEP))
+                .default_value(text_scale)
+        });
+        let zoom_slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(TEXT_SCALE_MIN))
+                .max(f32::from(TEXT_SCALE_MAX))
+                .step(f32::from(TEXT_SCALE_STEP))
+                .default_value(text_scale)
+        });
+        // While dragged, the whole app takes the new size at once (not saved yet);
+        // the release saves it, once, so Ctrl+Z and the log see one change.
+        let on_text_slider = |from_menu: bool| {
+            move |this: &mut Self,
+                  _: Entity<SliderState>,
+                  event: &SliderEvent,
+                  cx: &mut Context<Self>| {
+                let percent =
+                    |value: &gpui_kit::component::slider::SliderValue| value.end().round() as u16;
+                match event {
+                    SliderEvent::Change(value) => {
+                        let start = this
+                            .text_drag
+                            .map_or(settings(cx).text_scale, |drag| drag.start);
+                        this.text_drag = Some(TextDrag { start, from_menu });
+                        settings_store::preview_text_scale(cx, percent(value));
+                        cx.notify();
+                    }
+                    SliderEvent::Release(value) => {
+                        if let Some(drag) = this.text_drag.take() {
+                            settings_store::preview_text_scale(cx, drag.start);
+                        }
+                        settings_store::update(cx, |s| s.text_scale = percent(value));
+                        cx.notify();
+                    }
+                }
+            }
+        };
+        let text_subscription = cx.subscribe(&text_slider, on_text_slider(false));
+        // The glow follows its slider while dragged; the release saves it, once.
+        let glow = settings(cx).glow;
+        let glow_slider = cx.new(|_| {
+            SliderState::new()
+                .min(f32::from(GLOW_MIN))
+                .max(f32::from(GLOW_MAX))
+                .step(f32::from(GLOW_STEP))
+                .default_value(f32::from(glow))
+        });
+        let glow_subscription = cx.subscribe(
+            &glow_slider,
+            |this: &mut Self,
+             _: Entity<SliderState>,
+             event: &SliderEvent,
+             cx: &mut Context<Self>| {
+                match event {
+                    SliderEvent::Change(value) => {
+                        this.glow_drag.get_or_insert(settings(cx).glow);
+                        settings_store::preview_glow(cx, value.end().round() as u16);
+                    }
+                    SliderEvent::Release(value) => {
+                        if let Some(start) = this.glow_drag.take() {
+                            settings_store::preview_glow(cx, start);
+                        }
+                        settings_store::update(cx, |s| s.glow = value.end().round() as u16);
+                    }
+                }
+                cx.notify();
+            },
+        );
+        // The picture's zoom in percent more: 0 (whole) to 200 (three times).
+        let crop_zoom = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(200.)
+                .step(1.)
+                .default_value(0.)
+        });
+        let crop_subscription =
+            cx.subscribe(&crop_zoom, |this: &mut Self, _, event: &SliderEvent, cx| {
+                let value = match event {
+                    SliderEvent::Change(value) | SliderEvent::Release(value) => value.end(),
+                };
+                this.set_crop_zoom(value);
+                cx.notify();
+            });
+        let zoom_subscription = cx.subscribe(&zoom_slider, on_text_slider(true));
+        // The numbers typed next to the zoom bars count on Enter or when the
+        // field is left.
+        let scale = settings(cx).text_scale;
+        let picture_zoom_field = cx.new(|cx| crate::zoom_bar::new_field(window, cx, 0));
+        let text_size_field = cx.new(|cx| crate::zoom_bar::new_field(window, cx, scale));
+        let menu_text_size_field = cx.new(|cx| crate::zoom_bar::new_field(window, cx, scale));
+        let glow_field = cx.new(|cx| crate::zoom_bar::new_field(window, cx, glow));
+        let typed = |zoom: fn(&'static Tr) -> crate::zoom_bar::Zoom| {
+            move |this: &mut Self,
+                  field: &Entity<InputState>,
+                  event: &InputEvent,
+                  window: &mut Window,
+                  cx: &mut Context<Self>| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let zoom = zoom(crate::i18n::tr(cx));
+                    crate::zoom_bar::apply_typed(this, zoom, field, window, cx);
+                }
+            }
+        };
+        let (sched_fields, sched_subscriptions) = crate::sched_fields::SchedFields::new(window, cx);
+        let (catalog, catalog_subscriptions) = catalog::Catalog::new(window, cx);
+        let field_subscriptions = [
+            cx.subscribe_in(&picture_zoom_field, window, typed(crate::zoom_bar::picture)),
+            cx.subscribe_in(
+                &text_size_field,
+                window,
+                typed(|tr| crate::zoom_bar::text_size("settings-text-size", tr)),
+            ),
+            cx.subscribe_in(
+                &menu_text_size_field,
+                window,
+                typed(|tr| crate::zoom_bar::text_size("menu-text-size", tr)),
+            ),
+            cx.subscribe_in(&glow_field, window, typed(crate::zoom_bar::glow)),
+        ];
+
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+
+        let page = dev_start_page().unwrap_or(Page::Dashboard);
+        let mut app = Self {
+            page,
+            _monitor: monitor,
+            processes,
+            focus,
+            // Development builds only, for screenshots without touching the mouse.
+            hover: Hover::new(dev_env("AFLA_DEV_HOVER").map(SharedString::from)),
+            floating_open: dev_env("AFLA_DEV_MENU_OPEN").is_some(),
+            floating_bounds: Rc::new(Cell::new(None)),
+            floating_entered: Rc::new(Cell::new(false)),
+            // Development builds only: AFLA_DEV_TOP_OPEN=<section id> opens a top-menu list.
+            top_open: dev_env("AFLA_DEV_TOP_OPEN")
+                .and_then(|id| Section::ALL.into_iter().find(|section| section.id() == id)),
+            top_list_hovered: false,
+            top_close_pending: false,
+            recording_shortcut: None,
+            window_state: None,
+            window_save_pending: false,
+            drag_width: None,
+            menu_fit: Cell::new(afla_core::settings::SIDEBAR_WIDTH_DEFAULT as f32),
+            page_scroll: ScrollHandle::new(),
+            nav_scroll: ScrollHandle::new(),
+            autoscroll: None,
+            highlight: None,
+            tweaks: read_tweaks(),
+            search_open: false,
+            search_by_keyboard: false,
+            search_input,
+            search_results: Vec::new(),
+            search_selected: 0,
+            search_place: SearchPlace::Bar,
+            home_search_bottom: Rc::new(Cell::new(None)),
+            home_rows: HOME_SEARCH_RESULTS,
+            center_rows: CENTER_SEARCH_RESULTS,
+            center_search_height: Rc::new(Cell::new(None)),
+            wheel_zoom: Default::default(),
+            home_box_fits: true,
+            log_menu: None,
+            confirm: None,
+            // Development builds only: AFLA_DEV_CHANGELOG=1 opens "All updates".
+            show_changelog: dev_env("AFLA_DEV_CHANGELOG").is_some(),
+            whats_new_index: 0,
+            history: History::new(),
+            // Development builds only: AFLA_DEV_PANEL=notifications|downloads|profile.
+            title_panel: match dev_env("AFLA_DEV_PANEL").as_deref() {
+                Some("notifications") => Some(TitlePanel::Notifications),
+                Some("downloads") => Some(TitlePanel::Downloads),
+                Some("profile") => Some(TitlePanel::Profile),
+                _ => None,
+            },
+            // Development builds only: AFLA_DEV_TITLE_MENU=1 opens the right-click menu.
+            title_menu: dev_env("AFLA_DEV_TITLE_MENU").map(|_| point(px(420.), px(24.))),
+            customizing_title: dev_env("AFLA_DEV_CUSTOMIZE").is_some(),
+            profile_draft: None,
+            profile_shape: crate::profile::profile(cx).shape,
+            profile_crop: None,
+            crop_zoom,
+            crop_zoom_reset: false,
+            picture_zoom_field,
+            text_size_field,
+            menu_text_size_field,
+            flame_pending: false,
+            zoom_toast: dev_env("AFLA_DEV_ZOOM_TOAST").map(|_| (std::time::Instant::now(), 1)),
+            seen_text_scale: settings(cx).text_scale,
+            zoom_toast_held: dev_env("AFLA_DEV_ZOOM_TOAST").is_some(),
+            process_menu: None,
+            columns_menu: None,
+            admin_needed: false,
+            explorer_armed: None,
+            profile_error: None,
+            profile_name,
+            name_focused: false,
+            name_rejects,
+            disk_checked: false,
+            // Development builds only: AFLA_DEV_HELP_HINT=1 shows the help hint at once.
+            help_hint: dev_env("AFLA_DEV_HELP_HINT").is_some(),
+            help_hint_shown: false,
+            support_hint: dev_env("AFLA_DEV_SUPPORT_HINT").is_some(),
+            support_hint_shown: false,
+            home_visit: 0,
+            home_entered: None,
+            home_measures: Default::default(),
+            welcome: None,
+            welcome_backup_done: false,
+            welcome_forward: true,
+            welcome_scroll: ScrollHandle::new(),
+            // Development builds only: AFLA_DEV_SETTINGS_TAB=<tab id>.
+            settings_tab: dev_env("AFLA_DEV_SETTINGS_TAB")
+                .and_then(|id| settings_page::SettingsTab::from_id(&id))
+                .unwrap_or_default(),
+            preset_name,
+            backup_edit: None,
+            backup_offer: None,
+            backup_input,
+            log_query,
+            process_query,
+            programs: crate::programs_page::Programs::new(),
+            cleanup: Default::default(),
+            program_query,
+            installed_query,
+            startup_query,
+            sched_panel: None,
+            sched_fields,
+            synced_startup: None,
+            text_slider,
+            zoom_slider,
+            text_drag: None,
+            glow_slider,
+            glow_field,
+            glow_drag: None,
+            backups: list_backups(),
+            catalog,
+            _subscriptions: vec![
+                monitor_subscription,
+                search_subscription,
+                bounds_subscription,
+                text_subscription,
+                zoom_subscription,
+                glow_subscription,
+                crop_subscription,
+                profile_subscription,
+                processes_subscription,
+                process_query_subscription,
+                program_query_subscription,
+                installed_query_subscription,
+                startup_query_subscription,
+                backup_input_subscription,
+                log_query_subscription,
+            ]
+            .into_iter()
+            .chain(field_subscriptions)
+            .chain(sched_subscriptions)
+            .chain(catalog_subscriptions)
+            .collect(),
+        };
+        // Development builds only: AFLA_DEV_COLUMNS_MENU=1 opens the Processes
+        // columns menu, AFLA_DEV_ADMIN_HINT=1 shows the administrator callout.
+        if dev_env("AFLA_DEV_COLUMNS_MENU").is_some() {
+            app.columns_menu = Some(point(px(700.), px(250.)));
+        }
+        app.admin_needed = dev_env("AFLA_DEV_ADMIN_HINT").is_some();
+        // Development builds only: AFLA_DEV_BACKUP_OFFER=1 shows "a backup first?".
+        if dev_env("AFLA_DEV_BACKUP_OFFER").is_some() {
+            app.backup_offer = Some((TweakId::GameDvr, true));
+        }
+        // Development builds only: AFLA_DEV_BACKUP_DELETE_FIRST=1 opens the box that
+        // deletes the first backup (with the word typed, when it has a value other than 1).
+        if let Some(word) = dev_env("AFLA_DEV_BACKUP_DELETE_FIRST")
+            && let Some(first) = app.backups.iter().find(|backup| backup.first)
+        {
+            app.backup_edit = Some(crate::backup_page::BackupEdit::DeleteFirst(
+                first.path.clone(),
+            ));
+            if word != "1" {
+                app.backup_input
+                    .update(cx, |input, cx| input.set_value(word, window, cx));
+            }
+        }
+        // Development builds only: AFLA_DEV_PROFILE_EDITOR=1 opens the profile
+        // editor; =cut also cuts the saved picture, as one chosen now.
+        if let Some(mode) = dev_env("AFLA_DEV_PROFILE_EDITOR") {
+            let look = AvatarLook::of(&crate::profile::profile(cx).avatar);
+            app.profile_crop = match &look {
+                AvatarLook::Image(path) if mode == "cut" => {
+                    crate::profile::CropDraft::of(path, true)
+                }
+                _ => None,
+            };
+            app.profile_draft = Some(look);
+        }
+        // Development builds only: AFLA_DEV_SCROLL=<n> scrolls the first page to its block n.
+        if let Some(block) = dev_env("AFLA_DEV_SCROLL").and_then(|block| block.parse().ok()) {
+            app.page_scroll.scroll_to_top_of_item(block);
+        }
+        // Development builds only: AFLA_DEV_SCROLL_PX=<n> scrolls the first page down
+        // by n pixels (long pages such as the design catalog).
+        if let Some(down) = dev_env("AFLA_DEV_SCROLL_PX").and_then(|down| down.parse::<f32>().ok())
+        {
+            app.page_scroll.set_offset(point(px(0.), px(-down)));
+        }
+        // Development builds only: AFLA_DEV_SEARCH=<text> opens the search with that text.
+        if let Some(query) = dev_env("AFLA_DEV_SEARCH") {
+            app.search_place = app.place_for_shortcut(settings(cx));
+            app.search_open = true;
+            app.search_results = app.limited(search::results(&query, settings(cx)));
+            app.search_input
+                .update(cx, |input, cx| input.set_value(query, window, cx));
+        }
+        // First launch: the setup opens after the opening animation.
+        if let Some(step) = welcome::start_step() {
+            app.welcome_go(step, true, window, cx);
+            // Development builds only: keep AFLA_DEV_HOVER, which the step change cleared.
+            app.hover = Hover::new(dev_env("AFLA_DEV_HOVER").map(SharedString::from));
+        }
+        if app.page == Page::Dashboard {
+            app.start_help_timer(cx);
+        }
+        // Development builds only: AFLA_DEV_PROGRAMS_POPUP=later|later-custom|order|uninstall|filter|schedule|schedule-pick|leftovers
+        // opens that part of the Programs page (with AFLA_DEV_PROGRAM_SELECT).
+        match dev_env("AFLA_DEV_PROGRAMS_POPUP").as_deref() {
+            Some("schedule") => app.open_schedule(cx),
+            Some("schedule-pick") => {
+                app.open_schedule(cx);
+                if let Some(draft) = app.sched_panel.as_mut() {
+                    draft.adding = true;
+                }
+            }
+            Some("filter") => app.programs.filter_open = true,
+            Some("leftovers") => app.programs.leftovers = crate::leftovers::example(),
+            Some("uninstall") => {
+                app.programs.popup = Some(crate::programs_bar::ProgramsPopup::Uninstall)
+            }
+            Some("later-custom") => {
+                app.programs.later.pick = crate::programs_bar::LaterPick::Custom;
+                app.programs.later.notice = true;
+                app.programs.popup = Some(crate::programs_bar::ProgramsPopup::Later(
+                    if settings(cx).programs.installed_view {
+                        afla_core::winget::InstallKind::Update
+                    } else {
+                        afla_core::winget::InstallKind::Install
+                    },
+                ));
+            }
+            Some(kind @ ("later" | "order")) => {
+                let what = if settings(cx).programs.installed_view {
+                    afla_core::winget::InstallKind::Update
+                } else {
+                    afla_core::winget::InstallKind::Install
+                };
+                app.programs.popup = Some(if kind == "later" {
+                    crate::programs_bar::ProgramsPopup::Later(what)
+                } else {
+                    crate::programs_bar::ProgramsPopup::Order(what)
+                });
+            }
+            _ => {}
+        }
+        // The regular update check and the put-off installs (schedule.rs).
+        crate::schedule::start(cx);
+        // Started by a task or "in background": out of the way, in the taskbar.
+        if cx.global::<crate::schedule::MinimizedStart>().0 {
+            window.on_next_frame(|window, _| window.minimize_window());
+        }
+        // Back from a cleanup that ran with the app closed: show what it did.
+        crate::cleanup_page::show_report_if_any(&mut app, cx);
+        app.start_backup_watch(cx);
+        app
+    }
+
+    /// At startup and every 30 minutes: an automatic backup when one is due
+    /// (Settings › Backup); at startup also a notification when the last backup
+    /// is missing or old (not during the first-run setup, which suggests one).
+    fn start_backup_watch(&mut self, cx: &mut Context<Self>) {
+        if dev_start_page().is_some() {
+            return;
+        }
+        if settings_store::welcome_done() {
+            let newest = settings_store::list_backups()
+                .first()
+                .map(|backup| backup.created_unix);
+            crate::notifications::report_backup_due(cx, newest);
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(20))
+                    .await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.welcome.is_none() {
+                        settings_store::auto_backup_if_due(cx);
+                        this.refresh_backups();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(30 * 60))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// After a while on the home page, the Discord button offers help and, a
+    /// little earlier, the donation heart asks for support; each once per launch.
+    fn start_help_timer(&mut self, cx: &mut Context<Self>) {
+        self.home_visit = self.home_visit.wrapping_add(1);
+        let visit = self.home_visit;
+        if !self.support_hint_shown {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(
+                        afla_core::home::SUPPORT_HINT_AFTER_SECS,
+                    ))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let home = settings(cx).home;
+                    if this.page == Page::Dashboard
+                        && this.welcome.is_none()
+                        && this.home_visit == visit
+                        && !this.support_hint_shown
+                        && home.donate
+                        && home.support_hint
+                    {
+                        this.support_hint = true;
+                        this.support_hint_shown = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        if self.help_hint_shown {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(
+                    afla_core::home::HELP_HINT_AFTER_SECS,
+                ))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let home = settings(cx).home;
+                if this.page == Page::Dashboard
+                    && this.welcome.is_none()
+                    && this.home_visit == visit
+                    && !this.help_hint_shown
+                    && !this.search_open
+                    && home.discord
+                    && home.help_hint
+                {
+                    this.help_hint = true;
+                    this.help_hint_shown = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Settings › Appearance: opens the title bar customizer.
+    pub(crate) fn open_title_customizer(&mut self, cx: &mut Context<Self>) {
+        self.customizing_title = true;
+        self.title_menu = None;
+        self.title_panel = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_help_hint(&mut self, cx: &mut Context<Self>) {
+        self.help_hint = false;
+        self.help_hint_shown = true;
+        cx.notify();
+    }
+
+    /// The hidden design catalog is drawn in place of the current page, which
+    /// is then not on screen.
+    pub(crate) fn page_covered(&self) -> bool {
+        self.catalog.open
+    }
+
+    /// The bell: on the home page, whose widget already shows the notifications,
+    /// it makes the widget glow; elsewhere it opens the notifications panel.
+    pub(crate) fn show_notifications(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Dashboard && !self.page_covered() && settings(cx).home.notifications {
+            self.title_panel = None;
+            self.highlight = None;
+            cx.notify();
+            let this = cx.entity().downgrade();
+            // Set again on the next frame, so the glow plays every time.
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.highlight = Some(home::NOTIFICATIONS_KEY.to_string());
+                    cx.notify();
+                });
+            });
+        } else {
+            self.toggle_title_panel(TitlePanel::Notifications, cx);
+        }
+    }
+
+    pub(crate) fn close_support_hint(&mut self, cx: &mut Context<Self>) {
+        self.support_hint = false;
+        self.support_hint_shown = true;
+        cx.notify();
+    }
+
+    /// Shows another part of Settings, from its top.
+    pub(crate) fn show_settings_tab(
+        &mut self,
+        tab: settings_page::SettingsTab,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_tab != tab {
+            self.settings_tab = tab;
+            self.page_scroll = ScrollHandle::new();
+            self.highlight = None;
+            self.confirm = None;
+            self.hover.clear();
+            cx.set_global(settings_store::AppNotice(None));
+        }
+        cx.notify();
+    }
+
+    /// Opens a page and remembers the one left, for "back".
+    pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.history.visit(self.page, page);
+        self.show_page(page, cx);
+    }
+
+    /// Back to the previous page (mouse back button, Alt + Left).
+    fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.is_some() {
+            return;
+        }
+        let mode = settings(cx).mode;
+        if let Some(page) = self.history.back(self.page, |page| page.visible_in(mode)) {
+            self.show_page(page, cx);
+        }
+    }
+
+    /// Forward again after going back (mouse forward button, Alt + Right).
+    fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if self.welcome.is_some() {
+            return;
+        }
+        let mode = settings(cx).mode;
+        if let Some(page) = self
+            .history
+            .forward(self.page, |page| page.visible_in(mode))
+        {
+            self.show_page(page, cx);
+        }
+    }
+
+    fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        // The programs chosen stay while the user is on Programs (in either
+        // tab), and go when another page opens.
+        if self.page == Page::Programs && page != Page::Programs {
+            self.programs.clear_choices();
+        }
+        self.close_catalog(cx);
+        self.page = page;
+        self.title_panel = None;
+        self.title_menu = None;
+        self.floating_open = false;
+        self.top_open = None;
+        self.confirm = None;
+        self.show_changelog = false;
+        self.highlight = None;
+        self.page_scroll = ScrollHandle::new();
+        self.hover.clear();
+        self.log_menu = None;
+        self.process_menu = None;
+        self.explorer_armed = None;
+        self.columns_menu = None;
+        cx.set_global(crate::switch::Switches::default());
+        self.help_hint = false;
+        self.support_hint = false;
+        self.home_entered = None;
+        self.autoscroll = None;
+        match page {
+            Page::Backup => self.backups = list_backups(),
+            Page::Optimize => self.refresh_tweaks(),
+            Page::Dashboard => {
+                self.refresh_tweaks();
+                self.backups = list_backups();
+                self.start_help_timer(cx);
+            }
+            _ => {}
+        }
+        cx.set_global(settings_store::AppNotice(None));
+        cx.notify();
+    }
+
+    pub fn refresh_backups(&mut self) {
+        self.backups = list_backups();
+    }
+
+    pub fn refresh_tweaks(&mut self) {
+        self.tweaks = read_tweaks();
+    }
+
+    /// The window moved or changed size: save it half a second after the last change.
+    fn window_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !remembers_window() {
+            return;
+        }
+        let state = window_state_of(window);
+        if state.is_none() || state == self.window_state {
+            return;
+        }
+        self.window_state = state;
+        if self.window_save_pending {
+            return;
+        }
+        self.window_save_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |this, _| {
+                this.window_save_pending = false;
+                if let Some(state) = this.window_state {
+                    settings_store::save_window_state(&state);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn tweak_states(&self) -> Vec<(TweakId, Result<bool, String>)> {
+        self.tweaks.clone()
+    }
+
+    /// Menu button in the title bar (and its shortcut): the menu moves to its
+    /// next style, full → icons only → floating → full.
+    fn toggle_menu(&mut self, cx: &mut Context<Self>) {
+        self.top_open = None;
+        self.floating_open = false;
+        settings_store::update(cx, |s| s.cycle_menu_style());
+    }
+
+    fn set_floating(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.floating_open != open {
+            self.floating_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Top menu (full, docked): pointing at a tab opens its list; the list
+    /// closes a moment after the mouse has left both the tab and the list.
+    fn follow_top_menu(&mut self, s: Settings, cx: &mut Context<Self>) {
+        if self.top_open.is_none() {
+            self.top_list_hovered = false;
+        }
+        let docked_top = s.menu_position == MenuPosition::Top
+            && s.sidebar == SidebarMode::Expanded
+            && self.welcome.is_none();
+        if !docked_top {
+            return;
+        }
+        if let Some(section) = self.hovered_top_tab() {
+            if self.top_open != Some(section) {
+                self.hover.forget_leaving();
+            }
+            self.top_open = Some(section);
+            return;
+        }
+        // Development builds only: AFLA_DEV_TOP_OPEN keeps a list open for screenshots.
+        if self.top_open.is_none()
+            || self.top_list_hovered
+            || self.top_close_pending
+            || dev_env("AFLA_DEV_TOP_OPEN").is_some()
+        {
+            return;
+        }
+        self.top_close_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(220))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.top_close_pending = false;
+                if this.hovered_top_tab().is_none() && !this.top_list_hovered {
+                    this.top_open = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn hovered_top_tab(&self) -> Option<Section> {
+        Section::ALL
+            .into_iter()
+            .find(|section| self.hover.is(&menu::top_tab_key(*section)))
+    }
+
+    /// Settings: the next key combination becomes the shortcut of `action`.
+    pub fn start_recording(
+        &mut self,
+        action: afla_core::settings::ShortcutAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording_shortcut = Some(action);
+        // Keys go to the window itself, not to a text field that had the focus.
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Keyboard: shortcut recording, Ctrl+K (search), the floating-menu
+    /// shortcut and Esc.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let held = &keys.modifiers;
+        let (ctrl, alt, shift, win) = (held.control, held.alt, held.shift, held.platform);
+        if self.autoscroll.is_some() {
+            // Esc, or any key, stops scrolling by itself.
+            self.stop_autoscroll(cx);
+            cx.stop_propagation();
+            return;
+        }
+        // During the first-run setup the keyboard is for its fields only.
+        if self.welcome.is_some() {
+            return;
+        }
+        if let Some(action) = self.recording_shortcut {
+            cx.stop_propagation();
+            if keys.key == "escape" {
+                self.recording_shortcut = None;
+                cx.notify();
+            } else if let Some(shortcut) = Shortcut::new(ctrl, alt, shift, win, &keys.key) {
+                self.recording_shortcut = None;
+                let mut swapped = false;
+                settings_store::update(cx, |s| swapped = s.set_shortcut(action, shortcut));
+                if swapped {
+                    let tr = tr(cx);
+                    settings_store::set_notice(cx, tr.shortcut_swapped, true);
+                }
+            }
+            return;
+        }
+        // The hidden design catalog (catalog.rs): a fixed combination, not in Settings.
+        if ctrl && alt && shift && !win && keys.key == "d" {
+            self.toggle_catalog(cx);
+            cx.stop_propagation();
+            return;
+        }
+        // Every shortcut can be changed in Settings › Shortcuts.
+        let s = settings(cx);
+        let Some(action) = s.action_for(ctrl, alt, shift, win, &keys.key) else {
+            return self.other_keys(keys, window, cx);
+        };
+        use afla_core::settings::ShortcutAction as Action;
+        match action {
+            Action::FloatingMenu => self.toggle_menu(cx),
+            Action::Search => self.toggle_search(true, window, cx),
+            Action::Undo => {
+                settings_store::undo(cx);
+                self.refresh_tweaks();
+                self.refresh_backups();
+            }
+            Action::Back => self.go_back(cx),
+            Action::Forward => self.go_forward(cx),
+            // Text size, as in browsers: by 10%, or back to 100%.
+            Action::ZoomIn => self.step_text_size(true, cx),
+            Action::ZoomOut => self.step_text_size(false, cx),
+            Action::ZoomReset => {
+                settings_store::update(cx, |s| s.text_scale = TEXT_SCALE_DEFAULT);
+                self.zoom_toast = Some((std::time::Instant::now(), 0));
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Keys that aren't shortcuts: Esc closes what is open.
+    fn other_keys(&mut self, keys: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if keys.key == "escape" && self.catalog.open {
+            self.close_catalog(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.sched_panel.take().is_some() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.programs.leftovers.close() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.programs.close_popups() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.programs.close_terms() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.backup_offer.is_some() {
+            self.backup_offer = None;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.backup_edit.is_some() {
+            self.backup_edit = None;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.profile_draft.is_some() {
+            self.close_profile_editor(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape"
+            && (self.title_menu.is_some() || self.title_panel.is_some() || self.customizing_title)
+        {
+            self.title_menu = None;
+            self.title_panel = None;
+            self.customizing_title = false;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.show_changelog {
+            self.show_changelog = false;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        // What's new: the arrows step through the changes.
+        if self.show_changelog && matches!(keys.key.as_str(), "left" | "right") {
+            self.step_whats_new(if keys.key == "left" { -1 } else { 1 });
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && (self.top_open.is_some() || self.floating_open) {
+            self.top_open = None;
+            self.floating_open = false;
+            cx.notify();
+            cx.stop_propagation();
+        }
+    }
+
+    // ------------------------------------------------------------ Search
+
+    /// Whether the search box sits in the middle of the page instead of the title bar.
+    fn search_on_home(&self, s: Settings) -> bool {
+        // The design catalog covers the home page: its box isn't drawn.
+        self.page == Page::Dashboard && !self.page_covered() && s.home.search
+    }
+
+    /// Where Ctrl+K opens the search: in the box in the middle of the home page;
+    /// elsewhere where the settings say, or in the middle when the title bar
+    /// doesn't show the search box.
+    fn place_for_shortcut(&self, s: Settings) -> SearchPlace {
+        if self.search_on_home(s) {
+            // The title bar has no search box here. When the box in the page is
+            // scrolled out of view, the panel in the middle stands in.
+            return if self.home_box_fits {
+                SearchPlace::Home
+            } else {
+                SearchPlace::Center
+            };
+        }
+        Self::place_from_settings(s)
+    }
+
+    /// The home page's search and the centered panel show fewer results, so the
+    /// list stays inside the window.
+    fn limited(&self, mut results: Vec<search::Entry>) -> Vec<search::Entry> {
+        match self.search_place {
+            SearchPlace::Home => results.truncate(self.home_rows),
+            SearchPlace::Center => results.truncate(self.center_rows),
+            SearchPlace::Bar => {}
+        }
+        results
+    }
+
+    fn place_from_settings(s: Settings) -> SearchPlace {
+        if !s
+            .title_bar
+            .is_visible(afla_core::title_bar::TitleItem::Search)
+        {
+            return SearchPlace::Center;
+        }
+        match s.search_bar {
+            SearchBarMode::Top => SearchPlace::Bar,
+            SearchBarMode::Center => SearchPlace::Center,
+        }
+    }
+
+    fn open_search(
+        &mut self,
+        place: SearchPlace,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tr = tr(cx);
+        let placeholder = if place == SearchPlace::Home {
+            tr.home_search
+        } else {
+            tr.search_placeholder
+        };
+        self.search_open = true;
+        self.search_by_keyboard = keyboard;
+        self.search_place = place;
+        self.floating_open = false;
+        self.title_panel = None;
+        self.help_hint = false;
+        self.support_hint = false;
+        self.center_search_height.set(None);
+        self.search_selected = 0;
+        self.search_results = self.limited(search::results("", settings(cx)));
+        self.search_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn toggle_search(&mut self, keyboard: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.close_search(window, cx);
+        } else {
+            self.open_search(self.place_for_shortcut(settings(cx)), keyboard, window, cx);
+        }
+    }
+
+    fn search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.search_input.read(cx).value().to_string();
+        self.search_results = self.limited(search::results(&query, settings(cx)));
+        self.search_selected = 0;
+        cx.notify();
+    }
+
+    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = self.search_results.len() as isize;
+        if count > 0 {
+            self.search_selected =
+                (self.search_selected as isize + delta).rem_euclid(count) as usize;
+            cx.notify();
+        }
+    }
+
+    /// Opens the chosen result.
+    fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.search_results.get(index).cloned() else {
+            return;
+        };
+        self.close_search(window, cx);
+        self.go_to(entry.target, cx);
+    }
+
+    /// Takes the user to a page, a setting or an optimization, and makes it glow.
+    fn go_to(&mut self, target: Target, cx: &mut Context<Self>) {
+        match target {
+            Target::Page(page) => self.navigate(page, cx),
+            Target::Setting(anchor) => {
+                self.navigate(Page::Settings, cx);
+                self.show_settings_tab(anchor.tab(), cx);
+                self.page_scroll.scroll_to_top_of_item(anchor.block());
+                self.highlight = Some(anchor.panel_key().to_string());
+            }
+            Target::Tweak(id) => {
+                self.navigate(Page::Optimize, cx);
+                self.page_scroll.scroll_to_top_of_item(1);
+                self.highlight = Some(optimize_page::highlight_key(id));
+            }
+        }
+        cx.notify();
+    }
+
+    /// The search box in the title bar, before it is opened.
+    fn search_trigger(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui.p;
+        let pill = h_flex()
+            .id("search-trigger")
+            .w_full()
+            .h(size_px(30.))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .cursor_pointer()
+            .occlude()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                let place = Self::place_from_settings(settings(cx));
+                this.open_search(place, false, window, cx)
+            }))
+            .child(Icon::new(IconName::Search).size(size_px(15.)).text_color(
+                if ui.hover.is("search-trigger") {
+                    p.red
+                } else {
+                    p.dim
+                },
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(p.dim)
+                    .child(tr.search_placeholder),
+            )
+            .child(key_hint(settings(cx).shortcuts.search.label(), &p));
+        let rest = Rest {
+            bg: p.surface,
+            border: p.border,
+            shadow: Vec::new(),
+        };
+        // The search box too can be dragged to another place in the bar.
+        let pill = self.draggable(
+            pill,
+            afla_core::title_bar::TitleItem::Search,
+            IconName::Search,
+            &p,
+            cx,
+        );
+        glow(pill, "search-trigger", GlowKind::Control, rest, ui, cx)
+    }
+
+    /// The text field, with arrow keys, Enter and Esc wired to the results.
+    /// With text typed, an X on the right empties it, as if the search had just
+    /// opened (the user's request, 28/11/2026, for every search box).
+    fn search_field(&self, large: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Div {
+        let p = ui.p;
+        let typed = !self.search_input.read(cx).value().is_empty();
+        let clear = typed.then(|| {
+            crate::widgets::icon_button(
+                "search-clear",
+                IconName::Close,
+                tr.programs_clear_search,
+                if large { 30. } else { 28. },
+                p.surface,
+                Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.search_input.update(cx, |input, cx| {
+                        input.set_value("", window, cx);
+                        input.focus(window, cx);
+                    });
+                    this.search_changed(cx);
+                }))),
+                ui,
+                cx,
+            )
+        });
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                this.move_selection(-1, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                this.move_selection(1, cx);
+                cx.stop_propagation();
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.close_search(window, cx);
+                cx.stop_propagation();
+            }))
+            .when(large, |field| field.gap_3())
+            .child(
+                Icon::new(IconName::Search)
+                    .size(size_px(if large { 18. } else { 15. }))
+                    .text_color(p.red),
+            )
+            .child(
+                // The text starts exactly where the closed box's words were: the
+                // field adds no padding of its own and keeps the same text size.
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.search_input)
+                        .appearance(false)
+                        .px_0()
+                        .when(large, |input| input.text_base())
+                        .when(!large, |input| input.text_sm()),
+                ),
+            )
+            .children(clear)
+    }
+
+    /// Suggestions or results, then a line with the keys.
+    fn search_list(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Div {
+        let p = ui.p;
+        let typed = !self.search_input.read(cx).value().trim().is_empty();
+        let mut rows = v_flex().gap_0p5();
+        let list = v_flex().p_1().gap_0p5().child(
+            eyebrow(
+                if typed {
+                    tr.search_results
+                } else {
+                    tr.search_suggested
+                },
+                &p,
+            )
+            .px_3()
+            .pt_2()
+            .pb_1(),
+        );
+        if self.search_results.is_empty() {
+            rows = rows.child(
+                div()
+                    .px_3()
+                    .py_4()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(tr.search_empty),
+            );
+        }
+        for (index, entry) in self.search_results.iter().enumerate() {
+            let selected = index == self.search_selected;
+            let key = format!("search-result-{index}");
+            let lit = selected || ui.hover.is(&key);
+            let row = search_row(&key, entry, selected, lit, &p, tr).on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| this.choose(index, window, cx)),
+            );
+            let rest = if selected {
+                Rest::selected(&p)
+            } else {
+                Rest::on(p.surface)
+            };
+            let hover_key = format!("{key}-hover");
+            let row = glow(row, key, GlowKind::Control, rest, ui, cx);
+            // The mouse moves the selection too: one highlighted row, not two.
+            // On a wrapper of its own, because `glow` already listens to the
+            // row's hover and an element takes only one hover listener (a
+            // second one panicked in debug builds and replaced the first in
+            // release ones, so the selection didn't follow the mouse).
+            rows = rows.child(
+                div()
+                    .id(ElementId::Name(hover_key.into()))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && this.search_selected != index {
+                            this.search_selected = index;
+                            cx.notify();
+                        }
+                    }))
+                    .child(row),
+            );
+        }
+        let list = list.child(rows);
+        v_flex()
+            // The wheel steps through the results (up: previous, down: next).
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let dy = event.delta.pixel_delta(px(20.)).y;
+                let last = this.search_results.len().saturating_sub(1);
+                let next = if dy < px(0.) {
+                    this.search_selected + 1
+                } else if dy > px(0.) {
+                    this.search_selected.saturating_sub(1)
+                } else {
+                    this.search_selected
+                }
+                .min(last);
+                if next != this.search_selected {
+                    this.search_selected = next;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }))
+            .child(list)
+            .child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(tr.search_keys),
+            )
+    }
+
+    /// The panel that holds the results.
+    fn search_panel(p: &Palette) -> Div {
+        v_flex()
+            .rounded(px(R_PANEL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border_strong)
+            .shadow({
+                let mut shadows = p.card_shadow();
+                shadows.extend(p.glow(PANEL_GLOW));
+                shadows
+            })
+            .overflow_hidden()
+    }
+
+    /// Search in the title bar: the closed box, or the open field with results under it.
+    fn render_search_bar(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui.p;
+        let m = ui.m;
+        let wrapper = div()
+            .relative()
+            .w(size_px(SEARCH_WIDTH))
+            .min_w(px(200.))
+            .flex_shrink(1.);
+        if !(self.search_open && self.search_place == SearchPlace::Bar) {
+            return Self::fade_in_search(wrapper.child(self.search_trigger(ui, tr, cx)), m);
+        }
+        let field = h_flex()
+            .id("search-field")
+            .h(size_px(30.))
+            .px_3()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.red.opacity(0.7))
+            .shadow(vec![BoxShadow {
+                color: p.red.opacity(0.35),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(14.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .occlude()
+            .child(self.search_field(false, ui, tr, cx));
+        let dropdown = Self::search_panel(&p)
+            .absolute()
+            .top(size_px(36.))
+            .left_0()
+            .w_full()
+            .child(self.search_list(ui, tr, cx));
+        let drop = if m.full() {
+            crate::motion::DROPDOWN_DROP
+        } else {
+            0.
+        };
+        let dropdown = if m.off() || self.search_by_keyboard {
+            dropdown.into_any_element()
+        } else {
+            dropdown
+                .with_animation(
+                    "search-dropdown",
+                    Animation::new(m.ms(crate::motion::DROPDOWN_MS))
+                        .with_easing(crate::motion::ease_out_strong),
+                    move |panel, t| panel.opacity(t).top(size_px(30. + drop * t)),
+                )
+                .into_any_element()
+        };
+        Self::fade_in_search(
+            wrapper
+                .child(field)
+                .child(deferred(dropdown).with_priority(2)),
+            m,
+        )
+    }
+
+    /// The title bar's search box fades in when it comes back from the home page.
+    fn fade_in_search(wrapper: Div, m: Motion) -> AnyElement {
+        if m.off() {
+            return wrapper.into_any_element();
+        }
+        wrapper
+            .with_animation(
+                "title-search-in",
+                Animation::new(m.ms(150.)).with_easing(crate::motion::ease_out_strong),
+                |wrapper, t| wrapper.opacity(t),
+            )
+            .into_any_element()
+    }
+
+    /// While the search is open: a layer that closes it when clicked and, in
+    /// centered mode, the floating search panel.
+    fn render_search_overlay(
+        &self,
+        window: &Window,
+        ui: &Ui,
+        tr: &'static Tr,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = ui.p;
+        let m = ui.m;
+        let centered = self.search_place == SearchPlace::Center;
+        let backdrop = div()
+            .id("search-backdrop")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .top(size_px(if centered { 0. } else { TITLE_BAR_HEIGHT }))
+            // No dimming: a translucent layer over shadows leaves see-through pixels
+            // in this GPUI version. The panel stands out with its own shadow and glow.
+            .occlude()
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.close_search(window, cx)),
+            );
+        if !centered {
+            return backdrop.into_any_element();
+        }
+        let panel = Self::search_panel(&p)
+            .id("search-panel")
+            .w(size_px(SEARCH_PANEL_WIDTH))
+            .max_w(relative(0.92))
+            .occlude()
+            .child(
+                h_flex()
+                    .h(size_px(54.))
+                    .px_4()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(self.search_field(true, ui, tr, cx)),
+            )
+            .child(self.search_list(ui, tr, cx))
+            .child({
+                // Its height as it opened, with the suggestions.
+                let opened = self.center_search_height.clone();
+                canvas(
+                    move |area, window, _| {
+                        if opened.get().is_none() {
+                            opened.set(Some(f32::from(area.size.height)));
+                            // Placed by its real height from the next frame on.
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            });
+        // As it opens it sits in the middle of the window, up and down too;
+        // then its top stays there and it grows or shrinks below with the
+        // results, so the field doesn't move while the user types (the user's
+        // request, 28/11/2026). Until it is measured (its first frame), its
+        // height is worked out: 128 px plus 48 px a row (at 100% text).
+        let height = self.center_search_height.get().unwrap_or_else(|| {
+            (128. + 48. * self.search_results.len() as f32) * settings(cx).text_factor()
+        });
+        let top = ((f32::from(window.viewport_size().height) - height) / 2.).max(16.);
+        let drop = if m.full() {
+            crate::motion::SEARCH_OPEN_DROP
+        } else {
+            0.
+        };
+        let panel = if m.off() || self.search_by_keyboard {
+            panel.into_any_element()
+        } else {
+            panel
+                .with_animation(
+                    "search-panel-in",
+                    Animation::new(m.pick(crate::motion::SEARCH_OPEN_MS))
+                        .with_easing(crate::motion::ease_out_strong),
+                    move |panel, t| panel.opacity(t).mt(size_px(-drop * (1. - t))),
+                )
+                .into_any_element()
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(backdrop)
+            .child(
+                v_flex()
+                    .absolute()
+                    .top(px(top))
+                    .left_0()
+                    .right_0()
+                    .items_center()
+                    .child(panel),
+            )
+            .into_any_element()
+    }
+
+    /// The home page's search: the big box, or the open field with the results
+    /// under it.
+    fn home_search(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        // Records where the box ends, so the results can be counted to fit below it.
+        let bottom = self.home_search_bottom.clone();
+        let measure = canvas(
+            move |area, _, _| bottom.set(Some(f32::from(area.bottom()))),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        if !(self.search_open && self.search_place == SearchPlace::Home) {
+            let closed = home::search_box(
+                cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_search(SearchPlace::Home, false, window, cx)
+                }),
+                ui,
+                tr,
+                cx,
+            );
+            return div()
+                .relative()
+                .w_full()
+                .child(closed)
+                .child(measure)
+                .into_any_element();
+        }
+        let p = ui.p;
+        let m = ui.m;
+        let field = h_flex()
+            .id("home-search-field")
+            .w_full()
+            .h(size_px(home::SEARCH_HEIGHT))
+            .px_5()
+            .gap_3()
+            .items_center()
+            .rounded(px(R_PANEL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.red.opacity(0.7))
+            .shadow(vec![BoxShadow {
+                color: p.red.opacity(0.35),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(18.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .occlude()
+            .child(self.search_field(true, ui, tr, cx))
+            .child(home::key_cap("Esc", &p));
+        let list = Self::search_panel(&p)
+            .id("home-search-list")
+            .absolute()
+            .top(size_px(home::SEARCH_HEIGHT + 8.))
+            .left_0()
+            .w_full()
+            .occlude()
+            .child(self.search_list(ui, tr, cx));
+        let drop = if m.full() {
+            crate::motion::DROPDOWN_DROP
+        } else {
+            0.
+        };
+        let list = if m.off() || self.search_by_keyboard {
+            list.into_any_element()
+        } else {
+            list.with_animation(
+                "home-search-list-in",
+                Animation::new(m.ms(crate::motion::DROPDOWN_MS))
+                    .with_easing(crate::motion::ease_out_strong),
+                move |panel, t| {
+                    panel
+                        .opacity(t)
+                        .top(size_px(home::SEARCH_HEIGHT + 2. + drop * t))
+                },
+            )
+            .into_any_element()
+        };
+        // Drawn after the rest of the window, so it sits above the layer that
+        // closes the search when clicking elsewhere.
+        div()
+            .relative()
+            .w_full()
+            .h(size_px(home::SEARCH_HEIGHT))
+            .child(measure)
+            .child(deferred(div().relative().w_full().child(field).child(list)).with_priority(1))
+            .into_any_element()
+    }
+}
+
+/// One row of search results, 46 px: the result's icon (red when chosen or
+/// under the mouse), its name and where it is, "Soon" for pages not built yet
+/// and the Enter mark on the chosen one. The caller adds the click and the glow.
+fn search_row(
+    key: &str,
+    entry: &search::Entry,
+    selected: bool,
+    lit: bool,
+    p: &Palette,
+    tr: &'static Tr,
+) -> Stateful<Div> {
+    h_flex()
+        .id(ElementId::Name(key.to_string().into()))
+        .h(size_px(SEARCH_ROW_HEIGHT))
+        .px_2()
+        .gap_3()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .cursor_pointer()
+        .child(icon_badge(
+            entry.icon,
+            if lit { p.red } else { p.dim },
+            30.,
+            p,
+        ))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(entry.title),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(entry.path.clone()),
+                ),
+        )
+        .when(entry.soon, |row| {
+            row.child(badge(tr.soon, Tone::Neutral, p))
+        })
+        .when(selected, |row| {
+            row.child(
+                Icon::new(IconName::CornerDownLeft)
+                    .size(size_px(14.))
+                    .text_color(p.dim),
+            )
+        })
+}
+
+/// A keyboard shortcut drawn as a small key cap.
+fn key_hint(keys: impl Into<SharedString>, p: &Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .px_1p5()
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(p.background)
+        .border_1()
+        .border_color(p.border)
+        .font_family(MONO)
+        .text_size(crate::widgets::text_px(10.))
+        .text_color(p.dim)
+        .child(keys.into())
+}
+
+/// Development builds only (AFLA_DEV_FPS=1): prints how many times per second
+/// the window was drawn, to catch pages that keep redrawing for no reason.
+fn count_render(page: Page) {
+    thread_local! {
+        static COUNT: Cell<(Option<std::time::Instant>, u32)> = const { Cell::new((None, 0)) };
+    }
+    COUNT.with(|count| {
+        let (start, frames) = count.get();
+        let now = std::time::Instant::now();
+        let start = start.unwrap_or(now);
+        if now.duration_since(start).as_secs_f32() >= 1.0 {
+            eprintln!("renders/s on {}: {}", page.id(), frames + 1);
+            count.set((Some(now), 0));
+        } else {
+            count.set((Some(start), frames + 1));
+        }
+    });
+}
+
+impl Render for AflaApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if dev_env("AFLA_DEV_FPS").is_some() {
+            count_render(self.page);
+        }
+        let p = *cx.global::<Palette>();
+        let tr = tr(cx);
+        let m = Motion::of(cx);
+        let s = settings(cx);
+        // Hover glows follow the clock: keep drawing while one fades.
+        self.hover.set_motion(m);
+        cx.global_mut::<crate::switch::Switches>()
+            .hover
+            .set_motion(m);
+        if self.hover.animating()
+            || cx.global::<crate::switch::Switches>().hover.animating()
+            || crate::notifications::vanishing(cx, m)
+        {
+            window.request_animation_frame();
+        }
+
+        // A page hidden in Base mode falls back to the dashboard.
+        if !self.page.visible_in(s.mode) {
+            self.page = Page::Dashboard;
+        }
+        if s.sidebar != SidebarMode::Floating {
+            self.floating_open = false;
+        }
+        // How many results fit under the home page's search box: a row is 48 px,
+        // the title, the keys line and the margins about 96 px (at 100% text).
+        if let Some(bottom) = self.home_search_bottom.get() {
+            let f = s.text_factor();
+            let free = f32::from(window.viewport_size().height) - bottom;
+            self.home_box_fits = free >= 144. * f;
+            self.home_rows = ((free - 96. * f) / (48. * f))
+                .floor()
+                .clamp(1., HOME_SEARCH_RESULTS as f32) as usize;
+        }
+        if self.search_open && self.search_place == SearchPlace::Home {
+            self.search_results.truncate(self.home_rows);
+            self.search_selected = self
+                .search_selected
+                .min(self.search_results.len().saturating_sub(1));
+        }
+        // How many rows the centered search panel holds: a row is 48 px, the
+        // field, the title, the keys line and the borders about 132 px (at 100%
+        // text), with 16 px left above and below. Fewer than 5 only when the
+        // window is too low for them: the field never goes past the top.
+        {
+            let f = s.text_factor();
+            let free = f32::from(window.viewport_size().height) - 32.;
+            self.center_rows = ((free - 132. * f) / (48. * f))
+                .floor()
+                .clamp(1., CENTER_SEARCH_RESULTS as f32) as usize;
+        }
+        if self.search_open && self.search_place == SearchPlace::Center {
+            self.search_results.truncate(self.center_rows);
+            self.search_selected = self
+                .search_selected
+                .min(self.search_results.len().saturating_sub(1));
+        }
+        // The home page's search field went away with the page (or was turned off).
+        if self.search_open && self.search_place == SearchPlace::Home && !self.search_on_home(s) {
+            self.search_open = false;
+            window.focus(&self.focus, cx);
+        }
+        if s.menu_position != MenuPosition::Top || s.sidebar != SidebarMode::Expanded {
+            self.top_open = None;
+        }
+        self.follow_top_menu(s, cx);
+
+        if self.crop_zoom_reset {
+            self.crop_zoom_reset = false;
+            self.crop_zoom
+                .update(cx, |slider, cx| slider.set_value(0., window, cx));
+        }
+        // Keep the text size slider in step with changes made elsewhere
+        // (keyboard, reset, presets), unless it is being dragged.
+        if self.text_drag.is_none() {
+            let wanted = f32::from(s.text_scale);
+            for slider in [self.text_slider.clone(), self.zoom_slider.clone()] {
+                let shown = slider.read(cx).value().end();
+                if (shown - wanted).abs() > 0.1 {
+                    slider.update(cx, |slider, cx| slider.set_value(wanted, window, cx));
+                }
+            }
+        }
+        // The glow slider follows changes made elsewhere (reset, Ctrl+Z, presets).
+        if self.glow_drag.is_none() {
+            let wanted = f32::from(s.glow);
+            if (self.glow_slider.read(cx).value().end() - wanted).abs() > 0.1 {
+                self.glow_slider
+                    .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
+            }
+        }
+        crate::zoom_bar::sync_field(&self.glow_field, s.glow, window, cx);
+        // The numbers next to the zoom bars follow their bars, unless typed in.
+        let picture_zoom = self.crop_zoom.read(cx).value().end().round() as u16;
+        crate::zoom_bar::sync_field(&self.picture_zoom_field, picture_zoom, window, cx);
+        for field in [
+            self.text_size_field.clone(),
+            self.menu_text_size_field.clone(),
+        ] {
+            crate::zoom_bar::sync_field(&field, s.text_scale, window, cx);
+        }
+        crate::sched_fields::SchedFields::sync(self, window, cx);
+        if self.catalog.open {
+            self.catalog.sync_field(window, cx);
+            cx.set_reduce_motion(self.catalog.reduce_motion());
+        }
+
+        self.step_autoscroll(window);
+        cx.global_mut::<crate::switch::Switches>().prune(m);
+        let ui = Ui {
+            p,
+            m,
+            hover: self.hover.clone(),
+            scroll: self.page_scroll.clone(),
+        };
+
+        let body = {
+            let content = match self.page {
+                _ if self.catalog.open => catalog::render(self, &ui, tr, window, cx),
+                Page::Dashboard => {
+                    // The counter follows the clock; while it counts, ask for frames.
+                    let entered = *self
+                        .home_entered
+                        .get_or_insert_with(std::time::Instant::now);
+                    let count = home::count_progress(entered.elapsed(), m);
+                    if count < 1. {
+                        window.request_animation_frame();
+                    }
+                    // The medium-risk ones count only in Pro mode, where they are shown.
+                    let visible: Vec<_> = self
+                        .tweaks
+                        .iter()
+                        .filter(|(id, _)| s.mode == UiMode::Pro || !id.pro_only())
+                        .cloned()
+                        .collect();
+                    let tweaks = TweakCount::of(&visible, &settings_store::tweak_journal(cx));
+                    // All on: the counter burns. Its colors follow the clock and the
+                    // page is redrawn about 12 times a second while it does.
+                    let burning = count >= 1.
+                        && !m.off()
+                        && s.home.tweaks
+                        && tweaks.total > 0
+                        && tweaks.on == tweaks.total;
+                    if burning && !self.flame_pending {
+                        self.flame_pending = true;
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(80))
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.flame_pending = false;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                    }
+                    let flame = (entered.elapsed().as_secs_f32() * m.speed / 2.4).fract();
+                    let data = home::HomeData {
+                        tweaks,
+                        flame,
+                        name: crate::profile::profile(cx)
+                            .display_name()
+                            .map(str::to_string),
+                        search: s.home.search.then(|| self.home_search(&ui, tr, cx)),
+                        help_hint: self.help_hint,
+                        support_hint: self.support_hint,
+                        notifications_lit: self.highlight.as_deref()
+                            == Some(home::NOTIFICATIONS_KEY),
+                        // Development builds only: AFLA_DEV_HOUR=<0-23> picks the greeting.
+                        hour: dev_env("AFLA_DEV_HOUR")
+                            .and_then(|hour| hour.parse().ok())
+                            .filter(|hour| *hour < 24)
+                            .unwrap_or_else(|| chrono::Timelike::hour(&chrono::Local::now())),
+                        count,
+                        setup: self.welcome.is_some(),
+                        measures: self.home_measures.clone(),
+                        // The page's height with the floating menu, from the window
+                        // itself: under the title bar, less the bottom margin. A
+                        // measure of the page was a frame late right after the
+                        // menu changed style, and the logo jumped until the next
+                        // redraw (up to a second, 28/11/2026).
+                        page_height: f32::from(window.viewport_size().height) / s.text_factor()
+                            - TITLE_BAR_HEIGHT
+                            - MENU_MARGIN,
+                    };
+                    home::render(data, &ui, tr, s, cx)
+                }
+                Page::Processes => self.processes_view(&ui, tr, s, cx),
+                Page::Optimize => optimize_page::render(self, &ui, tr, s, cx),
+                Page::Programs => crate::programs_page::render(self, &ui, tr, s, cx),
+                Page::Settings => settings_page::render(self, &ui, tr, s, cx),
+                Page::Backup => backup_page::render(self, &ui, tr, cx),
+                Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
+                Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
+                page => coming_soon::render(page, &ui, tr, s),
+            };
+            let content = reveal(
+                div().size_full().child(content),
+                id2(
+                    "page",
+                    if self.catalog.open {
+                        "catalog"
+                    } else {
+                        self.page.id()
+                    },
+                ),
+                m,
+            );
+            self.measure_menu_fit(s, tr, window);
+            let body = self.render_body(content, &ui, tr, s, cx).into_any_element();
+            match self.text_drag {
+                Some(drag) if !drag.from_menu => {
+                    crate::widgets::with_rem(drag.rem(), body).into_any_element()
+                }
+                _ => body,
+            }
+        };
+
+        // After the opening animation the title bar fades in instead of popping up.
+        let title_bar = self
+            .render_title_bar(window, &ui, tr, s, cx)
+            .into_any_element();
+        let title_bar = match self.text_drag {
+            Some(drag) if drag.from_menu => {
+                crate::widgets::with_rem(drag.rem(), title_bar).into_any_element()
+            }
+            _ => title_bar,
+        };
+        let changelog = self
+            .show_changelog
+            .then(|| crate::whats_new::overlay(self, window, &ui, tr, s, cx));
+        let resizing = self.drag_width.is_some();
+        let right = s.menu_position == MenuPosition::Right;
+        let search_overlay = self
+            .search_open
+            .then(|| self.render_search_overlay(window, &ui, tr, cx));
+        // A title-bar panel open: a click anywhere below the bar closes it.
+        let panel_backdrop = self.title_panel.is_some().then(|| {
+            div()
+                .id("title-panel-backdrop")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .top(size_px(TITLE_BAR_HEIGHT))
+                .occlude()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.title_panel = None;
+                    this.confirm = None;
+                    cx.notify();
+                }))
+        });
+        let title_menu = self
+            .title_menu
+            .map(|position| self.title_context_menu(position, window, &ui, tr, cx));
+        let process_menu = self.process_context_menu(window, &ui, tr, cx);
+        let columns_menu = self.columns_context_menu(window, &ui, tr, cx);
+        let customizer = self
+            .customizing_title
+            .then(|| self.title_customizer(&ui, tr, s, cx));
+        let profile_editor = (self.profile_draft.is_some() && self.welcome.is_none())
+            .then(|| self.profile_editor(&ui, tr, cx));
+        // Before the first install or update: the license terms (Programs).
+        let install_terms = crate::programs_page::terms_dialog(self, &ui, tr, cx);
+        let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
+        let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
+        let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
+        let backup_offer = self
+            .backup_offer
+            .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));
+        let autoscroll_layer = self.autoscroll_layer(&p, cx);
+        // Switches move by the clock: keep drawing until they rest; while one is
+        // held down, the mouse is followed over the whole window.
+        let (animating, held) = {
+            let switches = cx.global::<crate::switch::Switches>();
+            (switches.animating(m), switches.is_held())
+        };
+        if animating {
+            window.request_animation_frame();
+        }
+        let switch_tracker = held.then(|| crate::switch::tracker(cx));
+        // "Start with Windows" follows the settings, whoever changed them.
+        let startup = (s.start_with_windows, s.start_in_background);
+        if self.synced_startup != Some(startup) {
+            self.synced_startup = Some(startup);
+            crate::schedule::sync_startup(cx);
+        }
+        if s.text_scale != self.seen_text_scale {
+            let way = if s.text_scale > self.seen_text_scale {
+                1
+            } else {
+                -1
+            };
+            self.seen_text_scale = s.text_scale;
+            self.zoom_toast = Some((std::time::Instant::now(), way));
+        }
+        let zoom_toast = self.zoom_toast(&p, tr, s, m, window);
+        let welcome = self
+            .welcome
+            .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
+        // Top menu list open: a click anywhere below the bar closes it.
+        let top_backdrop = self.top_open.is_some().then(|| {
+            div()
+                .id("top-menu-backdrop")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .top(size_px(TITLE_BAR_HEIGHT + menu::TOP_BAR_HEIGHT))
+                .occlude()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.top_open = None;
+                    cx.notify();
+                }))
+        });
+        v_flex()
+            .id("app-root")
+            .size_full()
+            .relative()
+            .bg(p.background)
+            .text_color(p.text)
+            .font_family(s.font.family())
+            .text_size(crate::widgets::text_px(crate::theme::TEXT_PX))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key_down(event, window, cx)
+            }))
+            // The side buttons of the mouse go back and forward, like in a browser.
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.go_back(cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.go_forward(cx)),
+            )
+            // The wheel button scrolls the page by itself (see autoscroll.rs).
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if this.welcome.is_none() {
+                        let handle = this.page_scroll_handle(cx);
+                        this.toggle_autoscroll(event.position, handle, cx);
+                    }
+                }),
+            )
+            .when(resizing, |root| root.cursor_col_resize())
+            .child(self.ctrl_wheel_zoom(cx))
+            .child(title_bar)
+            .child(div().flex_1().min_h_0().flex().child(body))
+            .when(resizing, |root| {
+                root.child(self.drag_tracker(right, s.text_factor(), cx))
+            })
+            .when_some(top_backdrop, |root, backdrop| root.child(backdrop))
+            .when_some(search_overlay, |root, overlay| root.child(overlay))
+            .when_some(panel_backdrop, |root, backdrop| root.child(backdrop))
+            .when_some(changelog, |root, overlay| root.child(overlay))
+            .when_some(customizer, |root, overlay| root.child(overlay))
+            .when_some(profile_editor, |root, overlay| root.child(overlay))
+            .when_some(install_terms, |root, overlay| root.child(overlay))
+            .when_some(net_consent, |root, overlay| root.child(overlay))
+            .when_some(sched_panel, |root, overlay| root.child(overlay))
+            .when_some(leftovers, |root, overlay| root.child(overlay))
+            .when_some(backup_offer, |root, overlay| root.child(overlay))
+            .when_some(title_menu, |root, menu| root.child(menu))
+            .when_some(process_menu, |root, menu| root.child(menu))
+            .when_some(columns_menu, |root, menu| root.child(menu))
+            .when_some(welcome, |root, welcome| root.child(welcome))
+            .when_some(autoscroll_layer, |root, layer| root.child(layer))
+            .when_some(zoom_toast, |root, toast| root.child(toast))
+            .when_some(switch_tracker, |root, tracker| root.child(tracker))
+            .into_any_element()
+    }
+}
+
+impl AflaApp {
+    /// The text size 10% bigger or smaller, as in browsers (Ctrl + / Ctrl -,
+    /// Ctrl and the wheel), with the sign of the new size.
+    fn step_text_size(&mut self, bigger: bool, cx: &mut Context<Self>) {
+        let before = settings(cx).text_scale;
+        settings_store::update(cx, |s| {
+            s.text_scale = if bigger {
+                (s.text_scale + 10).clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+            } else {
+                s.text_scale.saturating_sub(10).max(TEXT_SCALE_MIN)
+            }
+        });
+        // Already at the end: the sign still answers, with the same size.
+        if settings(cx).text_scale == before {
+            self.zoom_toast = Some((std::time::Instant::now(), if bigger { 1 } else { -1 }));
+        }
+        cx.notify();
+    }
+
+    /// Ctrl and the mouse wheel change the text size, as in browsers (the
+    /// user's request, 28/11/2026): a notch is one step of 10%. Caught before
+    /// anything under the mouse, so nothing scrolls meanwhile.
+    fn ctrl_wheel_zoom(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let this = this.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture || !event.modifiers.control {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let _ = this.update(cx, |app, cx| {
+                        let steps = app.wheel_zoom.steps(event.delta);
+                        for _ in 0..steps.unsigned_abs() {
+                            app.step_text_size(steps > 0, cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// When the text size changes (keys, Ctrl and the wheel, a slider, a field,
+    /// Ctrl + Z): a small sign under the title bar with the new size and where
+    /// it sits between the smallest and the biggest, for a little more than a
+    /// second. Drawn at a fixed size, so it reads the same at 50% and at 200%.
+    fn zoom_toast(
+        &mut self,
+        p: &Palette,
+        tr: &'static Tr,
+        s: Settings,
+        m: Motion,
+        window: &mut Window,
+    ) -> Option<AnyElement> {
+        // It shows at once (it follows keys and the wheel, and keyboard actions
+        // never animate: the design skills, 1/12/2026), stays a second, then
+        // fades. It used to fade in over 140 ms and out over 260.
+        use crate::motion::{ZOOM_SIGN_FADE_MS as FADE_OUT_MS, ZOOM_SIGN_MS as SHOW_MS};
+        let (since, way) = self.zoom_toast?;
+        let age = if self.zoom_toast_held {
+            SHOW_MS / 2.
+        } else {
+            since.elapsed().as_secs_f32() * 1000.
+        };
+        if age >= SHOW_MS {
+            self.zoom_toast = None;
+            return None;
+        }
+        window.request_animation_frame();
+        // A new press keeps it lit.
+        let shown = if m.off() {
+            1.
+        } else {
+            ease_out(((SHOW_MS - age) / FADE_OUT_MS).clamp(0., 1.))
+        };
+        let icon = match way {
+            1 => IconName::ZoomIn,
+            -1 => IconName::ZoomOut,
+            _ => IconName::RotateCcw,
+        };
+        let range = f32::from(TEXT_SCALE_MAX - TEXT_SCALE_MIN);
+        let share = f32::from(s.text_scale.saturating_sub(TEXT_SCALE_MIN)) / range;
+        let pill = h_flex()
+            .mt(px(12.))
+            .gap(px(10.))
+            .items_center()
+            .px(px(16.))
+            .py(px(9.))
+            .rounded_full()
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border_strong)
+            .shadow(p.card_shadow())
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .opacity(shown)
+            .child(Icon::new(icon).size(px(18.)).text_color(p.red))
+            .child(div().text_color(p.muted).child(tr.text_size))
+            .child(
+                div()
+                    .w(px(52.))
+                    .font_family(crate::widgets::MONO)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(17.))
+                    .child(format!("{}%", s.text_scale)),
+            )
+            .child(
+                div().w(px(96.)).h(px(4.)).rounded_full().bg(p.track).child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .w(relative(share.clamp(0.04, 1.)))
+                        .bg(p.red),
+                ),
+            );
+        // Under the menu too, when it is a bar at the top (new users' layout).
+        let top_bar = s.menu_position == MenuPosition::Top
+            && s.sidebar != SidebarMode::Floating
+            && self.welcome.is_none();
+        let below = TITLE_BAR_HEIGHT + if top_bar { menu::TOP_BAR_HEIGHT } else { 0. };
+        Some(
+            h_flex()
+                .absolute()
+                .top(size_px(below))
+                .left_0()
+                .right_0()
+                .justify_center()
+                .child(pill)
+                .into_any_element(),
+        )
+    }
+}
+
+/// A text size slider being dragged: the size when the drag began, and whether
+/// it is the one in the profile menu (else the one in Settings). The part around
+/// the slider keeps that size until the release, so it doesn't move under the mouse.
+#[derive(Clone, Copy, Debug)]
+pub struct TextDrag {
+    pub start: u16,
+    pub from_menu: bool,
+}
+
+impl TextDrag {
+    /// One rem at the starting size, in pixels.
+    fn rem(self) -> f32 {
+        crate::theme::REM_PX * f32::from(self.start) / 100.
+    }
+}

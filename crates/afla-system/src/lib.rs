@@ -1,0 +1,208 @@
+//! Live system data for AFLA TWEAKS.
+//!
+//! Only [`tweaks`] changes anything on the PC, and only when the user asks;
+//! everything else here just reads. The monitor reads through `sysinfo`; the
+//! rest of the app only sees [`afla_core`] types, so the source can be swapped
+//! for native Windows APIs.
+
+pub mod atomic_file;
+pub mod browser;
+pub mod install;
+pub mod cleanup;
+pub mod console;
+pub mod desktop;
+pub mod exe_info;
+pub mod installed;
+pub mod leftovers;
+pub mod processes;
+pub mod recovery;
+pub mod schedule;
+pub mod shortcuts;
+pub mod startup;
+pub mod toast;
+pub mod tweaks;
+pub mod updates;
+pub mod winget;
+
+use std::time::Instant;
+
+use afla_core::{
+    CpuReading, DiskReading, GpuReading, MemoryReading, NetworkReading, ProcessInfo, SystemSnapshot,
+};
+use sysinfo::{
+    DiskKind, Disks, Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
+};
+
+/// Takes repeated readings of the system.
+///
+/// CPU usage and network speed are measured between two readings, so keep one
+/// `Sampler` alive and call [`Sampler::sample`] at a steady interval.
+pub struct Sampler {
+    system: System,
+    disks: Option<Disks>,
+    networks: Option<Networks>,
+    gpus: Option<Gpus>,
+    /// Graphics use per process (Windows performance counters).
+    gpu_usage: Option<processes::GpuUsage>,
+    last_sample: Instant,
+}
+
+impl Sampler {
+    pub fn new() -> Result<Self, String> {
+        let mut system = System::new().map_err(|error| format!("{error:?}"))?;
+        // First reading: gives the next sample a baseline for CPU usage.
+        system.refresh_cpu_usage();
+        system.refresh_cpu_frequency();
+        refresh_processes(&mut system);
+        Ok(Self {
+            system,
+            // Each source is optional: a missing one never stops the others.
+            disks: Disks::new_with_refreshed_list().ok(),
+            networks: Networks::new_with_refreshed_list().ok(),
+            gpus: Gpus::new_with_refreshed_list().ok(),
+            gpu_usage: processes::GpuUsage::new(),
+            last_sample: Instant::now(),
+        })
+    }
+
+    pub fn sample(&mut self) -> SystemSnapshot {
+        let elapsed = self.last_sample.elapsed().as_secs_f64().max(0.001);
+        self.last_sample = Instant::now();
+
+        self.system.refresh_cpu_usage();
+        self.system.refresh_cpu_frequency();
+        self.system.refresh_memory();
+        refresh_processes(&mut self.system);
+
+        let cpus = self.system.cpus();
+        let logical_cores = cpus.len().max(1);
+        let cpu = CpuReading {
+            brand: cpus
+                .first()
+                .map(|cpu| cpu.brand().trim().to_string())
+                .unwrap_or_default(),
+            logical_cores,
+            usage_percent: self.system.global_cpu_usage(),
+            per_core_percent: cpus.iter().map(|cpu| cpu.usage()).collect(),
+            frequency_mhz: cpus.iter().map(|cpu| cpu.frequency()).max().unwrap_or(0),
+        };
+
+        let memory = MemoryReading {
+            used_bytes: self.system.used_memory(),
+            total_bytes: self.system.total_memory(),
+        };
+
+        let gpu_by_pid = self.gpu_usage.as_mut().map(|gpu| gpu.sample());
+        let with_window = processes::window_pids();
+        let windows_dir = processes::windows_dir();
+        let processes = self
+            .system
+            .processes()
+            .values()
+            // PID 0 is the "System Idle Process", not a real program.
+            .filter(|process| process.pid().as_u32() != 0)
+            .map(|process| {
+                let pid = process.pid().as_u32();
+                let details = processes::details_of(pid);
+                let exe_path = process.exe().map(|path| path.to_path_buf());
+                ProcessInfo {
+                    pid,
+                    name: process.name().to_string_lossy().into_owned(),
+                    // sysinfo reports a share of one core; divide to get a share of the whole CPU.
+                    cpu_percent: process.cpu_usage() / logical_cores as f32,
+                    // Its private working set, as Task Manager shows it; sysinfo's
+                    // working set also counts memory shared with other processes.
+                    memory_bytes: details.private_memory.unwrap_or(process.memory()),
+                    kind: afla_core::processes::kind_of(
+                        exe_path.as_deref(),
+                        with_window.contains(&pid),
+                        &windows_dir,
+                    ),
+                    exe_path,
+                    // A process missing from the readings isn't using the GPU.
+                    gpu_percent: gpu_by_pid
+                        .as_ref()
+                        .map(|gpu| gpu.get(&pid).copied().unwrap_or(0.)),
+                    priority: details.priority,
+                    // From the program's file: the app fills it in from its cache.
+                    publisher: None,
+                }
+            })
+            .collect();
+
+        SystemSnapshot {
+            cpu,
+            memory,
+            gpus: self.read_gpus(),
+            disks: self.read_disks(),
+            network: self.read_network(elapsed),
+            processes,
+            uptime_secs: System::uptime().unwrap_or(0),
+        }
+    }
+
+    fn read_disks(&mut self) -> Vec<DiskReading> {
+        let Some(disks) = self.disks.as_mut() else {
+            return Vec::new();
+        };
+        disks.refresh(true);
+        let mut readings: Vec<DiskReading> = disks
+            .iter()
+            .filter(|disk| disk.total_space() > 0)
+            .map(|disk| DiskReading {
+                mount: disk.mount_point().display().to_string(),
+                label: disk.name().to_string_lossy().into_owned(),
+                total_bytes: disk.total_space(),
+                available_bytes: disk.available_space(),
+                is_ssd: match disk.kind() {
+                    DiskKind::SSD => Some(true),
+                    DiskKind::HDD => Some(false),
+                    _ => None,
+                },
+                removable: disk.is_removable(),
+            })
+            .collect();
+        readings.sort_by(|a, b| a.mount.cmp(&b.mount));
+        readings
+    }
+
+    fn read_network(&mut self, elapsed_secs: f64) -> NetworkReading {
+        let Some(networks) = self.networks.as_mut() else {
+            return NetworkReading::default();
+        };
+        networks.refresh(true);
+        let (received, transmitted) = networks.iter().fold((0u64, 0u64), |(rx, tx), (_, data)| {
+            (rx + data.received(), tx + data.transmitted())
+        });
+        NetworkReading {
+            download_per_sec: (received as f64 / elapsed_secs) as u64,
+            upload_per_sec: (transmitted as f64 / elapsed_secs) as u64,
+        }
+    }
+
+    fn read_gpus(&mut self) -> Vec<GpuReading> {
+        let Some(gpus) = self.gpus.as_mut() else {
+            return Vec::new();
+        };
+        gpus.refresh(true);
+        gpus.iter()
+            .map(|gpu| GpuReading {
+                name: gpu.model().unwrap_or("GPU").trim().to_string(),
+                usage_percent: gpu.usage().map(|usage| usage.clamp(0.0, 100.0)),
+                memory_used_bytes: gpu.used_memory(),
+                memory_total_bytes: gpu.total_memory(),
+            })
+            .collect()
+    }
+}
+
+fn refresh_processes(system: &mut System) {
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .with_cpu()
+            .with_memory()
+            .with_exe(UpdateKind::OnlyIfNotSet),
+    );
+}

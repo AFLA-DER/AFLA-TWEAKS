@@ -1,0 +1,179 @@
+//! Programs › Startup (PRD §6.4): the programs that start with Windows, each
+//! with an on/off switch like Task Manager's. Nothing is deleted or added.
+
+use afla_core::log::LogTag;
+use afla_core::settings::{Settings, UiMode};
+use afla_core::startup::{StartupEntry, StartupFilter, StartupSort, StartupSource, visible};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::AflaApp;
+use crate::i18n::Tr;
+use crate::pages::Page;
+use crate::settings_store;
+use crate::widgets::*;
+
+/// Reads the entries again (after a change, a restore, or the first showing).
+pub fn reload(app: &mut AflaApp) {
+    app.programs.startup = Some(afla_system::startup::list());
+}
+
+/// Turns one entry on or off: a backup first when the user asked for one
+/// before every change, then a notification and a log line.
+fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaApp>) {
+    if settings_store::settings(cx).backups.before_changes {
+        settings_store::auto_backup(cx);
+    }
+    let tr = crate::i18n::tr(cx);
+    match afla_system::startup::set_enabled(entry.source, &entry.name, on) {
+        Ok(()) => {
+            let done = if on {
+                tr.startup_turned_on
+            } else {
+                tr.startup_turned_off
+            };
+            settings_store::set_notice_in(
+                cx,
+                LogTag::Windows,
+                format!("{done}: {}", entry.name),
+                true,
+            );
+        }
+        Err(error) => settings_store::set_failure_in(cx, LogTag::Windows, error),
+    }
+    reload(app);
+    cx.notify();
+}
+
+pub fn render(
+    app: &mut AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    if app.programs.startup.is_none() {
+        reload(app);
+    }
+    let p = ui.p;
+    let pro = s.mode == UiMode::Pro;
+    let query = app.startup_query.read(cx).value().to_string();
+    let list = visible(
+        app.programs.startup.as_deref().unwrap_or_default(),
+        pro,
+        s.programs.startup_filter,
+        &query,
+        s.programs.startup_sort,
+    );
+    let info = Page::Programs.info(s.language, s.mode);
+    let field = h_flex()
+        .flex_1()
+        .min_w(size_px(160.))
+        .h(size_px(38.))
+        .px_3()
+        .gap_2()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border_strong)
+        .child(
+            Icon::new(IconName::Search)
+                .size(size_px(15.))
+                .text_color(p.dim),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&app.startup_query).appearance(false)),
+        );
+    let mut bar = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(crate::programs_page::tabs_bar(app, ui, tr, s, cx))
+        .child(field);
+    // Base shows only the user's own programs, so the filter is Pro only.
+    if pro {
+        bar = bar.child(segmented(
+            "startup-filter",
+            vec![
+                (StartupFilter::All, tr.startup_all.into()),
+                (StartupFilter::Programs, tr.startup_programs.into()),
+                (StartupFilter::Windows, tr.startup_windows.into()),
+            ],
+            s.programs.startup_filter,
+            ui,
+            cx,
+            |filter, cx| settings_store::save_view(cx, |s| s.programs.startup_filter = filter),
+        ));
+    }
+    bar = bar.child(segmented(
+        "startup-sort",
+        vec![
+            (StartupSort::Name, tr.startup_by_name.into()),
+            (StartupSort::State, tr.startup_by_state.into()),
+        ],
+        s.programs.startup_sort,
+        ui,
+        cx,
+        |sort, cx| settings_store::save_view(cx, |s| s.programs.startup_sort = sort),
+    ));
+    let mut rows = v_flex().gap_3();
+    if list.is_empty() {
+        rows = rows.child(body_text(tr.startup_empty, &p));
+    }
+    for (index, entry) in list.into_iter().enumerate() {
+        let source = match entry.source {
+            StartupSource::UserRun | StartupSource::UserFolder => tr.startup_mine,
+            _ => tr.startup_all_users,
+        };
+        let detail = if pro {
+            format!("{source} · {}", entry.command)
+        } else {
+            source.to_string()
+        };
+        let on = entry.enabled;
+        let key = format!("startup-{index}-{}", entry.name);
+        rows = rows.child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .when(index > 0, |row| {
+                    row.pt_3().border_t_1().border_color(p.border)
+                })
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().text_color(p.text).child(entry.name.clone()))
+                        .child(div().text_xs().text_color(p.dim).truncate().child(detail)),
+                )
+                .when(entry.windows, |row| {
+                    row.child(badge(tr.startup_windows, Tone::Neutral, &p))
+                })
+                .child(crate::switch::switch(
+                    key,
+                    on,
+                    move |this, _, cx| set(this, &entry, !on, cx),
+                    ui,
+                    cx,
+                )),
+        );
+    }
+    crate::widgets::page_with_sticky(
+        "programs",
+        Some(PAGE_MAX_WIDTH),
+        page_header(info.title, tr.startup_subtitle, &p).into_any_element(),
+        bar.into_any_element(),
+        vec![card(&p).child(rows).into_any_element()],
+        &ui.scroll,
+        &p,
+        cx,
+    )
+    .into_any_element()
+}

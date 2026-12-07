@@ -1,0 +1,632 @@
+//! The programs installed on this PC as Windows lists them in "Installed apps"
+//! (the uninstall entries in the registry): name and the file its icon comes
+//! from. Read-only.
+
+use std::path::PathBuf;
+
+/// An installed program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstalledApp {
+    /// WinGet's id for this entry: "ARP\Machine\X64\<key>" (also
+    /// "Machine\X86", "User\X64").
+    pub arp_id: String,
+    pub name: String,
+    /// The file its icon is in (an .exe, .dll or .ico) and which icon there.
+    pub icon: Option<(PathBuf, i32)>,
+    /// Where it is installed, when Windows says.
+    pub location: Option<PathBuf>,
+    /// The space it takes, as the installer told Windows ("EstimatedSize"),
+    /// in bytes; many programs say, some don't.
+    pub size: Option<u64>,
+    /// Who makes it ("Publisher"), when Windows says.
+    pub publisher: Option<String>,
+    /// The program that uninstalls it, from "UninstallString" (`None` for
+    /// Windows Installer packages, uninstalled by msiexec).
+    pub uninstaller: Option<PathBuf>,
+}
+
+impl InstalledApp {
+    /// The file to take the icon from: the one Windows names, else the program
+    /// in its folder whose name matches (see `find_program_exe`).
+    pub fn icon_file(&self) -> Option<(PathBuf, i32)> {
+        self.icon.clone().or_else(|| {
+            self.location
+                .as_deref()
+                .and_then(|dir| find_program_exe(dir, &self.name))
+                .map(|exe| (exe, 0))
+        })
+    }
+}
+
+/// Letters and digits only, lowercase: "Epic Games Launcher" and
+/// "EpicGamesLauncher.exe" both become "epicgameslauncher".
+fn squeeze(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// In a program's folder (a few levels down), the .exe named like the program.
+pub fn find_program_exe(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let wanted = squeeze(name);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut folders = vec![(dir.to_path_buf(), 0)];
+    let mut seen = 0;
+    while let Some((folder, depth)) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > 3000 {
+                return None;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                if depth < 4 {
+                    folders.push((path, depth + 1));
+                }
+            } else if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                && path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .is_some_and(|stem| squeeze(stem) == wanted)
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Reads "C:\App\app.exe,0" or "\"C:\App\app.ico\"" (the DisplayIcon value)
+/// into the file and the icon's number in it.
+pub fn parse_icon(value: &str) -> Option<(PathBuf, i32)> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let (file, index) = match value.rsplit_once(',') {
+        Some((file, index)) if index.trim().parse::<i32>().is_ok() => {
+            (file, index.trim().parse().unwrap_or(0))
+        }
+        _ => (value, 0),
+    };
+    let file = file.trim().trim_matches('"').trim();
+    (!file.is_empty()).then(|| (PathBuf::from(file), index))
+}
+
+/// The program a command line starts: `"C:\App\Uninstall App.exe" /S` or
+/// `C:\App\unins000.exe /SILENT` give the .exe; commands of Windows' own
+/// programs (`MsiExec.exe /X{...}`) give `None`.
+pub fn program_of(command: &str) -> Option<PathBuf> {
+    let command = command.trim();
+    let path = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next()?,
+        None => {
+            let end = command.to_ascii_lowercase().find(".exe")? + 4;
+            &command[..end]
+        }
+    };
+    let path = PathBuf::from(path.trim());
+    (path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+    .then_some(path)
+}
+
+/// Every program in the uninstall entries (for all users and for this one),
+/// each name once.
+pub fn installed_apps() -> Vec<InstalledApp> {
+    let mut apps = every_entry();
+    apps.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    apps
+}
+
+/// Every uninstall entry, the same name twice included (32 and 64 bit, all
+/// users and this one): each has its own WinGet id.
+pub fn every_entry() -> Vec<InstalledApp> {
+    let mut apps = imp::read();
+    apps.sort_by_key(|app| app.name.to_lowercase());
+    apps
+}
+
+/// The best picture among a package's files for a logo whose manifest names
+/// `stem` ("CalculatorAppList" of "Assets\CalculatorAppList.png"): no
+/// high-contrast versions; the "unplated" ones (no colored square behind)
+/// first, then the size nearest 48 pixels (or the biggest scale up to 200).
+pub fn best_asset<'a>(stem: &str, names: &[&'a str]) -> Option<&'a str> {
+    let prefix = format!("{}.", stem.to_lowercase());
+    names
+        .iter()
+        .copied()
+        .filter(|name| {
+            let lower = name.to_lowercase();
+            lower.ends_with(".png")
+                && (lower == format!("{}png", prefix) || lower.starts_with(&prefix))
+                && !lower.contains("contrast-")
+                && !lower.contains("lightunplated")
+        })
+        .min_by_key(|name| {
+            let lower = name.to_lowercase();
+            let number = |tag: &str| -> Option<i32> {
+                let at = lower.find(tag)? + tag.len();
+                lower[at..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            };
+            let unplated = lower.contains("altform-unplated");
+            let size = number("targetsize-")
+                .map(|size| (size - 48).abs())
+                .or_else(|| number("scale-").map(|scale| 1000 - scale.min(200)))
+                .unwrap_or(2000);
+            (!unplated, size)
+        })
+}
+
+/// The folder that holds a program's files, to measure: the one Windows
+/// names (InstallLocation), else the folder of its uninstaller or of its
+/// icon's file when that folder carries the program's name ("…\Programs\
+/// Notion"). Never a base folder (Program Files, AppData, Windows…).
+pub fn program_folder(app: &InstalledApp) -> Option<PathBuf> {
+    let keys = afla_core::leftovers::keys(&app.name, app.publisher.as_deref());
+    let named = |dir: &std::path::Path| {
+        dir.file_name().is_some_and(|name| {
+            afla_core::leftovers::is_leftover(&name.to_string_lossy(), &keys, &[])
+        })
+    };
+    let candidates = [
+        app.location.clone(),
+        app.uninstaller
+            .as_ref()
+            .and_then(|exe| exe.parent())
+            .filter(|dir| named(dir))
+            .map(PathBuf::from),
+        app.icon
+            .as_ref()
+            .and_then(|(file, _)| file.parent())
+            .filter(|dir| named(dir))
+            .map(PathBuf::from),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|dir| dir.is_dir() && crate::leftovers::safe_to_measure(dir))
+}
+
+/// A Store package's folder.
+pub fn package_folder(full_name: &str) -> Option<PathBuf> {
+    imp::package_root(full_name).map(PathBuf::from)
+}
+
+/// The bytes of all a folder holds, links (junctions) not followed. On
+/// Windows the size of each file comes with the folder's listing (no file is
+/// opened), so this is quick on SSDs.
+pub fn folder_size(path: &std::path::Path) -> u64 {
+    let mut total = 0;
+    let mut folders = vec![path.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                if !crate::leftovers::is_link_path(&entry.path()) {
+                    folders.push(entry.path());
+                }
+            } else if !meta.file_type().is_symlink() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+/// Measures many folders at once, one thread per processor, each taking the
+/// next folder: the disk is kept busy and small folders don't wait for big
+/// ones.
+pub fn measure_folders(folders: &[PathBuf]) -> Vec<u64> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let sizes: Vec<std::sync::atomic::AtomicU64> = folders
+        .iter()
+        .map(|_| std::sync::atomic::AtomicU64::new(0))
+        .collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .clamp(2, 16)
+        .min(folders.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(folder) = folders.get(index) else {
+                        break;
+                    };
+                    sizes[index].store(folder_size(folder), Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    sizes.into_iter().map(|size| size.into_inner()).collect()
+}
+
+/// Whether a Store package is still installed for this user.
+pub fn package_installed(full_name: &str) -> bool {
+    imp::package_root(full_name).is_some()
+}
+
+/// The logo of a Store app (`full_name`: its package full name), as a file:
+/// the app-list logo of its manifest, else the Store logo.
+pub fn package_logo(full_name: &str) -> Option<PathBuf> {
+    let root = PathBuf::from(imp::package_root(full_name)?);
+    let manifest = std::fs::read_to_string(root.join("AppxManifest.xml")).ok()?;
+    let attribute = |name: &str| -> Option<String> {
+        let at = manifest.find(&format!("{name}=\""))? + name.len() + 2;
+        Some(manifest[at..].split('"').next()?.to_string())
+    };
+    let element = |name: &str| -> Option<String> {
+        let at = manifest.find(&format!("<{name}>"))? + name.len() + 2;
+        Some(manifest[at..].split('<').next()?.trim().to_string())
+    };
+    for logo in [attribute("Square44x44Logo"), element("Logo")]
+        .into_iter()
+        .flatten()
+    {
+        let logo = PathBuf::from(logo.replace('/', "\\"));
+        let folder = root.join(logo.parent().unwrap_or(std::path::Path::new("")));
+        let stem = logo.file_stem()?.to_string_lossy().into_owned();
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let names: Vec<String> = entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        if let Some(best) = best_asset(&stem, &refs) {
+            return Some(folder.join(best));
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+mod imp {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD,
+        RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
+        RegOpenKeyExW,
+    };
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
+
+    use super::{InstalledApp, parse_icon};
+
+    const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    const UNINSTALL_32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    /// Where a Store package is installed (Windows' own list of packages).
+    pub fn package_root(full_name: &str) -> Option<String> {
+        let key = format!(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\{full_name}"
+        );
+        string(HKEY_CURRENT_USER, &key, "PackageRootFolder")
+    }
+
+    pub fn read() -> Vec<InstalledApp> {
+        let mut apps = Vec::new();
+        for (root, path, scope) in [
+            (HKEY_LOCAL_MACHINE, UNINSTALL, r"Machine\X64"),
+            (HKEY_LOCAL_MACHINE, UNINSTALL_32, r"Machine\X86"),
+            (HKEY_CURRENT_USER, UNINSTALL, r"User\X64"),
+        ] {
+            for key in subkeys(root, path) {
+                let entry = format!(r"{path}\{key}");
+                let Some(name) = string(root, &entry, "DisplayName") else {
+                    continue;
+                };
+                let icon = string(root, &entry, "DisplayIcon").and_then(|value| parse_icon(&value));
+                let location = string(root, &entry, "InstallLocation")
+                    .map(|dir| std::path::PathBuf::from(dir.trim_matches('"')));
+                let size = dword(root, &entry, "EstimatedSize")
+                    .filter(|kilobytes| *kilobytes > 0)
+                    .map(|kilobytes| u64::from(kilobytes) * 1024);
+                let publisher = string(root, &entry, "Publisher");
+                let uninstaller = string(root, &entry, "UninstallString")
+                    .and_then(|value| super::program_of(&value));
+                apps.push(InstalledApp {
+                    arp_id: format!(r"ARP\{scope}\{key}"),
+                    name,
+                    icon,
+                    location,
+                    size,
+                    publisher,
+                    uninstaller,
+                });
+            }
+        }
+        apps
+    }
+
+    pub fn subkeys(root: HKEY, path: &str) -> Vec<String> {
+        let path_w = HSTRING::from(path);
+        let mut key = HKEY::default();
+        // SAFETY: the key is opened read-only, enumerated, then closed.
+        unsafe {
+            if RegOpenKeyExW(root, PCWSTR(path_w.as_ptr()), None, KEY_READ, &mut key)
+                != ERROR_SUCCESS
+            {
+                return Vec::new();
+            }
+            let mut names = Vec::new();
+            let mut index = 0;
+            loop {
+                let mut buffer = [0u16; 256];
+                let mut length = buffer.len() as u32;
+                let status = RegEnumKeyExW(
+                    key,
+                    index,
+                    Some(PWSTR(buffer.as_mut_ptr())),
+                    &mut length,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                if status != ERROR_SUCCESS {
+                    break;
+                }
+                names.push(String::from_utf16_lossy(&buffer[..length as usize]));
+                index += 1;
+            }
+            let _ = RegCloseKey(key);
+            names
+        }
+    }
+
+    /// A number value (REG_DWORD).
+    pub fn dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
+        let (key_w, name_w) = (HSTRING::from(key), HSTRING::from(name));
+        let mut value = 0u32;
+        let mut size = 4u32;
+        // SAFETY: Windows writes at most `size` bytes into `value`.
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(name_w.as_ptr()),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut value as *mut u32 as *mut _),
+                Some(&mut size),
+            )
+        };
+        (status == ERROR_SUCCESS).then_some(value)
+    }
+
+    /// A text value (environment variables like %ProgramFiles% expanded).
+    pub fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
+        let (key_w, name_w) = (HSTRING::from(key), HSTRING::from(name));
+        let mut buffer = vec![0u16; 1024];
+        let mut size = (buffer.len() * 2) as u32;
+        // SAFETY: the buffer and its size in bytes are given; Windows writes at most that.
+        let status = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(key_w.as_ptr()),
+                PCWSTR(name_w.as_ptr()),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                None,
+                Some(buffer.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let length = (size as usize / 2).saturating_sub(1).min(buffer.len());
+        let text = String::from_utf16_lossy(&buffer[..length])
+            .trim()
+            .to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The names of a key's values.
+    pub fn value_names(root: HKEY, path: &str) -> Vec<String> {
+        use windows::Win32::System::Registry::RegEnumValueW;
+        let path_w = HSTRING::from(path);
+        let mut key = HKEY::default();
+        // SAFETY: the key is opened read-only, enumerated, then closed.
+        unsafe {
+            if RegOpenKeyExW(root, PCWSTR(path_w.as_ptr()), None, KEY_READ, &mut key)
+                != ERROR_SUCCESS
+            {
+                return Vec::new();
+            }
+            let mut names = Vec::new();
+            for index in 0.. {
+                let mut buffer = [0u16; 512];
+                let mut length = buffer.len() as u32;
+                let status = RegEnumValueW(
+                    key,
+                    index,
+                    Some(PWSTR(buffer.as_mut_ptr())),
+                    &mut length,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                if status != ERROR_SUCCESS {
+                    break;
+                }
+                names.push(String::from_utf16_lossy(&buffer[..length as usize]));
+            }
+            let _ = RegCloseKey(key);
+            names
+        }
+    }
+}
+
+/// Reading the registry, for the other modules (Windows only).
+#[cfg(windows)]
+pub(crate) mod registry {
+    pub use super::imp::{dword, string, subkeys, value_names};
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub fn read() -> Vec<super::InstalledApp> {
+        Vec::new()
+    }
+
+    pub fn package_root(_: &str) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_icon_value() {
+        assert_eq!(
+            parse_icon(r#""C:\Program Files\App\app.exe",0"#),
+            Some((PathBuf::from(r"C:\Program Files\App\app.exe"), 0))
+        );
+        assert_eq!(
+            parse_icon(r"C:\App\setup.exe,-101"),
+            Some((PathBuf::from(r"C:\App\setup.exe"), -101))
+        );
+        assert_eq!(
+            parse_icon(r"C:\App\app.ico"),
+            Some((PathBuf::from(r"C:\App\app.ico"), 0))
+        );
+        assert_eq!(parse_icon("  "), None);
+    }
+
+    #[test]
+    fn reads_the_uninstall_program() {
+        assert_eq!(
+            program_of(
+                r#""C:\Users\me\AppData\Local\Programs\Notion\Uninstall Notion.exe" /currentuser"#
+            ),
+            Some(PathBuf::from(
+                r"C:\Users\me\AppData\Local\Programs\Notion\Uninstall Notion.exe"
+            ))
+        );
+        assert_eq!(
+            program_of(r"C:\Program Files\App\unins000.exe /SILENT"),
+            Some(PathBuf::from(r"C:\Program Files\App\unins000.exe"))
+        );
+        assert_eq!(program_of("MsiExec.exe /X{0000-1111}"), None);
+        assert_eq!(program_of(""), None);
+    }
+
+    #[test]
+    fn finds_installed_programs() {
+        // Read-only: every Windows PC lists at least one program.
+        if cfg!(windows) {
+            assert!(!installed_apps().is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::best_asset;
+
+    #[test]
+    fn the_clearest_logo_is_picked() {
+        let names = [
+            "CalculatorAppList.scale-200.png",
+            "CalculatorAppList.scale-200_contrast-black.png",
+            "CalculatorAppList.targetsize-16.png",
+            "CalculatorAppList.targetsize-48.png",
+            "CalculatorAppList.targetsize-48_altform-unplated.png",
+            "CalculatorAppList.targetsize-48_altform-lightunplated.png",
+            "CalculatorAppList.targetsize-256_altform-unplated.png",
+            "CalculatorStoreLogo.scale-200.png",
+        ];
+        assert_eq!(
+            best_asset("CalculatorAppList", &names),
+            Some("CalculatorAppList.targetsize-48_altform-unplated.png")
+        );
+        assert_eq!(
+            best_asset("CalculatorStoreLogo", &names),
+            Some("CalculatorStoreLogo.scale-200.png")
+        );
+        assert_eq!(best_asset("Other", &names), None);
+        assert_eq!(best_asset("Logo", &["Logo.png"]), Some("Logo.png"));
+    }
+
+    /// Read-only: the Calculator's logo on this PC.
+    #[test]
+    #[ignore = "reads a Store package of this PC"]
+    fn a_store_app_has_a_logo() {
+        let full = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-AppxPackage Microsoft.WindowsCalculator).PackageFullName",
+            ])
+            .output()
+            .unwrap();
+        let full = String::from_utf8_lossy(&full.stdout).trim().to_string();
+        let logo = super::package_logo(&full).expect("a logo");
+        eprintln!("{}", logo.display());
+        assert!(logo.exists());
+    }
+}
+
+/// Read-only: how many programs get a folder to measure, how many had only
+/// Windows' estimate, and how long measuring them all takes.
+#[cfg(test)]
+#[test]
+#[ignore = "measures the programs' folders of this PC; reads only"]
+fn programs_are_measured() {
+    let apps = every_entry();
+    let started = std::time::Instant::now();
+    let folders: Vec<(String, PathBuf, Option<u64>)> = apps
+        .iter()
+        .filter_map(|app| Some((app.name.clone(), program_folder(app)?, app.size)))
+        .collect();
+    let found = started.elapsed();
+    let paths: Vec<PathBuf> = folders
+        .iter()
+        .map(|(_, folder, _)| folder.clone())
+        .collect();
+    let started = std::time::Instant::now();
+    let sizes = measure_folders(&paths);
+    let measured = started.elapsed();
+    let estimated = apps.iter().filter(|app| app.size.is_some()).count();
+    eprintln!(
+        "{} entries: {} with Windows' estimate, {} with a folder ({:?} to find), measured in {:?}",
+        apps.len(),
+        estimated,
+        folders.len(),
+        found,
+        measured
+    );
+    for ((name, folder, estimate), size) in folders.iter().zip(&sizes).take(12) {
+        eprintln!(
+            "{size:>14} (estimate {estimate:?})  {name}  {}",
+            folder.display()
+        );
+    }
+}

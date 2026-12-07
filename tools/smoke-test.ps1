@@ -1,0 +1,179 @@
+<#
+.SYNOPSIS
+    Smoke test of AFLA TWEAKS: opens every page, Settings tab, panel and
+    first-run step of the debug build, one at a time, and checks that none of
+    them crashes.
+
+.DESCRIPTION
+    Each case starts the debug build with the development variables that open
+    one screen (AFLA_DEV_PAGE, AFLA_DEV_PANEL, ...), waits a few seconds, then
+    checks that the app is still running and printed no panic. Debug builds
+    stop on mistakes that release builds would hide (for example two hover
+    listeners on one element), so this finds them before users do.
+
+    The app's data goes to a new temporary folder: the real one
+    (%APPDATA%\AFLA TWEAKS) is never touched. Nothing is installed or changed
+    in Windows: the cases only open screens.
+
+.PARAMETER Seconds
+    How long each screen stays open before it is checked (default 5).
+
+.PARAMETER SkipBuild
+    Uses the debug build as it is, without running cargo build first.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File tools\smoke-test.ps1
+#>
+param(
+    [int]$Seconds = 5,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$exe = Join-Path $root 'target\debug\afla-tweaks.exe'
+
+if (-not $SkipBuild) {
+    Write-Host 'Building the debug version...'
+    Push-Location $root
+    try {
+        cargo build -p afla-app
+        if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+    } finally {
+        Pop-Location
+    }
+}
+if (-not (Test-Path $exe)) { throw "Debug build not found: $exe" }
+
+# Two data folders: Pro mode (every page shows) and Base mode (the menu with
+# "Coming soon"). Both skip the first-run setup and the opening animation.
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("afla-smoke-" + [guid]::NewGuid().ToString('N'))
+$utf8 = New-Object System.Text.UTF8Encoding $false
+function New-DataFolder([string]$name, [string]$settings) {
+    $dir = Join-Path $work $name
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dir 'settings.json'), $settings, $utf8)
+    [System.IO.File]::WriteAllText((Join-Path $dir 'welcome.json'), '{"done": true}', $utf8)
+    $dir
+}
+$pro = New-DataFolder 'pro' '{"mode": "pro", "intro": false, "search_bar": "center"}'
+$base = New-DataFolder 'base' '{"mode": "base", "intro": false, "menu_position": "left"}'
+# New users' layout: the menu at the top, full or icons only.
+$baseTop = New-DataFolder 'base-top' '{"mode": "base", "intro": false, "menu_position": "top"}'
+$baseRail = New-DataFolder 'base-rail' '{"mode": "base", "intro": false, "menu_position": "top", "sidebar": "compact"}'
+# Pro with "Program by program" installs (the order list with its switches),
+# and Pro with the biggest text (windows that must stack their parts).
+$perProgram = New-DataFolder 'pro-per-program' '{"mode": "pro", "intro": false, "internet": {"programs": "allowed"}, "programs": {"install_mode": "per_program"}}'
+$bigText = New-DataFolder 'pro-big-text' '{"mode": "pro", "intro": false, "text_scale": 200}'
+# Programs › Installed, with the chosen programs' bar and what opens from it
+# (the schedule is off: test runs never start it anyway).
+$installed = New-DataFolder 'pro-installed' '{"mode": "pro", "intro": false, "internet": {"programs": "allowed"}, "programs": {"installed_view": true}}'
+# Programs › Startup in both modes (PRD 6.4): needs no Internet permission.
+$startupPro = New-DataFolder 'pro-startup' '{"mode": "pro", "intro": false, "programs": {"startup_view": true}}'
+$startupBase = New-DataFolder 'base-startup' '{"mode": "base", "intro": false, "programs": {"startup_view": true}}'
+$fresh = Join-Path $work 'fresh'
+New-Item -ItemType Directory -Force $fresh | Out-Null
+
+# Every case: a name, its data folder and the variables that open its screen.
+$cases = New-Object System.Collections.Generic.List[object]
+function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
+    $cases.Add([pscustomobject]@{ Name = $name; Data = $data; Vars = $vars })
+}
+$pages = 'dashboard', 'monitor', 'processes', 'startup', 'services', 'tasks', 'cleaner',
+    'storage', 'optimize', 'power', 'personalize', 'debloat', 'network', 'programs',
+    'diagnostics', 'hardware', 'backup', 'logs', 'settings'
+foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
+$tabs = 'appearance', 'account', 'home', 'downloads', 'backup', 'shortcuts', 'accessibility',
+    'permissions', 'about'
+foreach ($tab in $tabs) {
+    Add-Case "settings $tab" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = $tab }
+}
+foreach ($panel in 'notifications', 'downloads', 'profile') {
+    Add-Case "panel $panel" $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_PANEL = $panel }
+}
+Add-Case 'downloads examples' $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_PANEL = 'downloads'; AFLA_DEV_DOWNLOADS = '1' }
+Add-Case 'search' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SEARCH = 'tema' }
+Add-Case 'profile editor' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PROFILE_EDITOR = '1' }
+Add-Case 'title bar menu' $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TITLE_MENU = '1' }
+Add-Case 'title bar customizer' $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_CUSTOMIZE = '1' }
+Add-Case 'whats new' $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_CHANGELOG = '1' }
+Add-Case 'whats new, big text' $bigText @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_CHANGELOG = '1' }
+Add-Case 'text size sign' $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_ZOOM_TOAST = '1' }
+Add-Case 'programs selection' $pro @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip' }
+Add-Case 'programs order, per program' $perProgram @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip,VideoLAN.VLC'; AFLA_DEV_PROGRAMS_POPUP = 'order' }
+Add-Case 'programs later' $perProgram @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip'; AFLA_DEV_PROGRAMS_POPUP = 'later' }
+Add-Case 'programs installed, chosen' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip' }
+Add-Case 'programs filter list' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'filter' }
+Add-Case 'programs uninstall question' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox'; AFLA_DEV_PROGRAMS_POPUP = 'uninstall' }
+Add-Case 'programs leftovers' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'leftovers' }
+Add-Case 'programs startup, pro' $startupPro @{ AFLA_DEV_PAGE = 'programs' }
+Add-Case 'programs startup, base' $startupBase @{ AFLA_DEV_PAGE = 'programs' }
+# Cleanup (PRD 6.3) in Base and with big text; Pro is in the page list above.
+Add-Case 'cleanup, base' $base @{ AFLA_DEV_PAGE = 'cleaner' }
+Add-Case 'cleanup, big text' $bigText @{ AFLA_DEV_PAGE = 'cleaner' }
+# The installer and the uninstaller (PRD 6.13): only shown, nothing is clicked.
+Add-Case 'installer' $pro @{ AFLA_DEV_INSTALLER = 'install' }
+Add-Case 'uninstaller' $pro @{ AFLA_DEV_INSTALLER = 'uninstall' }
+Add-Case 'programs leftovers, big text' $bigText @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'leftovers' }
+Add-Case 'programs later, typed' $perProgram @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip'; AFLA_DEV_PROGRAMS_POPUP = 'later-custom' }
+Add-Case 'programs later, typed, big text' $bigText @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox'; AFLA_DEV_PROGRAMS_POPUP = 'later-custom' }
+Add-Case 'automatic updates, list open' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'schedule-pick' }
+Add-Case 'top menu app, big text' $bigText @{ AFLA_DEV_PAGE = 'backup'; AFLA_DEV_TOP_OPEN = 'app' }
+Add-Case 'automatic updates' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'schedule' }
+Add-Case 'automatic updates, base' $base @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'schedule' }
+Add-Case 'base menu' $base @{ AFLA_DEV_PAGE = 'optimize' }
+Add-Case 'base home' $base @{ AFLA_DEV_PAGE = 'dashboard' }
+Add-Case 'base floating menu' $base @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_MENU_OPEN = '1' }
+Add-Case 'base top menu' $baseTop @{ AFLA_DEV_PAGE = 'optimize' }
+Add-Case 'base top menu, coming soon open' $baseTop @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TOP_OPEN = 'upcoming' }
+Add-Case 'base top icons' $baseRail @{ AFLA_DEV_PAGE = 'optimize' }
+# The hidden design catalog, in each preview theme and with the biggest text.
+foreach ($theme in 'dark', 'oled', 'light') {
+    Add-Case "design catalog $theme" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = $theme }
+}
+Add-Case 'design catalog, big text' $bigText @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = 'dark' }
+foreach ($step in 'language', 'theme', 'menu', 'profile', 'mode', 'updates', 'backup', 'community') {
+    Add-Case "first run $step" $fresh @{ AFLA_DEV_WELCOME = $step }
+}
+
+$failed = New-Object System.Collections.Generic.List[string]
+$index = 0
+foreach ($case in $cases) {
+    $index++
+    # Only this case's variables, on top of a fixed window.
+    Get-ChildItem env: | Where-Object Name -like 'AFLA_DEV_*' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+    $env:AFLA_DEV_DATA_DIR = $case.Data
+    # The second screen: the author works on the first (their request, 1/12/2026).
+    $env:AFLA_DEV_DISPLAY = '2'
+    $env:AFLA_DEV_WINDOW_SIZE = '1280x800'
+    foreach ($key in $case.Vars.Keys) { Set-Item -Path "env:$key" -Value $case.Vars[$key] }
+    Remove-Item (Join-Path $case.Data 'window.json') -ErrorAction SilentlyContinue
+
+    $errors = Join-Path $work "case-$index.txt"
+    $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $errors
+    Start-Sleep -Seconds $Seconds
+    $exited = $process.HasExited
+    if (-not $exited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
+    $panic = Select-String -Path $errors -Pattern 'panicked' -SimpleMatch -Quiet
+
+    if ($exited -or $panic) {
+        $line = (Select-String -Path $errors -Pattern 'panicked' -SimpleMatch | Select-Object -First 1)
+        $why = if ($line) { $line.Line.Trim() } else { 'the app closed by itself' }
+        $failed.Add("$($case.Name): $why")
+        Write-Host ("[{0}/{1}] FAIL {2}" -f $index, $cases.Count, $case.Name) -ForegroundColor Red
+    } else {
+        Write-Host ("[{0}/{1}] ok   {2}" -f $index, $cases.Count, $case.Name)
+    }
+}
+Get-ChildItem env: | Where-Object Name -like 'AFLA_DEV_*' | ForEach-Object { Remove-Item "env:$($_.Name)" }
+
+Write-Host ''
+if ($failed.Count -eq 0) {
+    Write-Host "All $($cases.Count) screens opened without crashing." -ForegroundColor Green
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    exit 0
+}
+Write-Host "$($failed.Count) of $($cases.Count) screens crashed:" -ForegroundColor Red
+$failed | ForEach-Object { Write-Host "  $_" }
+Write-Host "The console output of each case is in $work"
+exit 1

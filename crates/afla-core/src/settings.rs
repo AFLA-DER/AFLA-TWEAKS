@@ -1,0 +1,1026 @@
+//! User preferences, saved as JSON. Unknown or missing fields fall back to defaults,
+//! so settings files from older versions keep working.
+
+use serde::{Deserialize, Serialize};
+
+use crate::backup::BackupOptions;
+use crate::home::HomeOptions;
+use crate::log::LogFilter;
+use crate::processes::ProcessView;
+use crate::title_bar::TitleBarLayout;
+use crate::updates::UpdateMode;
+use crate::winget::ProgramsView;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    It,
+    En,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Oled,
+    Light,
+}
+
+/// A line under the title bar, to tell it apart from the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleLine {
+    #[default]
+    None,
+    Grey,
+    Red,
+}
+
+/// Base is simple and guided; Pro shows every technical detail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMode {
+    #[default]
+    Base,
+    Pro,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationLevel {
+    /// Like Windows: Full when Windows shows animations, Off when it doesn't.
+    #[default]
+    Auto,
+    Off,
+    Minimal,
+    Full,
+}
+
+impl AnimationLevel {
+    /// The level to use, given whether Windows shows animations
+    /// (Settings > Accessibility > Visual effects > Animation effects).
+    pub fn resolve(self, windows_animations: bool) -> AnimationLevel {
+        match self {
+            AnimationLevel::Auto if windows_animations => AnimationLevel::Full,
+            AnimationLevel::Auto => AnimationLevel::Off,
+            level => level,
+        }
+    }
+}
+
+/// How the navigation menu is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarMode {
+    /// Icons and names.
+    #[default]
+    Expanded,
+    /// Icons only.
+    Compact,
+    /// Hidden; opens as a floating panel from the title bar.
+    Floating,
+}
+
+/// How a list of things is laid out (Programs › Installed, Optimization),
+/// chosen by the user (28/11/2026).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewLayout {
+    /// One wide row each, with every detail.
+    #[default]
+    List,
+    /// Cards in columns.
+    Grid,
+    /// Small tiles side by side: the essentials only.
+    Tiles,
+}
+
+/// Where the search opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchBarMode {
+    /// In the title bar, with suggestions dropping down below it.
+    #[default]
+    Top,
+    /// A floating panel in the middle of the window.
+    Center,
+}
+
+/// Where the navigation menu sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuPosition {
+    Left,
+    /// A bar under the title bar (the default since 27/11/2026).
+    #[default]
+    Top,
+    Right,
+}
+
+/// Interface typefaces. Archivo and JetBrains Mono ship with the app; the
+/// others are part of Windows 11.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontChoice {
+    #[default]
+    Archivo,
+    SegoeUi,
+    Bahnschrift,
+    Verdana,
+    JetBrainsMono,
+}
+
+impl FontChoice {
+    pub const ALL: [FontChoice; 5] = [
+        FontChoice::Archivo,
+        FontChoice::SegoeUi,
+        FontChoice::Bahnschrift,
+        FontChoice::Verdana,
+        FontChoice::JetBrainsMono,
+    ];
+
+    /// The font family name as the system knows it.
+    pub fn family(self) -> &'static str {
+        match self {
+            FontChoice::Archivo => "Archivo",
+            FontChoice::SegoeUi => "Segoe UI",
+            FontChoice::Bahnschrift => "Bahnschrift",
+            FontChoice::Verdana => "Verdana",
+            FontChoice::JetBrainsMono => "JetBrains Mono",
+        }
+    }
+}
+
+/// Text size limits, in percent. 100% means 14 px for normal text.
+pub const TEXT_SCALE_MIN: u16 = 50;
+pub const TEXT_SCALE_MAX: u16 = 200;
+/// The slider's and the − / + buttons' step. Any whole number in between can
+/// be typed (since 28/11/2026), so a saved size is no longer snapped to it.
+pub const TEXT_SCALE_STEP: u16 = 5;
+pub const TEXT_SCALE_DEFAULT: u16 = 100;
+
+/// Reads the text size as a percentage. Settings from version 0.0.1 stored a
+/// name ("small", "normal", "large", "larger"); those become 90, 100, 110 and 125.
+fn text_scale_from_json<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u16, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Percent(f64),
+        Name(String),
+    }
+    Ok(match Stored::deserialize(deserializer) {
+        Ok(Stored::Percent(percent)) if percent.is_finite() => {
+            percent.round().clamp(0.0, 1000.0) as u16
+        }
+        Ok(Stored::Name(name)) => match name.as_str() {
+            "small" => 90,
+            "large" => 110,
+            "larger" => 125,
+            _ => TEXT_SCALE_DEFAULT,
+        },
+        _ => TEXT_SCALE_DEFAULT,
+    })
+}
+
+/// Glow strength limits, in percent: 0 is off, 100 the base, 200 the strongest
+/// (DESIGN-SYSTEM.md §10).
+pub const GLOW_MIN: u16 = 0;
+pub const GLOW_MAX: u16 = 200;
+pub const GLOW_STEP: u16 = 10;
+pub const GLOW_DEFAULT: u16 = 100;
+
+/// Reads the glow as a percentage. Earlier versions stored a name ("full",
+/// "soft", "off"); those become 100, 45 and 0.
+fn glow_from_json<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Percent(f64),
+        Name(String),
+    }
+    Ok(match Stored::deserialize(deserializer) {
+        Ok(Stored::Percent(percent)) if percent.is_finite() => {
+            percent.round().clamp(0.0, 1000.0) as u16
+        }
+        Ok(Stored::Name(name)) => match name.as_str() {
+            "soft" => 45,
+            "off" => 0,
+            _ => GLOW_DEFAULT,
+        },
+        _ => GLOW_DEFAULT,
+    })
+}
+
+/// A key combination such as Ctrl+B. Written in settings as "ctrl-b".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    key: [u8; 15],
+    key_len: u8,
+}
+
+impl Shortcut {
+    /// `key` is a key name such as "b", "f5" or "space". At least one of
+    /// Ctrl, Alt or Win is required, so typing text never triggers it.
+    pub fn new(ctrl: bool, alt: bool, shift: bool, win: bool, key: &str) -> Option<Self> {
+        let key = key.to_ascii_lowercase();
+        let is_modifier = matches!(
+            key.as_str(),
+            "control" | "ctrl" | "alt" | "shift" | "win" | "cmd" | "super" | "platform" | "fn"
+        );
+        // "-" separates the parts in settings, so the minus key is written "minus".
+        let key = if key == "-" { "minus".to_string() } else { key };
+        let valid = !key.is_empty()
+            && key.len() <= 15
+            && !key.contains('-')
+            && key.chars().all(|c| c.is_ascii_graphic())
+            && !is_modifier
+            && (ctrl || alt || win);
+        if !valid {
+            return None;
+        }
+        let mut bytes = [0u8; 15];
+        bytes[..key.len()].copy_from_slice(key.as_bytes());
+        Some(Self {
+            ctrl,
+            alt,
+            shift,
+            win,
+            key: bytes,
+            key_len: key.len() as u8,
+        })
+    }
+
+    pub fn key(&self) -> &str {
+        std::str::from_utf8(&self.key[..self.key_len as usize]).unwrap_or_default()
+    }
+
+    /// Reads "ctrl-shift-b".
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts: Vec<&str> = text.split('-').collect();
+        let key = parts.pop()?;
+        let (mut ctrl, mut alt, mut shift, mut win) = (false, false, false, false);
+        for part in parts {
+            match part {
+                "ctrl" => ctrl = true,
+                "alt" => alt = true,
+                "shift" => shift = true,
+                "win" => win = true,
+                _ => return None,
+            }
+        }
+        Self::new(ctrl, alt, shift, win, key)
+    }
+
+    fn modifier_names(&self) -> [(bool, &'static str, &'static str); 4] {
+        [
+            (self.ctrl, "ctrl", "Ctrl"),
+            (self.alt, "alt", "Alt"),
+            (self.shift, "shift", "Shift"),
+            (self.win, "win", "Win"),
+        ]
+    }
+
+    /// Writes "ctrl-shift-b".
+    pub fn to_text(&self) -> String {
+        let mut parts: Vec<&str> = self
+            .modifier_names()
+            .iter()
+            .filter(|(on, _, _)| *on)
+            .map(|(_, name, _)| *name)
+            .collect();
+        parts.push(self.key());
+        parts.join("-")
+    }
+
+    /// For people: "Ctrl + Shift + B".
+    pub fn label(&self) -> String {
+        let mut parts: Vec<String> = self
+            .modifier_names()
+            .iter()
+            .filter(|(on, _, _)| *on)
+            .map(|(_, _, label)| label.to_string())
+            .collect();
+        let mut chars = self.key().chars();
+        let key = match chars.next() {
+            _ if self.key() == "minus" => "-".to_string(),
+            Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+            None => String::new(),
+        };
+        parts.push(key);
+        parts.join(" + ")
+    }
+
+    pub fn matches(&self, ctrl: bool, alt: bool, shift: bool, win: bool, key: &str) -> bool {
+        self.ctrl == ctrl
+            && self.alt == alt
+            && self.shift == shift
+            && self.win == win
+            && same_key(self.key(), key)
+    }
+}
+
+/// The same key, also for the names GPUI and the settings use differently.
+fn same_key(stored: &str, pressed: &str) -> bool {
+    let normal = |key: &str| match key {
+        "-" | "minus" => "minus".to_string(),
+        "+" | "=" => "plus".to_string(),
+        key => key.to_ascii_lowercase(),
+    };
+    normal(stored) == normal(pressed)
+}
+
+/// The things a keyboard shortcut can do; each can be changed in Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShortcutAction {
+    /// The menu button's action: next menu style (the name is older).
+    FloatingMenu,
+    Search,
+    Undo,
+    Back,
+    Forward,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+}
+
+impl ShortcutAction {
+    pub const ALL: [ShortcutAction; 8] = [
+        ShortcutAction::FloatingMenu,
+        ShortcutAction::Search,
+        ShortcutAction::Undo,
+        ShortcutAction::Back,
+        ShortcutAction::Forward,
+        ShortcutAction::ZoomIn,
+        ShortcutAction::ZoomOut,
+        ShortcutAction::ZoomReset,
+    ];
+
+    pub fn default_shortcut(self) -> Shortcut {
+        let text = match self {
+            ShortcutAction::FloatingMenu => "ctrl-s",
+            ShortcutAction::Search => "ctrl-t",
+            ShortcutAction::Undo => "ctrl-z",
+            ShortcutAction::Back => "alt-left",
+            ShortcutAction::Forward => "alt-right",
+            ShortcutAction::ZoomIn => "ctrl-=",
+            ShortcutAction::ZoomOut => "ctrl-minus",
+            ShortcutAction::ZoomReset => "ctrl-0",
+        };
+        Shortcut::parse(text).expect("valid default shortcut")
+    }
+}
+
+/// The keyboard shortcuts besides the floating menu's (`Settings::menu_shortcut`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcuts {
+    pub search: Shortcut,
+    pub undo: Shortcut,
+    pub back: Shortcut,
+    pub forward: Shortcut,
+    pub zoom_in: Shortcut,
+    pub zoom_out: Shortcut,
+    pub zoom_reset: Shortcut,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self {
+            search: ShortcutAction::Search.default_shortcut(),
+            undo: ShortcutAction::Undo.default_shortcut(),
+            back: ShortcutAction::Back.default_shortcut(),
+            forward: ShortcutAction::Forward.default_shortcut(),
+            zoom_in: ShortcutAction::ZoomIn.default_shortcut(),
+            zoom_out: ShortcutAction::ZoomOut.default_shortcut(),
+            zoom_reset: ShortcutAction::ZoomReset.default_shortcut(),
+        }
+    }
+}
+
+impl Default for Shortcut {
+    /// Ctrl+S: the floating menu's key (the user's choice, 26/11/2026).
+    fn default() -> Self {
+        Self::new(true, false, false, false, "s").expect("valid default shortcut")
+    }
+}
+
+impl Serialize for Shortcut {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_text())
+    }
+}
+
+impl<'de> Deserialize<'de> for Shortcut {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(Shortcut::parse(&text).unwrap_or_default())
+    }
+}
+
+/// Allowed animation speeds, from half speed to double speed.
+pub const ANIMATION_SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+/// Width limits of the full side menu, in pixels. Dragging the edge below the
+/// minimum switches the menu to icons only.
+pub const SIDEBAR_WIDTH_MIN: u32 = 200;
+pub const SIDEBAR_WIDTH_MAX: u32 = 300;
+pub const SIDEBAR_WIDTH_DEFAULT: u32 = 248;
+
+/// Allowed monitor refresh intervals, in milliseconds.
+pub const REFRESH_INTERVALS_MS: [u32; 4] = [500, 1000, 2000, 5000];
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub language: Language,
+    pub theme: ThemeChoice,
+    pub mode: UiMode,
+    pub animations: AnimationLevel,
+    /// Multiplier for every animation: 2.0 plays twice as fast.
+    pub animation_speed: f32,
+    /// The mouse wheel glides the pages instead of jumping (since 28/11/2026;
+    /// off by default, the user's choice the same evening). Saved under a new
+    /// name: the files of that day hold the old default, on, which the user
+    /// never chose, under the old one; it is ignored.
+    #[serde(rename = "smooth_scrolling")]
+    pub smooth_scroll: bool,
+    /// AFLA TWEAKS starts when the user signs in to Windows (28/11/2026,
+    /// the user's request; off by default).
+    pub start_with_windows: bool,
+    /// ...and then opens minimized in the taskbar, without the focus.
+    pub start_in_background: bool,
+    pub refresh_ms: u32,
+    pub sidebar: SidebarMode,
+    /// Width of the full side menu in pixels, set by dragging its edge.
+    pub sidebar_width: u32,
+    /// The full side menu is just as wide as its longest name (new users, until
+    /// the edge is dragged). Missing in older files, which keep their width.
+    #[serde(default)]
+    pub sidebar_fit: bool,
+    pub search_bar: SearchBarMode,
+    pub menu_position: MenuPosition,
+    /// The docked style (full or icons) to go back to when the floating menu is turned off.
+    pub docked_style: SidebarMode,
+    pub font: FontChoice,
+    /// Size of text, spacing and controls, in percent (25-200; 100 = 14 px text).
+    #[serde(alias = "text_size", deserialize_with = "text_scale_from_json")]
+    pub text_scale: u16,
+    /// Moves the menu to its next style (full, icons only, floating).
+    pub menu_shortcut: Shortcut,
+    pub menu_shortcut_enabled: bool,
+    /// Which title bar buttons show, and in what order.
+    pub title_bar: TitleBarLayout,
+    /// What the home page shows.
+    pub home: HomeOptions,
+    /// Automatic or manual update check.
+    pub updates: UpdateMode,
+    /// Permissions to use the Internet (PRD §6.8). Kept when a preset is applied.
+    #[serde(default)]
+    pub internet: InternetPermissions,
+    /// Strength of the red glow in percent (0-200; 100 is the base).
+    #[serde(deserialize_with = "glow_from_json")]
+    pub glow: u16,
+    /// The line under the title bar (none until the user picks one).
+    #[serde(default)]
+    pub title_line: TitleLine,
+    /// Automatic backups and their limits.
+    pub backups: BackupOptions,
+    /// The other keyboard shortcuts.
+    pub shortcuts: Shortcuts,
+    /// The Processes page: column order and which processes it lists.
+    pub processes: ProcessView,
+    /// The Programs page: whether it shows the programs' icons.
+    pub programs: ProgramsView,
+    /// How the Optimization page lays out its optimizations (since 28/11/2026).
+    pub optimize_layout: ViewLayout,
+    /// The Cleanup page: which items are ticked (PRD §6.3).
+    #[serde(default)]
+    pub cleanup: crate::cleanup::CleanupChoice,
+    /// The Logs page's filters (tag, outcome).
+    pub logs: LogFilter,
+    /// 1 once the floating menu's old default (Ctrl+B) moved to Ctrl+S.
+    /// Missing in files from before that change, so it reads as 0 there.
+    #[serde(default)]
+    pub shortcuts_version: u8,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            theme: ThemeChoice::default(),
+            mode: UiMode::default(),
+            animations: AnimationLevel::default(),
+            animation_speed: 1.0,
+            smooth_scroll: false,
+            start_with_windows: false,
+            start_in_background: true,
+            refresh_ms: 1000,
+            sidebar: SidebarMode::default(),
+            sidebar_width: SIDEBAR_WIDTH_DEFAULT,
+            sidebar_fit: true,
+            search_bar: SearchBarMode::default(),
+            menu_position: MenuPosition::default(),
+            docked_style: SidebarMode::Expanded,
+            font: FontChoice::default(),
+            text_scale: TEXT_SCALE_DEFAULT,
+            menu_shortcut: Shortcut::default(),
+            menu_shortcut_enabled: true,
+            title_bar: TitleBarLayout::default(),
+            home: HomeOptions::default(),
+            updates: UpdateMode::Automatic,
+            internet: InternetPermissions::default(),
+            glow: GLOW_DEFAULT,
+            title_line: TitleLine::None,
+            backups: BackupOptions::default(),
+            shortcuts: Shortcuts::default(),
+            processes: ProcessView::default(),
+            programs: ProgramsView::default(),
+            optimize_layout: ViewLayout::default(),
+            cleanup: crate::cleanup::CleanupChoice::default(),
+            logs: LogFilter::default(),
+            shortcuts_version: 1,
+        }
+    }
+}
+
+impl Settings {
+    /// Snaps values edited by hand back to the allowed choices.
+    pub fn sanitized(mut self) -> Self {
+        self.animation_speed = nearest(&ANIMATION_SPEEDS, self.animation_speed);
+        if !REFRESH_INTERVALS_MS.contains(&self.refresh_ms) {
+            self.refresh_ms = 1000;
+        }
+        self.text_scale = self.text_scale.clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX);
+        self.glow = self.glow.clamp(GLOW_MIN, GLOW_MAX);
+        self.sidebar_width = self
+            .sidebar_width
+            .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
+        if self.docked_style == SidebarMode::Floating {
+            self.docked_style = SidebarMode::Expanded;
+        }
+        self.backups = self.backups.sanitized();
+        // Ctrl+B was the floating menu's default until 26/11/2026; now it is Ctrl+S.
+        if self.shortcuts_version < 1 {
+            if self.menu_shortcut == Shortcut::parse("ctrl-b").expect("valid") {
+                self.menu_shortcut = Shortcut::default();
+            }
+            self.shortcuts_version = 1;
+        }
+        self
+    }
+
+    /// Text size as a multiplier: 1.0 at 100%.
+    pub fn text_factor(&self) -> f32 {
+        f32::from(self.text_scale) / 100.0
+    }
+
+    /// Multiplies the strength of every glow: 1.0 at 100%.
+    pub fn glow_factor(&self) -> f32 {
+        f32::from(self.glow) / 100.0
+    }
+
+    /// The keys of a shortcut.
+    pub fn shortcut(&self, action: ShortcutAction) -> Shortcut {
+        let mut copy = *self;
+        *copy.shortcut_mut(action)
+    }
+
+    fn shortcut_mut(&mut self, action: ShortcutAction) -> &mut Shortcut {
+        let keys = &mut self.shortcuts;
+        match action {
+            ShortcutAction::FloatingMenu => &mut self.menu_shortcut,
+            ShortcutAction::Search => &mut keys.search,
+            ShortcutAction::Undo => &mut keys.undo,
+            ShortcutAction::Back => &mut keys.back,
+            ShortcutAction::Forward => &mut keys.forward,
+            ShortcutAction::ZoomIn => &mut keys.zoom_in,
+            ShortcutAction::ZoomOut => &mut keys.zoom_out,
+            ShortcutAction::ZoomReset => &mut keys.zoom_reset,
+        }
+    }
+
+    /// Gives `action` new keys. If another action had them, it takes the old
+    /// keys of `action` (they swap); returns true when that happened.
+    pub fn set_shortcut(&mut self, action: ShortcutAction, keys: Shortcut) -> bool {
+        let old = self.shortcut(action);
+        let other = ShortcutAction::ALL
+            .into_iter()
+            .find(|other| *other != action && self.shortcut(*other) == keys);
+        if let Some(other) = other {
+            *self.shortcut_mut(other) = old;
+        }
+        *self.shortcut_mut(action) = keys;
+        if action == ShortcutAction::FloatingMenu {
+            self.menu_shortcut_enabled = true;
+        }
+        other.is_some()
+    }
+
+    /// The action of the keys pressed, if any (the floating menu's only while
+    /// its shortcut is on).
+    pub fn action_for(
+        &self,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        win: bool,
+        key: &str,
+    ) -> Option<ShortcutAction> {
+        ShortcutAction::ALL.into_iter().find(|action| {
+            (*action != ShortcutAction::FloatingMenu || self.menu_shortcut_enabled)
+                && self.shortcut(*action).matches(ctrl, alt, shift, win, key)
+        })
+    }
+
+    /// The menu style after this one: full, icons only, floating, then full again.
+    pub fn next_menu_style(&self) -> SidebarMode {
+        match self.sidebar {
+            SidebarMode::Expanded => SidebarMode::Compact,
+            SidebarMode::Compact => SidebarMode::Floating,
+            SidebarMode::Floating => SidebarMode::Expanded,
+        }
+    }
+
+    /// Menu button and its shortcut: moves to the next style (`next_menu_style`).
+    /// Floating remembers the docked style it came from.
+    pub fn cycle_menu_style(&mut self) {
+        let next = self.next_menu_style();
+        if next == SidebarMode::Floating {
+            self.docked_style = self.sidebar;
+        }
+        self.sidebar = next;
+    }
+
+    /// Floating menu on or off, remembering the docked style to go back to.
+    pub fn toggle_floating(&mut self) {
+        if self.sidebar == SidebarMode::Floating {
+            self.sidebar = self.docked_style;
+        } else {
+            self.docked_style = self.sidebar;
+            self.sidebar = SidebarMode::Floating;
+        }
+    }
+
+    /// Reads settings, falling back to defaults when the text is not valid.
+    pub fn from_json(text: &str) -> Self {
+        serde_json::from_str::<Settings>(text)
+            .unwrap_or_default()
+            .sanitized()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
+fn nearest(choices: &[f32], value: f32) -> f32 {
+    if !value.is_finite() {
+        return 1.0;
+    }
+    choices
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - value).abs().total_cmp(&(b - value).abs()))
+        .unwrap_or(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_scrolling_starts_off_and_the_old_saved_default_is_ignored() {
+        assert!(!Settings::default().smooth_scroll);
+        assert!(!Settings::from_json(r#"{"smooth_scroll": true}"#).smooth_scroll);
+        assert!(Settings::from_json(r#"{"smooth_scrolling": true}"#).smooth_scroll);
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let settings = Settings {
+            language: Language::En,
+            theme: ThemeChoice::Light,
+            mode: UiMode::Pro,
+            animations: AnimationLevel::Minimal,
+            animation_speed: 1.5,
+            smooth_scroll: true,
+            start_with_windows: true,
+            start_in_background: false,
+            refresh_ms: 2000,
+            sidebar: SidebarMode::Floating,
+            sidebar_width: 300,
+            sidebar_fit: false,
+            search_bar: SearchBarMode::Center,
+            menu_position: MenuPosition::Right,
+            docked_style: SidebarMode::Compact,
+            font: FontChoice::Bahnschrift,
+            text_scale: 135,
+            menu_shortcut: Shortcut::parse("ctrl-shift-m").unwrap(),
+            menu_shortcut_enabled: false,
+            title_bar: {
+                let mut layout = TitleBarLayout::default();
+                layout.set_visible(crate::title_bar::TitleItem::Downloads, false);
+                layout
+            },
+            home: HomeOptions {
+                search: false,
+                help_hint: false,
+                ..HomeOptions::default()
+            },
+            updates: UpdateMode::Manual,
+            internet: InternetPermissions::default(),
+            glow: 45,
+            title_line: TitleLine::Red,
+            backups: BackupOptions::default(),
+            shortcuts: Shortcuts::default(),
+            processes: ProcessView {
+                filter: crate::processes::ProcessFilter::NotWindows,
+                ..ProcessView::default()
+            },
+            programs: ProgramsView {
+                icons: true,
+                installed_view: true,
+                installed_filter: crate::winget::InstalledFilter::Updates,
+                installed_layout: ViewLayout::Tiles,
+                terms_accepted: true,
+                install_mode: crate::winget::InstallMode::PerProgram,
+                installed_sort: crate::winget::InstalledSort::Size,
+                skip_leftovers: true,
+                show_system: true,
+                ..ProgramsView::default()
+            },
+            optimize_layout: ViewLayout::Grid,
+            cleanup: crate::cleanup::CleanupChoice {
+                user_temp: false,
+                thumbnails: true,
+            },
+            logs: LogFilter {
+                tag: Some(crate::log::LogTag::Backup),
+                outcome: None,
+            },
+            shortcuts_version: 1,
+        };
+        assert_eq!(Settings::from_json(&settings.to_json()), settings);
+    }
+
+    #[test]
+    fn invalid_json_gives_defaults() {
+        assert_eq!(Settings::from_json("not json"), Settings::default());
+    }
+
+    #[test]
+    fn missing_fields_use_defaults() {
+        let settings = Settings::from_json(r#"{ "language": "en" }"#);
+        assert_eq!(settings.language, Language::En);
+        assert_eq!(settings.mode, UiMode::Base);
+    }
+
+    #[test]
+    fn out_of_range_values_snap_to_allowed_choices() {
+        let settings = Settings::from_json(r#"{ "animation_speed": 7.0, "refresh_ms": 3 }"#);
+        assert_eq!(settings.animation_speed, 2.0);
+        assert_eq!(settings.refresh_ms, 1000);
+    }
+
+    #[test]
+    fn old_files_keep_their_menu_width_new_ones_fit() {
+        let old = Settings::from_json(r#"{ "sidebar_width": 260 }"#);
+        assert!(!old.sidebar_fit);
+        assert_eq!(old.sidebar_width, 260);
+        assert!(Settings::default().sidebar_fit);
+        assert_eq!(Settings::default().menu_position, MenuPosition::Top);
+    }
+
+    #[test]
+    fn menu_width_stays_within_limits() {
+        let wide = Settings::from_json(r#"{ "sidebar_width": 420 }"#);
+        assert_eq!(wide.sidebar_width, SIDEBAR_WIDTH_MAX);
+        let narrow = Settings::from_json(r#"{ "sidebar_width": 40 }"#);
+        assert_eq!(narrow.sidebar_width, SIDEBAR_WIDTH_MIN);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    #[test]
+    fn reads_and_writes_shortcuts() {
+        let shortcut = Shortcut::parse("ctrl-shift-m").unwrap();
+        assert!(shortcut.ctrl && shortcut.shift && !shortcut.alt);
+        assert_eq!(shortcut.key(), "m");
+        assert_eq!(shortcut.to_text(), "ctrl-shift-m");
+        assert_eq!(shortcut.label(), "Ctrl + Shift + M");
+        assert_eq!(Shortcut::parse("alt-f5").unwrap().label(), "Alt + F5");
+    }
+
+    #[test]
+    fn shortcut_needs_a_modifier_and_a_real_key() {
+        assert!(Shortcut::parse("b").is_none());
+        assert!(Shortcut::parse("shift-b").is_none());
+        assert!(Shortcut::parse("ctrl-shift").is_none());
+        assert!(Shortcut::parse("ctrl--").is_none());
+        assert!(Shortcut::parse("hyper-b").is_none());
+    }
+
+    #[test]
+    fn shortcut_matches_the_same_keys_only() {
+        let shortcut = Shortcut::default();
+        assert!(shortcut.matches(true, false, false, false, "S"));
+        assert!(!shortcut.matches(true, false, true, false, "s"));
+    }
+
+    #[test]
+    fn default_shortcuts_and_the_minus_key() {
+        assert_eq!(Shortcuts::default().search.label(), "Ctrl + T");
+        assert_eq!(Shortcuts::default().undo.label(), "Ctrl + Z");
+        let zoom_out = ShortcutAction::ZoomOut.default_shortcut();
+        assert_eq!(zoom_out.label(), "Ctrl + -");
+        assert!(zoom_out.matches(true, false, false, false, "-"));
+        assert_eq!(Shortcut::parse(&zoom_out.to_text()), Some(zoom_out));
+        // Ctrl + = and Ctrl + + are the same key for zooming in.
+        let zoom_in = ShortcutAction::ZoomIn.default_shortcut();
+        assert!(zoom_in.matches(true, false, false, false, "+"));
+    }
+
+    #[test]
+    fn shortcuts_swap_instead_of_clashing() {
+        let mut settings = Settings::default();
+        let ctrl_z = settings.shortcut(ShortcutAction::Undo);
+        let swapped = settings.set_shortcut(ShortcutAction::Search, ctrl_z);
+        assert!(swapped);
+        assert_eq!(settings.shortcut(ShortcutAction::Search), ctrl_z);
+        assert_eq!(settings.shortcut(ShortcutAction::Undo).label(), "Ctrl + T");
+        assert_eq!(
+            settings.action_for(true, false, false, false, "z"),
+            Some(ShortcutAction::Search)
+        );
+        settings.menu_shortcut_enabled = false;
+        assert_eq!(settings.action_for(true, false, false, false, "s"), None);
+    }
+
+    #[test]
+    fn the_old_floating_menu_default_moves_to_ctrl_s() {
+        let old = Settings::from_json(r#"{ "menu_shortcut": "ctrl-b" }"#);
+        assert_eq!(old.menu_shortcut.label(), "Ctrl + S");
+        let chosen =
+            Settings::from_json(r#"{ "menu_shortcut": "ctrl-b", "shortcuts_version": 1 }"#);
+        assert_eq!(chosen.menu_shortcut.label(), "Ctrl + B");
+    }
+
+    #[test]
+    fn broken_shortcut_in_file_falls_back_to_default() {
+        let settings = Settings::from_json(r#"{ "menu_shortcut": "nonsense" }"#);
+        assert_eq!(settings.menu_shortcut, Shortcut::default());
+    }
+
+    #[test]
+    fn floating_toggle_returns_to_the_docked_style() {
+        let mut settings = Settings {
+            sidebar: SidebarMode::Compact,
+            ..Settings::default()
+        };
+        settings.toggle_floating();
+        assert_eq!(settings.sidebar, SidebarMode::Floating);
+        settings.toggle_floating();
+        assert_eq!(settings.sidebar, SidebarMode::Compact);
+    }
+
+    #[test]
+    fn menu_button_cycles_full_icons_floating() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.sidebar, SidebarMode::Expanded);
+        settings.cycle_menu_style();
+        assert_eq!(settings.sidebar, SidebarMode::Compact);
+        settings.cycle_menu_style();
+        assert_eq!(settings.sidebar, SidebarMode::Floating);
+        // Floating remembers the icons style it came from.
+        assert_eq!(settings.docked_style, SidebarMode::Compact);
+        assert_eq!(settings.next_menu_style(), SidebarMode::Expanded);
+        settings.cycle_menu_style();
+        assert_eq!(settings.sidebar, SidebarMode::Expanded);
+        assert_ne!(settings.docked_style, SidebarMode::Floating);
+    }
+}
+
+#[cfg(test)]
+mod size_and_motion_tests {
+    use super::*;
+
+    #[test]
+    fn old_text_size_names_become_percentages() {
+        let read =
+            |name: &str| Settings::from_json(&format!(r#"{{ "text_size": "{name}" }}"#)).text_scale;
+        assert_eq!(read("small"), 90);
+        assert_eq!(read("normal"), 100);
+        assert_eq!(read("large"), 110);
+        assert_eq!(read("larger"), 125);
+        assert_eq!(read("nonsense"), 100);
+    }
+
+    #[test]
+    fn text_scale_keeps_typed_values_within_limits() {
+        let read = |value: &str| {
+            Settings::from_json(&format!(r#"{{ "text_scale": {value} }}"#)).text_scale
+        };
+        assert_eq!(read("100"), 100);
+        assert_eq!(read("117"), 117);
+        assert_eq!(read("118"), 118);
+        assert_eq!(read("5"), TEXT_SCALE_MIN);
+        assert_eq!(read("900"), TEXT_SCALE_MAX);
+        assert_eq!(read("-3"), TEXT_SCALE_MIN);
+        assert_eq!(read("\"big\""), 100);
+    }
+
+    #[test]
+    fn old_glow_names_become_percentages() {
+        let read = |value: &str| Settings::from_json(&format!(r#"{{ "glow": {value} }}"#)).glow;
+        assert_eq!(read("\"full\""), 100);
+        assert_eq!(read("\"soft\""), 45);
+        assert_eq!(read("\"off\""), 0);
+        assert_eq!(read("\"nonsense\""), 100);
+        assert_eq!(read("170"), 170);
+        assert_eq!(read("900"), GLOW_MAX);
+        assert_eq!(Settings::from_json("{}").glow, GLOW_DEFAULT);
+    }
+
+    #[test]
+    fn text_scale_is_written_under_its_new_name() {
+        let json = Settings::default().to_json();
+        assert!(json.contains("\"text_scale\": 100"));
+        assert!(!json.contains("text_size"));
+    }
+
+    #[test]
+    fn automatic_animations_follow_windows() {
+        assert_eq!(Settings::default().animations, AnimationLevel::Auto);
+        assert_eq!(AnimationLevel::Auto.resolve(true), AnimationLevel::Full);
+        assert_eq!(AnimationLevel::Auto.resolve(false), AnimationLevel::Off);
+        assert_eq!(
+            AnimationLevel::Minimal.resolve(false),
+            AnimationLevel::Minimal
+        );
+        assert_eq!(AnimationLevel::Off.resolve(true), AnimationLevel::Off);
+    }
+}
+
+/// Whether the user lets one feature use the Internet (PRD §6.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consent {
+    /// Never asked: the first visit shows the explanation box.
+    #[default]
+    Unasked,
+    Allowed,
+    /// "Not now": the feature shows the explanation and an Allow button.
+    NotNow,
+}
+
+impl Consent {
+    pub fn allowed(self) -> bool {
+        self == Self::Allowed
+    }
+}
+
+/// One permission per feature that uses the Internet. Updates have none here:
+/// choosing "Automatic" updates is that permission.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InternetPermissions {
+    /// WinGet: Microsoft's servers and the program makers' sites.
+    pub programs: Consent,
+    /// Google's icon service: it receives only the program's website.
+    pub icons: Consent,
+}
+
+/// Which permission a box or a button asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternetUse {
+    Programs,
+    Icons,
+}
+
+impl InternetPermissions {
+    pub fn get(self, what: InternetUse) -> Consent {
+        match what {
+            InternetUse::Programs => self.programs,
+            InternetUse::Icons => self.icons,
+        }
+    }
+
+    pub fn set(&mut self, what: InternetUse, consent: Consent) {
+        match what {
+            InternetUse::Programs => self.programs = consent,
+            InternetUse::Icons => self.icons = consent,
+        }
+    }
+}

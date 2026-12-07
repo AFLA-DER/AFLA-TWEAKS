@@ -1,0 +1,275 @@
+//! Reads and switches startup entries (PRD §6.4) the way Task Manager does:
+//! the Run keys and Startup folders list them, `StartupApproved` says whether
+//! each is on. Nothing is ever deleted or added.
+
+use std::path::{Path, PathBuf};
+
+use afla_core::startup::{StartupEntry, StartupSource, approved_bytes, program_path};
+
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+const FOLDER: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
+
+/// Every entry, from all five places. Our own entries ("AFLA TWEAKS ...")
+/// are left out: the "Start with Windows" setting manages them.
+pub fn list() -> Vec<StartupEntry> {
+    let mut entries = Vec::new();
+    for source in StartupSource::ALL {
+        for (name, command) in items(source) {
+            if name.starts_with("AFLA TWEAKS") {
+                continue;
+            }
+            let approved = imp::approved(source, &name);
+            entries.push(StartupEntry {
+                source,
+                windows: is_windows(source, &command),
+                enabled: afla_core::startup::approved_enabled(approved.as_deref()),
+                name,
+                command,
+            });
+        }
+    }
+    entries
+}
+
+/// Turns one entry on or off. Entries of all users need admin rights.
+pub fn set_enabled(source: StartupSource, name: &str, enabled: bool) -> Result<(), String> {
+    let filetime = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| (time.as_secs() + 11_644_473_600) * 10_000_000)
+        .unwrap_or(0);
+    imp::write_approved(source, name, &approved_bytes(enabled, filetime))
+}
+
+fn folder(source: StartupSource) -> Option<PathBuf> {
+    let base = match source {
+        StartupSource::UserFolder => std::env::var_os("APPDATA")?,
+        StartupSource::CommonFolder => std::env::var_os("ProgramData")?,
+        _ => return None,
+    };
+    Some(PathBuf::from(base).join(FOLDER))
+}
+
+/// (name, command) pairs of one place.
+fn items(source: StartupSource) -> Vec<(String, String)> {
+    match folder(source) {
+        Some(dir) => std::fs::read_dir(&dir)
+            .map(|read| {
+                read.flatten()
+                    .filter(|item| item.path().is_file())
+                    .map(|item| item.file_name().to_string_lossy().into_owned())
+                    .filter(|name| !name.eq_ignore_ascii_case("desktop.ini"))
+                    .map(|name| (name.clone(), dir.join(&name).display().to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => imp::run_values(source),
+    }
+}
+
+/// "Windows" when the program sits under the Windows folder and Microsoft
+/// made it (the company in its version information; the digital signature
+/// itself is not checked yet).
+fn is_windows(source: StartupSource, command: &str) -> bool {
+    if folder(source).is_some() {
+        return false;
+    }
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let mut path = expand(program_path(command));
+    if !path.contains('\\') {
+        path = format!(r"{windir}\System32\{path}");
+        if !path.to_ascii_lowercase().ends_with(".exe") {
+            path.push_str(".exe");
+        }
+    }
+    path.to_ascii_lowercase()
+        .starts_with(&format!("{}\\", windir.to_ascii_lowercase()))
+        && crate::exe_info::read_exe_info(Path::new(&path))
+            .company
+            .is_some_and(|company| company.contains("Microsoft"))
+}
+
+/// Replaces `%NAME%` with the environment variable.
+fn expand(text: &str) -> String {
+    let mut out = String::new();
+    let mut parts = text.split('%');
+    out.push_str(parts.next().unwrap_or_default());
+    let mut inside = true;
+    for part in parts {
+        match (inside, std::env::var(part)) {
+            (true, Ok(value)) => out.push_str(&value),
+            (true, Err(_)) => {
+                out.push('%');
+                out.push_str(part);
+                out.push('%');
+            }
+            (false, _) => out.push_str(part),
+        }
+        inside = !inside;
+    }
+    out
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::*;
+    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_BINARY,
+        REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_BINARY, RegCloseKey, RegEnumValueW,
+        RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
+    };
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
+
+    fn root(source: StartupSource) -> HKEY {
+        if source.is_user() {
+            HKEY_CURRENT_USER
+        } else {
+            HKEY_LOCAL_MACHINE
+        }
+    }
+
+    fn approved_key(source: StartupSource) -> HSTRING {
+        HSTRING::from(format!("{APPROVED}\\{}", source.approved_subkey()))
+    }
+
+    pub fn run_values(source: StartupSource) -> Vec<(String, String)> {
+        let path = HSTRING::from(match source {
+            StartupSource::MachineRun32 => RUN32,
+            _ => RUN,
+        });
+        let mut key = HKEY::default();
+        let opened = unsafe {
+            RegOpenKeyExW(
+                root(source),
+                PCWSTR(path.as_ptr()),
+                None,
+                KEY_READ | KEY_WOW64_64KEY,
+                &mut key,
+            )
+        };
+        if opened != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut values = Vec::new();
+        for index in 0.. {
+            let mut name = vec![0u16; 16_384];
+            let mut name_len = name.len() as u32;
+            let mut kind = REG_VALUE_TYPE::default();
+            let mut data = vec![0u8; 65_536];
+            let mut data_len = data.len() as u32;
+            let status = unsafe {
+                RegEnumValueW(
+                    key,
+                    index,
+                    Some(PWSTR(name.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    Some(&mut kind.0),
+                    Some(data.as_mut_ptr()),
+                    Some(&mut data_len),
+                )
+            };
+            if status == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            if status != ERROR_SUCCESS || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+                continue;
+            }
+            let wide: Vec<u16> = data[..data_len as usize]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .take_while(|&unit| unit != 0)
+                .collect();
+            values.push((
+                String::from_utf16_lossy(&name[..name_len as usize]),
+                String::from_utf16_lossy(&wide),
+            ));
+        }
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+        values
+    }
+
+    pub fn approved(source: StartupSource, name: &str) -> Option<Vec<u8>> {
+        let (key, name) = (approved_key(source), HSTRING::from(name));
+        let mut data = [0u8; 64];
+        let mut size = data.len() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                root(source),
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_BINARY,
+                None,
+                Some(data.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        (status == ERROR_SUCCESS).then(|| data[..size as usize].to_vec())
+    }
+
+    pub fn write_approved(source: StartupSource, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let (key, name) = (approved_key(source), HSTRING::from(name));
+        let status = unsafe {
+            RegSetKeyValueW(
+                root(source),
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                REG_BINARY.0,
+                Some(bytes.as_ptr() as *const _),
+                bytes.len() as u32,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(windows::core::Error::from(status.to_hresult()).message())
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn run_values(_: StartupSource) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    pub fn approved(_: StartupSource, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn write_approved(_: StartupSource, _: &str, _: &[u8]) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_known_variables_only() {
+        let windir = std::env::var("SystemRoot").unwrap_or_default();
+        assert_eq!(expand(r"%SystemRoot%\a.exe"), format!(r"{windir}\a.exe"));
+        assert_eq!(expand(r"%NOPE_AFLA%\a"), r"%NOPE_AFLA%\a");
+    }
+
+    /// Reads only: lists the real entries of this PC.
+    #[test]
+    #[ignore]
+    fn prints_the_real_list() {
+        for entry in list() {
+            println!(
+                "{:?}\t{}\t{}\t{}",
+                entry.source, entry.enabled, entry.windows, entry.name
+            );
+        }
+    }
+}

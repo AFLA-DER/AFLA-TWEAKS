@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 888" width="1280" height="888" role="img" aria-labelledby="title desc">
+<!--
+  The Base / Pro slider of the README, filled in by render-readme.ps1: @BASE@ and @PRO@ are the two
+  screenshot panels (JPEG, base64), @TITLE@ and @DESC@ the text for screen readers.
+  GitHub shows README images without scripts, so the divider moves by itself with a CSS animation:
+  it starts in the middle, uncovers all of Base, then all of Pro, then returns. Each move eases in and out;
+  between moves it rests long enough to read. It moves even with reduced motion (Windows animation effects
+  off), by the author's choice: a still divider would hide half of each mode.
+-->
+<title id="title">@TITLE@</title>
+<desc id="desc">@DESC@</desc>
+<style>
+  .wipe {
+    transform: translateX(640px);
+    animation: wipe 12s cubic-bezier(.65, 0, .35, 1) infinite;
+  }
+  @keyframes wipe {
+    0%, 10% { transform: translateX(640px); }
+    26%, 44% { transform: translateX(1280px); }
+    68%, 86% { transform: translateX(0px); }
+    100% { transform: translateX(640px); }
+  }
+</style>
+<defs>
+  <clipPath id="panel"><rect width="1280" height="888" rx="16"/></clipPath>
+  <clipPath id="reveal"><rect class="wipe" width="1280" height="888"/></clipPath>
+</defs>
+<g clip-path="url(#panel)">
+  <image width="1280" height="888" xlink:href="data:image/jpeg;base64,@BASE@"/>
+  <image width="1280" height="888" clip-path="url(#reveal)" xlink:href="data:image/jpeg;base64,@PRO@"/>
+  <g class="wipe">
+    <rect x="-3" width="6" height="888" fill="#121213" opacity=".5"/>
+    <rect x="-1" width="2" height="888" fill="#EDEDEF"/>
+    <circle cy="478" r="24" fill="#19191B" stroke="#EDEDEF" stroke-width="2"/>
+    <path d="M-5 470l-8 8 8 8M5 470l8 8-8 8" fill="none" stroke="#EDEDEF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</g>
+<rect x=".5" y=".5" width="1279" height="887" rx="15.5" fill="none" stroke="#262628"/>
+</svg>

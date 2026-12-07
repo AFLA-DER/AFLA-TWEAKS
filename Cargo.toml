@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["AFLA DER"]
+publish = false
+
+[workspace.dependencies]
+afla-core = { path = "crates/afla-core" }
+afla-system = { path = "crates/afla-system" }
+# gpui-kit pins the matching GPUI snapshot; upgrade only between releases.
+gpui-kit = "=0.11.0"
+sysinfo = "0.40"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

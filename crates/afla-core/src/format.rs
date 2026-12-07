@@ -1,0 +1,106 @@
+//! Human-readable formatting with Italian conventions (decimal comma).
+
+/// Formats a byte count with binary units: "812 MB", "11,4 GB".
+pub fn bytes(value: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut size = value as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if unit <= 2 {
+        format!("{:.0} {}", size, UNITS[unit])
+    } else {
+        format!("{} {}", decimal(size, 1), UNITS[unit])
+    }
+}
+
+/// Formats a percentage: "23%", or "0,4%" below 10.
+pub fn percent(value: f32) -> String {
+    if value < 10.0 {
+        format!("{}%", decimal(value as f64, 1))
+    } else {
+        format!("{:.0}%", value)
+    }
+}
+
+/// Formats a frequency given in MHz: "4,62 GHz".
+pub fn frequency(mhz: u64) -> String {
+    if mhz >= 1000 {
+        format!("{} GHz", decimal(mhz as f64 / 1000.0, 2))
+    } else {
+        format!("{mhz} MHz")
+    }
+}
+
+/// Formats a transfer rate: "1,2 MB/s", "350 KB/s".
+pub fn rate(bytes_per_sec: u64) -> String {
+    format!("{}/s", bytes(bytes_per_sec))
+}
+
+/// Formats a download speed: "8,7 MB/s" (one decimal from 1 MB/s up), "350 KB/s".
+pub fn speed(bytes_per_sec: f64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    if bytes_per_sec >= MB {
+        format!("{} MB/s", decimal(bytes_per_sec / MB, 1))
+    } else {
+        format!("{:.0} KB/s", bytes_per_sec / 1024.0)
+    }
+}
+
+/// Formats a duration in seconds: "3 h 12 min", "2 g 5 h", "45 min".
+pub fn duration(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let minutes = (secs % 3_600) / 60;
+    if days > 0 {
+        format!("{days} g {hours} h")
+    } else if hours > 0 {
+        format!("{hours} h {minutes} min")
+    } else {
+        format!("{minutes} min")
+    }
+}
+
+/// Formats a number with a fixed count of decimals and a decimal comma.
+fn decimal(value: f64, decimals: usize) -> String {
+    format!("{:.*}", decimals, value).replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_uses_binary_units() {
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(bytes(812 * 1024 * 1024), "812 MB");
+        assert_eq!(bytes(11_982_445_773), "11,2 GB");
+    }
+
+    #[test]
+    fn percent_keeps_one_decimal_below_ten() {
+        assert_eq!(percent(0.42), "0,4%");
+        assert_eq!(percent(23.4), "23%");
+    }
+
+    #[test]
+    fn frequency_switches_to_ghz() {
+        assert_eq!(frequency(4620), "4,62 GHz");
+        assert_eq!(frequency(800), "800 MHz");
+    }
+
+    #[test]
+    fn speed_has_one_decimal_in_megabytes() {
+        assert_eq!(speed(8.7 * 1024.0 * 1024.0), "8,7 MB/s");
+        assert_eq!(speed(350.0 * 1024.0), "350 KB/s");
+    }
+
+    #[test]
+    fn duration_picks_the_largest_units() {
+        assert_eq!(duration(45 * 60), "45 min");
+        assert_eq!(duration(3 * 3600 + 12 * 60), "3 h 12 min");
+        assert_eq!(duration(2 * 86_400 + 5 * 3600), "2 g 5 h");
+    }
+}

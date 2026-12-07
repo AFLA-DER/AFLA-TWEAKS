@@ -1,0 +1,2998 @@
+//! Programs: find and pick programs to install with WinGet, the Windows package
+//! manager. It searches the WinGet catalog, marks the programs already installed,
+//! keeps a selection in the order it was picked and installs or updates it, one
+//! program at a time.
+//!
+//! Icons are off by default. When the user turns "Show icons" on, each icon is
+//! downloaded once from Google's favicon service (as WinUtil does) into the
+//! `icon-cache` folder in the app's folder. Icons of programs only seen in a
+//! search are deleted from there the next time the page opens in a later run,
+//! unless the program is installed by then; the recommended apps' icons stay.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use afla_core::install_progress::{InstallEvent, SpeedMeter};
+use afla_core::settings::{Consent, InternetUse, Settings, UiMode, ViewLayout};
+use afla_core::winget::{
+    AppCategory, ChosenList, InstallKind, InstallMode, InstalledFilter, InstalledPackage,
+    InstalledSort, Origin, Package, RECOMMENDED, Recommended, icon_file_name, icons_to_remove,
+};
+use afla_system::winget::WingetError;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use afla_core::log::LogTag;
+use afla_core::notifications::ProgramAction;
+
+use crate::app::{AflaApp, dev_env};
+use crate::downloads::{self, Download, DownloadState};
+use crate::i18n::Tr;
+use crate::pages::Page;
+use crate::programs_bar::{LaterDraft, ProgramsPopup};
+use crate::settings_store::{self, data_dir, settings};
+use crate::switch::switch;
+use crate::theme::Palette;
+use crate::widgets::{
+    ButtonKind, GlowKind, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Tone, Ui, badge, body_text,
+    card, choice_card, eyebrow, glow, page_header, section_title, size_px, small_button,
+};
+use crate::widgets::{
+    ClickHandler, MONO, button, check_mark, icon_button, layout_choice, segmented,
+};
+
+/// Wait after the last key before searching (Enter searches at once).
+const SEARCH_DELAY: Duration = Duration::from_millis(450);
+/// Shortest text worth a search.
+const MIN_QUERY_CHARS: usize = 2;
+/// Icons downloaded at the same time.
+const ICON_WORKERS: usize = 4;
+/// Recommended apps per row.
+const TILE_COLUMNS: u16 = 3;
+/// Results shown before "Show all".
+const RESULTS_SHOWN: usize = 12;
+/// Installed programs per row in the Grid and Tiles layouts, at most (fewer
+/// when they would get too thin).
+const INSTALLED_GRID_COLUMNS: u16 = 4;
+const INSTALLED_TILE_COLUMNS: u16 = 2;
+
+/// A program's icon, by its WinGet id.
+enum IconState {
+    Loading,
+    Ready(PathBuf),
+    /// No icon for it (no website, or the service has none): its initial shows.
+    Missing,
+}
+
+/// An icon to download: the package and, for recommended apps, its website
+/// (search results ask `winget show` for it).
+struct IconJob {
+    id: String,
+    site: Option<&'static str>,
+    /// Asked for a search result: dropped when a new search answers.
+    for_result: bool,
+}
+
+/// What the Programs page knows; lives while the app runs.
+#[derive(Default)]
+pub struct Programs {
+    /// Programs › Startup: the entries, read at the first showing (PRD §6.4).
+    pub(crate) startup: Option<Vec<afla_core::startup::StartupEntry>>,
+    /// Ids (lowercase) of the installed programs, once WinGet answered.
+    installed: Option<HashSet<String>>,
+    /// The installed programs WinGet knows, with their updates.
+    installed_list: Vec<InstalledPackage>,
+    /// Their icons, from the files on this PC (by lowercase id).
+    local_icons: HashMap<String, Arc<Image>>,
+    /// Installed programs chosen (to update or uninstall), in the order they will go.
+    pub(crate) chosen_installed: ChosenList,
+    /// The space each installed program takes, when Windows knows (by lowercase id).
+    sizes: HashMap<String, u64>,
+    /// The filter list under its button is open.
+    pub(crate) filter_open: bool,
+    /// Wheel movement over the filter button, turned into steps.
+    filter_wheel: crate::zoom_bar::WheelZoom,
+    /// What is open over the page: "Later…", "Order and mode" or the
+    /// uninstall question.
+    pub(crate) popup: Option<ProgramsPopup>,
+    /// The choices in "Later…".
+    pub(crate) later: LaterDraft,
+    /// What this run of the queue did, for its notifications: kind, name, ok.
+    finished: Vec<(InstallKind, String, bool)>,
+    /// Development builds only: AFLA_DEV_SCROLL=<px> was applied.
+    dev_scrolled: bool,
+    installed_asked: bool,
+    /// WinGet is missing or failed when asked what is installed.
+    installed_error: Option<WingetError>,
+    /// The last search's answer (None: nothing searched yet).
+    results: Option<Result<Vec<Package>, WingetError>>,
+    /// The text of `results`, or of the search running.
+    searched: String,
+    searching: bool,
+    /// Every result is on show, not only the first `RESULTS_SHOWN`.
+    show_all: bool,
+    /// Counts searches, so the answer to an older one is dropped.
+    seq: u64,
+    /// Chosen programs, in the order they will install: the order they were
+    /// picked in (Pro mode can change it).
+    selected: ChosenList,
+    icons: HashMap<String, IconState>,
+    icon_queue: Arc<Mutex<VecDeque<IconJob>>>,
+    icon_workers: usize,
+    /// Pro mode, "Per program": the chosen programs to install or update with
+    /// their installer's windows (the others are silent).
+    with_installer: HashSet<String>,
+    /// The license terms are being asked, before installing or updating.
+    terms_for: Option<InstallKind>,
+    /// The Internet permission box is open (PRD §6.8).
+    consent_for: Option<InternetUse>,
+    /// The box opened by itself once in this run for each permission.
+    consent_shown: HashSet<&'static str>,
+    /// The queue of installs and updates is being worked through.
+    installing: bool,
+    /// What uninstalled programs left, shown when the queue is over.
+    pub(crate) leftovers: crate::leftovers::Review,
+}
+
+impl Programs {
+    pub fn new() -> Self {
+        let mut programs = Self::default();
+        // Development builds only: AFLA_DEV_PROGRAM_SELECT=<id,id> picks those programs
+        // (in the catalog and among the installed ones).
+        for id in dev_env("AFLA_DEV_PROGRAM_SELECT")
+            .unwrap_or_default()
+            .split(',')
+            .filter(|id| !id.is_empty())
+        {
+            let name = afla_core::winget::recommended(id).map_or(id, |app| app.name);
+            programs.selected.add(id, name);
+            programs.chosen_installed.add(id, name);
+        }
+        programs
+    }
+
+    /// Forgets the programs chosen in both tabs: the page was left for another
+    /// (the user's choice, 28/11/2026: kept until then, or until cleared).
+    pub fn clear_choices(&mut self) {
+        self.selected.clear();
+        self.chosen_installed.clear();
+        self.filter_open = false;
+        self.popup = None;
+        self.with_installer.clear();
+    }
+
+    /// Closes the filter list and what is open over the page; says whether
+    /// something was.
+    pub fn close_popups(&mut self) -> bool {
+        let open = self.filter_open || self.popup.is_some();
+        self.filter_open = false;
+        self.popup = None;
+        open
+    }
+
+    /// The space an installed program takes, when Windows knows.
+    pub fn size_of(&self, id: &str) -> Option<u64> {
+        self.sizes.get(&id.to_lowercase()).copied()
+    }
+
+    /// The name of an installed program.
+    pub fn installed_name(&self, id: &str) -> Option<String> {
+        self.installed_list
+            .iter()
+            .find(|package| package.id.eq_ignore_ascii_case(id))
+            .map(|package| package.name.clone())
+    }
+
+    /// Whether the installed program `id` is something other programs need.
+    pub fn is_system(&self, id: &str) -> bool {
+        self.installed_list
+            .iter()
+            .any(|package| package.id.eq_ignore_ascii_case(id) && package.system)
+    }
+
+    /// Id and name of every installed program WinGet updates, by name (the
+    /// others never update by themselves anyway).
+    pub fn installed_names(&self) -> Vec<(String, String)> {
+        let mut names: Vec<(String, String)> = self
+            .installed_list
+            .iter()
+            .filter(|package| package.origin == afla_core::winget::Origin::Winget)
+            .map(|package| (package.id.clone(), package.name.clone()))
+            .collect();
+        names.sort_by_key(|(_, name)| name.to_lowercase());
+        names
+    }
+
+    /// Closes the license terms box (Esc), if open; says whether it was.
+    pub fn close_terms(&mut self) -> bool {
+        self.terms_for.take().is_some() | self.consent_for.take().is_some()
+    }
+
+    fn is_installed(&self, id: &str) -> bool {
+        self.installed
+            .as_ref()
+            .is_some_and(|ids| ids.contains(&id.to_lowercase()))
+    }
+}
+
+fn cache_dir() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("icon-cache"))
+}
+
+// ---------------------------------------------------------------- Work
+
+/// The first time the page shows: asks WinGet which programs are installed,
+/// then tidies the icon cache; with icons on, gets the recommended apps' icons.
+fn opened(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
+    app.programs.installed_asked = true;
+    ask_installed(cx);
+    if s.programs.icons {
+        want_recommended_icons(app, cx);
+    }
+    // Development builds only: AFLA_DEV_PROGRAM_SEARCH=<text> searches at once.
+    if let Some(query) = dev_env("AFLA_DEV_PROGRAM_SEARCH") {
+        search(app, query, true, cx);
+    }
+}
+
+/// Asks WinGet which programs are installed (at the page's first showing, and
+/// again after installs and updates), off the window's thread.
+fn ask_installed(cx: &mut Context<AflaApp>) {
+    let task = cx
+        .background_executor()
+        .spawn(async { afla_system::winget::installed() });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |this, cx| {
+            match result {
+                Ok(list) => {
+                    let ids: HashSet<String> = list
+                        .iter()
+                        .map(|package| package.id.to_lowercase())
+                        .collect();
+                    prune_icon_cache(&ids, &this.programs.icons);
+                    this.programs.installed = Some(ids);
+                    load_local_icons(&list, cx);
+                    this.programs.installed_list = list;
+                }
+                Err(error) => this.programs.installed_error = Some(error),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+// ---------------------------------------------------------------- Installing
+
+/// "Install (N)" or "Update (N)": the license terms are asked first, once
+/// (the user's choice, 28/11/2026); then the programs go to the queue.
+pub(crate) fn request_install(app: &mut AflaApp, kind: InstallKind, cx: &mut Context<AflaApp>) {
+    if settings(cx).programs.terms_accepted {
+        start_install(app, kind, cx);
+    } else {
+        app.programs.terms_for = Some(kind);
+        cx.notify();
+    }
+}
+
+/// Whether `id` installs without its installer's windows: always in Base; in
+/// Pro as the user chose, for all or program by program.
+fn installs_silently(app: &AflaApp, id: &str, s: Settings) -> bool {
+    match (s.mode, s.programs.install_mode) {
+        (UiMode::Base, _) | (UiMode::Pro, InstallMode::Silent) => true,
+        (UiMode::Pro, InstallMode::Interactive) => false,
+        (UiMode::Pro, InstallMode::PerProgram) => !app.programs.with_installer.contains(id),
+    }
+}
+
+/// The chosen programs with how each goes (silent or with its installer),
+/// taken out of the choice: to install (Catalog), to update (those of the
+/// chosen installed programs with a newer version) or to uninstall.
+pub(crate) fn take_chosen(
+    app: &mut AflaApp,
+    kind: InstallKind,
+    s: Settings,
+) -> Vec<(String, String, bool)> {
+    let chosen = match kind {
+        InstallKind::Install => app.programs.selected.take(),
+        InstallKind::Update => {
+            let updatable = updatable_ids(&app.programs);
+            app.programs
+                .chosen_installed
+                .take()
+                .into_iter()
+                .filter(|(id, _)| updatable.contains(&id.to_lowercase()))
+                .collect()
+        }
+        InstallKind::Uninstall => app.programs.chosen_installed.take(),
+    };
+    let programs = chosen
+        .into_iter()
+        .map(|(id, name)| {
+            let silent = installs_silently(app, &id, s);
+            (id, name, silent)
+        })
+        .collect();
+    app.programs.with_installer.clear();
+    app.programs.popup = None;
+    programs
+}
+
+/// Lowercase ids of the installed programs with a newer version.
+pub(crate) fn updatable_ids(programs: &Programs) -> HashSet<String> {
+    programs
+        .installed_list
+        .iter()
+        // Only WinGet updates (with its own catalog); the Store updates its apps.
+        .filter(|package| package.available.is_some() && package.origin == Origin::Winget)
+        .map(|package| package.id.to_lowercase())
+        .collect()
+}
+
+/// Moves the chosen programs to the queue (the choice empties: the downloads
+/// panel follows them) and starts it.
+pub(crate) fn start_install(app: &mut AflaApp, kind: InstallKind, cx: &mut Context<AflaApp>) {
+    let programs = take_chosen(app, kind, settings(cx));
+    let traced = kind == InstallKind::Uninstall && !settings(cx).programs.skip_leftovers;
+    // Uninstalling: the traces window opens now and follows each program
+    // (unless the user unticked the search).
+    if traced {
+        let names: Vec<(String, String)> = programs
+            .iter()
+            .map(|(id, name, _)| (id.clone(), name.clone()))
+            .collect();
+        app.programs.leftovers = crate::leftovers::Review::start(&names);
+    }
+    // The traces window shows each uninstall already; the downloads panel
+    // would open under it.
+    if !traced {
+        app.show_downloads(cx);
+    }
+    // A notification at the end (in the bell; also Windows' when the app
+    // isn't in front).
+    queue(app, kind, programs, true, cx);
+}
+
+/// Puts programs in the queue of the downloads panel and starts it. With
+/// `notify` (the schedule), a notification tells how it went at the end.
+pub(crate) fn queue(
+    app: &mut AflaApp,
+    kind: InstallKind,
+    programs: Vec<(String, String, bool)>,
+    notify: bool,
+    cx: &mut Context<AflaApp>,
+) {
+    let queued = programs
+        .into_iter()
+        .map(|(id, name, silent)| Download {
+            notify,
+            ..Download::queued(id, name, kind, silent)
+        })
+        .collect();
+    downloads::enqueue(cx, queued);
+    run_queue(app, cx);
+}
+
+/// What WinGet has shown so far for the program it works on.
+#[derive(Clone, Copy, Debug, Default)]
+struct Live {
+    percent: Option<u8>,
+    sizes: Option<(u64, u64)>,
+    speed: SpeedMeter,
+    /// The download is over and WinGet works on: the installer runs.
+    installing: bool,
+}
+
+impl Live {
+    fn read(&mut self, event: InstallEvent, seconds: f64) {
+        match event {
+            // Before the download: finding the package and starting the
+            // download (a few seconds). After it: the installer.
+            InstallEvent::Busy => self.installing |= self.percent.is_some(),
+            InstallEvent::Percent(percent) => self.percent = Some(percent),
+            InstallEvent::Bytes { done, total } => {
+                self.sizes = Some((done, total));
+                self.speed.sample(seconds, done);
+            }
+        }
+    }
+
+    fn show(self, download: &mut Download) {
+        // Uninstalling downloads nothing: it is under way from the start.
+        if download.kind == InstallKind::Uninstall {
+            download.state = DownloadState::Installing;
+            return;
+        }
+        download.progress = self.percent.map_or(0., |percent| f32::from(percent) / 100.);
+        download.sizes = self.sizes;
+        download.speed = self.speed.bytes_per_second();
+        download.state = match self.percent {
+            _ if self.installing => DownloadState::Installing,
+            Some(100) => DownloadState::Installing,
+            Some(_) => DownloadState::Downloading,
+            None => DownloadState::Preparing,
+        };
+    }
+}
+
+/// Installs and updates the programs in the queue, one at a time (WinGet runs
+/// one install at once), each off the window's thread. Every result goes to
+/// the log; at the end WinGet is asked again what is installed.
+fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.programs.installing {
+        return;
+    }
+    app.programs.installing = true;
+    cx.spawn(async move |this, cx| {
+        while let Some(job) = cx.update(downloads::start_next) {
+            let progress = Arc::new(Mutex::new(Live::default()));
+            let shared = progress.clone();
+            let (id, kind, silent) = (job.id.clone(), job.kind, job.silent);
+            // With the traces window following this program: Windows' entry,
+            // read before it goes, tells what to look for afterwards.
+            let traced = kind == InstallKind::Uninstall
+                && this
+                    .update(cx, |this, cx| {
+                        let traced = this.programs.leftovers.has(&job.id);
+                        if traced {
+                            this.programs
+                                .leftovers
+                                .set(&job.id, crate::leftovers::Progress::Uninstalling);
+                            cx.notify();
+                        }
+                        traced
+                    })
+                    .unwrap_or(false);
+            let search = if traced {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                Some(
+                    cx.background_executor()
+                        .spawn(async move { crate::leftovers::search_for(&id, &name) })
+                        .await,
+                )
+            } else {
+                None
+            };
+            // Uninstalling: whether Windows lists the program now, to check
+            // afterwards if it really went (some uninstallers end with a code
+            // other than 0 when all went well: Chromium's 19).
+            let listed = if kind == InstallKind::Uninstall {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                cx.background_executor()
+                    .spawn(async move { crate::leftovers::still_installed(&id, &name) })
+                    .await
+            } else {
+                false
+            };
+            let task = cx.background_executor().spawn(async move {
+                let started = Instant::now();
+                afla_system::winget::install(kind, &id, silent, |event| {
+                    if let Ok(mut live) = shared.lock() {
+                        live.read(event, started.elapsed().as_secs_f64());
+                    }
+                })
+            });
+            // The panel follows what WinGet shows, five times a second.
+            let watch_id = job.id.clone();
+            let watch = progress.clone();
+            let watcher = cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(200))
+                        .await;
+                    let live = watch.lock().map(|live| *live).unwrap_or_default();
+                    cx.update(|cx| {
+                        downloads::update(cx, &watch_id, |download| live.show(download))
+                    });
+                }
+            });
+            let mut result = task.await;
+            drop(watcher);
+            if listed && result.is_err() {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                let gone = cx
+                    .background_executor()
+                    .spawn(async move {
+                        // Some take a moment to remove their entry.
+                        for _ in 0..3 {
+                            if !crate::leftovers::still_installed(&id, &name) {
+                                return true;
+                            }
+                            std::thread::sleep(Duration::from_secs(2));
+                        }
+                        false
+                    })
+                    .await;
+                if gone {
+                    let code = result
+                        .err()
+                        .map(|error| error.to_string())
+                        .unwrap_or_default();
+                    let _ = this.update(cx, |_, cx| {
+                        let tr = crate::i18n::tr(cx);
+                        crate::logs::info(
+                            cx,
+                            LogTag::Install,
+                            tr.log_uninstall_checked
+                                .replace("{name}", &job.name)
+                                .replace("{code}", &code),
+                        );
+                    });
+                    result = Ok(());
+                }
+            }
+            let ok = cx.update(|cx| finish(&job, result, cx));
+            if let Some(search) = search {
+                let id = job.id.clone();
+                if ok {
+                    let _ = this.update(cx, |this, cx| {
+                        this.programs
+                            .leftovers
+                            .set(&id, crate::leftovers::Progress::Searching);
+                        cx.notify();
+                    });
+                    let found = cx
+                        .background_executor()
+                        .spawn(async move { crate::leftovers::find_after_uninstall(&search) })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.programs.leftovers.found(&id, found);
+                        cx.notify();
+                    });
+                } else {
+                    let _ = this.update(cx, |this, cx| {
+                        this.programs
+                            .leftovers
+                            .set(&id, crate::leftovers::Progress::Failed);
+                        cx.notify();
+                    });
+                }
+            }
+            if job.notify {
+                let _ = this.update(cx, |this, _| {
+                    this.programs.finished.push((kind, job.name.clone(), ok));
+                });
+            }
+        }
+        let _ = this.update(cx, |this, cx| {
+            this.programs.installing = false;
+            // One notification for each kind of work done in the run.
+            let finished = std::mem::take(&mut this.programs.finished);
+            for (kind, action) in [
+                (InstallKind::Install, ProgramAction::Install),
+                (InstallKind::Update, ProgramAction::Update),
+                (InstallKind::Uninstall, ProgramAction::Uninstall),
+            ] {
+                let names = |want: bool| -> Vec<String> {
+                    finished
+                        .iter()
+                        .filter(|(done, _, ok)| *done == kind && *ok == want)
+                        .map(|(_, name, _)| name.clone())
+                        .collect()
+                };
+                let (done, failed) = (names(true), names(false));
+                if !done.is_empty() || !failed.is_empty() {
+                    crate::notifications::report_programs_finished(cx, action, done, failed);
+                }
+            }
+            // What the uninstallers removed meanwhile leaves the traces window.
+            for group in this.programs.leftovers.groups.iter_mut() {
+                group.items.retain(|item| {
+                    item.path()
+                        .is_none_or(|path| std::fs::symlink_metadata(path).is_ok())
+                });
+            }
+            ask_installed(cx);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// One program done: its line in the panel and in the log (Install tag).
+/// Says whether it went well.
+fn finish(job: &Download, result: Result<(), WingetError>, cx: &mut App) -> bool {
+    let tr = crate::i18n::tr(cx);
+    let ok = result.is_ok();
+    downloads::update(cx, &job.id, |download| {
+        download.progress = 1.;
+        download.state = if ok {
+            DownloadState::Done
+        } else {
+            DownloadState::Failed
+        };
+    });
+    let text = match (job.kind, ok) {
+        (InstallKind::Install, true) => tr.log_installed,
+        (InstallKind::Update, true) => tr.log_updated,
+        (InstallKind::Install, false) => tr.log_install_failed,
+        (InstallKind::Update, false) => tr.log_update_failed,
+        (InstallKind::Uninstall, true) => tr.log_uninstalled,
+        (InstallKind::Uninstall, false) => tr.log_uninstall_failed,
+    }
+    .replace("{name}", &job.name);
+    match result {
+        Ok(()) => crate::logs::info(cx, LogTag::Install, text),
+        Err(error) => crate::logs::error(cx, LogTag::Install, format!("{text}: {error}")),
+    }
+    ok
+}
+
+/// Before the first install or update: the license terms WinGet asks to
+/// accept. "Accept and continue" remembers it and goes on; a click outside or
+/// "Cancel" leaves the choice as it was.
+pub fn terms_dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let kind = app.programs.terms_for?;
+    let p = ui.p;
+    let panel = card(&p)
+        .id("programs-terms")
+        .w(size_px(500.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(crate::widgets::icon_badge(
+                    IconName::FileText,
+                    p.red,
+                    40.,
+                    &p,
+                ))
+                .child(section_title(tr.terms_title)),
+        )
+        .child(body_text(tr.terms_text, &p))
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(crate::widgets::button(
+                    "programs-terms-cancel",
+                    tr.cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.programs.terms_for = None;
+                        cx.notify();
+                    }),
+                    ui,
+                    cx,
+                ))
+                .child(crate::widgets::button(
+                    "programs-terms-accept",
+                    tr.terms_accept,
+                    Some(IconName::Check),
+                    ButtonKind::Primary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.programs.terms_for = None;
+                        settings_store::save_view(cx, |s| s.programs.terms_accepted = true);
+                        start_install(this, kind, cx);
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    Some(crate::app::modal(
+        "programs-terms-backdrop",
+        panel,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.programs.terms_for = None;
+            cx.notify();
+        }),
+    ))
+}
+
+/// The texts of one Internet permission: title, then what it connects to, why
+/// and what the server receives (Pro adds the addresses).
+fn consent_texts(what: InternetUse, tr: &'static Tr, s: Settings) -> (&'static str, &'static str) {
+    let pro = s.mode == UiMode::Pro;
+    match what {
+        InternetUse::Programs => (
+            tr.net_programs_title,
+            if pro {
+                tr.net_programs_pro
+            } else {
+                tr.net_programs_base
+            },
+        ),
+        InternetUse::Icons => (
+            tr.net_icons_title,
+            if pro {
+                tr.net_icons_pro
+            } else {
+                tr.net_icons_base
+            },
+        ),
+    }
+}
+
+/// Opens the permission box by itself the first time, once per run.
+fn ask_once(app: &mut AflaApp, what: InternetUse, s: Settings, cx: &mut Context<AflaApp>) {
+    let key = match what {
+        InternetUse::Programs => "programs",
+        InternetUse::Icons => "icons",
+    };
+    if s.internet.get(what) == Consent::Unasked
+        && app.programs.consent_for.is_none()
+        && app.programs.consent_shown.insert(key)
+    {
+        app.programs.consent_for = Some(what);
+        cx.notify();
+    }
+}
+
+/// Saves the answer. Allowed: the page loads what it needs.
+fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Context<AflaApp>) {
+    app.programs.consent_for = None;
+    let consent = if allow {
+        Consent::Allowed
+    } else {
+        Consent::NotNow
+    };
+    settings_store::update(cx, |s| s.internet.set(what, consent));
+    if allow && what == InternetUse::Icons && app.programs.installed_asked {
+        want_recommended_icons(app, cx);
+        want_result_icons(app, cx);
+    }
+    cx.notify();
+}
+
+/// After "Not now": the explanation and the Allow button, in the page.
+fn consent_card(
+    what: InternetUse,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let (title, text) = consent_texts(what, tr, s);
+    card(&p)
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(crate::widgets::icon_badge(IconName::Globe, p.red, 40., &p))
+                .child(section_title(title)),
+        )
+        .child(body_text(text, &p))
+        .child(h_flex().justify_end().child(crate::widgets::button(
+            match what {
+                InternetUse::Programs => "net-allow-programs",
+                InternetUse::Icons => "net-allow-icons",
+            },
+            tr.net_allow,
+            Some(IconName::Check),
+            ButtonKind::Primary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| answer_consent(this, what, true, cx)),
+            ui,
+            cx,
+        )))
+}
+
+/// The first time a feature would use the Internet: who it connects to, why
+/// and what the server receives. "Allow" or "Not now"; a click outside or Esc
+/// closes it and asks again next time.
+pub fn consent_dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let what = app.programs.consent_for?;
+    let p = ui.p;
+    let (title, text) = consent_texts(what, tr, s);
+    let panel = card(&p)
+        .id("net-consent")
+        .w(size_px(500.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(crate::widgets::icon_badge(IconName::Globe, p.red, 40., &p))
+                .child(section_title(title)),
+        )
+        .child(body_text(text, &p))
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(crate::widgets::button(
+                    "net-consent-not-now",
+                    tr.net_not_now,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        answer_consent(this, what, false, cx)
+                    }),
+                    ui,
+                    cx,
+                ))
+                .child(crate::widgets::button(
+                    "net-consent-allow",
+                    tr.net_allow,
+                    Some(IconName::Check),
+                    ButtonKind::Primary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        answer_consent(this, what, true, cx)
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    Some(crate::app::modal(
+        "net-consent-backdrop",
+        panel,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.programs.consent_for = None;
+            cx.notify();
+        }),
+    ))
+}
+
+/// Deletes the cached icons of programs that are neither recommended nor
+/// installed, except those shown since the app started.
+fn prune_icon_cache(installed: &HashSet<String>, shown: &HashMap<String, IconState>) {
+    let Some(dir) = cache_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let files: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .collect();
+    let in_use: HashSet<String> = shown.keys().map(|id| icon_file_name(id)).collect();
+    for file in icons_to_remove(&files, installed) {
+        if !in_use.contains(&file) {
+            let _ = std::fs::remove_file(dir.join(file));
+        }
+    }
+}
+
+/// The search box changed (`now`: Enter was pressed): searches WinGet after a
+/// short pause, off the window's thread.
+pub fn search(app: &mut AflaApp, text: String, now: bool, cx: &mut Context<AflaApp>) {
+    // Without the "Programs" permission, WinGet is never called (PRD §6.8).
+    if !settings(cx).internet.programs.allowed() {
+        return;
+    }
+    let query = text.trim().to_string();
+    let programs = &mut app.programs;
+    programs.seq += 1;
+    let seq = programs.seq;
+    if query.chars().count() < MIN_QUERY_CHARS {
+        programs.searching = false;
+        programs.results = None;
+        programs.searched = query;
+        cx.notify();
+        return;
+    }
+    // Enter searches at once even if a search for the same text is waiting or
+    // running: that one's answer is dropped by the count above.
+    programs.searching = true;
+    programs.searched = query.clone();
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        if !now {
+            cx.background_executor().timer(SEARCH_DELAY).await;
+        }
+        // A newer key press took over.
+        let current = this
+            .update(cx, |this, _| this.programs.seq == seq)
+            .unwrap_or(false);
+        if !current {
+            return;
+        }
+        let asked = query.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move { afla_system::winget::search(&asked) })
+            .await;
+        let _ = this.update(cx, |this, cx| {
+            if this.programs.seq != seq {
+                return;
+            }
+            this.programs.searching = false;
+            this.programs.results = Some(result);
+            this.programs.show_all = false;
+            // Icons still waiting for the old results aren't needed any more.
+            drop_result_icon_jobs(this);
+            if settings(cx).programs.icons {
+                want_result_icons(this, cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// "Show icons" on or off (kept in the settings). Turned on, the icons of the
+/// apps on show are fetched.
+fn toggle_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    settings_store::update(cx, |s| s.programs.icons = !s.programs.icons);
+    if settings(cx).programs.icons {
+        want_recommended_icons(app, cx);
+        want_result_icons(app, cx);
+    } else if let Ok(mut queue) = app.programs.icon_queue.lock() {
+        // Nothing more is downloaded; those waiting can be asked again later.
+        for job in queue.drain(..) {
+            app.programs.icons.remove(&job.id.to_lowercase());
+        }
+    }
+    cx.notify();
+}
+
+fn want_recommended_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    for recommended in &RECOMMENDED {
+        want_icon(app, recommended.id, Some(recommended.site), false, cx);
+    }
+}
+
+/// The icons of the results on show (the first `RESULTS_SHOWN`, or all after
+/// "Show all"): Google sees only the sites of programs the user is looking at.
+fn want_result_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let ids: Vec<String> = match &app.programs.results {
+        Some(Ok(found)) => {
+            let shown = if app.programs.show_all {
+                found.len()
+            } else {
+                found.len().min(RESULTS_SHOWN)
+            };
+            found[..shown]
+                .iter()
+                .map(|package| package.id.clone())
+                .collect()
+        }
+        _ => return,
+    };
+    for id in ids {
+        let site = afla_core::winget::recommended(&id).map(|app| app.site);
+        want_icon(app, &id, site, true, cx);
+    }
+}
+
+/// Takes the search results' icons that haven't started out of the queue.
+fn drop_result_icon_jobs(app: &mut AflaApp) {
+    let Ok(mut queue) = app.programs.icon_queue.lock() else {
+        return;
+    };
+    let mut kept = VecDeque::new();
+    for job in queue.drain(..) {
+        if job.for_result {
+            app.programs.icons.remove(&job.id.to_lowercase());
+        } else {
+            kept.push_back(job);
+        }
+    }
+    *queue = kept;
+}
+
+/// Shows the cached icon, or puts it in line to be downloaded.
+fn want_icon(
+    app: &mut AflaApp,
+    id: &str,
+    site: Option<&'static str>,
+    for_result: bool,
+    cx: &mut Context<AflaApp>,
+) {
+    let key = id.to_lowercase();
+    if app.programs.icons.contains_key(&key) {
+        return;
+    }
+    if let Some(path) = cache_dir().map(|dir| dir.join(icon_file_name(id)))
+        && path.is_file()
+    {
+        app.programs.icons.insert(key, IconState::Ready(path));
+        return;
+    }
+    // Without the "Program icons" permission, Google is never asked (PRD §6.8).
+    if !settings(cx).internet.icons.allowed() {
+        return;
+    }
+    app.programs.icons.insert(key, IconState::Loading);
+    if let Ok(mut queue) = app.programs.icon_queue.lock() {
+        queue.push_back(IconJob {
+            id: id.to_string(),
+            site,
+            for_result,
+        });
+    }
+    while app.programs.icon_workers < ICON_WORKERS {
+        app.programs.icon_workers += 1;
+        let queue = app.programs.icon_queue.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let job = queue.lock().ok().and_then(|mut queue| queue.pop_front());
+                let Some(job) = job else {
+                    break;
+                };
+                let id = job.id.to_lowercase();
+                // Icons turned off meanwhile (also with Ctrl+Z): nothing more is downloaded.
+                let on = this
+                    .update(cx, |_, cx| settings(cx).programs.icons)
+                    .unwrap_or(false);
+                if !on {
+                    let _ = this.update(cx, |this, _| this.programs.icons.remove(&id));
+                    continue;
+                }
+                let path = cx
+                    .background_executor()
+                    .spawn(async move { download_icon(&job) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let state = match path {
+                        Some(path) => IconState::Ready(path),
+                        None => IconState::Missing,
+                    };
+                    this.programs.icons.insert(id, state);
+                    cx.notify();
+                });
+            }
+            let _ = this.update(cx, |this, _| this.programs.icon_workers -= 1);
+        })
+        .detach();
+    }
+}
+
+/// Finds the program's website (recommended apps know theirs), downloads its
+/// icon and keeps it in the icon cache. Runs off the window's thread.
+fn download_icon(job: &IconJob) -> Option<PathBuf> {
+    let site = match job.site {
+        Some(site) => site.to_string(),
+        None => afla_system::winget::homepage(&job.id).ok()??,
+    };
+    let png = afla_system::winget::favicon(&site).ok()?;
+    let dir = cache_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(icon_file_name(&job.id));
+    std::fs::write(&path, png).ok()?;
+    Some(path)
+}
+
+fn toggle_selected(app: &mut AflaApp, id: &str, name: &str, cx: &mut Context<AflaApp>) {
+    app.programs.selected.toggle(id, name);
+    cx.notify();
+}
+
+// ---------------------------------------------------------------- Drawing
+
+pub fn render(
+    app: &mut AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    // Startup needs no Internet (PRD §6.4).
+    if s.programs.startup_view {
+        return crate::startup_page::render(app, ui, tr, s, cx);
+    }
+    // Without the "Programs" permission the page only explains and offers
+    // Allow; the first visit also opens the box (PRD §6.8).
+    if !s.internet.programs.allowed() {
+        ask_once(app, InternetUse::Programs, s, cx);
+        let info = Page::Programs.info(s.language, s.mode);
+        return crate::widgets::page_with_sticky(
+            "programs",
+            Some(PAGE_MAX_WIDTH),
+            page_header(info.title, tr.programs_subtitle_base, &p).into_any_element(),
+            tabs(app, ui, tr, s, cx).into_any_element(),
+            vec![consent_card(InternetUse::Programs, ui, tr, s, cx).into_any_element()],
+            &ui.scroll,
+            &p,
+            cx,
+        )
+        .into_any_element();
+    }
+    if s.programs.icons && !s.internet.icons.allowed() {
+        ask_once(app, InternetUse::Icons, s, cx);
+    }
+    if !app.programs.installed_asked {
+        opened(app, s, cx);
+    }
+    let info = Page::Programs.info(s.language, s.mode);
+    let subtitle = match s.mode {
+        UiMode::Base => tr.programs_subtitle_base,
+        UiMode::Pro => tr.programs_subtitle_pro,
+    };
+    // The title, with the automatic updates on its right, scrolls away; only
+    // the bar under it stays at the top (proposal 7, the user's choice of
+    // 28/11/2026: half the page used to stay still).
+    let auto = crate::schedule::file(cx).auto;
+    let top = h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_end()
+        .child(
+            div()
+                .flex_1()
+                .min_w(size_px(260.))
+                .child(page_header(info.title, subtitle, &p)),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(div().size(size_px(7.)).rounded_full().bg(if auto.enabled {
+                            p.green
+                        } else {
+                            p.track
+                        }))
+                        .child(crate::schedule::summary(&auto, tr)),
+                )
+                .child(button(
+                    "programs-auto",
+                    tr.sched_title,
+                    Some(IconName::CalendarClock),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedule(cx)),
+                    ui,
+                    cx,
+                )),
+        );
+    let bar = if s.programs.installed_view {
+        installed_bar(app, ui, tr, s, cx)
+    } else {
+        toolbar(app, ui, tr, s, cx)
+    };
+    let mut blocks = Vec::new();
+    let missing = matches!(app.programs.installed_error, Some(WingetError::Missing))
+        || matches!(app.programs.results, Some(Err(WingetError::Missing)));
+    if missing {
+        blocks.push(winget_missing(tr, &p).into_any_element());
+    }
+    if s.programs.installed_view {
+        blocks.push(installed_card(app, ui, tr, s, cx).into_any_element());
+    } else {
+        if s.programs.icons && !s.internet.icons.allowed() {
+            blocks.push(consent_card(InternetUse::Icons, ui, tr, s, cx).into_any_element());
+        } else if s.programs.icons {
+            blocks.push(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(tr.programs_icons_note)
+                    .into_any_element(),
+            );
+        }
+        if app.programs.searched.chars().count() >= MIN_QUERY_CHARS {
+            blocks.push(results(app, ui, tr, s, cx).into_any_element());
+        }
+        blocks.push(recommended_card(app, ui, tr, s, cx).into_any_element());
+    }
+    let kind = if s.programs.installed_view {
+        InstallKind::Update
+    } else {
+        InstallKind::Install
+    };
+    // Room under the last block, so the bar at the bottom covers nothing.
+    if !chosen_list(&app.programs, kind).is_empty() {
+        blocks.push(div().h(size_px(64.)).into_any_element());
+    }
+    // Development builds only: AFLA_DEV_SCROLL=<px> opens the page scrolled
+    // that far, once the list is long enough (to see the bar pinned).
+    if !app.programs.dev_scrolled
+        && let Some(want) = dev_env("AFLA_DEV_SCROLL").and_then(|v| v.parse::<f32>().ok())
+        && f32::from(ui.scroll.max_offset().y) >= want
+    {
+        ui.scroll.set_offset(point(px(0.), px(-want)));
+        app.programs.dev_scrolled = true;
+    }
+    let page = crate::widgets::page_with_sticky(
+        "programs",
+        Some(PAGE_MAX_WIDTH),
+        top.into_any_element(),
+        bar.into_any_element(),
+        blocks,
+        &ui.scroll,
+        &p,
+        cx,
+    );
+    // The filter list closes with a click anywhere else.
+    let catcher = app.programs.filter_open.then(|| {
+        div()
+            .id("programs-filter-catcher")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.programs.filter_open = false;
+                cx.notify();
+            }))
+    });
+    div()
+        .relative()
+        .size_full()
+        .child(page)
+        .children(catcher)
+        .children(crate::programs_bar::floating_bar(app, ui, tr, s, cx))
+        .children(crate::programs_bar::popup(app, ui, tr, s, cx))
+        .into_any_element()
+}
+
+/// Catalog or Installed; the choice is kept.
+fn tabs(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let installed_label: SharedString = match &app.programs.installed {
+        Some(_) => format!(
+            "{} ({})",
+            tr.programs_installed_tab,
+            app.programs.installed_list.len()
+        )
+        .into(),
+        None => tr.programs_installed_tab.into(),
+    };
+    // 0 Catalog, 1 Installed, 2 Startup.
+    let current = if s.programs.startup_view {
+        2
+    } else {
+        s.programs.installed_view as u8
+    };
+    segmented(
+        "programs-view",
+        vec![
+            (0u8, tr.programs_catalog_tab.into()),
+            (1, installed_label),
+            (2, tr.startup_tab.into()),
+        ],
+        current,
+        ui,
+        cx,
+        |view, cx| {
+            settings_store::save_view(cx, |s| {
+                s.programs.startup_view = view == 2;
+                if view < 2 {
+                    s.programs.installed_view = view == 1;
+                }
+            })
+        },
+    )
+}
+
+/// The tabs alone, for the pages that have no other bar.
+pub(crate) fn tabs_bar(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    tabs(app, ui, tr, s, cx)
+}
+
+/// The bar of the installed programs, the one part that stays at the top:
+/// tabs, search, the filter list and the layout (with icons).
+fn installed_bar(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let typed = !app.installed_query.read(cx).value().is_empty();
+    let field = h_flex()
+        .flex_1()
+        .min_w(size_px(160.))
+        .h(size_px(38.))
+        .pl_3()
+        .pr_1()
+        .gap_2()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .bg(p.surface)
+        .border_1()
+        .border_color(if typed { p.red } else { p.border_strong })
+        .child(
+            Icon::new(IconName::Search)
+                .size(size_px(15.))
+                .text_color(if typed { p.red } else { p.dim }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&app.installed_query).appearance(false)),
+        )
+        .when(typed, |field| {
+            field.child(crate::widgets::icon_button(
+                "installed-search-clear",
+                IconName::Close,
+                tr.programs_clear_search,
+                28.,
+                p.surface,
+                Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.installed_query
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    cx.notify();
+                }))),
+                ui,
+                cx,
+            ))
+        });
+    let layout = layout_choice(
+        "programs-layout",
+        s.programs.installed_layout,
+        ui,
+        tr,
+        cx,
+        |layout, cx| settings_store::save_view(cx, |s| s.programs.installed_layout = layout),
+    );
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(tabs(app, ui, tr, s, cx))
+        .child(field)
+        .when(app.programs.installed.is_some(), |bar| {
+            bar.child(filter_menu(app, ui, tr, s, cx)).child(layout)
+        })
+}
+
+/// The filters, in order, and their names.
+const FILTERS: [InstalledFilter; 3] = [
+    InstalledFilter::All,
+    InstalledFilter::Updates,
+    InstalledFilter::UpToDate,
+];
+
+fn filter_name(filter: InstalledFilter, tr: &'static Tr) -> &'static str {
+    match filter {
+        InstalledFilter::All => tr.programs_filter_all,
+        InstalledFilter::Updates => tr.programs_filter_updates,
+        InstalledFilter::UpToDate => tr.programs_filter_current,
+    }
+}
+
+/// The filter of the installed programs as a list (all, to update, up to
+/// date, with how many each), the user's request of 28/11/2026: a click opens
+/// it; the wheel over the button goes through the filters without opening it.
+fn filter_menu(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let list = &app.programs.installed_list;
+    let show_system = s.programs.show_system;
+    let count = |filter: InstalledFilter| {
+        list.iter()
+            .filter(|package| (show_system || !package.system) && filter.keeps(package))
+            .count()
+    };
+    let current = s.programs.installed_filter;
+    let open = app.programs.filter_open;
+    let button = h_flex()
+        .id("programs-filter")
+        .role(Role::Button)
+        .aria_label(format!(
+            "{}: {}",
+            tr.programs_filter_label,
+            filter_name(current, tr)
+        ))
+        .h(size_px(38.))
+        .pl_3()
+        .pr_2()
+        .gap_2()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .cursor_pointer()
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tr.programs_filter_wheel).build(window, cx)
+        })
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.programs.filter_open = !this.programs.filter_open;
+            cx.notify();
+        }))
+        .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+            // Down: the next filter; up: the one before. The page doesn't scroll.
+            let steps = this.programs.filter_wheel.steps(event.delta);
+            if steps != 0 {
+                let now = settings(cx).programs.installed_filter;
+                let at = FILTERS
+                    .iter()
+                    .position(|filter| *filter == now)
+                    .unwrap_or(0) as i32;
+                // Past the last it starts again from the first, and the other way.
+                let next = FILTERS[(at - steps).rem_euclid(FILTERS.len() as i32) as usize];
+                if next != now {
+                    settings_store::save_view(cx, |s| s.programs.installed_filter = next);
+                }
+            }
+            cx.stop_propagation();
+        }))
+        .child(
+            Icon::new(IconName::ListFilter)
+                .size(size_px(15.))
+                .text_color(p.red),
+        )
+        // Room for the longest name and three digits: changing filter doesn't
+        // change the button's size.
+        .child(
+            div()
+                .w(size_px(104.))
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(filter_name(current, tr)),
+        )
+        .child(
+            div()
+                .w(size_px(28.))
+                .flex()
+                .justify_end()
+                .font_family(crate::widgets::MONO)
+                .text_xs()
+                .text_color(p.dim)
+                .child(count(current).to_string()),
+        )
+        .child(
+            Icon::new(IconName::ChevronsUpDown)
+                .size(size_px(14.))
+                .text_color(p.dim),
+        );
+    let button = glow(
+        button,
+        "programs-filter",
+        GlowKind::Control,
+        Rest {
+            border: if open { p.border_strong } else { p.border },
+            ..Rest::on(p.background)
+        },
+        ui,
+        cx,
+    );
+    let menu = open.then(|| {
+        let mut rows = v_flex()
+            .id("programs-filter-list")
+            .w(size_px(300.))
+            .p_1p5()
+            .gap_0p5()
+            .rounded(px(R_TILE))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border_strong)
+            .shadow(p.card_shadow())
+            .occlude()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let steps = this.programs.filter_wheel.steps(event.delta);
+                if steps != 0 {
+                    let now = settings(cx).programs.installed_filter;
+                    let at = FILTERS
+                        .iter()
+                        .position(|filter| *filter == now)
+                        .unwrap_or(0) as i32;
+                    // Past the last it starts again from the first, and the other way.
+                    let next = FILTERS[(at - steps).rem_euclid(FILTERS.len() as i32) as usize];
+                    settings_store::save_view(cx, |s| s.programs.installed_filter = next);
+                }
+                cx.stop_propagation();
+            }));
+        for filter in FILTERS {
+            let on = filter == current;
+            let key = format!("programs-filter-{filter:?}");
+            let row = h_flex()
+                .id(ElementId::Name(key.clone().into()))
+                .gap_3()
+                .items_center()
+                .px_3()
+                .py_2()
+                .rounded(px(R_CONTROL))
+                .border_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.programs.filter_open = false;
+                    settings_store::save_view(cx, |s| s.programs.installed_filter = filter);
+                    cx.notify();
+                }))
+                .child(div().flex_1().text_sm().child(filter_name(filter, tr)))
+                .child(
+                    div()
+                        .font_family(crate::widgets::MONO)
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(count(filter).to_string()),
+                )
+                .child(div().w(size_px(14.)).children(on.then(|| {
+                    Icon::new(IconName::Check)
+                        .size(size_px(14.))
+                        .text_color(p.red)
+                })));
+            let rest = if on {
+                Rest::selected(&p)
+            } else {
+                Rest::on(p.surface)
+            };
+            rows = rows.child(glow(row, key, GlowKind::Control, rest, ui, cx));
+        }
+        // Apart from the three filters: runtimes, drivers, SDKs, codecs (off at
+        // first; the wheel goes through the filters only).
+        rows = rows
+            .child(div().h(px(1.)).mx_2().my_1().bg(p.border))
+            .child(
+                h_flex()
+                    .id("programs-show-system")
+                    .gap_3()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(R_CONTROL))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(p.raised))
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        settings_store::save_view(cx, |s| {
+                            s.programs.show_system = !s.programs.show_system
+                        });
+                    }))
+                    .child(crate::programs_bar::check_box(show_system, &p))
+                    .child(div().flex_1().text_sm().child(tr.programs_show_system))
+                    .child(
+                        div()
+                            .font_family(crate::widgets::MONO)
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(
+                                list.iter()
+                                    .filter(|package| package.system)
+                                    .count()
+                                    .to_string(),
+                            ),
+                    ),
+            );
+        deferred(div().absolute().top(size_px(44.)).left_0().child(rows)).with_priority(3)
+    });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(button)
+        .children(menu)
+        .into_any_element()
+}
+
+/// The catalog's bar: tabs, search box and the "Show icons" switch.
+fn toolbar(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let typed = !app.program_query.read(cx).value().is_empty();
+    let field = h_flex()
+        .flex_1()
+        // Narrow windows or big text: the switch goes under it instead of pushing it out.
+        .min_w(size_px(140.))
+        .h(size_px(38.))
+        .pl_3()
+        .pr_1()
+        .gap_2()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .bg(p.surface)
+        .border_1()
+        .border_color(if typed { p.red } else { p.border_strong })
+        .child(
+            Icon::new(IconName::Search)
+                .size(size_px(15.))
+                .text_color(if typed { p.red } else { p.dim }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&app.program_query).appearance(false)),
+        )
+        .when(typed, |field| {
+            // Grey, red with the glow under the mouse, as every search's X.
+            field.child(crate::widgets::icon_button(
+                "program-search-clear",
+                IconName::Close,
+                tr.programs_clear_search,
+                28.,
+                p.surface,
+                Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.program_query
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    search(this, String::new(), true, cx);
+                }))),
+                ui,
+                cx,
+            ))
+        });
+    let icons = h_flex()
+        .gap_3()
+        .items_center()
+        .flex_shrink_0()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr.programs_show_icons),
+        )
+        .child(switch(
+            "programs-icons",
+            s.programs.icons,
+            |this, _, cx| toggle_icons(this, cx),
+            ui,
+            cx,
+        ));
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(tabs(app, ui, tr, s, cx))
+        .child(field)
+        .child(icons)
+}
+
+fn winget_missing(tr: &'static Tr, p: &Palette) -> Div {
+    card(p)
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    Icon::new(IconName::CircleAlert)
+                        .size(size_px(18.))
+                        .text_color(p.red),
+                )
+                .child(section_title(tr.programs_winget_missing_title)),
+        )
+        .child(body_text(tr.programs_winget_missing, p))
+}
+
+/// Pro mode, "Order and mode" over the bar of the chosen programs: how they
+/// install (silent, with their installers, or program by program: the user's
+/// choice, 28/11/2026; Base always installs silently) and their order,
+/// changed with the arrows or by dragging (28/11/2026).
+pub(crate) fn order_panel(
+    app: &AflaApp,
+    kind: InstallKind,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let install = kind == InstallKind::Install;
+    let mut bar = card(&p)
+        .w(size_px(600.))
+        .max_w(relative(0.92))
+        .border_color(p.border_strong)
+        .occlude();
+    let mode = segmented(
+        if install {
+            "programs-install-mode"
+        } else {
+            "programs-update-mode"
+        },
+        vec![
+            (InstallMode::Silent, tr.install_silent.into()),
+            (InstallMode::Interactive, tr.install_interactive.into()),
+            (InstallMode::PerProgram, tr.install_per_program.into()),
+        ],
+        s.programs.install_mode,
+        ui,
+        cx,
+        |mode, cx| settings_store::save_view(cx, |s| s.programs.install_mode = mode),
+    );
+    bar = bar.child(
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(size_px(200.))
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr.install_mode),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(tr.install_mode_desc),
+                    ),
+            )
+            .child(mode),
+    );
+    // Some installers have no windows at all (Brave's package only ships a
+    // silent one): said plainly, so nobody waits for a folder choice.
+    if s.programs.install_mode != InstallMode::Silent {
+        bar = bar.child(
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(
+                    Icon::new(IconName::Info)
+                        .size(size_px(14.))
+                        .text_color(p.dim)
+                        .flex_shrink_0(),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(tr.install_windows_hint),
+                ),
+        );
+    }
+    bar.child(order_list(app, kind, ui, tr, s, cx))
+}
+
+/// Pro mode: the chosen programs in the order they will go, top to bottom.
+/// Each moves with its arrows or by dragging it onto another; with "Program
+/// by program", each also has the switch for its installer's windows.
+fn order_list(
+    app: &AflaApp,
+    kind: InstallKind,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let chosen = chosen_list(&app.programs, kind);
+    let last = chosen.len().saturating_sub(1);
+    let per_program = s.programs.install_mode == InstallMode::PerProgram;
+    let prefix = match kind {
+        InstallKind::Install => "install",
+        InstallKind::Update | InstallKind::Uninstall => "installed",
+    };
+    let mut list = v_flex().gap_0p5().child(
+        h_flex()
+            .gap_2()
+            .items_baseline()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr.install_order),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(tr.install_order_hint),
+            ),
+    );
+    for (index, (id, name)) in chosen.iter().enumerate() {
+        let (id, name) = (id.to_string(), name.to_string());
+        let dragged = DraggedProgram {
+            id: id.clone(),
+            name: name.clone(),
+            kind,
+            p,
+        };
+        // The handle, the number and the name pick the program up; the
+        // arrows and the switch stay plain buttons.
+        let handle = h_flex()
+            .id(ElementId::Name(
+                format!("programs-{prefix}-grab-{id}").into(),
+            ))
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .cursor_grab()
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+            .child(
+                Icon::new(IconName::GripVertical)
+                    .size(size_px(14.))
+                    .text_color(p.dim),
+            )
+            .child(
+                div()
+                    .w(size_px(18.))
+                    .font_family(MONO)
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(format!("{}", index + 1)),
+            )
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(name));
+        let target = id.clone();
+        let mut row = h_flex()
+            .id(ElementId::Name(
+                format!("programs-{prefix}-order-{id}").into(),
+            ))
+            .gap_2()
+            .items_center()
+            .px_2()
+            .py_1()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .border_color(p.border.opacity(0.))
+            .drag_over::<DraggedProgram>(move |style, _, _, _| {
+                style
+                    .bg(p.background.blend(p.red.opacity(0.12)))
+                    .border_color(p.red)
+            })
+            .on_drop(cx.listener(move |this, dragged: &DraggedProgram, _, cx| {
+                if dragged.kind == kind {
+                    chosen_mut(&mut this.programs, kind).move_to(&dragged.id, &target);
+                    cx.notify();
+                }
+            }))
+            .child(handle);
+        if per_program {
+            let on = app.programs.with_installer.contains(&id);
+            let switch_id = id.clone();
+            row = row
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(tr.install_interactive),
+                )
+                .child(switch(
+                    format!("programs-installer-{id}"),
+                    on,
+                    move |this, _, cx| {
+                        if !this.programs.with_installer.remove(&switch_id) {
+                            this.programs.with_installer.insert(switch_id.clone());
+                        }
+                        cx.notify();
+                    },
+                    ui,
+                    cx,
+                ));
+        }
+        for (up, icon, label) in [
+            (true, IconName::ChevronUp, tr.move_up),
+            (false, IconName::ChevronDown, tr.move_down),
+        ] {
+            let can = if up { index > 0 } else { index < last };
+            let step_id = id.clone();
+            let on_click: Option<ClickHandler> = can.then(|| {
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    chosen_mut(&mut this.programs, kind).step(&step_id, if up { -1 } else { 1 });
+                    cx.notify();
+                })) as ClickHandler
+            });
+            row = row.child(icon_button(
+                format!("programs-{prefix}-{}-{id}", if up { "up" } else { "down" }),
+                icon,
+                label,
+                28.,
+                p.surface,
+                on_click,
+                ui,
+                cx,
+            ));
+        }
+        list = list.child(row);
+    }
+    list
+}
+
+/// A chosen program being dragged to a new place in the order; it is also the
+/// picture that follows the mouse.
+#[derive(Clone)]
+struct DraggedProgram {
+    id: String,
+    name: String,
+    kind: InstallKind,
+    p: Palette,
+}
+
+impl Render for DraggedProgram {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        h_flex()
+            .gap_2()
+            .items_center()
+            .px_3()
+            .py_1p5()
+            .rounded(px(R_CONTROL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.red)
+            .shadow(p.card_shadow())
+            .child(
+                Icon::new(IconName::GripVertical)
+                    .size(size_px(14.))
+                    .text_color(p.red),
+            )
+            .child(div().text_sm().text_color(p.text).child(self.name.clone()))
+    }
+}
+
+/// The chosen programs to install, or to update.
+pub(crate) fn chosen_list(programs: &Programs, kind: InstallKind) -> &ChosenList {
+    match kind {
+        InstallKind::Install => &programs.selected,
+        InstallKind::Update | InstallKind::Uninstall => &programs.chosen_installed,
+    }
+}
+
+pub(crate) fn chosen_mut(programs: &mut Programs, kind: InstallKind) -> &mut ChosenList {
+    match kind {
+        InstallKind::Install => &mut programs.selected,
+        InstallKind::Update | InstallKind::Uninstall => &mut programs.chosen_installed,
+    }
+}
+
+/// What WinGet found for the text typed.
+fn results(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let programs = &app.programs;
+    let query = programs.searched.clone();
+    let mut panel = card(&p);
+    let found = match (&programs.results, programs.searching) {
+        (_, true) => {
+            return panel
+                .child(section_title(tr.programs_results))
+                .child(status_line(IconName::Search, tr.programs_searching, &p));
+        }
+        (Some(Ok(found)), false) => found,
+        (Some(Err(WingetError::Missing)), false) | (None, false) => {
+            return panel.child(section_title(tr.programs_results));
+        }
+        (Some(Err(WingetError::Failed(detail))), false) => {
+            let text = match s.mode {
+                UiMode::Base => tr.programs_winget_failed.to_string(),
+                UiMode::Pro => format!("{} {detail}", tr.programs_winget_failed),
+            };
+            return panel
+                .child(section_title(tr.programs_results))
+                .child(status_line(IconName::CircleAlert, text, &p));
+        }
+    };
+    panel = panel.child(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(section_title(tr.programs_results))
+            .child(badge(found.len().to_string(), Tone::Neutral, &p))
+            .child(div().flex_1())
+            .when_some(select_all_button(app, found, ui, tr, cx), |row, button| {
+                row.child(button)
+            }),
+    );
+    if found.is_empty() {
+        return panel.child(status_line(
+            IconName::SearchX,
+            tr.programs_no_results.replace("{query}", &query),
+            &p,
+        ));
+    }
+    let mut list = v_flex().gap_1();
+    let shown = if programs.show_all {
+        found.len()
+    } else {
+        found.len().min(RESULTS_SHOWN)
+    };
+    for package in &found[..shown] {
+        list = list.child(result_row(app, package, ui, tr, s, cx));
+    }
+    panel = panel.child(list);
+    if shown < found.len() {
+        panel = panel.child(
+            h_flex().child(small_button(
+                "programs-show-all",
+                tr.programs_show_all
+                    .replace("{count}", &found.len().to_string()),
+                Some(IconName::ChevronDown),
+                ButtonKind::Ghost,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.programs.show_all = true;
+                    if settings(cx).programs.icons {
+                        want_result_icons(this, cx);
+                    }
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            )),
+        );
+    }
+    panel
+}
+
+fn status_line(icon: IconName, text: impl Into<SharedString>, p: &Palette) -> Div {
+    h_flex()
+        .gap_3()
+        .items_center()
+        .child(Icon::new(icon).size(size_px(16.)).text_color(p.dim))
+        .child(div().text_sm().text_color(p.muted).child(text.into()))
+}
+
+/// One program found: icon, name, (Pro) id, version; a click picks it.
+fn result_row(
+    app: &AflaApp,
+    package: &Package,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let installed = app.programs.is_installed(&package.id);
+    let selected = app.programs.selected.contains(&package.id);
+    let detail = match s.mode {
+        UiMode::Base => format!("{} {}", tr.programs_version, package.version),
+        UiMode::Pro => format!("{} · {}", package.id, package.version),
+    };
+    let key = format!("program-row-{}", package.id);
+    let row = h_flex()
+        .id(ElementId::Name(key.clone().into()))
+        .px_3()
+        .py_2()
+        .gap_3()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .child(program_icon(app, &package.id, &package.name, 32., s, &p))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(package.name.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .when(s.mode == UiMode::Pro, |text| {
+                            text.font_family(crate::widgets::MONO)
+                        })
+                        .child(detail),
+                ),
+        );
+    if installed {
+        // Nothing to pick: it is already there.
+        return row
+            .bg(p.surface)
+            .border_color(p.surface)
+            .child(badge(tr.programs_installed, Tone::Success, &p))
+            .into_any_element();
+    }
+    if downloads::is_active(cx, &package.id) {
+        // Already in the install queue.
+        return row
+            .bg(p.surface)
+            .border_color(p.surface)
+            .child(badge(tr.programs_in_progress, Tone::Accent, &p))
+            .into_any_element();
+    }
+    let id = package.id.clone();
+    let name = package.name.clone();
+    let row = row
+        .cursor_pointer()
+        .child(check_mark(selected, &p))
+        .on_click(
+            cx.listener(move |this, _: &ClickEvent, _, cx| toggle_selected(this, &id, &name, cx)),
+        );
+    let rest = if selected {
+        Rest {
+            border: p.border_strong,
+            ..Rest::selected(&p)
+        }
+    } else {
+        Rest::on(p.surface)
+    };
+    glow(row, key, GlowKind::Control, rest, ui, cx)
+}
+
+/// The program's icon when icons are on and it arrived, else its initial.
+fn program_icon(
+    app: &AflaApp,
+    id: &str,
+    name: &str,
+    size: f32,
+    s: Settings,
+    p: &Palette,
+) -> AnyElement {
+    let state = s
+        .programs
+        .icons
+        .then(|| app.programs.icons.get(&id.to_lowercase()))
+        .flatten();
+    if let Some(IconState::Ready(path)) = state {
+        return div()
+            .size(size_px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                img(path.clone())
+                    .size(size_px(size * 0.8))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element();
+    }
+    let loading = matches!(state, Some(IconState::Loading));
+    initial_tile(name, size, loading, p)
+}
+
+/// A square with the program's initial, when there is no icon (yet).
+fn initial_tile(name: &str, size: f32, loading: bool, p: &Palette) -> AnyElement {
+    let initial = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_default();
+    div()
+        .size(size_px(size))
+        .flex_shrink_0()
+        .rounded(size_px(size * 0.3))
+        .bg(p.raised)
+        .border_1()
+        .border_color(p.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(size_px(size * 0.45))
+        .font_weight(FontWeight::BOLD)
+        .text_color(if loading { p.dim } else { p.muted })
+        .child(initial)
+        .into_any_element()
+}
+
+/// Icons of the installed programs, from their files on this PC (the icon
+/// Windows shows in "Installed apps"), read off the window's thread. Nothing is
+/// downloaded.
+fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
+    let wanted: Vec<(String, String)> = list
+        .iter()
+        .map(|package| (package.id.clone(), package.name.clone()))
+        .collect();
+    // Windows' entry of each program gives its icon, Windows' estimate of its
+    // size and the folder of its files: the very entry for "ARP\…" ids, the
+    // same name for WinGet's ids; a Store app's logo and folder come from its
+    // package.
+    let task = cx.background_executor().spawn(async move {
+        let apps = afla_system::installed::every_entry();
+        wanted
+            .into_iter()
+            .filter_map(|(id, name)| {
+                if let Some(full_name) = id.strip_prefix("MSIX\\") {
+                    let png = afla_system::installed::package_logo(full_name)
+                        .and_then(|file| std::fs::read(file).ok());
+                    let folder = afla_system::installed::package_folder(full_name);
+                    return Some((id.to_lowercase(), png, None, folder));
+                }
+                let app = if id.starts_with("ARP\\") {
+                    apps.iter().find(|app| app.arp_id.eq_ignore_ascii_case(&id))
+                } else {
+                    crate::leftovers::entry_for(&name, &apps)
+                }?;
+                let png = app
+                    .icon_file()
+                    .and_then(|(file, index)| afla_system::exe_info::icon_png_at(&file, index));
+                let folder = afla_system::installed::program_folder(app);
+                Some((id.to_lowercase(), png, app.size, folder))
+            })
+            .collect::<Vec<_>>()
+    });
+    cx.spawn(async move |this, cx| {
+        let found = task.await;
+        // The sizes measured last time show at once; Windows' estimate only
+        // where nothing was measured.
+        let cache = sizes::load();
+        let mut folders: Vec<(String, PathBuf)> = Vec::new();
+        let _ = this.update(cx, |this, cx| {
+            for (id, png, size, folder) in found {
+                let measured = folder
+                    .as_ref()
+                    .and_then(|folder| cache.get(&sizes::key(folder)).copied());
+                if let Some(size) = measured.or(size) {
+                    this.programs.sizes.insert(id.clone(), size);
+                }
+                if let Some(folder) = folder {
+                    folders.push((id.clone(), folder));
+                }
+                if let Some(png) = png {
+                    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+                    this.programs.local_icons.insert(id, image);
+                }
+            }
+            cx.notify();
+        });
+        // Then the real size of each program's folder, measured anew.
+        let paths: Vec<PathBuf> = folders.iter().map(|(_, folder)| folder.clone()).collect();
+        let measured = cx
+            .background_executor()
+            .spawn(async move {
+                let sizes = afla_system::installed::measure_folders(&paths);
+                paths.into_iter().zip(sizes).collect::<Vec<_>>()
+            })
+            .await;
+        sizes::save(&measured);
+        let _ = this.update(cx, |this, cx| {
+            for ((id, _), (_, size)) in folders.iter().zip(&measured) {
+                if *size > 0 {
+                    this.programs.sizes.insert(id.clone(), *size);
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The programs' sizes measured last time (program-sizes.txt in the app's
+/// folder: a line "size<tab>folder" each), shown at once at the next start.
+mod sizes {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    fn path() -> Option<PathBuf> {
+        crate::settings_store::data_dir().map(|dir| dir.join("program-sizes.txt"))
+    }
+
+    pub fn key(folder: &Path) -> String {
+        folder.to_string_lossy().to_lowercase()
+    }
+
+    pub fn load() -> HashMap<String, u64> {
+        crate::settings_store::read(path())
+            .map(|text| {
+                text.lines()
+                    .filter_map(|line| {
+                        let (size, folder) = line.split_once('\t')?;
+                        Some((folder.to_string(), size.parse().ok()?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn save(measured: &[(PathBuf, u64)]) {
+        let text: String = measured
+            .iter()
+            .filter(|(_, size)| *size > 0)
+            .map(|(folder, size)| format!("{size}\t{}\n", key(folder)))
+            .collect();
+        if let Some(path) = path()
+            && let Err(error) = crate::settings_store::write(&path, &text)
+        {
+            eprintln!("Could not save the programs' sizes: {error}");
+        }
+    }
+}
+
+/// An installed program's own icon, or its initial.
+fn local_icon(app: &AflaApp, package: &InstalledPackage, size: f32, p: &Palette) -> AnyElement {
+    installed_icon(app, &package.id, &package.name, size, p)
+}
+
+/// The icon of the installed program `id` (its own, from the PC), or its
+/// initial: also for the uninstall question and the traces window.
+pub(crate) fn installed_icon(
+    app: &AflaApp,
+    id: &str,
+    name: &str,
+    size: f32,
+    p: &Palette,
+) -> AnyElement {
+    match app.programs.local_icons.get(&id.to_lowercase()) {
+        Some(image) => div()
+            .size(size_px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                img(image.clone())
+                    .size(size_px(size * 0.85))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element(),
+        None => initial_tile(name, size, false, p),
+    }
+}
+
+/// The installed programs WinGet knows: icon from the PC, name, version, the
+/// space they take (when Windows knows) and the newer version when there is
+/// one. The search and the filter narrow them; they sort by name or by size.
+/// Every one can be chosen (to update or uninstall), all at once too.
+fn installed_card(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let programs = &app.programs;
+    let mut panel = card(&p);
+    if programs.installed.is_none() {
+        let text = if programs.installed_error.is_some() {
+            tr.programs_winget_failed
+        } else {
+            tr.programs_reading_installed
+        };
+        return panel
+            .child(section_title(tr.programs_installed_title))
+            .child(status_line(IconName::Package, text, &p));
+    }
+    let list = &programs.installed_list;
+    let query = app.installed_query.read(cx).value().trim().to_lowercase();
+    // Only those the filter and the search keep show, and "Select all" picks among them.
+    let filter = s.programs.installed_filter;
+    // Runtimes, drivers, SDKs and codecs only when the filter list says so.
+    let visible = |package: &&InstalledPackage| s.programs.show_system || !package.system;
+    let mut shown: Vec<&InstalledPackage> = list
+        .iter()
+        .filter(visible)
+        .filter(|package| filter.keeps(package))
+        .filter(|package| {
+            query.is_empty()
+                || package.name.to_lowercase().contains(&query)
+                || package.id.to_lowercase().contains(&query)
+        })
+        .collect();
+    match s.programs.installed_sort {
+        InstalledSort::Name => shown.sort_by_key(|package| package.name.to_lowercase()),
+        // Biggest first; those Windows doesn't know go last.
+        InstalledSort::Size => shown.sort_by_key(|package| {
+            std::cmp::Reverse(programs.size_of(&package.id).map_or(0, |size| size + 1))
+        }),
+    }
+    // "Select all" leaves out what other programs need (runtimes, drivers):
+    // those are chosen one by one, on purpose.
+    let choosable: Vec<(String, String)> = shown
+        .iter()
+        .filter(|package| !downloads::is_active(cx, &package.id) && !package.system)
+        .map(|package| (package.id.clone(), package.name.clone()))
+        .collect();
+    let all_chosen = !choosable.is_empty()
+        && choosable
+            .iter()
+            .all(|(id, _)| programs.chosen_installed.contains(id));
+    // Counts and total of what the list can show (system components only
+    // when shown).
+    let updates = list
+        .iter()
+        .filter(visible)
+        .filter(|package| package.available.is_some())
+        .count();
+    let mut summary = if updates == 0 {
+        tr.programs_all_up_to_date.to_string()
+    } else {
+        tr.programs_updates_count
+            .replace("{count}", &updates.to_string())
+    };
+    let total: u64 = list
+        .iter()
+        .filter(visible)
+        .filter_map(|package| programs.size_of(&package.id))
+        .sum();
+    if total > 0 {
+        summary = format!(
+            "{summary} · {}",
+            tr.programs_total_size
+                .replace("{size}", &afla_core::format::bytes(total))
+        );
+    }
+    panel = panel.child(
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .child(section_title(tr.programs_installed_title))
+            .child(badge(
+                list.iter().filter(visible).count().to_string(),
+                Tone::Neutral,
+                &p,
+            ))
+            .child(div().text_sm().text_color(p.muted).child(summary))
+            .child(div().flex_1())
+            .when(!choosable.is_empty(), |row| {
+                row.child(small_button(
+                    "programs-update-all",
+                    if all_chosen {
+                        tr.programs_deselect_all
+                    } else {
+                        tr.programs_select_all
+                    },
+                    Some(if all_chosen {
+                        IconName::Close
+                    } else {
+                        IconName::CheckCheck
+                    }),
+                    ButtonKind::Ghost,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        for (id, name) in &choosable {
+                            if all_chosen {
+                                this.programs.chosen_installed.remove(id);
+                            } else {
+                                this.programs.chosen_installed.add(id, name);
+                            }
+                        }
+                        cx.notify();
+                    }),
+                    ui,
+                    cx,
+                ))
+            }),
+    );
+    if shown.is_empty() {
+        return panel.child(status_line(
+            IconName::ListFilter,
+            if query.is_empty() {
+                tr.programs_filter_empty
+            } else {
+                tr.programs_no_match
+            },
+            &p,
+        ));
+    }
+    let layout = s.programs.installed_layout;
+    if layout == ViewLayout::List {
+        panel = panel.child(columns(s, ui, tr, cx));
+    }
+    let mut items = match layout {
+        ViewLayout::List => v_flex().gap_1(),
+        ViewLayout::Grid => crate::widgets::fitting_grid(
+            "installed-grid",
+            INSTALLED_GRID_COLUMNS,
+            190. * s.text_factor(),
+            cx,
+        )
+        .gap_3(),
+        ViewLayout::Tiles => crate::widgets::fitting_grid(
+            "installed-tiles",
+            INSTALLED_TILE_COLUMNS,
+            330. * s.text_factor(),
+            cx,
+        )
+        .gap_2(),
+    };
+    for package in shown {
+        items = items.child(installed_item(app, package, layout, ui, tr, s, cx));
+    }
+    panel.child(items)
+}
+
+/// Widths of the size, source and status columns of the list.
+const SIZE_COLUMN: f32 = 84.;
+const ORIGIN_COLUMN: f32 = 96.;
+const STATE_COLUMN: f32 = 150.;
+
+/// "WinGet", "Store", "Altra fonte".
+fn origin_name(origin: Origin, tr: &'static Tr) -> &'static str {
+    match origin {
+        Origin::Winget => tr.programs_origin_winget,
+        Origin::Store => tr.programs_origin_store,
+        Origin::Elsewhere => tr.programs_origin_other,
+    }
+}
+
+/// A search address for `query` (letters and digits as they are, the rest
+/// percent-encoded), when no default browser can be started directly.
+fn search_address(query: &str) -> String {
+    let encoded: String = query
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' => {
+                (byte as char).to_string()
+            }
+            b' ' => "+".to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect();
+    format!("https://www.google.com/search?q={encoded}")
+}
+
+/// What can be done about a program's version, when WinGet can't: a Store
+/// app opens its Store page; one from elsewhere searches "<name> latest
+/// version" in the default browser, with the browser's own search engine.
+fn version_action(
+    package: &InstalledPackage,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let key = format!("installed-version-{}", package.id);
+    let (label, icon, tip, action): (&'static str, IconName, String, ClickHandler) =
+        match package.origin {
+            Origin::Winget => return None,
+            Origin::Store => {
+                let page = match package.package_full_name() {
+                    Some(full) => afla_core::winget::package_family(full)
+                        .map(|family| format!("ms-windows-store://pdp/?PFN={family}")),
+                    None => Some(format!("ms-windows-store://pdp/?ProductId={}", package.id)),
+                }?;
+                (
+                    tr.programs_open_store,
+                    IconName::Package,
+                    tr.programs_open_store_tip.to_string(),
+                    Box::new(move |_, _, cx| {
+                        cx.stop_propagation();
+                        cx.open_url(&page);
+                    }),
+                )
+            }
+            Origin::Elsewhere => {
+                let query = format!("{} latest version", package.name);
+                (
+                    tr.programs_find_version,
+                    IconName::Search,
+                    tr.programs_find_version_tip
+                        .replace("{name}", &package.name),
+                    Box::new(move |_, _, cx| {
+                        cx.stop_propagation();
+                        if afla_system::browser::search(&query).is_err() {
+                            cx.open_url(&search_address(&query));
+                        }
+                    }),
+                )
+            }
+        };
+    let tip: SharedString = tip.into();
+    Some(
+        div()
+            .id(ElementId::Name(format!("{key}-tip").into()))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .child(small_button(
+                key,
+                label,
+                Some(icon),
+                ButtonKind::Ghost,
+                action,
+                ui,
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// The list's column names: Program and Size sort it (by name; by size,
+/// biggest first), the sort is kept.
+fn columns(s: Settings, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let sort = s.programs.installed_sort;
+    let head =
+        |key: &'static str, text: &'static str, by: InstalledSort, cx: &mut Context<AflaApp>| {
+            let on = sort == by;
+            h_flex()
+                .id(key)
+                .gap_1()
+                .items_center()
+                .cursor_pointer()
+                .text_color(if on { p.text } else { p.dim })
+                .hover(|label| label.text_color(p.red_text))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    settings_store::save_view(cx, |s| s.programs.installed_sort = by);
+                }))
+                .child(text)
+                .when(on, |label| {
+                    label.child(
+                        Icon::new(if by == InstalledSort::Size {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronUp
+                        })
+                        .size(size_px(12.))
+                        .text_color(p.red),
+                    )
+                })
+        };
+    h_flex()
+        .px_3()
+        .gap_3()
+        .items_center()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().w(size_px(32.)))
+        .child(div().flex_1().child(head(
+            "programs-sort-name",
+            tr.programs_col_program,
+            InstalledSort::Name,
+            cx,
+        )))
+        .child(h_flex().w(size_px(SIZE_COLUMN)).justify_end().child(head(
+            "programs-sort-size",
+            tr.programs_col_size,
+            InstalledSort::Size,
+            cx,
+        )))
+        .child(
+            h_flex()
+                .w(size_px(ORIGIN_COLUMN))
+                .justify_end()
+                .text_color(p.dim)
+                .child(tr.programs_col_origin),
+        )
+        .child(
+            h_flex()
+                .w(size_px(STATE_COLUMN))
+                .justify_end()
+                .text_color(p.dim)
+                .child(tr.programs_col_state),
+        )
+        .child(div().w(size_px(22.)))
+}
+
+/// An installed program as `layout` wants it: a wide row (List), a card with
+/// a large icon (Grid) or a small row side by side with others (Tiles). Any
+/// can be chosen, unless it is being installed or updated.
+#[allow(clippy::too_many_arguments)]
+fn installed_item(
+    app: &AflaApp,
+    package: &InstalledPackage,
+    layout: ViewLayout,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let chosen = app.programs.chosen_installed.contains(&package.id);
+    // WinGet's id helps in Pro; Windows' own ids ("ARP\…") don't.
+    let detail = match (s.mode, package.origin) {
+        (UiMode::Pro, Origin::Winget) => format!("{} · {}", package.id, package.version),
+        _ => format!("{} {}", tr.programs_version, package.version),
+    };
+    let key = format!("installed-row-{}", package.id);
+    let system = package.system.then(|| {
+        div()
+            .id(ElementId::Name(
+                format!("installed-system-{}", package.id).into(),
+            ))
+            .flex_shrink_0()
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tr.programs_system_tip).build(window, cx)
+            })
+            .child(badge(tr.programs_system, Tone::Accent, &p))
+    });
+    let name = h_flex()
+        .min_w_0()
+        .gap_2()
+        .items_center()
+        .child(
+            div()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(package.name.clone()),
+        )
+        .children(system);
+    let origin = badge(origin_name(package.origin, tr), Tone::Neutral, &p);
+    let detail = div()
+        .truncate()
+        .text_xs()
+        .text_color(p.dim)
+        .when(s.mode == UiMode::Pro, |text| {
+            text.font_family(crate::widgets::MONO)
+        })
+        .child(detail);
+    let size = app.programs.size_of(&package.id);
+    let size_text = size.map_or_else(|| "—".to_string(), afla_core::format::bytes);
+    let size_label = div()
+        .id(ElementId::Name(
+            format!("installed-size-{}", package.id).into(),
+        ))
+        .font_family(crate::widgets::MONO)
+        .text_xs()
+        .text_color(if size.is_some() { p.muted } else { p.dim })
+        .when(size.is_none(), |label| {
+            label.tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(tr.programs_size_unknown)
+                    .build(window, cx)
+            })
+        })
+        .child(size_text);
+    // Being installed, updated or removed: "In progress", nothing to choose.
+    let busy = downloads::is_active(cx, &package.id);
+    let status = match &package.available {
+        _ if busy => badge(tr.programs_in_progress, Tone::Accent, &p).into_any_element(),
+        Some(available) => badge(
+            tr.programs_update_to.replace("{version}", available),
+            Tone::Success,
+            &p,
+        )
+        .into_any_element(),
+        // Store apps and the others: their page, or a search for the version.
+        None => version_action(package, ui, tr, cx)
+            .unwrap_or_else(|| badge(tr.programs_up_to_date, Tone::Neutral, &p).into_any_element()),
+    };
+    let mark = (!busy).then(|| check_mark(chosen, &p));
+    let item = match layout {
+        ViewLayout::Grid => v_flex()
+            .id(ElementId::Name(key.clone().into()))
+            .relative()
+            .h_full()
+            .p_4()
+            .gap_2()
+            .items_center()
+            .rounded(px(R_TILE))
+            .border_1()
+            .child(local_icon(app, package, 48., &p))
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .child(name)
+                    .child(detail),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .justify_center()
+                    .child(size_label)
+                    .child(origin)
+                    .child(status),
+            )
+            .when_some(mark, |card, mark| {
+                card.child(div().absolute().top_2().right_2().child(mark))
+            }),
+        ViewLayout::Tiles => h_flex()
+            .id(ElementId::Name(key.clone().into()))
+            .px_3()
+            .py_2()
+            .gap_3()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .child(local_icon(app, package, 28., &p))
+            .child(v_flex().flex_1().min_w_0().child(name).child(detail))
+            .child(status)
+            .children(mark),
+        ViewLayout::List => h_flex()
+            .id(ElementId::Name(key.clone().into()))
+            .px_3()
+            .py_2()
+            .gap_3()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .child(local_icon(app, package, 32., &p))
+            .child(v_flex().flex_1().min_w_0().child(name).child(detail))
+            .child(
+                h_flex()
+                    .w(size_px(SIZE_COLUMN))
+                    .justify_end()
+                    .child(size_label),
+            )
+            .child(
+                h_flex()
+                    .w(size_px(ORIGIN_COLUMN))
+                    .justify_end()
+                    .child(origin),
+            )
+            .child(
+                h_flex()
+                    .w(size_px(STATE_COLUMN))
+                    .justify_end()
+                    .child(status),
+            )
+            .child(div().w(size_px(22.)).children(mark)),
+    };
+    // Side by side, each needs its outline; in the list they sit on the panel.
+    let outline = if layout == ViewLayout::List {
+        p.surface
+    } else {
+        p.border
+    };
+    if busy {
+        return item.bg(p.surface).border_color(outline).into_any_element();
+    }
+    let id = package.id.clone();
+    let name = package.name.clone();
+    let row = item
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.programs.chosen_installed.toggle(&id, &name);
+            cx.notify();
+        }));
+    let rest = if chosen {
+        Rest {
+            border: p.border_strong,
+            ..Rest::selected(&p)
+        }
+    } else {
+        Rest {
+            border: outline,
+            ..Rest::on(p.surface)
+        }
+    };
+    glow(row, key, GlowKind::Control, rest, ui, cx)
+}
+
+/// The recommended apps, by kind.
+fn recommended_card(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let mut panel = card(&p)
+        .child(section_title(tr.programs_recommended))
+        .child(body_text(tr.programs_recommended_desc, &p));
+    for category in AppCategory::ALL {
+        let mut tiles = div().grid().grid_cols(TILE_COLUMNS).gap_3();
+        for (index, recommended) in RECOMMENDED.iter().enumerate() {
+            if recommended.category == category {
+                tiles = tiles.child(tile(app, index, recommended, ui, tr, s, cx));
+            }
+        }
+        panel = panel.child(
+            v_flex()
+                .gap_2()
+                .child(eyebrow(tr.programs_categories[category.index()], &p))
+                .child(tiles),
+        );
+    }
+    panel
+}
+
+/// A recommended app: icon, name, one line on what it is; a click picks it.
+#[allow(clippy::too_many_arguments)]
+fn tile(
+    app: &AflaApp,
+    index: usize,
+    recommended: &Recommended,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let id = recommended.id;
+    let installed = app.programs.is_installed(id);
+    let busy = downloads::is_active(cx, id);
+    let selected = app.programs.selected.contains(id);
+    let key = format!("program-tile-{id}");
+    let content = v_flex()
+        .id(ElementId::Name(key.clone().into()))
+        .w_full()
+        .h_full()
+        .p_3()
+        .gap_2()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(program_icon(app, id, recommended.name, 36., s, &p))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(recommended.name),
+                        )
+                        .when(s.mode == UiMode::Pro, |name| {
+                            name.child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .font_family(crate::widgets::MONO)
+                                    .child(id),
+                            )
+                        }),
+                )
+                .when(!installed && !busy, |header| {
+                    header.child(check_mark(selected, &p))
+                }),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.muted)
+                .child(tr.programs_descs[index]),
+        )
+        // Under the text, so the name keeps the whole width.
+        .when(installed, |tile| {
+            tile.child(h_flex().child(badge(tr.programs_installed, Tone::Success, &p)))
+        })
+        .when(busy && !installed, |tile| {
+            tile.child(h_flex().child(badge(tr.programs_in_progress, Tone::Accent, &p)))
+        });
+    if installed || busy {
+        // Already there: not clickable, so no glow.
+        return content
+            .rounded(px(R_TILE))
+            .border_1()
+            .bg(p.surface)
+            .border_color(p.border)
+            .into_any_element();
+    }
+    let name = recommended.name;
+    let content = content.on_click(
+        cx.listener(move |this, _: &ClickEvent, _, cx| toggle_selected(this, id, name, cx)),
+    );
+    choice_card(key, selected, content, ui, cx)
+}
+
+/// "Select all" for the results on show that aren't installed, or "Deselect
+/// all" once they all are chosen; nothing when none can be chosen.
+fn select_all_button(
+    app: &AflaApp,
+    found: &[Package],
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let shown = if app.programs.show_all {
+        found.len()
+    } else {
+        found.len().min(RESULTS_SHOWN)
+    };
+    let choosable: Vec<(String, String)> = found[..shown]
+        .iter()
+        .filter(|package| !app.programs.is_installed(&package.id))
+        .map(|package| (package.id.clone(), package.name.clone()))
+        .collect();
+    if choosable.is_empty() {
+        return None;
+    }
+    let all_chosen = choosable
+        .iter()
+        .all(|(id, _)| app.programs.selected.contains(id));
+    Some(small_button(
+        "programs-select-all",
+        if all_chosen {
+            tr.programs_deselect_all
+        } else {
+            tr.programs_select_all
+        },
+        Some(if all_chosen {
+            IconName::Close
+        } else {
+            IconName::CheckCheck
+        }),
+        ButtonKind::Ghost,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            for (id, name) in &choosable {
+                if all_chosen {
+                    this.programs.selected.remove(id);
+                } else {
+                    this.programs.selected.add(id, name);
+                }
+            }
+            cx.notify();
+        }),
+        ui,
+        cx,
+    ))
+}

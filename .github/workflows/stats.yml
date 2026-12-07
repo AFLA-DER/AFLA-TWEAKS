@@ -1,0 +1,56 @@
+# Daily refresh of the README banner: GitHub stars and total release downloads.
+# The banner and its data live on the "stats" branch, not on main, so main gets no daily bot commit.
+# That branch always holds a single commit (banner.png and stats.json), replaced on every run.
+# On the first run, when the branch doesn't exist yet, the history starts from assets/brand/stats.json on main.
+# The README shows it as ../../raw/stats/banner.png, a path inside the repository, so it works while the repository is private.
+name: Update stats banner
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # every day, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  stats:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the stats so far
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory stats-out | Out-Null
+          git ls-remote --exit-code --heads origin stats | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            git fetch -q --depth 1 origin stats
+            git --work-tree=stats-out checkout FETCH_HEAD -- stats.json
+          } else {
+            Copy-Item assets/brand/stats.json stats-out/stats.json
+          }
+          exit 0
+
+      - name: Fetch stars and downloads
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./assets/brand/update-stats.ps1 -StatsFile "$PWD\stats-out\stats.json"
+
+      - name: Render banner
+        shell: powershell
+        run: ./assets/brand/render-banner.ps1 -StatsFile "$PWD\stats-out\stats.json" -OutFile "$PWD\stats-out\banner.png"
+
+      - name: Publish to the stats branch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Set-Location stats-out
+          git init -q -b stats
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add banner.png stats.json
+          git commit -q -m "Update stats banner"
+          git push -q -f "https://x-access-token:$env:GH_TOKEN@github.com/$env:GITHUB_REPOSITORY.git" stats

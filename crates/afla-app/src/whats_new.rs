@@ -1,0 +1,560 @@
+//! "What's new": every version and what it brought, one change at a time, in
+//! a window over the page. It opens from the version number in the title bar
+//! (top left), from the home page's "All updates", from the profile menu and
+//! from the notification of an installed update (the user's choice,
+//! 28/11/2026: one window for all of them).
+//!
+//! On the left, the versions with their changes; on the right, the chosen
+//! change with a picture, its version, title and text; at the bottom, where
+//! it is in the list and the way forward. ← and → move, Esc closes.
+//!
+//! The contents are the real history (`HISTORY`), since 2/12/2026; until
+//! then the window showed made-up examples (the user's request of 28/11/2026).
+
+use afla_core::changelog::Text;
+use afla_core::settings::Settings;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::{AflaApp, modal, scroll_list};
+use crate::i18n::Tr;
+use crate::theme::Palette;
+use crate::widgets::{
+    ButtonKind, GlowKind, MONO, R_CONTROL, R_TILE, Rest, Ui, button, glow, icon_badge,
+    icon_button, size_px,
+};
+
+/// What a change is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Something new, with its own picture and color.
+    New,
+    /// Small improvements, listed together.
+    Improved,
+    /// Problems solved, listed together.
+    #[allow(dead_code)] // no version has fixes yet
+    Fixed,
+}
+
+/// One change.
+#[derive(Clone, Copy, Debug)]
+pub struct Change {
+    pub kind: Kind,
+    pub icon: IconName,
+    /// Which of the palette's four colors marks it.
+    pub color: usize,
+    pub title: Text,
+    pub text: Text,
+    /// For improvements and fixes: one line each.
+    pub points: &'static [Text],
+}
+
+/// A version and its changes.
+#[derive(Clone, Copy, Debug)]
+pub struct Release {
+    pub version: &'static str,
+    pub changes: &'static [Change],
+}
+
+const fn t(it: &'static str, en: &'static str) -> Text {
+    Text { it, en }
+}
+
+const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
+    Change {
+        kind: Kind::New,
+        icon,
+        color,
+        title,
+        text,
+        points: &[],
+    }
+}
+
+/// Every version, newest first.
+pub const HISTORY: &[Release] = &[
+    Release {
+        version: "0.1.0",
+        changes: &[
+            new(
+                IconName::BrushCleaning,
+                3,
+                t("Pulizia", "Cleanup"),
+                t(
+                    "Tutti i file temporanei e la cache delle miniature. Prima vedi quanto spazio liberi, poi scegli tu: l'app si chiude, pulisce e si riapre, e ogni file rimasto ha la sua ragione, con il programma che lo usa.",
+                    "All temporary files and the thumbnail cache. First you see how much space you free, then you choose: the app closes, cleans and opens again, and every file left has its reason, with the program using it.",
+                ),
+            ),
+            new(
+                IconName::Rocket,
+                1,
+                t("Programmi › Avvio", "Programs › Startup"),
+                t(
+                    "I programmi che partono con Windows, con un interruttore come in Gestione attività. Niente viene cancellato, e i backup tengono anche l'Avvio.",
+                    "The programs that start with Windows, with a switch as in Task Manager. Nothing is deleted, and backups keep Startup too.",
+                ),
+            ),
+            new(
+                IconName::Zap,
+                2,
+                t("Dieci ottimizzazioni nuove", "Ten new optimizations"),
+                t(
+                    "Annunci, evidenziazioni della ricerca, estensioni e file nascosti, trasparenza e altre: tutte senza amministratore, e ognuna provata applicando, controllando e annullando.",
+                    "Ads, search highlights, file extensions and hidden files, transparency and more: all without administrator, and each one tested by applying, checking and undoing it.",
+                ),
+            ),
+            new(
+                IconName::Package,
+                0,
+                t("Installazione e disinstallazione", "Install and uninstall"),
+                t(
+                    "Lo stesso file installa l'app senza amministratore, la aggiorna tenendo i dati e la toglie. Prima di togliere i dati puoi ripristinare un backup, con l'Originale già scelto.",
+                    "The same file installs the app without administrator, updates it keeping your data and removes it. Before the data goes you can restore a backup, with the Original already picked.",
+                ),
+            ),
+            new(
+                IconName::Globe,
+                1,
+                t("Internet solo col tuo permesso", "Internet only with your permission"),
+                t(
+                    "Programmi e icone chiedono prima di usare Internet. Senza permesso non parte nessuna chiamata, e lo cambi in Impostazioni › Permessi.",
+                    "Programs and icons ask before using the Internet. Without permission no call goes out, and you change it in Settings › Permissions.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::Check,
+                color: 0,
+                title: t("Migliorie", "Improvements"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "I dati si salvano in un passo solo: uno spegnimento a metà non lascia file rovinati.",
+                        "Data is saved in a single step: a power cut halfway never leaves a broken file.",
+                    ),
+                    t(
+                        "Un solo bagliore, regolabile da 0 a 200%, e caratteri su una scala sola.",
+                        "One glow, adjustable from 0 to 200%, and text sizes on a single scale.",
+                    ),
+                    t(
+                        "Un ripristino non ridà mai un permesso Internet che hai tolto.",
+                        "A restore never gives back an Internet permission you took away.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Release {
+        version: "0.0.1",
+        changes: &[new(
+            IconName::Sparkles,
+            0,
+            t("Il primo prototipo", "The first prototype"),
+            t(
+                "Home, Processi, Ottimizzazioni, Programmi con WinGet, backup, Log e Impostazioni, nelle modalità Base e Pro.",
+                "Home, Processes, Optimizations, Programs with WinGet, backups, Logs and Settings, in Base and Pro mode.",
+            ),
+        )],
+    },
+];
+
+/// Every change in order, with its version: the window steps through these.
+pub fn changes() -> Vec<(&'static str, &'static Change)> {
+    HISTORY
+        .iter()
+        .flat_map(|release| {
+            release
+                .changes
+                .iter()
+                .map(move |change| (release.version, change))
+        })
+        .collect()
+}
+
+/// Width of the list of changes, and the least the chosen one needs beside
+/// it (pixels at 100% text). Narrower, the two stack.
+const LIST_WIDTH: f32 = 250.;
+const DETAIL_MIN: f32 = 380.;
+
+impl AflaApp {
+    /// Opens "What's new" on the newest change.
+    pub(crate) fn open_whats_new(&mut self) {
+        self.show_changelog = true;
+        self.whats_new_index = 0;
+    }
+
+    /// Moves to the change before (`-1`) or after (`1`), if there is one.
+    pub(crate) fn step_whats_new(&mut self, by: isize) {
+        let last = changes().len().saturating_sub(1);
+        self.whats_new_index = self.whats_new_index.saturating_add_signed(by).min(last);
+    }
+}
+
+/// The window, over the page. A click outside, Esc or the X closes it.
+pub fn overlay(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let all = changes();
+    let index = app.whats_new_index.min(all.len().saturating_sub(1));
+    let (version, chosen) = all[index];
+    // Side by side when both fit at this text size; otherwise one above the other.
+    let factor = s.text_factor();
+    let width = f32::from(window.viewport_size().width);
+    let side_by_side = width * 0.92 >= (LIST_WIDTH + DETAIL_MIN + 120.) * factor;
+
+    let header = h_flex()
+        .flex_shrink_0()
+        .gap_3()
+        .items_center()
+        .child(icon_badge(IconName::Sparkles, p.red, 36., &p))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr.whats_new_title),
+        )
+        .child(icon_button(
+            "whats-new-close",
+            IconName::Close,
+            tr.close,
+            32.,
+            p.surface,
+            Some(Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.show_changelog = false;
+                cx.notify();
+            }))),
+            ui,
+            cx,
+        ));
+
+    let list = change_list(index, ui, s, cx);
+    let detail = detail(version, chosen, !side_by_side, tr, s, &p);
+    let body = if side_by_side {
+        // Each side scrolls on its own; the rows fill a frame of fixed size
+        // (see `scroll_list`).
+        h_flex()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .gap_5()
+            .child(
+                scroll_list(
+                    "whats-new-list",
+                    div().size_full().pr_3().child(list),
+                    0.,
+                    cx,
+                )
+                .w(size_px(LIST_WIDTH))
+                .flex_shrink_0()
+                .border_r_1()
+                .border_color(p.border),
+            )
+            .child(
+                scroll_list(
+                    "whats-new-detail",
+                    div().size_full().pr_3().child(detail),
+                    0.,
+                    cx,
+                )
+                .flex_1()
+                .min_w_0(),
+            )
+    } else {
+        // Narrow or big text: the chosen change first, the list under it.
+        v_flex().flex_1().min_h_0().child(
+            scroll_list(
+                "whats-new-stacked",
+                v_flex()
+                    .size_full()
+                    .pr_3()
+                    .gap_5()
+                    .child(detail)
+                    .child(div().h(px(1.)).bg(p.border))
+                    .child(list),
+                0.,
+                cx,
+            )
+            .flex_1()
+            .min_h_0(),
+        )
+    };
+
+    let total = all.len();
+    let last = index + 1 == total;
+    let footer = h_flex()
+        .flex_shrink_0()
+        .gap_3()
+        .items_center()
+        .pt_3()
+        .border_t_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .flex_1()
+                .font_family(MONO)
+                .text_sm()
+                .text_color(p.muted)
+                .child(
+                    tr.whats_new_count
+                        .replace("{n}", &(index + 1).to_string())
+                        .replace("{total}", &total.to_string()),
+                ),
+        )
+        .when(index > 0, |row| {
+            row.child(button(
+                "whats-new-back",
+                tr.whats_new_back,
+                Some(IconName::ChevronLeft),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.step_whats_new(-1);
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ))
+        })
+        .child(button(
+            "whats-new-next",
+            if last { tr.close } else { tr.whats_new_next },
+            Some(if last {
+                IconName::Check
+            } else {
+                IconName::ChevronRight
+            }),
+            ButtonKind::Primary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if last {
+                    this.show_changelog = false;
+                } else {
+                    this.step_whats_new(1);
+                }
+                cx.notify();
+            }),
+            ui,
+            cx,
+        ));
+
+    let panel = crate::widgets::card(&p)
+        .id("whats-new-panel")
+        .w(size_px(920.))
+        .max_w(relative(0.92))
+        .h(size_px(620.))
+        .max_h(relative(0.86))
+        .occlude()
+        .child(header)
+        .child(body)
+        .child(footer);
+    modal(
+        "whats-new-backdrop",
+        panel,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.show_changelog = false;
+            cx.notify();
+        }),
+    )
+}
+
+/// The versions, each with its changes; the chosen change is lit.
+fn change_list(index: usize, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let mut list = v_flex().gap_1();
+    let mut at = 0;
+    for release in HISTORY {
+        list = list.child(
+            div().pt_2().pb_1().child(
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(R_CONTROL))
+                    .border_1()
+                    .border_color(p.red)
+                    .text_color(p.red_text)
+                    .font_family(MONO)
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(release.version),
+            ),
+        );
+        for change in release.changes {
+            let this_index = at;
+            at += 1;
+            let key = format!("whats-new-item-{this_index}");
+            let lit = this_index == index;
+            let row = h_flex()
+                .id(ElementId::Name(key.clone().into()))
+                .gap_3()
+                .items_center()
+                .px_2()
+                .py_1p5()
+                .rounded(px(R_CONTROL))
+                .border_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.whats_new_index = this_index;
+                    cx.notify();
+                }))
+                .child(mark(change, &p))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .when(lit, |name| name.font_weight(FontWeight::SEMIBOLD))
+                        .text_color(if lit { p.text } else { p.muted })
+                        .child(change.title.get(s.language)),
+                );
+            let rest = if lit {
+                Rest::selected(&p)
+            } else {
+                Rest::on(p.surface)
+            };
+            list = list.child(glow(row, key, GlowKind::Control, rest, ui, cx));
+        }
+    }
+    list
+}
+
+/// The sign before a change in the list: a ring in its color for something
+/// new, a check for improvements, a wrench for fixes.
+fn mark(change: &Change, p: &Palette) -> AnyElement {
+    match change.kind {
+        Kind::New => div()
+            .flex_shrink_0()
+            .size(size_px(14.))
+            .rounded_full()
+            .border_2()
+            .border_color(p.risk[change.color % 4])
+            .into_any_element(),
+        Kind::Improved | Kind::Fixed => Icon::new(change.icon)
+            .size(size_px(14.))
+            .text_color(p.green_text)
+            .into_any_element(),
+    }
+}
+
+/// The chosen change: its picture, "New in 0.4.0", its title and text.
+/// `short`: one column (narrow window or big text), so the picture is lower.
+fn detail(
+    version: &str,
+    change: &Change,
+    short: bool,
+    tr: &'static Tr,
+    s: Settings,
+    p: &Palette,
+) -> Div {
+    let color = match change.kind {
+        Kind::New => p.risk[change.color % 4],
+        Kind::Improved | Kind::Fixed => p.green,
+    };
+    // A picture made of the change's icon and color, until real screenshots exist.
+    let picture = div()
+        .w_full()
+        .h(size_px(if short { 110. } else { 220. }))
+        .rounded(px(R_TILE))
+        .border_1()
+        .border_color(p.border)
+        .bg(linear_gradient(
+            135.,
+            linear_color_stop(color.opacity(0.32), 0.),
+            linear_color_stop(p.background, 1.),
+        ))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(size_px(96.))
+                .rounded_full()
+                .border_1()
+                .border_color(color.opacity(0.6))
+                .bg(p.surface.opacity(0.85))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(change.icon).size(size_px(44.)).text_color(color)),
+        );
+    let eyebrow = match change.kind {
+        Kind::New => tr.whats_new_in,
+        Kind::Improved => tr.whats_new_better_in,
+        Kind::Fixed => tr.whats_new_fixed_in,
+    }
+    .replace("{version}", version);
+    let mut detail = v_flex()
+        .gap_3()
+        .child(picture)
+        .child(
+            div()
+                .pt_2()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.red_text)
+                .child(eyebrow.to_uppercase()),
+        )
+        .child(
+            div()
+                .text_size(crate::widgets::text_px(28.))
+                .font_weight(FontWeight::BOLD)
+                .child(change.title.get(s.language)),
+        );
+    let text = change.text.get(s.language);
+    if !text.is_empty() {
+        detail = detail.child(div().text_color(p.muted).child(text));
+    }
+    for point in change.points {
+        detail = detail.child(
+            h_flex()
+                .gap_3()
+                .items_start()
+                .child(
+                    Icon::new(change.icon)
+                        .size(size_px(16.))
+                        .text_color(p.green_text)
+                        .mt_0p5(),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(p.muted)
+                        .child(point.get(s.language)),
+                ),
+        );
+    }
+    detail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, HISTORY, changes};
+
+    #[test]
+    fn every_change_is_complete_in_both_languages() {
+        assert!(!changes().is_empty());
+        for release in HISTORY {
+            assert!(!release.changes.is_empty(), "{}", release.version);
+            for change in release.changes {
+                assert!(!change.title.it.is_empty() && !change.title.en.is_empty());
+                match change.kind {
+                    Kind::New => assert!(!change.text.it.is_empty() && !change.text.en.is_empty()),
+                    Kind::Improved | Kind::Fixed => {
+                        assert!(!change.points.is_empty());
+                        for point in change.points {
+                            assert!(!point.it.is_empty() && !point.en.is_empty());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,807 @@
+//! The first-run setup, shown once after the opening animation: language,
+//! profile, theme, Base or Pro, menu, updates and the Discord community. Every choice applies
+//! at once, so the app behind the panel shows it; "Skip" keeps the choices made
+//! so far. It is not shown again once finished or skipped (`welcome.json`).
+
+use afla_core::settings::{Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode};
+use afla_core::updates::UpdateMode;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::{AflaApp, TITLE_BAR_HEIGHT};
+use crate::assets::DISCORD_ICON;
+use crate::i18n::Tr;
+use crate::links;
+use crate::pages::Page;
+use crate::profile;
+use crate::settings_page::{mode_card, position_card, theme_card};
+use crate::settings_store;
+use crate::switch::switch;
+use crate::theme::{PANEL_GLOW, Palette};
+use crate::widgets::{
+    ButtonKind, Mark, R_PANEL, R_TILE, Ui, button, card, choice_card, eyebrow, icon_badge, id2,
+    link_button, size_px, small_button, text_px,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WelcomeStep {
+    Language,
+    Theme,
+    Menu,
+    Profile,
+    Mode,
+    Updates,
+    Backup,
+    Community,
+}
+
+impl WelcomeStep {
+    /// The user's order (27/11/2026): the theme comes before the profile, so the
+    /// picture is seen on the background it will have.
+    const ALL: [WelcomeStep; 8] = [
+        WelcomeStep::Language,
+        WelcomeStep::Theme,
+        WelcomeStep::Menu,
+        WelcomeStep::Profile,
+        WelcomeStep::Mode,
+        WelcomeStep::Updates,
+        WelcomeStep::Backup,
+        WelcomeStep::Community,
+    ];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|step| *step == self).unwrap_or(0)
+    }
+
+    fn next(self) -> Option<Self> {
+        Self::ALL.get(self.index() + 1).copied()
+    }
+
+    fn previous(self) -> Option<Self> {
+        self.index().checked_sub(1).map(|index| Self::ALL[index])
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            WelcomeStep::Language => "language",
+            WelcomeStep::Profile => "profile",
+            WelcomeStep::Theme => "theme",
+            WelcomeStep::Mode => "mode",
+            WelcomeStep::Menu => "menu",
+            WelcomeStep::Updates => "updates",
+            WelcomeStep::Backup => "backup",
+            WelcomeStep::Community => "community",
+        }
+    }
+
+    /// Development builds: AFLA_DEV_WELCOME=<step id> (or 1 for the first).
+    pub(crate) fn from_id(id: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|step| step.id() == id)
+            .unwrap_or(WelcomeStep::Language)
+    }
+
+    fn title(self, tr: &'static Tr) -> &'static str {
+        match self {
+            WelcomeStep::Language => tr.welcome_title,
+            WelcomeStep::Profile => tr.welcome_profile_title,
+            WelcomeStep::Theme => tr.welcome_theme_title,
+            WelcomeStep::Mode => tr.welcome_mode_title,
+            WelcomeStep::Menu => tr.welcome_menu_title,
+            WelcomeStep::Updates => tr.welcome_updates_title,
+            WelcomeStep::Backup => tr.welcome_backup_title,
+            WelcomeStep::Community => tr.welcome_community_title,
+        }
+    }
+
+    fn text(self, tr: &'static Tr) -> &'static str {
+        match self {
+            WelcomeStep::Language => tr.welcome_language_text,
+            WelcomeStep::Profile => tr.welcome_profile_text,
+            WelcomeStep::Theme => tr.welcome_theme_text,
+            WelcomeStep::Mode => tr.welcome_mode_text,
+            WelcomeStep::Menu => tr.welcome_menu_text,
+            WelcomeStep::Updates => tr.welcome_updates_text,
+            WelcomeStep::Backup => tr.welcome_backup_text,
+            WelcomeStep::Community => tr.welcome_community_text,
+        }
+    }
+}
+
+impl AflaApp {
+    /// Shows a step. The profile step starts from the saved name and picture.
+    pub(super) fn welcome_go(
+        &mut self,
+        step: WelcomeStep,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if step == WelcomeStep::Profile {
+            self.open_profile_editor(window, cx);
+        } else {
+            self.profile_draft = None;
+            self.profile_error = None;
+            window.focus(&self.focus, cx);
+        }
+        self.welcome = Some(step);
+        self.welcome_forward = forward;
+        self.welcome_scroll = ScrollHandle::new();
+        self.hover.clear();
+        cx.notify();
+    }
+
+    /// Next step; on the profile step the profile is saved first (a picture
+    /// that can't be used keeps the user there, with the reason).
+    pub(super) fn welcome_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.welcome else {
+            return;
+        };
+        if step == WelcomeStep::Profile
+            && let Some(look) = self.profile_draft.clone()
+        {
+            let name = self.profile_name.read(cx).value().to_string();
+            let crop = self
+                .profile_crop
+                .filter(|draft| draft.changed)
+                .map(|draft| draft.crop);
+            if let Err(error) = profile::save(cx, &name, &look, self.profile_shape, crop) {
+                self.profile_error = Some(error);
+                cx.notify();
+                return;
+            }
+        }
+        match step.next() {
+            Some(next) => self.welcome_go(next, true, window, cx),
+            None => self.finish_welcome(window, cx),
+        }
+    }
+
+    fn welcome_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.welcome.and_then(WelcomeStep::previous) {
+            self.welcome_go(previous, false, window, cx);
+        }
+    }
+
+    /// Ends the setup (finished or skipped): the choices made so far stay.
+    fn finish_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.welcome = None;
+        self.profile_draft = None;
+        self.profile_error = None;
+        settings_store::finish_welcome();
+        window.focus(&self.focus, cx);
+        // With automatic updates just chosen, the first check runs now.
+        crate::updates::check(cx);
+        if self.page == Page::Dashboard {
+            self.start_help_timer(cx);
+        }
+        cx.notify();
+    }
+
+    /// The setup panel in the middle of the window, over the app (which stays
+    /// visible and follows the choices). The title bar keeps working.
+    pub(super) fn welcome_panel(
+        &self,
+        step: WelcomeStep,
+        ui: &Ui,
+        tr: &'static Tr,
+        s: Settings,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = ui.p;
+        let m = ui.m;
+        let total = WelcomeStep::ALL.len();
+        let number = step.index() + 1;
+        let last = step.next().is_none();
+
+        // Top: progress bars, "Step 2 of 6", "Skip".
+        let progress =
+            h_flex()
+                .flex_1()
+                .gap_1p5()
+                .children(WelcomeStep::ALL.into_iter().map(|other| {
+                    div().flex_1().h(size_px(4.)).rounded_full().bg(
+                        if other.index() <= step.index() {
+                            p.red
+                        } else {
+                            p.track
+                        },
+                    )
+                }));
+        let skip = small_button(
+            "welcome-skip",
+            tr.welcome_skip,
+            Some(IconName::SkipForward),
+            ButtonKind::Ghost,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.finish_welcome(window, cx)),
+            ui,
+            cx,
+        );
+        let top = h_flex()
+            .gap_4()
+            .items_center()
+            .child(progress)
+            .when(!last, |row| row.child(skip));
+
+        // Everything in the middle, not on the left (the user's request, 28/11/2026).
+        let heading = v_flex()
+            .gap_2()
+            .items_center()
+            .text_center()
+            // The logo with its name, in the middle at the top of the first step.
+            .when(step == WelcomeStep::Language, |heading| {
+                heading.child(
+                    h_flex()
+                        .w_full()
+                        .justify_center()
+                        .mb_2()
+                        .child(img(super::home_logo()).h(size_px(90.)).w(size_px(150.))),
+                )
+            })
+            .child(eyebrow(
+                &tr.welcome_step
+                    .replace("{n}", &number.to_string())
+                    .replace("{total}", &total.to_string()),
+                &p,
+            ))
+            .child(
+                div()
+                    .text_size(text_px(28.))
+                    .line_height(text_px(34.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(step.title(tr)),
+            )
+            .child(div().text_sm().text_color(p.muted).child(step.text(tr)));
+
+        let body = match step {
+            WelcomeStep::Language => language_step(ui, s, cx).into_any_element(),
+            WelcomeStep::Profile => match self.profile_draft.clone() {
+                Some(look) => h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(self.profile_fields(&look, ui, tr, cx))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+            WelcomeStep::Theme => h_flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_5()
+                .child(theme_card(
+                    ThemeChoice::Dark,
+                    tr.theme_dark,
+                    tr.theme_dark_desc,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .child(theme_card(
+                    ThemeChoice::Oled,
+                    "OLED",
+                    tr.theme_oled_desc,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .child(theme_card(
+                    ThemeChoice::Light,
+                    tr.theme_light,
+                    tr.theme_light_desc,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .into_any_element(),
+            WelcomeStep::Mode => h_flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_5()
+                .child(mode_card(
+                    UiMode::Base,
+                    IconName::FaceSlightlySmiling,
+                    tr.mode_base_desc,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .child(mode_card(
+                    UiMode::Pro,
+                    IconName::Terminal,
+                    tr.mode_pro_desc,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .into_any_element(),
+            WelcomeStep::Menu => menu_step(ui, tr, s, cx).into_any_element(),
+            WelcomeStep::Updates => updates_step(ui, tr, s, cx).into_any_element(),
+            WelcomeStep::Backup => {
+                backup_step(self.welcome_backup_done, ui, tr, cx).into_any_element()
+            }
+            WelcomeStep::Community => community_step(ui, tr, cx).into_any_element(),
+        };
+        // Each step slides in from the side it comes from.
+        let body = div().w_full().child(body);
+        let body = if m.off() {
+            body.into_any_element()
+        } else {
+            // With Minimal animations it only fades: nothing moves.
+            let slide = if m.full() {
+                crate::motion::SETUP_STEP_SLIDE
+            } else {
+                0.
+            };
+            let from = if self.welcome_forward { slide } else { -slide };
+            body.relative()
+                .with_animation(
+                    id2("welcome-step", step.id()),
+                    Animation::new(m.pick(crate::motion::SETUP_STEP_MS))
+                        .with_easing(crate::motion::ease_out_strong),
+                    move |body, t| body.opacity(t).left(px(from * (1. - t))),
+                )
+                .into_any_element()
+        };
+
+        let back = step.previous().map(|_| {
+            button(
+                "welcome-back",
+                tr.back,
+                Some(IconName::ArrowLeft),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, window, cx| this.welcome_back(window, cx)),
+                ui,
+                cx,
+            )
+        });
+        let next = button(
+            "welcome-next",
+            if last { tr.get_started } else { tr.next },
+            Some(if last {
+                IconName::Flame
+            } else {
+                IconName::ArrowRight
+            }),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.welcome_next(window, cx)),
+            ui,
+            cx,
+        );
+        let footer = h_flex()
+            .gap_2()
+            .items_center()
+            .pt_4()
+            .border_t_1()
+            .border_color(p.border)
+            .when_some(back, |row, back| row.child(back))
+            .child(div().flex_1())
+            .child(next);
+
+        let mut shadow = p.card_shadow();
+        shadow.extend(p.glow(PANEL_GLOW));
+        let panel = card(&p)
+            .id("welcome-panel")
+            .w(size_px(720.))
+            .max_w(relative(0.94))
+            .max_h(relative(0.94))
+            .p_6()
+            .gap_5()
+            .rounded(px(R_PANEL))
+            .border_color(p.border_strong)
+            .shadow(shadow)
+            .occlude()
+            .child(top)
+            .child(heading)
+            .child(
+                // The wheel glides the steps that scroll, as the pages
+                // (smooth_scroll.rs).
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(crate::smooth_scroll::layer(
+                        "welcome-body",
+                        &self.welcome_scroll,
+                    ))
+                    .child(
+                        // The margin around the choices leaves room for their glow:
+                        // the scrolling area would otherwise cut it into straight edges.
+                        div()
+                            .id("welcome-body")
+                            .flex_1()
+                            .min_h_0()
+                            .mx(size_px(-20.))
+                            .px(size_px(20.))
+                            .my(size_px(-14.))
+                            .py(size_px(14.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.welcome_scroll)
+                            .child(body),
+                    ),
+            )
+            .child(footer);
+        // With Minimal animations it only fades: nothing moves.
+        let rise = if m.full() {
+            crate::motion::SETUP_PANEL_RISE
+        } else {
+            0.
+        };
+        let panel = if m.off() {
+            panel.into_any_element()
+        } else {
+            panel
+                .with_animation(
+                    "welcome-in",
+                    Animation::new(m.pick(crate::motion::SETUP_PANEL_MS))
+                        .with_easing(crate::motion::ease_out_strong),
+                    move |panel, t| panel.opacity(t).mt(size_px(rise * (1. - t))),
+                )
+                .into_any_element()
+        };
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .top(size_px(TITLE_BAR_HEIGHT))
+            .child(
+                // Blocks the page behind; the title bar above stays usable. No
+                // dimming (see `title_bar::modal`).
+                div()
+                    .id("welcome-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude(),
+            )
+            .child(
+                v_flex()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .p_4()
+                    .items_center()
+                    .justify_center()
+                    .child(panel),
+            )
+            .into_any_element()
+    }
+}
+
+/// Two big choices; the whole panel switches language at once.
+fn language_step(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let option =
+        |language: Language, name: &'static str, other: &'static str, cx: &mut Context<AflaApp>| {
+            let content = v_flex()
+                .id(id2("welcome-language", name))
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .p_4()
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    settings_store::update(cx, |s| s.language = language)
+                }))
+                .items_center()
+                .child(div().text_lg().font_weight(FontWeight::BOLD).child(name))
+                .child(div().text_xs().text_color(p.muted).child(other));
+            div()
+                .flex_1()
+                .min_w(size_px(200.))
+                .flex()
+                .child(choice_card(
+                    format!("welcome-language-{name}"),
+                    s.language == language,
+                    content,
+                    ui,
+                    cx,
+                ))
+        };
+    h_flex()
+        .flex_wrap()
+        .gap_5()
+        .child(option(Language::It, "Italiano", "Italian", cx))
+        .child(option(Language::En, "English", "Inglese", cx))
+}
+
+/// Where the menu goes and whether it floats.
+fn menu_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let floating = s.sidebar == SidebarMode::Floating;
+    let toggle = switch(
+        "welcome-floating",
+        floating,
+        |_, _, cx| settings_store::update(cx, |s| s.toggle_floating()),
+        ui,
+        cx,
+    );
+    let keys = s.menu_shortcut.label();
+    v_flex()
+        .gap_4()
+        .child(
+            h_flex()
+                .flex_wrap()
+                .justify_center()
+                .gap_5()
+                .child(position_card(MenuPosition::Top, tr.pos_top, ui, s, tr, cx))
+                .child(position_card(
+                    MenuPosition::Left,
+                    tr.pos_left,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                ))
+                .child(position_card(
+                    MenuPosition::Right,
+                    tr.pos_right,
+                    ui,
+                    s,
+                    tr,
+                    cx,
+                )),
+        )
+        .child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .p_4()
+                .rounded(px(R_TILE))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr.welcome_floating),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(tr.welcome_floating_desc.replace("{keys}", &keys)),
+                        ),
+                )
+                .child(toggle),
+        )
+}
+
+/// Automatic or manual updates, each with what it means.
+fn updates_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    v_flex()
+        .gap_4()
+        .child(update_choice(
+            UpdateMode::Automatic,
+            IconName::RefreshCw,
+            tr.update_auto,
+            tr.update_auto_desc,
+            ui,
+            s,
+            cx,
+        ))
+        .child(update_choice(
+            UpdateMode::Manual,
+            IconName::WifiOff,
+            tr.update_manual,
+            tr.update_manual_desc,
+            ui,
+            s,
+            cx,
+        ))
+}
+
+/// One update choice; also used in Settings › About.
+pub(crate) fn update_choice(
+    mode: UpdateMode,
+    icon: IconName,
+    title: &'static str,
+    description: &'static str,
+    ui: &Ui,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let selected = s.updates == mode;
+    let content = h_flex()
+        .id(id2("update-mode", title))
+        .flex_1()
+        .min_w_0()
+        .gap_4()
+        .p_4()
+        .items_center()
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            settings_store::update(cx, |s| s.updates = mode)
+        }))
+        .child(icon_badge(
+            icon,
+            if selected { p.red } else { p.dim },
+            40.,
+            &p,
+        ))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().text_base().font_weight(FontWeight::BOLD).child(title))
+                .child(div().text_sm().text_color(p.muted).child(description)),
+        )
+        .child(radio(selected, &p));
+    div()
+        .w_full()
+        .flex()
+        .child(choice_card(
+            format!("update-mode-{title}"),
+            selected,
+            content,
+            ui,
+            cx,
+        ))
+        .into_any_element()
+}
+
+/// A round mark: filled red when chosen.
+fn radio(selected: bool, p: &Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .size(size_px(20.))
+        .rounded_full()
+        .border_2()
+        .border_color(if selected { p.red } else { p.border_strong })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(selected, |mark| {
+            mark.child(div().size(size_px(10.)).rounded_full().bg(p.red))
+        })
+}
+
+/// The Discord server: a button to join, and where to find it later.
+/// A backup before anything changes, strongly recommended: one click saves the
+/// settings and which optimizations are on (Backup restores them).
+fn backup_step(done: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let action: AnyElement = if done {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                gpui_kit::component::Icon::new(IconName::CircleCheck)
+                    .size(size_px(18.))
+                    .text_color(p.green_text),
+            )
+            .child(div().text_sm().child(tr.welcome_backup_done))
+            .into_any_element()
+    } else {
+        button(
+            "welcome-backup-now",
+            tr.welcome_backup_now,
+            Some(IconName::DatabaseBackup),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                // The backup of the PC before any change: the original one.
+                settings_store::create_original_backup(cx);
+                this.refresh_backups();
+                this.welcome_backup_done = true;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    };
+    v_flex()
+        .gap_4()
+        .p_5()
+        .items_center()
+        .rounded(px(R_TILE))
+        .bg(p
+            .surface
+            .blend(p.red.opacity(if p.is_dark { 0.08 } else { 0.04 })))
+        .border_1()
+        .border_color(p.red.opacity(0.55))
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::ShieldCheck, p.red, 40., &p))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr.welcome_backup_strong),
+                ),
+        )
+        .child(action)
+}
+
+fn community_step(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    v_flex()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .justify_center()
+                .p_5()
+                .rounded(px(R_TILE))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .size(size_px(56.))
+                        .rounded_full()
+                        .bg(p.red.opacity(if p.is_dark { 0.16 } else { 0.10 }))
+                        .border_1()
+                        .border_color(p.red.opacity(0.4))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path(DISCORD_ICON)
+                                .size(size_px(26.))
+                                .text_color(p.red),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .child("AFLA TWEAKS · Discord"),
+                        )
+                        .child(h_flex().child(link_button(
+                            "welcome-discord",
+                            tr.join_discord,
+                            Mark::Brand(DISCORD_ICON),
+                            links::DISCORD,
+                            true,
+                            tr.link_soon,
+                            ui,
+                            cx,
+                        ))),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_center()
+                .text_color(p.dim)
+                .child(tr.welcome_community_later),
+        )
+}
+
+/// Whether the setup should open at launch, and at which step.
+pub(super) fn start_step() -> Option<WelcomeStep> {
+    if let Some(step) = super::dev_env("AFLA_DEV_WELCOME") {
+        return Some(WelcomeStep::from_id(&step));
+    }
+    // Screenshot runs of other pages skip it.
+    if super::dev_start_page().is_some() {
+        return None;
+    }
+    (!settings_store::welcome_done()).then_some(WelcomeStep::Language)
+}

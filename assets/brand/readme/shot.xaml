@@ -1,0 +1,40 @@
+<!--
+  A README screenshot in an app panel (1280x888, or 1280x822 without the header for the small two-column
+  images, where header text would shrink too far). Rendered by render-readme.ps1, once per screenshot.
+  Header: a pill with the mode (BASE / PRO) and a short title, on the left or on the right (@ALIGN@):
+  in the Base / Pro slider the Base header sits on the left and the Pro header on the right, so both
+  stay readable while the divider moves between them.
+  The screenshot (1600x1000 from assets/brand/shots) is drawn at 1216x760 with the window's corners.
+  Tokens: surface #19191B · raised #212123 · border #262628 · border strong #353538 · text #EDEDEF · muted #ADADB2
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Width="1280" Height="@HEIGHT@" UseLayoutRounding="True" TextOptions.TextRenderingMode="Grayscale">
+  <Grid.Resources>
+    <FontFamily x:Key="Text">@FONTS@#Archivo</FontFamily>
+    <FontFamily x:Key="Mono">@FONTS@#JetBrains Mono</FontFamily>
+  </Grid.Resources>
+
+  <Border CornerRadius="16" Background="#19191B" BorderBrush="#262628" BorderThickness="1">
+    <Grid Margin="31,@TOP@,31,31">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="@HEAD@"/>
+        <RowDefinition Height="@GAP@"/>
+        <RowDefinition Height="760"/>
+      </Grid.RowDefinitions>
+
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="@ALIGN@" VerticalAlignment="Center" Visibility="@HEADER@">
+        <Border CornerRadius="8" Background="#212123" BorderBrush="#353538" BorderThickness="1" Padding="12,6,12,6" VerticalAlignment="Center">
+          <TextBlock Text="@TAG@" FontFamily="{StaticResource Mono}" FontWeight="Bold" FontSize="16" Foreground="#EDEDEF"/>
+        </Border>
+        <TextBlock Text="@TITLE@" Margin="14,0,0,1" VerticalAlignment="Center" FontFamily="{StaticResource Text}"
+                   FontWeight="SemiBold" FontSize="24" Foreground="#EDEDEF"/>
+        <TextBlock Text="@NOTE@" Margin="12,0,0,0" VerticalAlignment="Center" FontFamily="{StaticResource Text}"
+                   FontWeight="Normal" FontSize="20" Foreground="#ADADB2"/>
+      </StackPanel>
+
+      <Rectangle x:Name="Shot" Grid.Row="2" Width="1216" Height="760" RadiusX="10" RadiusY="10"
+                 Stroke="#353538" StrokeThickness="1" RenderOptions.BitmapScalingMode="HighQuality"/>
+    </Grid>
+  </Border>
+</Grid>
