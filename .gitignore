@@ -25,3 +25,8 @@ graphify-out/
 
 # README banner rendered locally (the published one lives on the "stats" branch)
 /assets/banner.png
+
+# Private project notes and AI instructions: never public (only the release notes are)
+/CLAUDE.md
+/docs/*
+!/docs/release-notes/
