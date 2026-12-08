@@ -23,7 +23,8 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
     let started = Instant::now();
-    let process = match resident::launch(&format!("--resident --user-sid {sid}"), admin) {
+    let token = resident::new_token();
+    let process = match resident::launch(&resident::resident_args(&sid, &token), admin) {
         Ok(process) => process,
         Err(error) => {
             println!("launch failed: {error:?}");
@@ -33,7 +34,7 @@ pub fn run(args: &[String]) -> i32 {
     let pid = process.pid();
     let launched = started.elapsed();
     let mut client = loop {
-        match Client::connect(&sid) {
+        match Client::connect(&sid, &token) {
             Ok(client) => break client,
             Err(_) if started.elapsed() < Duration::from_secs(30) => {
                 std::thread::sleep(Duration::from_millis(2))

@@ -162,13 +162,20 @@ fn main() {
     }
     // PROTOTYPE (0.2 block 3): the resident, without GPUI, and the probe that measures it.
     if let Some(at) = all_args.iter().position(|arg| arg == "--resident") {
-        let sid = all_args
-            .iter()
-            .skip(at)
-            .position(|arg| arg == "--user-sid")
-            .and_then(|offset| all_args.get(at + offset + 1))
-            .map_or("", String::as_str);
-        std::process::exit(afla_system::resident::serve(sid));
+        let value = |name: &str| {
+            all_args
+                .iter()
+                .skip(at)
+                .position(|arg| arg == name)
+                .and_then(|offset| all_args.get(at + offset + 1))
+                .map_or("", String::as_str)
+        };
+        let parent = value("--parent-pid").parse().unwrap_or(0);
+        std::process::exit(afla_system::resident::serve(
+            value("--user-sid"),
+            value("--pipe"),
+            parent,
+        ));
     }
     if all_args.iter().any(|arg| arg == afla_system::resident::REPORT_ARG) {
         std::process::exit(afla_system::resident::write_report());

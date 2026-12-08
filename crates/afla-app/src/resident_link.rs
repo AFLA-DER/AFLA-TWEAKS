@@ -89,8 +89,8 @@ pub fn init(cx: &mut App) {
     })
     .detach();
     cx.spawn(async move |cx| {
-        while let Some(status) = reports.next().await {
-            let _ = cx.update(|cx| show(cx, status));
+        while let Some((mode, status)) = reports.next().await {
+            let _ = cx.update(|cx| show(cx, mode, status));
         }
     })
     .detach();
@@ -104,7 +104,12 @@ fn ask(cx: &mut App, mode: UiMode) {
     cx.refresh_windows();
 }
 
-fn show(cx: &mut App, status: Status) {
+/// Shows what the thread found for `mode`; a status for a mode the user has
+/// already left (a slow answer to Windows' request) is dropped.
+fn show(cx: &mut App, mode: UiMode, status: Status) {
+    if mode != cx.global::<ResidentLink>().mode {
+        return;
+    }
     let detail = match &status {
         Status::ProBlocked(Blocked::Lost(detail)) | Status::Failed(detail) => Some(detail.clone()),
         _ => None,
@@ -117,11 +122,13 @@ fn show(cx: &mut App, status: Status) {
 }
 
 /// The link's thread: owns the pipe, so no request ever waits on the UI thread.
-fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<Status>) {
+fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(UiMode, Status)>) {
     let sid = match resident::current_sid() {
         Ok(sid) => sid,
         Err(error) => {
-            let _ = report.unbounded_send(Status::Failed(error));
+            let lost = Status::ProBlocked(Blocked::Lost(error.clone()));
+            let _ = report.unbounded_send((UiMode::Base, Status::Failed(error)));
+            let _ = report.unbounded_send((UiMode::Pro, lost));
             return;
         }
     };
@@ -146,7 +153,7 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<Sta
                 client = None;
                 if mode == UiMode::Pro {
                     let lost = Blocked::Lost("the resident stopped answering".into());
-                    let _ = report.unbounded_send(Status::ProBlocked(lost));
+                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
                     continue;
                 }
             }
@@ -155,9 +162,9 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<Sta
         if let Some(mut old) = client.take() {
             let _ = old.request("quit");
         }
-        let _ = report.unbounded_send(Status::Starting);
+        let _ = report.unbounded_send((mode, Status::Starting));
         let status = connect(&sid, mode, &mut client);
-        let _ = report.unbounded_send(status);
+        let _ = report.unbounded_send((mode, status));
     }
     if let Some(mut last) = client {
         let _ = last.request("quit");

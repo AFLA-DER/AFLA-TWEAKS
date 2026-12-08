@@ -37,9 +37,9 @@ pub fn write_report() -> i32 {
     i32::from(std::fs::write(report_path(), text).is_err())
 }
 
-/// The pipe of one user's resident.
-pub fn pipe_name(sid: &str) -> String {
-    format!(r"\\.\pipe\AFLA-TWEAKS-{sid}")
+/// The pipe of one resident of one user.
+pub fn pipe_name(sid: &str, token: &str) -> String {
+    format!(r"\\.\pipe\AFLA-TWEAKS-{sid}-{token}")
 }
 
 /// One answer to one request, as the line the resident writes.
@@ -121,16 +121,32 @@ const TWEAKS: &[Tweak] = &[Tweak {
 
 /// Runs the resident until `quit` or until its window goes away. Returns the
 /// process exit code.
-pub fn serve(user_sid: &str) -> i32 {
+pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
     let Ok(own) = imp::current_sid() else {
         return 1;
     };
     if !own.eq_ignore_ascii_case(user_sid) {
         return WRONG_USER;
     }
-    let Ok(pipe) = imp::accept(&own) else {
+    if !valid_token(token) {
+        return 1;
+    }
+    // The window that started it goes away (even while Windows' request is
+    // still open, before any connection): the resident goes too.
+    imp::exit_with(parent);
+    // Nobody connects in time: the window gave up on this resident.
+    let connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = connected.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(FIRST_CLIENT_WITHIN);
+        if !seen.load(std::sync::atomic::Ordering::Relaxed) {
+            std::process::exit(0);
+        }
+    });
+    let Ok(pipe) = imp::accept(&own, token) else {
         return 2;
     };
+    connected.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut reader = BufReader::new(&pipe);
     let mut writer = &pipe;
     let mut line = String::new();
@@ -170,10 +186,42 @@ pub struct Started {
 /// for the administrator has been answered.
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
+/// A resident nobody connects to within this time exits by itself.
+const FIRST_CLIENT_WITHIN: Duration = Duration::from_secs(30);
+
+/// A new random part for a pipe's name: each resident gets its own pipe, so a
+/// program that knows the user's SID can't create the pipe first and wait.
+pub fn new_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let part = || {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| time.as_nanos()),
+        );
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", part(), part())
+}
+
+fn valid_token(token: &str) -> bool {
+    token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The arguments that start a resident for this window.
+pub fn resident_args(sid: &str, token: &str) -> String {
+    format!(
+        "--resident --user-sid {sid} --pipe {token} --parent-pid {}",
+        std::process::id()
+    )
+}
+
 /// Starts a resident for this user (as administrator if asked: Windows asks
 /// the user) and waits for its `hello`. Blocks: never call it on the UI thread.
 pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
-    let process = imp::launch(&format!("--resident --user-sid {sid}"), admin)?;
+    let token = new_token();
+    let process = imp::launch(&resident_args(sid, &token), admin)?;
     let pid = process.pid();
     let since = Instant::now();
     loop {
@@ -184,9 +232,9 @@ pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
                 StartError::Failed(format!("resident exited with code {code}"))
             });
         }
-        if let Ok(mut client) = Client::connect(sid)
+        if let Ok(mut client) = Client::connect(sid, &token)
             && let Ok(hello) = client.request("hello")
-            // Only the resident just started counts (not one still closing).
+            // Only the resident just started counts.
             && hello["pid"].as_u64() == Some(u64::from(pid))
         {
             if hello["version"].as_str() != Some(env!("CARGO_PKG_VERSION")) {
@@ -214,11 +262,11 @@ pub struct Client {
 impl Client {
     /// Connects to the user's resident; fails at once if it is not there, or if
     /// the program on the other side is not this same file.
-    pub fn connect(sid: &str) -> std::io::Result<Self> {
+    pub fn connect(sid: &str, token: &str) -> std::io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(pipe_name(sid))?;
+            .open(pipe_name(sid, token))?;
         if !imp::server_is_us(&file) {
             return Err(std::io::Error::other("pipe served by another program"));
         }
@@ -271,7 +319,7 @@ mod imp {
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
         GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
@@ -386,7 +434,9 @@ mod imp {
         };
         let kind = token_info::<TOKEN_ELEVATION_TYPE>(TokenElevationType)
             // SAFETY: the buffer holds a TOKEN_ELEVATION_TYPE.
-            .map(|buffer| unsafe { *(buffer.as_ptr() as *const TOKEN_ELEVATION_TYPE) });
+            .map(|buffer| unsafe {
+                std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_ELEVATION_TYPE)
+            });
         match kind {
             Ok(kind) if kind != TokenElevationTypeDefault => true,
             // No split token: UAC off, or the built-in Administrator. Membership decides.
@@ -410,7 +460,10 @@ mod imp {
     pub fn is_elevated() -> bool {
         token_info::<TOKEN_ELEVATION>(TokenElevation)
             // SAFETY: the buffer holds a TOKEN_ELEVATION.
-            .map(|buffer| unsafe { (*(buffer.as_ptr() as *const TOKEN_ELEVATION)).TokenIsElevated != 0 })
+            .map(|buffer| unsafe {
+                std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_ELEVATION).TokenIsElevated
+                    != 0
+            })
             .unwrap_or(false)
     }
 
@@ -451,7 +504,8 @@ mod imp {
 
     /// Waits for the next client on the user's pipe. Hangs up on any client whose
     /// program is not this same file, and waits again.
-    pub fn accept(sid: &str) -> Result<File, String> {
+    pub fn accept(sid: &str, token: &str) -> Result<File, String> {
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
         // Full access for the user and SYSTEM only; P: no inherited entries.
         // Medium integrity label: an elevated resident's pipe would otherwise be
         // labeled High, and the window (medium) could not write to it.
@@ -474,10 +528,11 @@ mod imp {
                     bInheritHandle: false.into(),
                 };
                 let pipe = CreateNamedPipeW(
-                    &HSTRING::from(super::pipe_name(sid)),
-                    PIPE_ACCESS_DUPLEX,
+                    &HSTRING::from(super::pipe_name(sid, token)),
+                    // Fails if anyone else already created this name.
+                    PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                    PIPE_UNLIMITED_INSTANCES,
+                    1,
                     4096,
                     4096,
                     0,
@@ -491,17 +546,36 @@ mod imp {
                     && error.code() != ERROR_PIPE_CONNECTED.to_hresult()
                 {
                     let _ = CloseHandle(pipe);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                     continue;
                 }
                 let mut pid = 0u32;
                 let same = GetNamedPipeClientProcessId(pipe, &mut pid).is_ok() && is_own_image(pid);
                 if !same {
                     let _ = CloseHandle(pipe);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                     continue;
                 }
                 return Ok(File::from_raw_handle(pipe.0));
             }
         }
+    }
+
+    /// Ends this process when the process `parent` ends (or at once if it
+    /// can't be watched).
+    pub fn exit_with(parent: u32) {
+        use windows::Win32::System::Threading::{INFINITE, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // SAFETY: the handle is only waited on, then the process exits.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, parent) };
+        let Ok(handle) = handle else {
+            std::process::exit(0);
+        };
+        let handle = handle.0 as usize;
+        std::thread::spawn(move || {
+            // SAFETY: the handle stays open for the life of the process.
+            unsafe { WaitForSingleObject(HANDLE(handle as *mut _), INFINITE) };
+            std::process::exit(0);
+        });
     }
 
     /// The resident's own weight: memory, CPU time and handles.
@@ -633,6 +707,9 @@ mod imp {
                 StartError::Failed(error.to_string())
             }
         })?;
+        if info.hProcess.is_invalid() {
+            return Err(StartError::Failed("no handle to the started process".into()));
+        }
         Ok(Process(info.hProcess))
     }
 }
@@ -648,9 +725,10 @@ mod imp {
     pub fn is_admin_account() -> bool {
         false
     }
-    pub fn accept(_sid: &str) -> Result<std::fs::File, String> {
+    pub fn accept(_sid: &str, _token: &str) -> Result<std::fs::File, String> {
         Err("Windows only".into())
     }
+    pub fn exit_with(_parent: u32) {}
     pub fn stats() -> serde_json::Value {
         serde_json::json!({ "ok": false })
     }
