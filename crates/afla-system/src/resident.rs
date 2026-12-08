@@ -254,9 +254,16 @@ pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
     }
 }
 
+/// The longest wait for the resident's answer to one request. Past it the
+/// request fails as `TimedOut` and the connection must be dropped: a late
+/// answer would be read as the answer to the next request.
+pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
+
 /// The window's side of the pipe.
 pub struct Client {
-    reader: BufReader<std::fs::File>,
+    pipe: std::fs::File,
+    /// Bytes read past the end of the last answer.
+    pending: Vec<u8>,
 }
 
 impl Client {
@@ -271,16 +278,18 @@ impl Client {
             return Err(std::io::Error::other("pipe served by another program"));
         }
         Ok(Self {
-            reader: BufReader::new(file),
+            pipe: file,
+            pending: Vec::new(),
         })
     }
 
-    /// Sends one request and waits for its answer.
+    /// Sends one request and waits for its answer, at most `REPLY_WITHIN`.
     pub fn request(&mut self, kind: &str) -> std::io::Result<serde_json::Value> {
         self.request_with(kind, serde_json::json!({}))
     }
 
-    /// Sends one request with extra fields (such as `tweak_id`) and waits for its answer.
+    /// Sends one request with extra fields (such as `tweak_id`) and waits for
+    /// its answer, at most `REPLY_WITHIN`.
     pub fn request_with(
         &mut self,
         kind: &str,
@@ -289,10 +298,37 @@ impl Client {
         fields["v"] = 1.into();
         fields["kind"] = kind.into();
         let line = fields.to_string();
-        writeln!(self.reader.get_mut(), "{line}")?;
-        let mut reply = String::new();
-        self.reader.read_line(&mut reply)?;
-        serde_json::from_str(&reply).map_err(std::io::Error::other)
+        writeln!(self.pipe, "{line}")?;
+        let reply = self.read_reply(REPLY_WITHIN)?;
+        serde_json::from_slice(&reply).map_err(std::io::Error::other)
+    }
+
+    /// Reads one line. A blocking read could wait forever on a stuck
+    /// resident, so it reads only the bytes already there, checking every 2 ms.
+    fn read_reply(&mut self, within: Duration) -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        let since = Instant::now();
+        loop {
+            if let Some(end) = self.pending.iter().position(|&b| b == b'\n') {
+                let rest = self.pending.split_off(end + 1);
+                return Ok(std::mem::replace(&mut self.pending, rest));
+            }
+            let waiting = imp::bytes_waiting(&self.pipe)? as usize;
+            if waiting > 0 {
+                let start = self.pending.len();
+                self.pending.resize(start + waiting, 0);
+                let read = self.pipe.read(&mut self.pending[start..])?;
+                self.pending.truncate(start + read);
+                continue;
+            }
+            if since.elapsed() > within {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("no answer within {} s", within.as_secs()),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 
@@ -318,7 +354,7 @@ mod imp {
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
-        GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
+        GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PeekNamedPipe,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows::Win32::System::ProcessStatus::{
@@ -493,6 +529,25 @@ mod imp {
     }
 
     /// Whether the process serving this pipe is this same program file.
+    /// Bytes waiting to be read on the pipe, without waiting for any.
+    pub fn bytes_waiting(pipe: &File) -> std::io::Result<u32> {
+        use std::os::windows::io::AsRawHandle;
+        let mut available = 0u32;
+        // SAFETY: the handle belongs to `pipe`, alive for the call; no buffer is read.
+        unsafe {
+            PeekNamedPipe(
+                HANDLE(pipe.as_raw_handle()),
+                None,
+                0,
+                None,
+                Some(&mut available),
+                None,
+            )
+        }
+        .map_err(std::io::Error::other)?;
+        Ok(available)
+    }
+
     pub fn server_is_us(pipe: &File) -> bool {
         use std::os::windows::io::AsRawHandle;
         let mut pid = 0u32;
@@ -744,6 +799,9 @@ mod imp {
     pub fn server_is_us(_pipe: &std::fs::File) -> bool {
         false
     }
+    pub fn bytes_waiting(_pipe: &std::fs::File) -> std::io::Result<u32> {
+        Err(std::io::Error::other("Windows only"))
+    }
     pub fn launch(_parameters: &str, _admin: bool) -> Result<Process, super::StartError> {
         Err(super::StartError::Failed("Windows only".into()))
     }
@@ -755,5 +813,37 @@ mod imp {
     }
     pub fn set_dword(_key: &str, _value: &str, _data: Option<u32>) -> Result<(), String> {
         Err("Windows only".into())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::Client;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    fn client_and_writer() -> (Client, std::io::PipeWriter) {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let pipe = std::fs::File::from(std::os::windows::io::OwnedHandle::from(reader));
+        (Client { pipe, pending: Vec::new() }, writer)
+    }
+
+    #[test]
+    fn a_silent_resident_times_out() {
+        let (mut client, mut writer) = client_and_writer();
+        writer.write_all(b"{\"half\":").unwrap();
+        let since = Instant::now();
+        let error = client.read_reply(Duration::from_millis(100)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(since.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn answers_are_read_one_line_at_a_time() {
+        let (mut client, mut writer) = client_and_writer();
+        writer.write_all(b"{\"a\":1}\n{\"b\":2}\n").unwrap();
+        let within = Duration::from_secs(1);
+        assert_eq!(client.read_reply(within).unwrap(), b"{\"a\":1}\n");
+        assert_eq!(client.read_reply(within).unwrap(), b"{\"b\":2}\n");
     }
 }
