@@ -9,16 +9,17 @@
 //! as it is.
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use afla_system::install;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{TitleBar, h_flex, v_flex};
+use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
 use crate::theme::Palette;
 use gpui_kit::*;
 
 use crate::i18n::Tr;
-use crate::motion::Motion;
+use crate::links;
+use crate::motion::{ACCEPT_PULSE_MS, Motion, UNLOCK_MS, ease_out};
 use crate::settings_store::{self, BackupFile};
 use crate::widgets::*;
 
@@ -80,6 +81,14 @@ pub struct Installer {
     /// The installed copy's folder, if there is one.
     existing: Option<PathBuf>,
     accepted: bool,
+    /// How many times the notice was ticked, and when the last time was: the
+    /// lock of the Install button opens and goes away (`unlocking_button`).
+    unlocks: u32,
+    unlocked_at: Option<Instant>,
+    /// How many times Install was pressed before ticking, and when the last
+    /// time was: the unticked box pulses red.
+    nudges: u32,
+    nudged_at: Option<Instant>,
     clean: bool,
     delete_data: bool,
     /// The backup restored before removing (`None`: Windows stays as it is).
@@ -127,6 +136,10 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 .unwrap_or_default(),
             existing,
             accepted: false,
+            unlocks: 0,
+            unlocked_at: None,
+            nudges: 0,
+            nudged_at: None,
             clean: false,
             delete_data: false,
             restore,
@@ -147,6 +160,22 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
 }
 
 impl Installer {
+    /// The box of the legal notice: ticking it unlocks Install.
+    fn toggle_accept(&mut self) {
+        self.accepted = !self.accepted;
+        if self.accepted {
+            self.unlocks += 1;
+            self.unlocked_at = Some(Instant::now());
+            self.nudged_at = None;
+        }
+    }
+
+    /// Install was pressed while locked: the box to tick pulses.
+    fn nudge_accept(&mut self) {
+        self.nudges += 1;
+        self.nudged_at = Some(Instant::now());
+    }
+
     /// Whether the data goes: a clean install always, an uninstall if ticked.
     fn removes_data(&self) -> bool {
         match self.mode {
@@ -327,6 +356,16 @@ impl Render for Installer {
         let tr = crate::i18n::tr(cx);
         let m = Motion::of(cx);
         self.hover.set_motion(m);
+        // Development builds only: AFLA_DEV_INSTALLER_ACCEPTED=1 ticks the box 1.5 s
+        // after the first frame, so the lock animation can be captured.
+        if crate::app::dev_env("AFLA_DEV_INSTALLER_ACCEPTED").is_some() && !self.accepted {
+            static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            if FIRST.get_or_init(Instant::now).elapsed() > Duration::from_millis(1500) {
+                self.toggle_accept();
+            } else {
+                window.request_animation_frame();
+            }
+        }
         if self.hover.animating() {
             window.request_animation_frame();
         }
@@ -450,16 +489,28 @@ impl Installer {
                             .gap_4()
                             .child(section_title(tr.inst_legal_title))
                             .child(body_text(tr.inst_legal, &p))
-                            .child(div().text_xs().text_color(p.dim).child(tr.inst_license))
-                            .child(tick_row(
-                                "inst-accept",
-                                tr.inst_accept,
-                                None,
-                                self.accepted,
-                                |this| this.accepted = !this.accepted,
-                                &p,
-                                cx,
-                            )),
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .gap_x_1()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .child(tr.inst_license)
+                                    .child(
+                                        div()
+                                            .id("inst-license-link")
+                                            .cursor_pointer()
+                                            .underline()
+                                            .text_color(p.text)
+                                            .on_click(|_, _, cx| {
+                                                if let Some(url) = links::LICENSE {
+                                                    cx.open_url(url);
+                                                }
+                                            })
+                                            .child(tr.inst_license_link),
+                                    ),
+                            )
+                            .child(self.accept_row(ui, tr, cx)),
                     )
                     .into_any_element(),
             );
@@ -574,7 +625,7 @@ impl Installer {
             Mode::Install => tr.inst_install,
             Mode::Uninstall => tr.inst_uninstall,
         };
-        let mut actions = h_flex().gap_3().justify_end();
+        let mut actions = h_flex().gap_3().items_center();
         if self.mode == Mode::Install && self.existing.is_some() {
             actions = actions.child(button(
                 "inst-to-uninstall",
@@ -589,26 +640,202 @@ impl Installer {
                 cx,
             ));
         }
-        actions = actions.child(button(
-            "inst-go",
-            main,
-            None,
-            if ready {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if ready {
-                    this.go(cx);
-                }
-            }),
-            ui,
-            cx,
-        ));
+        actions = actions.child(div().flex_1());
+        let locked = self.mode == Mode::Install && !ready;
+        let unlocking = self.mode == Mode::Install
+            && ready
+            && !ui.m.off()
+            && self
+                .unlocked_at
+                .is_some_and(|at| at.elapsed() < ui.m.pick(UNLOCK_MS));
+        actions = actions.child(if locked {
+            self.locked_button(main, ui, cx)
+        } else if unlocking {
+            self.unlocking_button(main, ui, cx)
+        } else {
+            // With animations off the lock just shows as open, and stays.
+            let icon = (self.mode == Mode::Install && ui.m.off()).then_some(IconName::LockOpen);
+            button(
+                "inst-go",
+                main,
+                icon,
+                ButtonKind::Primary,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.go(cx)),
+                ui,
+                cx,
+            )
+        });
         blocks.push(actions.into_any_element());
         blocks
     }
+
+    /// The tick box of the legal notice. Pressing Install before ticking it
+    /// makes it pulse red.
+    fn accept_row(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let (p, m) = (ui.p, ui.m);
+        // The padding gives the pulse room; the negative margin keeps the box
+        // where it was. The fill is opaque so the glow stays outside.
+        let row = div()
+            .mx(px(-8.))
+            .px_2()
+            .py_1p5()
+            .rounded(px(R_INNER))
+            .border_1()
+            .border_color(p.surface)
+            .bg(p.surface)
+            .child(tick_row(
+                "inst-accept",
+                tr.inst_accept,
+                None,
+                self.accepted,
+                |this| this.toggle_accept(),
+                &p,
+                cx,
+            ));
+        // With animations off the box just stays marked until it is ticked.
+        if m.off() && !self.accepted && self.nudged_at.is_some() {
+            return row
+                .border_color(p.red)
+                .bg(tint(p.surface, p.red, 0.08))
+                .shadow(vec![glow_shadow(p.red.opacity(0.3 * p.glow_factor), 24., false)])
+                .into_any_element();
+        }
+        let pulsing = !self.accepted
+            && !m.off()
+            && self
+                .nudged_at
+                .is_some_and(|at| at.elapsed() < m.ms(ACCEPT_PULSE_MS));
+        if !pulsing {
+            return row.into_any_element();
+        }
+        row.with_animation(
+            id2("inst-pulse", &self.nudges.to_string()),
+            Animation::new(m.ms(ACCEPT_PULSE_MS)),
+            move |row, t| {
+                // Two pulses, the second a little weaker.
+                let a = (0.5 - 0.5 * (t * 4. * std::f32::consts::PI).cos()) * (1. - 0.4 * t);
+                row.border_color(tint(p.surface, p.red, 0.9 * a))
+                    .bg(tint(p.surface, p.red, 0.08 * a))
+                    .shadow(vec![glow_shadow(
+                        p.red.opacity(0.45 * a * p.glow_factor),
+                        24.,
+                        false,
+                    )])
+            },
+        )
+        .into_any_element()
+    }
+
+    /// Install before the notice is accepted: a dim button with a lock. It
+    /// does not glow and does not install; pressing it only calls attention to
+    /// the box to tick.
+    fn locked_button(&self, label: &'static str, ui: &Ui, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui.p;
+        h_flex()
+            .id("inst-go")
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .h(size_px(34.))
+            .px_4()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.raised)
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.dim)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.nudge_accept();
+                cx.notify();
+            }))
+            .child(Icon::new(IconName::Lock).size(size_px(15.)).text_color(p.dim))
+            .child(label)
+            .into_any_element()
+    }
+
+    /// The Install button just after the box was ticked: already red and
+    /// clickable, its lock opens and then shrinks away.
+    fn unlocking_button(&self, label: &'static str, ui: &Ui, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui.p;
+        let element = h_flex()
+            .id("inst-go")
+            .flex_shrink_0()
+            .items_center()
+            .h(size_px(34.))
+            .px_4()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(gpui_kit::white())
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go(cx)))
+            .child(unlocking_lock(self.unlocks, ui.m))
+            .child(label);
+        glow(
+            element,
+            "inst-go",
+            GlowKind::Fill,
+            Rest {
+                bg: p.red_fill,
+                border: p.red_fill,
+                shadow: Vec::new(),
+            },
+            ui,
+            cx,
+        )
+    }
+}
+
+/// The lock in front of the label: closed, it opens, then fades and shrinks
+/// to nothing, so the label ends where it would be without a lock.
+fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
+    const ICON: f32 = 15.;
+    const GAP: f32 = 8.;
+    let key = seq.to_string();
+    let duration = m.pick(UNLOCK_MS);
+    // 0 -> 1 between `from` and `to` (shares of the animation).
+    fn between(t: f32, from: f32, to: f32) -> f32 {
+        ((t - from) / (to - from)).clamp(0., 1.)
+    }
+    let icon = |name: IconName, id: &'static str, opacity: fn(f32) -> f32| {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(
+                Icon::new(name)
+                    .size(size_px(ICON))
+                    .text_color(gpui_kit::white()),
+            )
+            .with_animation(
+                id2(id, &key),
+                Animation::new(duration),
+                move |icon, t| icon.opacity(opacity(t)),
+            )
+    };
+    div()
+        .relative()
+        .flex_shrink_0()
+        .h(size_px(ICON))
+        .overflow_hidden()
+        .child(icon(IconName::Lock, "inst-lock-closed", |t| {
+            (1. - between(t, 0.3, 0.5)) * (1. - between(t, 0.7, 1.))
+        }))
+        .child(icon(IconName::LockOpen, "inst-lock-open", |t| {
+            between(t, 0.3, 0.5) * (1. - between(t, 0.7, 1.))
+        }))
+        .with_animation(
+            id2("inst-lock-slot", &key),
+            Animation::new(duration),
+            |slot, t| {
+                slot.w(size_px(
+                    (ICON + GAP) * (1. - ease_out(between(t, 0.7, 1.))),
+                ))
+            },
+        )
+        .into_any_element()
 }
 
 /// A tick box with its label (and a line under it); a click toggles it.

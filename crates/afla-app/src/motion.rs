@@ -71,6 +71,11 @@ pub const ZOOM_SIGN_FADE_MS: f32 = 150.;
 /// pulse after a wait.
 pub const HINT_WAIT_MS: f32 = 2500.;
 pub const HINT_PULSE_MS: f32 = 900.;
+/// The installer: the lock of the Install button opens and goes away once the
+/// legal notice is accepted (Full, Minimal); and the pulse on the unticked box
+/// when Install is pressed too early.
+pub const UNLOCK_MS: (f32, f32) = (750., 250.);
+pub const ACCEPT_PULSE_MS: f32 = 1100.;
 
 impl Motion {
     /// A (Full, Minimal) duration pair at the current level and speed.

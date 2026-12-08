@@ -170,7 +170,13 @@ mod tests {
         let mut tally = Tally::default();
         tally.add(10);
         tally.add(5);
-        assert_eq!(tally, Tally { files: 2, bytes: 15 });
+        assert_eq!(
+            tally,
+            Tally {
+                files: 2,
+                bytes: 15
+            }
+        );
     }
 
     #[test]
@@ -184,22 +190,42 @@ mod tests {
     #[test]
     fn report_round_trips_with_every_reason() {
         let report = CleanupReport {
-            freed: Tally { files: 3, bytes: 300 },
+            freed: Tally {
+                files: 3,
+                bytes: 300,
+            },
             skipped: vec![
                 Skipped {
                     path: r"C:\T\a.tmp".into(),
                     bytes: 5,
-                    reason: SkipReason::InUse { by: vec!["Discord".into()] },
+                    reason: SkipReason::InUse {
+                        by: vec!["Discord".into()],
+                    },
                 },
-                Skipped { path: r"C:\T\b".into(), bytes: 7, reason: SkipReason::Denied },
+                Skipped {
+                    path: r"C:\T\b".into(),
+                    bytes: 7,
+                    reason: SkipReason::Denied,
+                },
                 Skipped {
                     path: r"C:\T\c".into(),
                     bytes: 1,
-                    reason: SkipReason::Other { message: "x".into() },
+                    reason: SkipReason::Other {
+                        message: "x".into(),
+                    },
                 },
             ],
         };
-        assert_eq!(CleanupReport::from_json(&report.to_json()), Some(report.clone()));
-        assert_eq!(report.skipped_tally(), Tally { files: 3, bytes: 13 });
+        assert_eq!(
+            CleanupReport::from_json(&report.to_json()),
+            Some(report.clone())
+        );
+        assert_eq!(
+            report.skipped_tally(),
+            Tally {
+                files: 3,
+                bytes: 13
+            }
+        );
     }
 }

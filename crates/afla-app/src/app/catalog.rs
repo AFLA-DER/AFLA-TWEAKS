@@ -1228,7 +1228,7 @@ fn shapes(
 
 /// Every icon the app uses. A test below checks it against the source files,
 /// so a new icon can't reach a page without passing through here.
-const ICONS: [IconName; 138] = [
+const ICONS: [IconName; 139] = [
     IconName::ALargeSmall,
     IconName::Accessibility,
     IconName::Activity,
@@ -1297,6 +1297,7 @@ const ICONS: [IconName; 138] = [
     IconName::ListFilter,
     IconName::ListOrdered,
     IconName::Lock,
+    IconName::LockOpen,
     IconName::Megaphone,
     IconName::Menu,
     IconName::Microchip,

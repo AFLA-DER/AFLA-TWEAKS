@@ -22,6 +22,9 @@ pub const GITHUB: Option<&str> = None;
 /// (only with automatic updates on). e.g.
 /// "https://api.github.com/repos/<owner>/<repo>/releases/latest".
 pub const RELEASES_API: Option<&str> = None;
+/// The GPL-3.0 text of the project (the LICENSE file), opened from the installer.
+pub const LICENSE: Option<&str> =
+    Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/LICENSE");
 
 #[cfg(test)]
 mod tests {
@@ -29,7 +32,7 @@ mod tests {
 
     #[test]
     fn links_are_secure_addresses() {
-        for link in [DONATE, DISCORD, WEBSITE, TIKTOK, GITHUB, RELEASES_API]
+        for link in [DONATE, DISCORD, WEBSITE, TIKTOK, GITHUB, RELEASES_API, LICENSE]
             .into_iter()
             .flatten()
         {
