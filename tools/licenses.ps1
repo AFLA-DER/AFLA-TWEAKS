@@ -38,6 +38,25 @@ foreach ($group in ($rows | Group-Object License | Sort-Object Name)) {
     $lines += (($group.Group | Sort-Object Name | ForEach-Object Name) -join ', ')
     $lines += ''
 }
+# Full texts of the two licenses most libraries use (the Apache text is the one serde ships).
+$serde = $meta.packages | Where-Object { $_.name -eq 'serde' } | Select-Object -First 1
+$apache = (Get-Content -Raw -Encoding UTF8 (Join-Path (Split-Path $serde.manifest_path) 'LICENSE-APACHE')).TrimEnd() -split "`r?`n"
+$lines += '# Full license texts. Each library keeps the copyright of its own authors.'
+$lines += ''
+$lines += '[MIT License]'
+$lines += @(
+    'Copyright (c) the authors of each library listed above'
+    ''
+    'Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:'
+    ''
+    'The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.'
+    ''
+    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.'
+    ''
+)
+$lines += '[Apache License 2.0]'
+$lines += $apache
+$lines += ''
 # UTF-8 without BOM, Windows line ends: the app shows the file as it is.
 [IO.File]::WriteAllLines("$root\crates\afla-app\licenses.txt", [string[]]$lines, (New-Object Text.UTF8Encoding $false))
 "$($rows.Count) libraries in $(@($rows | Group-Object License).Count) licenses"
