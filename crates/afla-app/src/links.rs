@@ -24,6 +24,11 @@ pub const GITHUB: Option<&str> = None;
 pub const RELEASES_API: Option<&str> = None;
 /// The GPL-3.0 text of the project (the LICENSE file), opened from the installer.
 pub const LICENSE: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/LICENSE");
+/// Microsoft's guide to making an account an administrator, from the notice
+/// shown when Pro mode can't start on a standard account (PRD §6.1).
+pub const ACCOUNT_TYPE: Option<&str> = Some(
+    "https://support.microsoft.com/windows/make-an-account-an-administrator-db55461d-c5f8-4254-8799-c59fd29ad00a",
+);
 
 #[cfg(test)]
 mod tests {
@@ -39,6 +44,7 @@ mod tests {
             GITHUB,
             RELEASES_API,
             LICENSE,
+            ACCOUNT_TYPE,
         ]
         .into_iter()
         .flatten()

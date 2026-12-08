@@ -1395,8 +1395,8 @@ impl AflaApp {
             return;
         }
         // During the first-run setup the keyboard is for its fields only; under
-        // the legal notice it does nothing.
-        if self.legal_pending {
+        // the legal notice, or the Pro administrator notice, it does nothing.
+        if self.legal_pending || crate::resident_link::notice_open(cx) {
             return;
         }
         if self.welcome.is_some() {
@@ -2552,6 +2552,7 @@ impl Render for AflaApp {
             .welcome
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
         let legal = crate::legal::dialog(self, &ui, tr, cx);
+        let pro_admin = crate::resident_link::dialog(self, &ui, tr, cx);
         // Top menu list open: a click anywhere below the bar closes it.
         let top_backdrop = self.top_open.is_some().then(|| {
             div()
@@ -2621,6 +2622,7 @@ impl Render for AflaApp {
             .when_some(columns_menu, |root, menu| root.child(menu))
             .when_some(welcome, |root, welcome| root.child(welcome))
             .when_some(legal, |root, legal| root.child(legal))
+            .when_some(pro_admin, |root, notice| root.child(notice))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
             .when_some(switch_tracker, |root, tracker| root.child(tracker))

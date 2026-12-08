@@ -5,8 +5,13 @@
 //! the resident hangs up on any client whose program is not its own file.
 //! Only the commands needed to measure the cost of the split exist: `hello`, `ping`,
 //! `stats` and `quit`.
+//!
+//! Until the notification area icon exists (block 8), the resident serves one
+//! window and exits when that window's connection closes: so a closed or crashed
+//! window never leaves an invisible resident behind, elevated in Pro.
 
 use std::io::{BufRead, BufReader, Write};
+use std::time::{Duration, Instant};
 
 pub use serde_json;
 
@@ -114,7 +119,8 @@ const TWEAKS: &[Tweak] = &[Tweak {
     applied: 1,
 }];
 
-/// Runs the resident until `quit`. Returns the process exit code.
+/// Runs the resident until `quit` or until its window goes away. Returns the
+/// process exit code.
 pub fn serve(user_sid: &str) -> i32 {
     let Ok(own) = imp::current_sid() else {
         return 1;
@@ -122,26 +128,81 @@ pub fn serve(user_sid: &str) -> i32 {
     if !own.eq_ignore_ascii_case(user_sid) {
         return WRONG_USER;
     }
-    loop {
-        let Ok(pipe) = imp::accept(&own) else {
-            return 2;
-        };
-        let mut reader = BufReader::new(&pipe);
-        let mut writer = &pipe;
-        let mut line = String::new();
-        let mut id = 0u64;
-        while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
-            id += 1;
-            let (reply, quit) = answer(id, line.trim_end());
-            line.clear();
-            if writeln!(writer, "{reply}").is_err() {
-                break;
-            }
-            if quit {
-                return 0;
-            }
+    let Ok(pipe) = imp::accept(&own) else {
+        return 2;
+    };
+    let mut reader = BufReader::new(&pipe);
+    let mut writer = &pipe;
+    let mut line = String::new();
+    let mut id = 0u64;
+    while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+        id += 1;
+        let (reply, quit) = answer(id, line.trim_end());
+        line.clear();
+        if writeln!(writer, "{reply}").is_err() || quit {
+            break;
         }
-        // The client went away: wait for the next one.
+    }
+    // `quit`, or the window went away (closed or crashed).
+    0
+}
+
+/// Why a resident could not be started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartError {
+    /// The user answered "No" to Windows' request for the administrator.
+    Cancelled,
+    /// The resident runs as another account than the window (TRD §4.2): a
+    /// standard account where someone typed an administrator's password.
+    WrongUser,
+    /// Anything else, with the technical message.
+    Failed(String),
+}
+
+/// A resident just started, connected and checked.
+pub struct Started {
+    pub client: Client,
+    pub pid: u32,
+    pub admin: bool,
+}
+
+/// How long a started resident has to answer, counted after Windows' request
+/// for the administrator has been answered.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
+/// Starts a resident for this user (as administrator if asked: Windows asks
+/// the user) and waits for its `hello`. Blocks: never call it on the UI thread.
+pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
+    let process = imp::launch(&format!("--resident --user-sid {sid}"), admin)?;
+    let pid = process.pid();
+    let since = Instant::now();
+    loop {
+        if let Some(code) = process.exit_code() {
+            return Err(if code == WRONG_USER as u32 {
+                StartError::WrongUser
+            } else {
+                StartError::Failed(format!("resident exited with code {code}"))
+            });
+        }
+        if let Ok(mut client) = Client::connect(sid)
+            && let Ok(hello) = client.request("hello")
+            // Only the resident just started counts (not one still closing).
+            && hello["pid"].as_u64() == Some(u64::from(pid))
+        {
+            if hello["version"].as_str() != Some(env!("CARGO_PKG_VERSION")) {
+                let _ = client.request("quit");
+                return Err(StartError::Failed("resident of another version".into()));
+            }
+            let admin = hello["admin"].as_bool() == Some(true);
+            return Ok(Started { client, pid, admin });
+        }
+        if since.elapsed() > ANSWER_WITHIN {
+            return Err(StartError::Failed(format!(
+                "no answer in {} s",
+                ANSWER_WITHIN.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -151,12 +212,16 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to the user's resident; fails at once if it is not there.
+    /// Connects to the user's resident; fails at once if it is not there, or if
+    /// the program on the other side is not this same file.
     pub fn connect(sid: &str) -> std::io::Result<Self> {
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(pipe_name(sid))?;
+        if !imp::server_is_us(&file) {
+            return Err(std::io::Error::other("pipe served by another program"));
+        }
         Ok(Self {
             reader: BufReader::new(file),
         })
@@ -183,7 +248,7 @@ impl Client {
     }
 }
 
-pub use imp::{current_sid, is_elevated, launch};
+pub use imp::{current_sid, is_admin_account, is_elevated, launch};
 
 #[cfg(windows)]
 mod imp {
@@ -191,7 +256,8 @@ mod imp {
     use std::os::windows::io::FromRawHandle;
 
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
+        CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
+        STILL_ACTIVE,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -203,14 +269,16 @@ mod imp {
     };
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
+        GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
     };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, GetProcessHandleCount, GetProcessId, GetProcessTimes, OpenProcess,
+        GetCurrentProcess, GetExitCodeProcess, GetProcessHandleCount, GetProcessId,
+        GetProcessTimes, OpenProcess,
         OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
         QueryFullProcessImageNameW,
     };
@@ -308,6 +376,36 @@ mod imp {
         }
     }
 
+    /// Whether this account can get the administrator's rights for itself (TRD
+    /// §4.1): an administrator with UAC, or already elevated. A standard account
+    /// would get them only with another account's password: never asked.
+    pub fn is_admin_account() -> bool {
+        use windows::Win32::Security::{
+            CheckTokenMembership, CreateWellKnownSid, PSID, TOKEN_ELEVATION_TYPE,
+            TokenElevationType, TokenElevationTypeDefault, WinBuiltinAdministratorsSid,
+        };
+        let kind = token_info::<TOKEN_ELEVATION_TYPE>(TokenElevationType)
+            // SAFETY: the buffer holds a TOKEN_ELEVATION_TYPE.
+            .map(|buffer| unsafe { *(buffer.as_ptr() as *const TOKEN_ELEVATION_TYPE) });
+        match kind {
+            Ok(kind) if kind != TokenElevationTypeDefault => true,
+            // No split token: UAC off, or the built-in Administrator. Membership decides.
+            _ => {
+                let mut sid = [0u8; 68];
+                let mut size = sid.len() as u32;
+                let psid = PSID(sid.as_mut_ptr().cast());
+                let mut member = false.into();
+                // SAFETY: the SID buffer is sized for any well-known SID.
+                unsafe {
+                    CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(psid), &mut size)
+                        .is_ok()
+                        && CheckTokenMembership(None, psid, &mut member).is_ok()
+                        && member.as_bool()
+                }
+            }
+        }
+    }
+
     /// Whether this process has the administrator's rights.
     pub fn is_elevated() -> bool {
         token_info::<TOKEN_ELEVATION>(TokenElevation)
@@ -334,11 +432,26 @@ mod imp {
         }
     }
 
+    fn is_own_image(pid: u32) -> bool {
+        let Ok(own) = std::env::current_exe() else {
+            return false;
+        };
+        image_of(pid).is_some_and(|image| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+    }
+
+    /// Whether the process serving this pipe is this same program file.
+    pub fn server_is_us(pipe: &File) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        let mut pid = 0u32;
+        // SAFETY: the handle belongs to `pipe`, alive for the call.
+        let known =
+            unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid) };
+        known.is_ok() && is_own_image(pid)
+    }
+
     /// Waits for the next client on the user's pipe. Hangs up on any client whose
     /// program is not this same file, and waits again.
     pub fn accept(sid: &str) -> Result<File, String> {
-        let own = std::env::current_exe().map_err(|error| error.to_string())?;
-        let own = own.to_string_lossy().to_lowercase();
         // Full access for the user and SYSTEM only; P: no inherited entries.
         // Medium integrity label: an elevated resident's pipe would otherwise be
         // labeled High, and the window (medium) could not write to it.
@@ -381,8 +494,7 @@ mod imp {
                     continue;
                 }
                 let mut pid = 0u32;
-                let same = GetNamedPipeClientProcessId(pipe, &mut pid).is_ok()
-                    && image_of(pid).is_some_and(|image| image.to_lowercase() == own);
+                let same = GetNamedPipeClientProcessId(pipe, &mut pid).is_ok() && is_own_image(pid);
                 if !same {
                     let _ = CloseHandle(pipe);
                     continue;
@@ -470,10 +582,37 @@ mod imp {
         }
     }
 
+    /// A started process; its handle is closed when this is dropped.
+    pub struct Process(HANDLE);
+
+    impl Process {
+        pub fn pid(&self) -> u32 {
+            // SAFETY: the handle is open until drop.
+            unsafe { GetProcessId(self.0) }
+        }
+
+        /// The exit code once the process has ended, None while it runs.
+        pub fn exit_code(&self) -> Option<u32> {
+            let mut code = 0u32;
+            // SAFETY: the handle is open until drop.
+            unsafe { GetExitCodeProcess(self.0, &mut code) }.ok()?;
+            (code != STILL_ACTIVE.0 as u32).then_some(code)
+        }
+    }
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from ShellExecuteExW and is closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
     /// Starts this same program with `parameters`, as administrator if asked
-    /// (Windows asks the user). Returns the new process id.
-    pub fn launch(parameters: &str, admin: bool) -> Result<u32, String> {
-        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    /// (Windows asks the user).
+    pub fn launch(parameters: &str, admin: bool) -> Result<Process, super::StartError> {
+        use super::StartError;
+        let exe =
+            std::env::current_exe().map_err(|error| StartError::Failed(error.to_string()))?;
         let file = HSTRING::from(exe.as_os_str());
         let parameters = HSTRING::from(parameters);
         let verb = HSTRING::from(if admin { "runas" } else { "open" });
@@ -486,13 +625,15 @@ mod imp {
             nShow: SW_HIDE.0,
             ..Default::default()
         };
-        // SAFETY: the strings outlive the call; the process handle is closed below.
-        unsafe {
-            ShellExecuteExW(&mut info).map_err(|error| error.to_string())?;
-            let pid = GetProcessId(info.hProcess);
-            let _ = CloseHandle(info.hProcess);
-            Ok(pid)
-        }
+        // SAFETY: the strings outlive the call; the process handle goes to Process.
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|error| {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                StartError::Cancelled
+            } else {
+                StartError::Failed(error.to_string())
+            }
+        })?;
+        Ok(Process(info.hProcess))
     }
 }
 
@@ -504,14 +645,29 @@ mod imp {
     pub fn is_elevated() -> bool {
         false
     }
+    pub fn is_admin_account() -> bool {
+        false
+    }
     pub fn accept(_sid: &str) -> Result<std::fs::File, String> {
         Err("Windows only".into())
     }
     pub fn stats() -> serde_json::Value {
         serde_json::json!({ "ok": false })
     }
-    pub fn launch(_parameters: &str, _admin: bool) -> Result<u32, String> {
-        Err("Windows only".into())
+    pub struct Process;
+    impl Process {
+        pub fn pid(&self) -> u32 {
+            0
+        }
+        pub fn exit_code(&self) -> Option<u32> {
+            Some(1)
+        }
+    }
+    pub fn server_is_us(_pipe: &std::fs::File) -> bool {
+        false
+    }
+    pub fn launch(_parameters: &str, _admin: bool) -> Result<Process, super::StartError> {
+        Err(super::StartError::Failed("Windows only".into()))
     }
     pub fn launch_unelevated(_parameters: &str) -> Result<(), String> {
         Err("Windows only".into())

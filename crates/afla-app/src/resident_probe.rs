@@ -23,13 +23,14 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
     let started = Instant::now();
-    let pid = match resident::launch(&format!("--resident --user-sid {sid}"), admin) {
-        Ok(pid) => pid,
+    let process = match resident::launch(&format!("--resident --user-sid {sid}"), admin) {
+        Ok(process) => process,
         Err(error) => {
-            println!("launch failed: {error}");
+            println!("launch failed: {error:?}");
             return 1;
         }
     };
+    let pid = process.pid();
     let launched = started.elapsed();
     let mut client = loop {
         match Client::connect(&sid) {
@@ -118,21 +119,9 @@ pub const SWITCH_ARG: &str = "--switch-probe";
 /// Starts a resident (as administrator if asked) and waits for its `hello`.
 fn start(sid: &str, admin: bool) -> Result<(Client, u32, u128), String> {
     let started = Instant::now();
-    let pid = resident::launch(&format!("--resident --user-sid {sid}"), admin)?;
-    loop {
-        match Client::connect(sid) {
-            Ok(mut client) => {
-                let hello = client.request("hello").map_err(|e| e.to_string())?;
-                // Only the resident just started counts (not one still closing).
-                if hello["pid"].as_u64() == Some(u64::from(pid)) {
-                    return Ok((client, pid, started.elapsed().as_millis()));
-                }
-            }
-            Err(_) if started.elapsed() < Duration::from_secs(30) => {}
-            Err(error) => return Err(format!("no pipe after 30 s: {error}")),
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    let resident::Started { client, pid, .. } =
+        resident::start(sid, admin).map_err(|error| format!("{error:?}"))?;
+    Ok((client, pid, started.elapsed().as_millis()))
 }
 
 /// `--switch-probe`: this process stands for the window and stays open while the

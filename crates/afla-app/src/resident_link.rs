@@ -1,0 +1,316 @@
+//! The window's link to its resident (TRD §3, block 3 of the 0.2 plan).
+//!
+//! A thread of its own starts the resident in the chosen mode (as administrator
+//! in Pro: Windows asks), holds the pipe, and starts a new resident when the
+//! mode changes, without closing the window. Every 5 seconds it checks that
+//! the resident still answers; a lost one is started again in Base, while in
+//! Pro the user is asked, since starting it means a new request from Windows.
+//! The resident exits by itself when the window's connection closes.
+//! When Pro can't start, a notice over the app says why (PRD §6.1).
+
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
+
+use afla_core::log::LogTag;
+use afla_core::settings::UiMode;
+use afla_system::resident::{self, Client, StartError};
+use futures::StreamExt;
+use futures::channel::mpsc as async_mpsc;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::AflaApp;
+use crate::i18n::Tr;
+use crate::settings_store::{self, AppSettings, settings};
+use crate::widgets::*;
+
+/// How often the thread checks that the resident still answers.
+const PING_EVERY: Duration = Duration::from_secs(5);
+
+/// Why Pro can't run (PRD §6.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// The account is not an administrator of this PC.
+    StandardAccount,
+    /// The user answered "No" to Windows.
+    Cancelled,
+    /// Windows gave the rights to another account (TRD §4.2).
+    OtherAccount,
+    /// The resident with the administrator didn't start or went away.
+    Lost(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Starting,
+    Ready,
+    /// Pro was chosen but can't run: the notice is shown.
+    ProBlocked(Blocked),
+    /// Base: the resident didn't start (nothing depends on it yet).
+    Failed(String),
+}
+
+enum Command {
+    Use(UiMode),
+}
+
+pub struct ResidentLink {
+    pub status: Status,
+    /// The mode the thread was last asked for.
+    mode: UiMode,
+    commands: mpsc::Sender<Command>,
+}
+impl Global for ResidentLink {}
+
+/// Starts the link in the saved mode and follows every later change of mode.
+pub fn init(cx: &mut App) {
+    let (commands, inbox) = mpsc::channel();
+    let (report, mut reports) = async_mpsc::unbounded();
+    let started = std::thread::Builder::new()
+        .name("resident-link".into())
+        .spawn(move || run(&inbox, &report));
+    if started.is_err() {
+        return;
+    }
+    let mode = settings(cx).mode;
+    let _ = commands.send(Command::Use(mode));
+    cx.set_global(ResidentLink {
+        status: Status::Starting,
+        mode,
+        commands,
+    });
+    cx.observe_global::<AppSettings>(|cx| {
+        let mode = settings(cx).mode;
+        if mode != cx.global::<ResidentLink>().mode {
+            ask(cx, mode);
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while let Some(status) = reports.next().await {
+            let _ = cx.update(|cx| show(cx, status));
+        }
+    })
+    .detach();
+}
+
+fn ask(cx: &mut App, mode: UiMode) {
+    let link = cx.global_mut::<ResidentLink>();
+    link.mode = mode;
+    link.status = Status::Starting;
+    let _ = link.commands.send(Command::Use(mode));
+    cx.refresh_windows();
+}
+
+fn show(cx: &mut App, status: Status) {
+    let detail = match &status {
+        Status::ProBlocked(Blocked::Lost(detail)) | Status::Failed(detail) => Some(detail.clone()),
+        _ => None,
+    };
+    if let Some(detail) = detail {
+        crate::logs::error(cx, LogTag::App, format!("Resident: {detail}"));
+    }
+    cx.global_mut::<ResidentLink>().status = status;
+    cx.refresh_windows();
+}
+
+/// The link's thread: owns the pipe, so no request ever waits on the UI thread.
+fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<Status>) {
+    let sid = match resident::current_sid() {
+        Ok(sid) => sid,
+        Err(error) => {
+            let _ = report.unbounded_send(Status::Failed(error));
+            return;
+        }
+    };
+    let mut client: Option<Client> = None;
+    let mut mode = UiMode::Base;
+    loop {
+        match inbox.recv_timeout(PING_EVERY) {
+            Ok(Command::Use(wanted)) => {
+                // Only the latest choice counts when several arrived together.
+                mode = inbox
+                    .try_iter()
+                    .last()
+                    .map_or(wanted, |Command::Use(latest)| latest);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(alive) = client.as_mut() else {
+                    continue;
+                };
+                if alive.request("ping").is_ok() {
+                    continue;
+                }
+                client = None;
+                if mode == UiMode::Pro {
+                    let lost = Blocked::Lost("the resident stopped answering".into());
+                    let _ = report.unbounded_send(Status::ProBlocked(lost));
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        if let Some(mut old) = client.take() {
+            let _ = old.request("quit");
+        }
+        let _ = report.unbounded_send(Status::Starting);
+        let status = connect(&sid, mode, &mut client);
+        let _ = report.unbounded_send(status);
+    }
+    if let Some(mut last) = client {
+        let _ = last.request("quit");
+    }
+}
+
+/// Starts a resident for `mode` and keeps its pipe in `client`.
+fn connect(sid: &str, mode: UiMode, client: &mut Option<Client>) -> Status {
+    let pro = mode == UiMode::Pro;
+    if pro && !resident::is_admin_account() {
+        return Status::ProBlocked(Blocked::StandardAccount);
+    }
+    let failed = |detail: String| {
+        if pro {
+            Status::ProBlocked(Blocked::Lost(detail))
+        } else {
+            Status::Failed(detail)
+        }
+    };
+    match resident::start(sid, pro) {
+        Ok(started) if started.admin == pro => {
+            *client = Some(started.client);
+            Status::Ready
+        }
+        Ok(mut started) => {
+            let _ = started.client.request("quit");
+            failed(format!("resident started with admin = {}", started.admin))
+        }
+        Err(StartError::Cancelled) => Status::ProBlocked(Blocked::Cancelled),
+        Err(StartError::WrongUser) => Status::ProBlocked(Blocked::OtherAccount),
+        Err(StartError::Failed(detail)) => failed(detail),
+    }
+}
+
+/// Whether the notice is over the app (the app's keys wait for a choice).
+pub fn notice_open(cx: &App) -> bool {
+    blocked(cx).is_some()
+}
+
+fn blocked(cx: &App) -> Option<Blocked> {
+    match &cx.try_global::<ResidentLink>()?.status {
+        Status::ProBlocked(why) if settings(cx).mode == UiMode::Pro => Some(why.clone()),
+        _ => None,
+    }
+}
+
+/// The notice when Pro can't run. Like the legal notice it needs a choice: a
+/// click outside or Esc does nothing. The choice most people want sits on the
+/// right: Try again after a "No" or a lost resident, Use Base otherwise.
+pub fn dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    if app.legal_pending {
+        return None;
+    }
+    let why = blocked(cx)?;
+    let p = ui.p;
+    let text = match &why {
+        Blocked::StandardAccount => tr.pro_admin_standard.to_string(),
+        Blocked::Cancelled => tr.pro_admin_cancelled.to_string(),
+        Blocked::OtherAccount => tr.pro_admin_other_account.to_string(),
+        // Pro mode: the technical message too.
+        Blocked::Lost(detail) => format!("{} ({detail})", tr.pro_admin_lost),
+    };
+    let can_retry = matches!(why, Blocked::Cancelled | Blocked::Lost(_));
+    let account = matches!(why, Blocked::StandardAccount | Blocked::OtherAccount);
+    let use_base = button(
+        "pro-admin-base",
+        tr.pro_admin_use_base,
+        None,
+        if can_retry {
+            ButtonKind::Secondary
+        } else {
+            ButtonKind::Primary
+        },
+        |_: &ClickEvent, _, cx: &mut App| {
+            settings_store::update(cx, |s| s.mode = UiMode::Base);
+        },
+        ui,
+        cx,
+    );
+    let panel = card(&p)
+        .id("pro-admin-notice")
+        .w(size_px(480.))
+        .max_w(relative(0.92))
+        .max_h(relative(0.86))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::Lock, p.red, 40., &p))
+                .child(section_title(tr.pro_admin_title)),
+        )
+        .child(
+            div()
+                .id("pro-admin-notice-text")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(body_text(text, &p).text_color(p.text)),
+        )
+        // Same link style as the installer's license link.
+        .when(account && crate::links::ACCOUNT_TYPE.is_some(), |panel| {
+            panel.child(
+                div()
+                    .id("pro-admin-guide")
+                    .cursor_pointer()
+                    .underline()
+                    .text_xs()
+                    .text_color(p.text)
+                    .on_click(|_, _, cx| {
+                        if let Some(url) = crate::links::ACCOUNT_TYPE {
+                            cx.open_url(url);
+                        }
+                    })
+                    .child(tr.pro_admin_guide),
+            )
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .flex_shrink_0()
+                .child(button(
+                    "pro-admin-quit",
+                    tr.legal_quit,
+                    None,
+                    ButtonKind::Secondary,
+                    |_: &ClickEvent, _, cx: &mut App| cx.quit(),
+                    ui,
+                    cx,
+                ))
+                .child(use_base)
+                .when(can_retry, |row| {
+                    row.child(button(
+                        "pro-admin-retry",
+                        tr.pro_admin_retry,
+                        Some(IconName::RotateCcw),
+                        ButtonKind::Primary,
+                        |_: &ClickEvent, _, cx: &mut App| ask(cx, UiMode::Pro),
+                        ui,
+                        cx,
+                    ))
+                }),
+        );
+    Some(crate::app::modal(
+        "pro-admin-backdrop",
+        panel,
+        |_, _, _| {},
+    ))
+}

@@ -20,6 +20,7 @@ mod notifications;
 mod optimize_page;
 mod pages;
 mod processes;
+mod resident_link;
 mod resident_probe;
 mod profile;
 mod programs_bar;
@@ -220,6 +221,11 @@ fn main() {
                 return;
             }
             installer::tidy_after_update();
+            // The resident starts first, so its start overlaps the window's.
+            // Screenshot runs of a page go without it (Pro would ask Windows).
+            if app::dev_start_page().is_none() {
+                resident_link::init(cx);
+            }
             // Development builds only: AFLA_DEV_CRASH=1 crashes at once, to check that.
             if app::dev_env("AFLA_DEV_CRASH").is_some() {
                 panic!("test crash (AFLA_DEV_CRASH)");
