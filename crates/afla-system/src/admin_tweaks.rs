@@ -1,0 +1,278 @@
+//! The tweaks that need the administrator (PRD §6.2), as the resident runs
+//! them: restore point first, then the originals in the emergency kit, then
+//! the change (PRD §6.6, TRD §7). The window never calls this module.
+
+use afla_core::emergency_kit::{EmergencyKit, KitAction, KitData, KitEntry, KitRoot};
+use afla_core::tweaks::{CatalogTweak, RegOp, Root, SavedValue, TweakId, catalog};
+
+/// Why an administrator tweak was not changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdminError {
+    /// Not a catalog tweak that needs the administrator: the window does it.
+    UnknownTweak,
+    /// System Protection is off: no restore point. The user decides.
+    ProtectionOff,
+    Failed(String),
+}
+
+impl AdminError {
+    /// Short code for the pipe's `err` field.
+    pub fn code(&self) -> String {
+        match self {
+            AdminError::UnknownTweak => "unknown_tweak".into(),
+            AdminError::ProtectionOff => "protection_off".into(),
+            AdminError::Failed(text) => text.clone(),
+        }
+    }
+}
+
+/// Only these ids: the message names a tweak, never a key (TRD §5.2).
+pub fn admin_tweak(key: &str) -> Option<&'static CatalogTweak> {
+    TweakId::ALL
+        .into_iter()
+        .find(|id| id.key() == key)
+        .and_then(catalog)
+        .filter(|tweak| tweak.needs_admin())
+}
+
+/// Where a catalog value lives for a Windows that is not running.
+fn kit_place(op: &RegOp, sid: &str) -> Option<(KitRoot, String)> {
+    let strip = |prefix: &str| {
+        op.path
+            .get(..prefix.len())
+            .filter(|head| head.eq_ignore_ascii_case(prefix))
+            .map(|_| op.path[prefix.len()..].to_string())
+    };
+    match op.root {
+        Root::User => Some((
+            KitRoot::User {
+                sid: sid.to_string(),
+            },
+            op.path.to_string(),
+        )),
+        Root::Machine => strip(r"SOFTWARE\")
+            .map(|path| (KitRoot::Software, path))
+            .or_else(|| strip(r"SYSTEM\").map(|path| (KitRoot::System, path))),
+    }
+}
+
+/// The kit entries for the values saved before a change (one per value).
+pub fn kit_entries(
+    tweak: &CatalogTweak,
+    sid: &str,
+    saved: &[SavedValue],
+    now_unix: u64,
+) -> Result<Vec<KitEntry>, String> {
+    let values = match tweak.undo_deletes_key {
+        Some(_) => saved.get(1..).unwrap_or_default(),
+        None => saved,
+    };
+    if values.len() != tweak.ops.len() {
+        return Err("saved values do not match".into());
+    }
+    let mut entries = Vec::new();
+    for (op, value) in tweak.ops.iter().zip(values) {
+        let (root, path) = kit_place(op, sid).ok_or("key outside SOFTWARE and SYSTEM")?;
+        let action = match value {
+            SavedValue::Dword { value: Some(v) } => KitAction::Set {
+                original: KitData::Dword(*v),
+            },
+            SavedValue::Str { value: Some(v) } => KitAction::Set {
+                original: KitData::Str(v.clone()),
+            },
+            SavedValue::Dword { value: None } | SavedValue::Str { value: None } => {
+                KitAction::DeleteValue
+            }
+            _ => return Err("saved values do not match".into()),
+        };
+        entries.push(KitEntry {
+            tweak: tweak.id.key().to_string(),
+            root,
+            path,
+            name: op.name.to_string(),
+            action,
+            changed_unix: now_unix,
+        });
+    }
+    Ok(entries)
+}
+
+/// The originals of a tweak as the kit keeps them, or `None` if the kit has
+/// no entry for one of its values (then undo switches the tweak off).
+pub fn saved_from_kit(
+    tweak: &CatalogTweak,
+    sid: &str,
+    kit: &EmergencyKit,
+) -> Option<Vec<SavedValue>> {
+    if tweak.undo_deletes_key.is_some() {
+        return None;
+    }
+    tweak
+        .ops
+        .iter()
+        .map(|op| {
+            let (root, path) = kit_place(op, sid)?;
+            let entry = kit.entries.iter().find(|entry| {
+                entry.root == root
+                    && entry.path.eq_ignore_ascii_case(&path)
+                    && entry.name.eq_ignore_ascii_case(op.name)
+                    && !matches!(entry.action, KitAction::DeleteKey)
+            })?;
+            Some(match (&entry.action, op.on) {
+                (
+                    KitAction::Set {
+                        original: KitData::Dword(v),
+                    },
+                    _,
+                ) => SavedValue::Dword { value: Some(*v) },
+                (
+                    KitAction::Set {
+                        original: KitData::Str(v),
+                    },
+                    _,
+                ) => SavedValue::Str {
+                    value: Some(v.clone()),
+                },
+                (_, afla_core::tweaks::RegKind::Dword(_)) => SavedValue::Dword { value: None },
+                (_, afla_core::tweaks::RegKind::Str(_)) => SavedValue::Str { value: None },
+            })
+        })
+        .collect()
+}
+
+pub use imp::{AdminTweaks, kit_file};
+
+mod imp {
+    use super::*;
+    use crate::recovery::{self, RestorePointOutcome};
+    use std::path::PathBuf;
+
+    /// `valori.json` in the kit folder.
+    pub fn kit_file(dir: &std::path::Path) -> PathBuf {
+        dir.join("valori.json")
+    }
+
+    /// The resident's state for administrator tweaks.
+    pub struct AdminTweaks {
+        pub sid: String,
+        pub kit_dir: PathBuf,
+        /// Day (days since 1970, UTC) of the last restore point check.
+        restore_point_day: Option<u64>,
+    }
+
+    fn now_unix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
+
+    impl AdminTweaks {
+        pub fn new(sid: &str, kit_dir: PathBuf) -> Self {
+            Self {
+                sid: sid.to_string(),
+                kit_dir,
+                restore_point_day: None,
+            }
+        }
+
+        fn read_kit(&self) -> EmergencyKit {
+            std::fs::read_to_string(kit_file(&self.kit_dir))
+                .map(|text| EmergencyKit::from_json(&text))
+                .unwrap_or_default()
+        }
+
+        /// Is the tweak in its optimized state?
+        pub fn state(&self, key: &str) -> Result<bool, AdminError> {
+            let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;
+            crate::tweaks::is_applied_for(tweak.id, &self.sid).map_err(AdminError::Failed)
+        }
+
+        /// Restore point (first change of the day), kit, then the change.
+        /// `without_restore_point`: the user chose to go on with System
+        /// Protection off.
+        pub fn apply(&mut self, key: &str, without_restore_point: bool) -> Result<(), AdminError> {
+            let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;
+            let today = now_unix() / 86_400;
+            if self.restore_point_day != Some(today) {
+                match recovery::ensure_restore_point(key).map_err(AdminError::Failed)? {
+                    RestorePointOutcome::ProtectionOff if !without_restore_point => {
+                        return Err(AdminError::ProtectionOff);
+                    }
+                    RestorePointOutcome::ProtectionOff => {}
+                    _ => self.restore_point_day = Some(today),
+                }
+            }
+            let saved =
+                crate::tweaks::snapshot_for(tweak.id, &self.sid).map_err(AdminError::Failed)?;
+            let mut kit = self.read_kit();
+            let entries =
+                kit_entries(tweak, &self.sid, &saved, now_unix()).map_err(AdminError::Failed)?;
+            kit.record(entries)
+                .map_err(|error| AdminError::Failed(error.to_string()))?;
+            // No kit, no change.
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            if let Err(error) = crate::tweaks::apply_for(tweak.id, &self.sid) {
+                let _ = crate::tweaks::restore_for(tweak.id, &self.sid, Some(&saved));
+                return Err(AdminError::Failed(error));
+            }
+            Ok(())
+        }
+
+        /// Puts the originals from the kit back (or switches the tweak off),
+        /// then drops them from the kit.
+        pub fn restore(&mut self, key: &str) -> Result<(), AdminError> {
+            let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;
+            let mut kit = self.read_kit();
+            let saved = saved_from_kit(tweak, &self.sid, &kit);
+            crate::tweaks::restore_for(tweak.id, &self.sid, saved.as_deref())
+                .map_err(AdminError::Failed)?;
+            kit.forget(key);
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    #[test]
+    fn only_admin_tweaks_are_accepted() {
+        assert!(admin_tweak("file_extensions").is_none());
+        assert!(admin_tweak("nope").is_none());
+    }
+
+    #[test]
+    fn kit_round_trip_gives_back_the_originals() {
+        for tweak in afla_core::tweaks::CATALOG
+            .iter()
+            .filter(|t| t.needs_admin())
+        {
+            let saved: Vec<SavedValue> = tweak
+                .ops
+                .iter()
+                .enumerate()
+                .map(|(i, op)| match op.on {
+                    afla_core::tweaks::RegKind::Dword(_) => SavedValue::Dword {
+                        value: (i % 2 == 0).then_some(i as u32),
+                    },
+                    afla_core::tweaks::RegKind::Str(_) => SavedValue::Str {
+                        value: (i % 2 == 0).then(|| "x".to_string()),
+                    },
+                })
+                .collect();
+            let mut kit = EmergencyKit::default();
+            kit.record(kit_entries(tweak, SID, &saved, 1).unwrap())
+                .unwrap();
+            assert_eq!(
+                saved_from_kit(tweak, SID, &kit),
+                Some(saved),
+                "{:?}",
+                tweak.id
+            );
+            kit.script().unwrap();
+        }
+    }
+}

@@ -10,6 +10,7 @@
 //! window and exits when that window's connection closes: so a closed or crashed
 //! window never leaves an invisible resident behind, elevated in Pro.
 
+use crate::admin_tweaks::AdminTweaks;
 use std::io::{BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
 
@@ -43,28 +44,34 @@ pub fn pipe_name(sid: &str, token: &str) -> String {
 }
 
 /// One answer to one request, as the line the resident writes.
-fn answer(id: u64, request: &str) -> (String, bool) {
+fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
     let request = serde_json::from_str::<serde_json::Value>(request).unwrap_or_default();
     let kind = request.get("kind").and_then(|k| k.as_str());
-    // Only ids of the resident's own catalog: never a key or value from the message.
+    // Only ids of the common catalog that need the administrator: never a key
+    // or value from the message (TRD §5.2).
     let tweak = request
         .get("tweak_id")
         .and_then(|t| t.as_str())
-        .and_then(|wanted| TWEAKS.iter().find(|tweak| tweak.id == wanted));
+        .unwrap_or_default();
     let (body, quit) = match kind {
         Some(kind @ ("tweak_state" | "apply_tweak" | "restore_tweak")) => {
-            let Some(tweak) = tweak else {
-                let body = serde_json::json!({ "ok": false, "err": "unknown_tweak" });
-                return (finish(body, id), false);
-            };
             let result = match kind {
-                "apply_tweak" => imp::set_dword(tweak.key, tweak.value, Some(tweak.applied)),
-                "restore_tweak" => imp::set_dword(tweak.key, tweak.value, None),
+                "apply_tweak" => {
+                    let without = request
+                        .get("without_restore_point")
+                        .and_then(|w| w.as_bool())
+                        .unwrap_or(false);
+                    admin.apply(tweak, without)
+                }
+                "restore_tweak" => admin.restore(tweak),
                 _ => Ok(()),
             };
-            match result.and_then(|()| imp::get_dword(tweak.key, tweak.value)) {
-                Ok(now) => (serde_json::json!({ "ok": true, "value": now }), false),
-                Err(error) => (serde_json::json!({ "ok": false, "err": error }), false),
+            match result.and_then(|()| admin.state(tweak)) {
+                Ok(applied) => (serde_json::json!({ "ok": true, "applied": applied }), false),
+                Err(error) => (
+                    serde_json::json!({ "ok": false, "err": error.code() }),
+                    false,
+                ),
             }
         }
         Some("hello") => (
@@ -103,22 +110,6 @@ fn finish(mut body: serde_json::Value, id: u64) -> String {
     body.to_string()
 }
 
-/// One machine-wide setting the resident may change (prototype: one entry).
-struct Tweak {
-    id: &'static str,
-    key: &'static str,
-    value: &'static str,
-    applied: u32,
-}
-
-/// The resident's own catalog: the window can only name these ids (TRD §5.2).
-const TWEAKS: &[Tweak] = &[Tweak {
-    id: "consumer_features",
-    key: r"SOFTWARE\Policies\Microsoft\Windows\CloudContent",
-    value: "DisableWindowsConsumerFeatures",
-    applied: 1,
-}];
-
 /// Runs the resident until `quit` or until its window goes away. Returns the
 /// process exit code.
 pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
@@ -151,9 +142,10 @@ pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
     let mut writer = &pipe;
     let mut line = String::new();
     let mut id = 0u64;
+    let mut admin = AdminTweaks::new(&own, crate::recovery::kit_dir());
     while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
         id += 1;
-        let (reply, quit) = answer(id, line.trim_end());
+        let (reply, quit) = answer(id, line.trim_end(), &mut admin);
         line.clear();
         if writeln!(writer, "{reply}").is_err() || quit {
             break;
@@ -293,13 +285,24 @@ impl Client {
     pub fn request_with(
         &mut self,
         kind: &str,
+        fields: serde_json::Value,
+    ) -> std::io::Result<serde_json::Value> {
+        self.request_within(kind, fields, REPLY_WITHIN)
+    }
+
+    /// Like `request_with`, with its own longest wait: a tweak may first make
+    /// a restore point, which takes Windows tens of seconds.
+    pub fn request_within(
+        &mut self,
+        kind: &str,
         mut fields: serde_json::Value,
+        within: Duration,
     ) -> std::io::Result<serde_json::Value> {
         fields["v"] = 1.into();
         fields["kind"] = kind.into();
         let line = fields.to_string();
         writeln!(self.pipe, "{line}")?;
-        let reply = self.read_reply(REPLY_WITHIN)?;
+        let reply = self.read_reply(within)?;
         serde_json::from_slice(&reply).map_err(std::io::Error::other)
     }
 
@@ -340,8 +343,7 @@ mod imp {
     use std::os::windows::io::FromRawHandle;
 
     use windows::Win32::Foundation::{
-        CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree,
-        STILL_ACTIVE,
+        CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, LocalFree, STILL_ACTIVE,
     };
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -354,23 +356,24 @@ mod imp {
     use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
-        GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PeekNamedPipe,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+        GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
     };
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetExitCodeProcess, GetProcessHandleCount, GetProcessId,
-        GetProcessTimes, OpenProcess,
-        OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
+        GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-    fn token_info<T>(class: windows::Win32::Security::TOKEN_INFORMATION_CLASS) -> Result<Vec<u8>, String> {
+    fn token_info<T>(
+        class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
+    ) -> Result<Vec<u8>, String> {
         // SAFETY: the token handle is closed below; the buffer is sized by the first call.
         unsafe {
             let mut token = HANDLE::default();
@@ -403,60 +406,6 @@ mod imp {
             let sid = text.to_string().map_err(|error| error.to_string());
             let _ = LocalFree(Some(HLOCAL(text.0.cast())));
             sid
-        }
-    }
-
-    /// A DWORD under HKLM, or None if the value is not there.
-    pub fn get_dword(key: &str, value: &str) -> Result<Option<u32>, String> {
-        use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-        use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
-        let mut data = 0u32;
-        let mut size = 4u32;
-        // SAFETY: the buffer is a u32 and its size is given.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                &HSTRING::from(key),
-                &HSTRING::from(value),
-                RRF_RT_REG_DWORD,
-                None,
-                Some((&mut data as *mut u32).cast()),
-                Some(&mut size),
-            )
-        };
-        if status == ERROR_FILE_NOT_FOUND {
-            Ok(None)
-        } else if status.is_ok() {
-            Ok(Some(data))
-        } else {
-            Err(format!("RegGetValueW {}", status.0))
-        }
-    }
-
-    /// Sets a DWORD under HKLM, or deletes it with None (Windows' default).
-    pub fn set_dword(key: &str, value: &str, data: Option<u32>) -> Result<(), String> {
-        use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
-        use windows::Win32::System::Registry::{
-            HKEY_LOCAL_MACHINE, REG_DWORD, RegDeleteKeyValueW, RegSetKeyValueW,
-        };
-        // SAFETY: the data pointer and size describe a u32.
-        let status = unsafe {
-            match data {
-                Some(data) => RegSetKeyValueW(
-                    HKEY_LOCAL_MACHINE,
-                    &HSTRING::from(key),
-                    &HSTRING::from(value),
-                    REG_DWORD.0,
-                    Some((&data as *const u32).cast()),
-                    4,
-                ),
-                None => RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), &HSTRING::from(value)),
-            }
-        };
-        if status.is_ok() || (data.is_none() && status == ERROR_FILE_NOT_FOUND) {
-            Ok(())
-        } else {
-            Err(format!("registry write {}", status.0))
         }
     }
 
@@ -552,8 +501,7 @@ mod imp {
         use std::os::windows::io::AsRawHandle;
         let mut pid = 0u32;
         // SAFETY: the handle belongs to `pipe`, alive for the call.
-        let known =
-            unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid) };
+        let known = unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid) };
         known.is_ok() && is_own_image(pid)
     }
 
@@ -619,7 +567,9 @@ mod imp {
     /// Ends this process when the process `parent` ends (or at once if it
     /// can't be watched).
     pub fn exit_with(parent: u32) {
-        use windows::Win32::System::Threading::{INFINITE, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        use windows::Win32::System::Threading::{
+            INFINITE, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
         // SAFETY: the handle is only waited on, then the process exits.
         let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, parent) };
         let Ok(handle) = handle else {
@@ -695,10 +645,15 @@ mod imp {
             let view = browser.QueryActiveShellView().map_err(text)?;
             let background: IDispatch = view.GetItemObject(SVGIO_BACKGROUND).map_err(text)?;
             let folder_view: IShellFolderViewDual = background.cast().map_err(text)?;
-            let shell: IShellDispatch2 = folder_view.Application().map_err(text)?.cast().map_err(text)?;
+            let shell: IShellDispatch2 = folder_view
+                .Application()
+                .map_err(text)?
+                .cast()
+                .map_err(text)?;
             let mut args = VARIANT::default();
             (*args.Anonymous.Anonymous).vt = VT_BSTR;
-            (*args.Anonymous.Anonymous).Anonymous.bstrVal = ManuallyDrop::new(BSTR::from(parameters));
+            (*args.Anonymous.Anonymous).Anonymous.bstrVal =
+                ManuallyDrop::new(BSTR::from(parameters));
             let result = shell.ShellExecute(
                 &BSTR::from(exe.to_string_lossy().as_ref()),
                 &args,
@@ -740,8 +695,7 @@ mod imp {
     /// (Windows asks the user).
     pub fn launch(parameters: &str, admin: bool) -> Result<Process, super::StartError> {
         use super::StartError;
-        let exe =
-            std::env::current_exe().map_err(|error| StartError::Failed(error.to_string()))?;
+        let exe = std::env::current_exe().map_err(|error| StartError::Failed(error.to_string()))?;
         let file = HSTRING::from(exe.as_os_str());
         let parameters = HSTRING::from(parameters);
         let verb = HSTRING::from(if admin { "runas" } else { "open" });
@@ -763,7 +717,9 @@ mod imp {
             }
         })?;
         if info.hProcess.is_invalid() {
-            return Err(StartError::Failed("no handle to the started process".into()));
+            return Err(StartError::Failed(
+                "no handle to the started process".into(),
+            ));
         }
         Ok(Process(info.hProcess))
     }
@@ -808,12 +764,6 @@ mod imp {
     pub fn launch_unelevated(_parameters: &str) -> Result<(), String> {
         Err("Windows only".into())
     }
-    pub fn get_dword(_key: &str, _value: &str) -> Result<Option<u32>, String> {
-        Err("Windows only".into())
-    }
-    pub fn set_dword(_key: &str, _value: &str, _data: Option<u32>) -> Result<(), String> {
-        Err("Windows only".into())
-    }
 }
 
 #[cfg(all(test, windows))]
@@ -825,7 +775,13 @@ mod tests {
     fn client_and_writer() -> (Client, std::io::PipeWriter) {
         let (reader, writer) = std::io::pipe().unwrap();
         let pipe = std::fs::File::from(std::os::windows::io::OwnedHandle::from(reader));
-        (Client { pipe, pending: Vec::new() }, writer)
+        (
+            Client {
+                pipe,
+                pending: Vec::new(),
+            },
+            writer,
+        )
     }
 
     #[test]

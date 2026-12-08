@@ -1,8 +1,9 @@
 //! Reversible Windows tweaks: which ones exist, and the journal that keeps the
 //! original values so every change can be undone exactly.
 //!
-//! Every tweak here only touches the current user's settings (no administrator
-//! rights, no services, no system files).
+//! Most tweaks touch only the current user's settings. The ones that write under
+//! HKEY_LOCAL_MACHINE or the user's `Software\Policies` need the administrator:
+//! the window reads them, the resident (Pro mode) writes them.
 
 use serde::{Deserialize, Serialize};
 
@@ -122,10 +123,20 @@ pub enum RegKind {
     Str(&'static str),
 }
 
-/// One registry value a catalog tweak writes (always under HKEY_CURRENT_USER).
+/// Which registry hive a value lives in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Root {
+    /// The user's own hive: HKCU in the window, `HKU\<SID>` in the resident.
+    User,
+    /// HKEY_LOCAL_MACHINE.
+    Machine,
+}
+
+/// One registry value a catalog tweak writes.
 #[derive(Clone, Copy, Debug)]
 pub struct RegOp {
-    /// Key path under HKCU, without a leading backslash.
+    pub root: Root,
+    /// Key path under the root, without a leading backslash.
     pub path: &'static str,
     /// Value name; empty means the key's default value.
     pub name: &'static str,
@@ -167,6 +178,7 @@ const CLASSIC_MENU_KEY: &str = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509
 /// without a saved original (`None` deletes the value).
 const fn dword(path: &'static str, name: &'static str, on: u32, off: Option<u32>) -> RegOp {
     RegOp {
+        root: Root::User,
         path,
         name,
         on: RegKind::Dword(on),
@@ -184,6 +196,7 @@ const fn text(
     off: &'static str,
 ) -> RegOp {
     RegOp {
+        root: Root::User,
         path,
         name,
         on: RegKind::Str(on),
@@ -268,6 +281,7 @@ pub const CATALOG: [CatalogTweak; 10] = [
         pro_only: true,
         // The key's default value set to an empty text brings the old menu back.
         ops: &[RegOp {
+            root: Root::User,
             path: concat!(
                 r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}",
                 r"\InprocServer32"
@@ -340,7 +354,26 @@ pub fn catalog(id: TweakId) -> Option<&'static CatalogTweak> {
     CATALOG.iter().find(|tweak| tweak.id == id)
 }
 
+const POLICIES: &str = r"Software\Policies\";
+
+impl RegOp {
+    /// Only the administrator can write it: HKLM, or the user's policies
+    /// (`HKCU\Software\Policies` is read-only for the user).
+    pub fn needs_admin(&self) -> bool {
+        self.root == Root::Machine
+            || self
+                .path
+                .get(..POLICIES.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(POLICIES))
+    }
+}
+
 impl CatalogTweak {
+    /// Written by the resident with the administrator (Pro mode only).
+    pub fn needs_admin(&self) -> bool {
+        self.ops.iter().any(RegOp::needs_admin)
+    }
+
     /// Keys, values and types for Pro mode, like
     /// `HKCU\…\Explorer\Advanced · Hidden = 1 (DWORD)`.
     pub fn technical(&self) -> String {
@@ -349,9 +382,13 @@ impl CatalogTweak {
         for op in self.ops {
             if op.path != last_path {
                 last_path = op.path;
+                let hive = match op.root {
+                    Root::User => "HKCU",
+                    Root::Machine => "HKLM",
+                };
                 parts.push(match op.path.strip_prefix(CURRENT_VERSION) {
-                    Some(rest) => format!(r"HKCU\…{rest}"),
-                    None => format!(r"HKCU\{}", op.path),
+                    Some(rest) => format!(r"{hive}\…{rest}"),
+                    None => format!(r"{hive}\{}", op.path),
                 });
             }
             let name = if op.name.is_empty() {

@@ -5,6 +5,7 @@
 //! rest of the app only sees [`afla_core`] types, so the source can be swapped
 //! for native Windows APIs.
 
+pub mod admin_tweaks;
 pub mod atomic_file;
 pub mod browser;
 pub mod cleanup;

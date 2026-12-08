@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use afla_core::log::LogTag;
 use afla_core::settings::UiMode;
-use afla_system::resident::{self, Client, StartError};
+use afla_system::resident::{self, Client, StartError, serde_json};
 use futures::StreamExt;
 use futures::channel::mpsc as async_mpsc;
 use gpui_kit::assets::IconName;
@@ -54,6 +54,107 @@ pub enum Status {
 
 enum Command {
     Use(UiMode),
+    Tweak(TweakRequest),
+}
+
+/// What to do with a tweak that needs the administrator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TweakAction {
+    State,
+    Apply {
+        /// The user chose to go on with System Protection off.
+        without_restore_point: bool,
+    },
+    Restore,
+}
+
+/// Why the resident did not change a tweak.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TweakError {
+    /// No resident with the administrator (Base, or Pro blocked).
+    NoResident,
+    /// System Protection is off: ask the user before going on.
+    ProtectionOff,
+    Failed(String),
+}
+
+struct TweakRequest {
+    key: &'static str,
+    action: TweakAction,
+    /// `true`: the tweak is now applied.
+    reply: futures::channel::oneshot::Sender<Result<bool, TweakError>>,
+}
+
+/// A tweak can wait for a restore point first.
+const TWEAK_WITHIN: Duration = Duration::from_secs(180);
+
+/// Asks the resident to read, apply or undo an administrator tweak.
+pub fn tweak(
+    cx: &App,
+    id: afla_core::tweaks::TweakId,
+    action: TweakAction,
+) -> futures::channel::oneshot::Receiver<Result<bool, TweakError>> {
+    let (reply, answer) = futures::channel::oneshot::channel();
+    let request = TweakRequest {
+        key: id.key(),
+        action,
+        reply,
+    };
+    let sent = match cx.try_global::<ResidentLink>() {
+        Some(link) => link.commands.send(Command::Tweak(request)),
+        None => Err(mpsc::SendError(Command::Tweak(request))),
+    };
+    if let Err(mpsc::SendError(Command::Tweak(request))) = sent {
+        let _ = request.reply.send(Err(TweakError::NoResident));
+    }
+    answer
+}
+
+/// Runs one tweak request on the link's thread. `false`: the pipe broke.
+fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
+    let Some(client) = client else {
+        let _ = request.reply.send(Err(TweakError::NoResident));
+        return true;
+    };
+    let (kind, fields) = match request.action {
+        TweakAction::State => (
+            "tweak_state",
+            serde_json::json!({ "tweak_id": request.key }),
+        ),
+        TweakAction::Apply {
+            without_restore_point,
+        } => (
+            "apply_tweak",
+            serde_json::json!({
+                "tweak_id": request.key,
+                "without_restore_point": without_restore_point,
+            }),
+        ),
+        TweakAction::Restore => (
+            "restore_tweak",
+            serde_json::json!({ "tweak_id": request.key }),
+        ),
+    };
+    match client.request_within(kind, fields, TWEAK_WITHIN) {
+        Ok(answer) => {
+            let result = if answer["ok"].as_bool() == Some(true) {
+                Ok(answer["applied"].as_bool().unwrap_or(false))
+            } else {
+                match answer["err"].as_str().unwrap_or("no answer") {
+                    "protection_off" => Err(TweakError::ProtectionOff),
+                    other => Err(TweakError::Failed(other.to_string())),
+                }
+            };
+            let _ = request.reply.send(result);
+            true
+        }
+        Err(error) => {
+            let _ = request
+                .reply
+                .send(Err(TweakError::Failed(error.to_string())));
+            false
+        }
+    }
 }
 
 pub struct ResidentLink {
@@ -137,11 +238,32 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
     loop {
         match inbox.recv_timeout(PING_EVERY) {
             Ok(Command::Use(wanted)) => {
-                // Only the latest choice counts when several arrived together.
-                mode = inbox
-                    .try_iter()
-                    .last()
-                    .map_or(wanted, |Command::Use(latest)| latest);
+                // Only the latest choice counts when several arrived together;
+                // tweaks asked meanwhile were meant for the mode being left.
+                mode = wanted;
+                for command in inbox.try_iter() {
+                    match command {
+                        Command::Use(latest) => mode = latest,
+                        Command::Tweak(request) => {
+                            let _ = request.reply.send(Err(TweakError::NoResident));
+                        }
+                    }
+                }
+            }
+            Ok(Command::Tweak(request)) => {
+                // Only a resident with the administrator changes the system.
+                let admin = client.as_mut().filter(|_| mode == UiMode::Pro);
+                if run_tweak(admin, request) {
+                    continue;
+                }
+                // A broken pipe mid-request: a late answer would be read as the
+                // next one's, so the resident is treated as lost.
+                client = None;
+                if mode == UiMode::Pro {
+                    let lost = Blocked::Lost("the resident stopped answering".into());
+                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
+                    continue;
+                }
             }
             Err(RecvTimeoutError::Timeout) => {
                 let Some(alive) = client.as_mut() else {
@@ -315,9 +437,5 @@ pub fn dialog(
                     ))
                 }),
         );
-    Some(crate::app::modal(
-        "pro-admin-backdrop",
-        panel,
-        |_, _, _| {},
-    ))
+    Some(crate::app::modal("pro-admin-backdrop", panel, |_, _, _| {}))
 }
