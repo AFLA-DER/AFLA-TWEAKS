@@ -10,10 +10,10 @@ publish.workspace = true
 [dependencies]
 afla-core.workspace = true
 png = "0.18"
+serde_json = "1"
 sysinfo.workspace = true
 
 [dev-dependencies]
-serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
@@ -38,6 +38,7 @@ windows = { version = "0.62", features = [
     "Win32_System_RestartManager",
     "Win32_System_Restore",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

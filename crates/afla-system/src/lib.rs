@@ -16,6 +16,7 @@ pub mod installed;
 pub mod leftovers;
 pub mod processes;
 pub mod recovery;
+pub mod resident;
 pub mod schedule;
 pub mod shortcuts;
 pub mod signature;
