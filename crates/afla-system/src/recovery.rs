@@ -40,7 +40,14 @@ fn wmi_date(text: &str) -> String {
         return text.to_string();
     }
     let s = |a: usize, b: usize| d[a..b].iter().collect::<String>();
-    format!("{}-{}-{} {}:{}", s(0, 4), s(4, 6), s(6, 8), s(8, 10), s(10, 12))
+    format!(
+        "{}-{}-{} {}:{}",
+        s(0, 4),
+        s(4, 6),
+        s(6, 8),
+        s(8, 10),
+        s(10, 12)
+    )
 }
 
 /// One line `sequence|description|creation time`, as the PowerShell below prints it.
@@ -58,7 +65,10 @@ fn parse_point(line: &str) -> Option<RestorePoint> {
 
 /// "AFLA TWEAKS - prima di …", cut to what Windows keeps.
 fn point_name(before: &str) -> String {
-    format!("AFLA TWEAKS - prima di {before}").chars().take(255).collect()
+    format!("AFLA TWEAKS - prima di {before}")
+        .chars()
+        .take(255)
+        .collect()
 }
 
 fn powershell(script: &str) -> Result<String, String> {
@@ -94,7 +104,10 @@ pub fn enable_system_protection() -> Result<(), String> {
 /// that it is really there: Windows may skip it without an error.
 /// Slow (tens of seconds): never on the UI thread.
 pub fn ensure_restore_point(before: &str) -> Result<RestorePointOutcome, String> {
-    let old = last_restore_point().ok().flatten().map_or(0, |point| point.sequence);
+    let old = last_restore_point()
+        .ok()
+        .flatten()
+        .map_or(0, |point| point.sequence);
     if !imp::set_restore_point(&point_name(before))? {
         return Ok(RestorePointOutcome::ProtectionOff);
     }
@@ -136,9 +149,7 @@ mod imp {
 mod imp {
     use std::os::windows::fs::MetadataExt as _;
     use std::path::Path;
-    use windows::Win32::Foundation::{
-        ERROR_SERVICE_DISABLED, ERROR_SUCCESS, HLOCAL, LocalFree,
-    };
+    use windows::Win32::Foundation::{ERROR_SERVICE_DISABLED, ERROR_SUCCESS, HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
         SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
@@ -308,8 +319,9 @@ mod tests {
 
     #[test]
     fn reads_the_powershell_line() {
-        let point = parse_point("42|AFLA TWEAKS - prima di Percorsi lunghi|20261206123000.000000+000\r\n")
-            .unwrap();
+        let point =
+            parse_point("42|AFLA TWEAKS - prima di Percorsi lunghi|20261206123000.000000+000\r\n")
+                .unwrap();
         assert_eq!(point.sequence, 42);
         assert_eq!(point.description, "AFLA TWEAKS - prima di Percorsi lunghi");
         assert_eq!(point.created, "2026-12-06 12:30");
@@ -319,7 +331,10 @@ mod tests {
 
     #[test]
     fn point_names_fit_what_windows_keeps() {
-        assert_eq!(point_name("Telemetria"), "AFLA TWEAKS - prima di Telemetria");
+        assert_eq!(
+            point_name("Telemetria"),
+            "AFLA TWEAKS - prima di Telemetria"
+        );
         assert_eq!(point_name(&"x".repeat(400)).chars().count(), 255);
     }
 

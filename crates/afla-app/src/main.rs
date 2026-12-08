@@ -11,6 +11,7 @@ mod home;
 mod i18n;
 mod installer;
 mod leftovers;
+mod legal;
 mod links;
 mod logs;
 mod monitor;
@@ -158,7 +159,10 @@ fn main() {
         std::process::exit(selftest::write_test_kit(dir));
     }
     // No window: the cleanup that runs once the app has closed (cleanup_page.rs).
-    if let Some(at) = all_args.iter().position(|arg| arg == cleanup_page::CLEANUP_ARG) {
+    if let Some(at) = all_args
+        .iter()
+        .position(|arg| arg == cleanup_page::CLEANUP_ARG)
+    {
         std::process::exit(cleanup_page::run_after_exit(&all_args[at + 1..]));
     }
     // A copy Windows starts (a scheduled task, or at sign-in with "Start with

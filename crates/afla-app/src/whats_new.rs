@@ -22,8 +22,8 @@ use crate::app::{AflaApp, modal, scroll_list};
 use crate::i18n::Tr;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, R_CONTROL, R_TILE, Rest, Ui, button, glow, icon_badge,
-    icon_button, size_px,
+    ButtonKind, GlowKind, MONO, R_CONTROL, R_TILE, Rest, Ui, button, glow, icon_badge, icon_button,
+    size_px,
 };
 
 /// What a change is.
@@ -117,7 +117,10 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::Globe,
                 1,
-                t("Internet solo col tuo permesso", "Internet only with your permission"),
+                t(
+                    "Internet solo col tuo permesso",
+                    "Internet only with your permission",
+                ),
                 t(
                     "Programmi e icone chiedono prima di usare Internet. Senza permesso non parte nessuna chiamata, e lo cambi in Impostazioni › Permessi.",
                     "Programs and icons ask before using the Internet. Without permission no call goes out, and you change it in Settings › Permissions.",
@@ -536,7 +539,7 @@ fn detail(
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, HISTORY, changes};
+    use super::{HISTORY, Kind, changes};
 
     #[test]
     fn every_change_is_complete_in_both_languages() {

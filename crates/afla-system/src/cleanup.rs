@@ -71,8 +71,9 @@ pub fn wait_for_exit(pid: u32) {
 fn root(item: CleanupItem) -> Option<PathBuf> {
     let root = match item {
         CleanupItem::UserTemp => std::env::temp_dir(),
-        CleanupItem::Thumbnails => PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join(r"Microsoft\Windows\Explorer"),
+        CleanupItem::Thumbnails => {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Explorer")
+        }
     };
     let safe = match item {
         CleanupItem::UserTemp => is_temp_folder(&root),
@@ -265,7 +266,9 @@ mod imp {
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
         RmStartSession,
     };
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
     use windows::core::{HSTRING, PCWSTR, PWSTR};
 
     pub fn wait_for_exit(pid: u32) {
@@ -353,10 +356,18 @@ mod tests {
         let outside = base.join("outside");
         std::fs::create_dir_all(root.join(r"sub\deeper")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        for (name, bytes) in [("a.txt", 100), (r"sub\b.txt", 50), (r"sub\deeper\new.txt", 7), ("ro.txt", 20), ("locked.txt", 30)] {
+        for (name, bytes) in [
+            ("a.txt", 100),
+            (r"sub\b.txt", 50),
+            (r"sub\deeper\new.txt", 7),
+            ("ro.txt", 20),
+            ("locked.txt", 30),
+        ] {
             write(&root.join(name), bytes);
         }
-        let mut permissions = std::fs::metadata(root.join("ro.txt")).unwrap().permissions();
+        let mut permissions = std::fs::metadata(root.join("ro.txt"))
+            .unwrap()
+            .permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(root.join("ro.txt"), permissions).unwrap();
         write(&outside.join("keep.txt"), 9);
@@ -374,8 +385,20 @@ mod tests {
             .unwrap();
 
         let estimate = scan_in(CleanupItem::UserTemp, &root);
-        assert_eq!(estimate.free, Tally { files: 4, bytes: 177 });
-        assert_eq!(estimate.held, Tally { files: 1, bytes: 30 });
+        assert_eq!(
+            estimate.free,
+            Tally {
+                files: 4,
+                bytes: 177
+            }
+        );
+        assert_eq!(
+            estimate.held,
+            Tally {
+                files: 1,
+                bytes: 30
+            }
+        );
         let mut report = CleanupReport::default();
         run_in(CleanupItem::UserTemp, &root, &mut report);
         assert_eq!(report.freed, estimate.free);
@@ -387,9 +410,15 @@ mod tests {
             report.skipped[0].reason
         );
 
-        assert!(!root.join("sub").exists(), "emptied folders go, even new ones");
+        assert!(
+            !root.join("sub").exists(),
+            "emptied folders go, even new ones"
+        );
         assert!(root.join("locked.txt").exists(), "files in use stay");
-        assert!(outside.join("keep.txt").exists(), "a junction is never followed");
+        assert!(
+            outside.join("keep.txt").exists(),
+            "a junction is never followed"
+        );
         assert!(root.is_dir(), "the root itself stays");
 
         drop(held);
@@ -404,7 +433,11 @@ mod tests {
     fn a_file_held_by_this_process_names_it() {
         let path = std::env::temp_dir().join(format!("afla-holder-{}.txt", std::process::id()));
         write(&path, 3);
-        let held = OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
         let names = holders(&path);
         assert!(!names.is_empty(), "Restart Manager named no program");
         drop(held);
@@ -420,7 +453,13 @@ mod tests {
         write(&root.join("iconcache_16.db"), 11);
         let mut report = CleanupReport::default();
         run_in(CleanupItem::Thumbnails, &root, &mut report);
-        assert_eq!(report.freed, Tally { files: 1, bytes: 40 });
+        assert_eq!(
+            report.freed,
+            Tally {
+                files: 1,
+                bytes: 40
+            }
+        );
         assert!(root.join("iconcache_16.db").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -428,7 +467,9 @@ mod tests {
     #[test]
     fn only_temp_folders_are_accepted() {
         assert!(is_temp_folder(Path::new(r"C:\Users\x\AppData\Local\Temp")));
-        assert!(is_temp_folder(Path::new(r"C:\Users\x\AppData\Local\Temp\2")));
+        assert!(is_temp_folder(Path::new(
+            r"C:\Users\x\AppData\Local\Temp\2"
+        )));
         assert!(!is_temp_folder(Path::new(r"C:\")));
         assert!(!is_temp_folder(Path::new(r"C:\Temp")));
         assert!(!is_temp_folder(Path::new(r"C:\Users\x")));

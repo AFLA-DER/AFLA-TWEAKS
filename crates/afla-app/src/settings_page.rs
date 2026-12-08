@@ -957,7 +957,14 @@ fn recovery_section(ui: &Ui, tr: &'static Tr) -> Div {
                         .text_color(p.red)
                         .child(format!("{}.", index + 1)),
                 )
-                .child(div().flex_1().min_w_0().text_sm().text_color(p.text).child(*step)),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(p.text)
+                        .child(*step),
+                ),
         );
     }
     card(&p)

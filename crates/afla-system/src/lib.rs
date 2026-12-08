@@ -7,17 +7,18 @@
 
 pub mod atomic_file;
 pub mod browser;
-pub mod install;
 pub mod cleanup;
 pub mod console;
 pub mod desktop;
 pub mod exe_info;
+pub mod install;
 pub mod installed;
 pub mod leftovers;
 pub mod processes;
 pub mod recovery;
 pub mod schedule;
 pub mod shortcuts;
+pub mod signature;
 pub mod startup;
 pub mod toast;
 pub mod tweaks;

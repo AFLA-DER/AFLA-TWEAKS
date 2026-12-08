@@ -11,10 +11,10 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::theme::Palette;
 use afla_system::install;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
-use crate::theme::Palette;
 use gpui_kit::*;
 
 use crate::i18n::Tr;
@@ -316,7 +316,7 @@ impl Installer {
             }
             let _ = std::fs::remove_dir(old);
         }
-        save_legal_acceptance();
+        crate::legal::save_acceptance();
         install::start(&program)
     }
 
@@ -336,17 +336,6 @@ impl Installer {
             leftover.trees.push(dir);
         }
         install::delete_after_exit(&leftover)
-    }
-}
-
-/// `legal.json` in the data folder: which text of the notice was accepted.
-fn save_legal_acceptance() {
-    if let Some(dir) = settings_store::data_dir() {
-        let _ = std::fs::create_dir_all(&dir);
-        let text = format!("{{\"version\": {LEGAL_VERSION}}}\n");
-        if let Err(error) = settings_store::write(&dir.join("legal.json"), &text) {
-            eprintln!("Could not save the legal notice's acceptance: {error}");
-        }
     }
 }
 
@@ -399,7 +388,11 @@ impl Render for Installer {
                 tr,
                 cx,
             )],
-            Step::Working => vec![card(&p).child(body_text(tr.inst_working, &p)).into_any_element()],
+            Step::Working => vec![
+                card(&p)
+                    .child(body_text(tr.inst_working, &p))
+                    .into_any_element(),
+            ],
             Step::Failed(error) => vec![
                 card(&p)
                     .child(body_text(format!("{} {error}", tr.inst_failed), &p))
@@ -542,7 +535,12 @@ impl Installer {
                 )
                 .child(div().text_xs().text_color(p.dim).child(tr.inst_folder_note));
             if self.refused {
-                folder = folder.child(div().text_sm().text_color(p.red).child(tr.inst_folder_refused));
+                folder = folder.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.red)
+                        .child(tr.inst_folder_refused),
+                );
             }
             blocks.push(card(&p).child(folder).into_any_element());
             if let Some(existing) = &self.existing {
@@ -587,7 +585,12 @@ impl Installer {
             let mut choices = v_flex()
                 .gap_2()
                 .child(section_title(tr.inst_restore_title))
-                .child(div().text_xs().text_color(p.dim).child(tr.inst_restore_desc))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(tr.inst_restore_desc),
+                )
                 .child(choice_row(
                     "inst-restore-none",
                     tr.inst_restore_none.to_string(),
@@ -601,7 +604,10 @@ impl Installer {
                 if backup.first {
                     name = format!("{name} · {}", tr.backup_first_badge);
                 }
-                name = format!("{name} · {}", settings_store::format_time(backup.created_unix));
+                name = format!(
+                    "{name} · {}",
+                    settings_store::format_time(backup.created_unix)
+                );
                 choices = choices.child(choice_row(
                     format!("inst-restore-{index}"),
                     name,
@@ -697,7 +703,11 @@ impl Installer {
             return row
                 .border_color(p.red)
                 .bg(tint(p.surface, p.red, 0.08))
-                .shadow(vec![glow_shadow(p.red.opacity(0.3 * p.glow_factor), 24., false)])
+                .shadow(vec![glow_shadow(
+                    p.red.opacity(0.3 * p.glow_factor),
+                    24.,
+                    false,
+                )])
                 .into_any_element();
         }
         let pulsing = !self.accepted
@@ -749,7 +759,11 @@ impl Installer {
                 this.nudge_accept();
                 cx.notify();
             }))
-            .child(Icon::new(IconName::Lock).size(size_px(15.)).text_color(p.dim))
+            .child(
+                Icon::new(IconName::Lock)
+                    .size(size_px(15.))
+                    .text_color(p.dim),
+            )
             .child(label)
             .into_any_element()
     }
@@ -809,11 +823,9 @@ fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
                     .size(size_px(ICON))
                     .text_color(gpui_kit::white()),
             )
-            .with_animation(
-                id2(id, &key),
-                Animation::new(duration),
-                move |icon, t| icon.opacity(opacity(t)),
-            )
+            .with_animation(id2(id, &key), Animation::new(duration), move |icon, t| {
+                icon.opacity(opacity(t))
+            })
     };
     div()
         .relative()
@@ -829,11 +841,7 @@ fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
         .with_animation(
             id2("inst-lock-slot", &key),
             Animation::new(duration),
-            |slot, t| {
-                slot.w(size_px(
-                    (ICON + GAP) * (1. - ease_out(between(t, 0.7, 1.))),
-                ))
-            },
+            |slot, t| slot.w(size_px((ICON + GAP) * (1. - ease_out(between(t, 0.7, 1.))))),
         )
         .into_any_element()
 }

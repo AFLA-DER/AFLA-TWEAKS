@@ -94,19 +94,38 @@ pub fn write_test_kit(dir: &str) -> i32 {
             KitRoot::Software,
             r"Policies\Microsoft\Windows\Windows Search",
             "AllowSearchToUseLocation",
-            KitAction::Set { original: KitData::Dword(1) },
+            KitAction::Set {
+                original: KitData::Dword(1),
+            },
         ),
         entry(
             KitRoot::System,
             r"CurrentControlSet\Control\FileSystem",
             "LongPathsEnabled",
-            KitAction::Set { original: KitData::Dword(0) },
+            KitAction::Set {
+                original: KitData::Dword(0),
+            },
         ),
-        entry(user(), r"Software\AFLA Existing", "", KitAction::Set {
-            original: KitData::Str(String::new()),
-        }),
-        entry(user(), r"Software\Policies\AFLA Created", "", KitAction::DeleteKey),
-        entry(user(), r"Software\Policies\AFLA Created", "NoBing", KitAction::DeleteValue),
+        entry(
+            user(),
+            r"Software\AFLA Existing",
+            "",
+            KitAction::Set {
+                original: KitData::Str(String::new()),
+            },
+        ),
+        entry(
+            user(),
+            r"Software\Policies\AFLA Created",
+            "",
+            KitAction::DeleteKey,
+        ),
+        entry(
+            user(),
+            r"Software\Policies\AFLA Created",
+            "NoBing",
+            KitAction::DeleteValue,
+        ),
     ]);
     let result = recorded
         .map_err(|error| error.to_string())

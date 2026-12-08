@@ -196,7 +196,10 @@ mod tests {
                 assert!(date.len() == 3 && date[0].len() == 4, "{}", release.version);
             }
         }
-        assert_eq!(latest().title.get(Language::En), "The first version to install");
+        assert_eq!(
+            latest().title.get(Language::En),
+            "The first version to install"
+        );
         assert_eq!(older().len(), 1);
     }
 }

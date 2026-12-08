@@ -33,6 +33,14 @@ pub fn list() -> Vec<StartupEntry> {
     entries
 }
 
+/// Whether Windows lets our own "Start with Windows" entry run: Task Manager
+/// can turn it off in `StartupApproved` while the setting stays on.
+pub fn own_approved() -> bool {
+    afla_core::startup::approved_enabled(
+        imp::approved(StartupSource::UserRun, crate::schedule::STARTUP_VALUE).as_deref(),
+    )
+}
+
 /// Turns one entry on or off. Entries of all users need admin rights.
 pub fn set_enabled(source: StartupSource, name: &str, enabled: bool) -> Result<(), String> {
     let filetime = std::time::SystemTime::now()
@@ -68,9 +76,11 @@ fn items(source: StartupSource) -> Vec<(String, String)> {
     }
 }
 
-/// "Windows" when the program sits under the Windows folder and Microsoft
-/// made it (the company in its version information; the digital signature
-/// itself is not checked yet).
+/// "Windows" when the program sits under the Windows folder, Microsoft made
+/// it (the company in its version information) and it carries a valid
+/// Microsoft signature (PRD §6.4). Both are needed: drivers' programs, such
+/// as Realtek's under DriverStore, are signed by Microsoft through the driver
+/// catalog, and any file can write "Microsoft" as its company.
 fn is_windows(source: StartupSource, command: &str) -> bool {
     if folder(source).is_some() {
         return false;
@@ -88,6 +98,7 @@ fn is_windows(source: StartupSource, command: &str) -> bool {
         && crate::exe_info::read_exe_info(Path::new(&path))
             .company
             .is_some_and(|company| company.contains("Microsoft"))
+        && crate::signature::signed_by_microsoft(Path::new(&path))
 }
 
 /// Replaces `%NAME%` with the environment variable.

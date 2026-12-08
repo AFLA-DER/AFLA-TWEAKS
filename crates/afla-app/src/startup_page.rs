@@ -19,6 +19,58 @@ use crate::widgets::*;
 /// Reads the entries again (after a change, a restore, or the first showing).
 pub fn reload(app: &mut AflaApp) {
     app.programs.startup = Some(afla_system::startup::list());
+    app.programs.own_approved = afla_system::startup::own_approved();
+}
+
+/// Our own entry, which `list` leaves out: its switch is "Start with Windows"
+/// (off too when Task Manager turned it off), its command the one
+/// `schedule::sync_startup` writes.
+fn own_entry(app: &AflaApp, s: &Settings) -> StartupEntry {
+    use afla_system::schedule::{BACKGROUND_ARG, STARTUP_ARG, STARTUP_VALUE};
+    let exe = std::env::current_exe()
+        .map(|exe| exe.display().to_string())
+        .unwrap_or_default();
+    let mut command = format!("\"{exe}\" {STARTUP_ARG}");
+    if s.start_in_background {
+        command.push(' ');
+        command.push_str(BACKGROUND_ARG);
+    }
+    StartupEntry {
+        source: StartupSource::UserRun,
+        name: STARTUP_VALUE.to_string(),
+        command,
+        enabled: s.start_with_windows && app.programs.own_approved,
+        windows: false,
+    }
+}
+
+/// Our own switch changes "Start with Windows" (the Run key follows it). On
+/// also clears an "off" Task Manager may have left, or Windows would skip it.
+fn set_own(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
+    use afla_system::schedule::STARTUP_VALUE;
+    let tr = crate::i18n::tr(cx);
+    if on
+        && !app.programs.own_approved
+        && crate::schedule::touches_windows()
+        && let Err(error) =
+            afla_system::startup::set_enabled(StartupSource::UserRun, STARTUP_VALUE, true)
+    {
+        settings_store::set_failure_in(cx, LogTag::Windows, error);
+    }
+    settings_store::update(cx, |s| s.start_with_windows = on);
+    let done = if on {
+        tr.startup_turned_on
+    } else {
+        tr.startup_turned_off
+    };
+    settings_store::set_notice_in(
+        cx,
+        LogTag::Windows,
+        format!("{done}: {STARTUP_VALUE}"),
+        true,
+    );
+    reload(app);
+    cx.notify();
 }
 
 /// Turns one entry on or off: a backup first when the user asked for one
@@ -61,8 +113,10 @@ pub fn render(
     let p = ui.p;
     let pro = s.mode == UiMode::Pro;
     let query = app.startup_query.read(cx).value().to_string();
+    let mut entries = app.programs.startup.clone().unwrap_or_default();
+    entries.push(own_entry(app, &s));
     let list = visible(
-        app.programs.startup.as_deref().unwrap_or_default(),
+        &entries,
         pro,
         s.programs.startup_filter,
         &query,
@@ -138,6 +192,8 @@ pub fn render(
             source.to_string()
         };
         let on = entry.enabled;
+        // `list` never holds our own name, so only our entry has it.
+        let own = entry.name == afla_system::schedule::STARTUP_VALUE;
         let key = format!("startup-{index}-{}", entry.name);
         rows = rows.child(
             h_flex()
@@ -159,7 +215,13 @@ pub fn render(
                 .child(crate::switch::switch(
                     key,
                     on,
-                    move |this, _, cx| set(this, &entry, !on, cx),
+                    move |this, _, cx| {
+                        if own {
+                            set_own(this, !on, cx)
+                        } else {
+                            set(this, &entry, !on, cx)
+                        }
+                    },
                     ui,
                     cx,
                 )),

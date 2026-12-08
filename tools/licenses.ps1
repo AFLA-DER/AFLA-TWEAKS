@@ -27,7 +27,10 @@ $rows = foreach ($id in $seen.Keys) {
     $license = if ($package.license) { $package.license } else { 'see ' + $package.license_file }
     [pscustomobject]@{ License = $license; Name = "$($package.name) $($package.version)" }
 }
-$lines = @(
+# AFLA TWEAKS' own license first, in full (the LICENSE file at the repository root).
+$gpl = (Get-Content -Raw -Encoding UTF8 (Join-Path $root 'LICENSE')).TrimEnd() -split "`r?`n"
+$lines = @('# AFLA TWEAKS is licensed under the GNU General Public License v3.', '') + $gpl + @('')
+$lines += @(
     '# Rust libraries built into AFLA TWEAKS, by license.'
     '# Fonts: Archivo and JetBrains Mono, SIL Open Font License 1.1 (assets/fonts).'
     '# Icons: Lucide (ISC license), Simple Icons (CC0 1.0).'

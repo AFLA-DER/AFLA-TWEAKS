@@ -123,7 +123,7 @@ pub fn local_offset() -> i64 {
 
 /// Whether this run may change Windows' tasks and settings (not the test runs
 /// with their own data folder).
-fn touches_windows() -> bool {
+pub(crate) fn touches_windows() -> bool {
     dev_env("AFLA_DEV_DATA_DIR").is_none()
 }
 

@@ -310,6 +310,8 @@ pub struct AflaApp {
     home_measures: std::rc::Rc<home::HomeMeasures>,
     /// The first-run setup is open at this step.
     welcome: Option<WelcomeStep>,
+    /// The legal notice must be accepted again (PRD §6.10); it stays over everything.
+    pub(crate) legal_pending: bool,
     /// A backup was made from the first-run setup.
     pub(crate) welcome_backup_done: bool,
     /// The last step change went forward (the new step slides in from the right).
@@ -868,6 +870,7 @@ impl AflaApp {
             home_entered: None,
             home_measures: Default::default(),
             welcome: None,
+            legal_pending: crate::legal::needs_acceptance(),
             welcome_backup_done: false,
             welcome_forward: true,
             welcome_scroll: ScrollHandle::new(),
@@ -1085,6 +1088,7 @@ impl AflaApp {
                     let home = settings(cx).home;
                     if this.page == Page::Dashboard
                         && this.welcome.is_none()
+                        && !this.legal_pending
                         && this.home_visit == visit
                         && !this.support_hint_shown
                         && home.donate
@@ -1111,6 +1115,7 @@ impl AflaApp {
                 let home = settings(cx).home;
                 if this.page == Page::Dashboard
                     && this.welcome.is_none()
+                    && !this.legal_pending
                     && this.home_visit == visit
                     && !this.help_hint_shown
                     && !this.search_open
@@ -1197,7 +1202,7 @@ impl AflaApp {
 
     /// Back to the previous page (mouse back button, Alt + Left).
     fn go_back(&mut self, cx: &mut Context<Self>) {
-        if self.welcome.is_some() {
+        if self.welcome.is_some() || self.legal_pending {
             return;
         }
         let mode = settings(cx).mode;
@@ -1208,7 +1213,7 @@ impl AflaApp {
 
     /// Forward again after going back (mouse forward button, Alt + Right).
     fn go_forward(&mut self, cx: &mut Context<Self>) {
-        if self.welcome.is_some() {
+        if self.welcome.is_some() || self.legal_pending {
             return;
         }
         let mode = settings(cx).mode;
@@ -1389,7 +1394,11 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        // During the first-run setup the keyboard is for its fields only.
+        // During the first-run setup the keyboard is for its fields only; under
+        // the legal notice it does nothing.
+        if self.legal_pending {
+            return;
+        }
         if self.welcome.is_some() {
             return;
         }
@@ -2542,6 +2551,7 @@ impl Render for AflaApp {
         let welcome = self
             .welcome
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
+        let legal = crate::legal::dialog(self, &ui, tr, cx);
         // Top menu list open: a click anywhere below the bar closes it.
         let top_backdrop = self.top_open.is_some().then(|| {
             div()
@@ -2610,6 +2620,7 @@ impl Render for AflaApp {
             .when_some(process_menu, |root, menu| root.child(menu))
             .when_some(columns_menu, |root, menu| root.child(menu))
             .when_some(welcome, |root, welcome| root.child(welcome))
+            .when_some(legal, |root, legal| root.child(legal))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
             .when_some(switch_tracker, |root, tracker| root.child(tracker))

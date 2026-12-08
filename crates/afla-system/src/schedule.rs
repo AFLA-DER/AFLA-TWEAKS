@@ -23,7 +23,7 @@ pub const SCHEDULED_ARG: &str = "--scheduled";
 /// The Run value for "at sign-in".
 pub(crate) const RUN_VALUE: &str = "AFLA TWEAKS (aggiornamenti)";
 /// The Run value of "Start with Windows".
-pub(crate) const STARTUP_VALUE: &str = "AFLA TWEAKS";
+pub const STARTUP_VALUE: &str = "AFLA TWEAKS";
 /// The argument the app gets at sign-in ("Start with Windows").
 pub const STARTUP_ARG: &str = "--startup";
 /// ...and to open minimized.

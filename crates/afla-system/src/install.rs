@@ -57,14 +57,30 @@ pub fn is_forbidden(folder: &Path) -> bool {
         return true;
     }
     let mut forbidden: Vec<PathBuf> = Vec::new();
-    for name in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
+    for name in [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ] {
         if let Some(dir) = std::env::var_os(name) {
             forbidden.push(PathBuf::from(dir));
         }
     }
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         let profile = PathBuf::from(profile);
-        for name in ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos", "OneDrive"] {
+        for name in [
+            "Desktop",
+            "Documents",
+            "Downloads",
+            "Music",
+            "Pictures",
+            "Videos",
+            "OneDrive",
+        ] {
             forbidden.push(profile.join(name));
         }
         if let Some(users) = profile.parent() {
@@ -160,7 +176,13 @@ pub fn register(folder: &Path, version: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn write_entry(key: &str, exe: &Path, folder: &Path, version: &str, size_kb: u32) -> Result<(), String> {
+fn write_entry(
+    key: &str,
+    exe: &Path,
+    folder: &Path,
+    version: &str,
+    size_kb: u32,
+) -> Result<(), String> {
     use crate::tweaks::{write_dword, write_text};
     let exe_text = exe.display().to_string();
     write_text(key, "DisplayName", Some(FOLDER_NAME))?;
@@ -168,7 +190,11 @@ fn write_entry(key: &str, exe: &Path, folder: &Path, version: &str, size_kb: u32
     write_text(key, "Publisher", Some("AFLA DER"))?;
     write_text(key, "DisplayIcon", Some(&exe_text))?;
     write_text(key, "InstallLocation", Some(&folder.display().to_string()))?;
-    write_text(key, "UninstallString", Some(&format!("\"{exe_text}\" {UNINSTALL_ARG}")))?;
+    write_text(
+        key,
+        "UninstallString",
+        Some(&format!("\"{exe_text}\" {UNINSTALL_ARG}")),
+    )?;
     write_dword(key, "EstimatedSize", Some(size_kb))?;
     write_dword(key, "NoModify", Some(1))?;
     write_dword(key, "NoRepair", Some(1))
@@ -259,7 +285,9 @@ pub fn other_copies() -> Vec<(u32, PathBuf)> {
             let ours = exe
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(EXE_NAME))
-                || installed.as_deref().is_some_and(|path| same_path(path, exe));
+                || installed
+                    .as_deref()
+                    .is_some_and(|path| same_path(path, exe));
             ours.then(|| (pid.as_u32(), exe.to_path_buf()))
         })
         .collect()
@@ -306,7 +334,13 @@ pub fn program_files(folder: &Path) -> Leftover {
 pub fn delete_after_exit(what: &Leftover) -> Result<(), String> {
     let script = cleanup_script(std::process::id(), what);
     crate::leftovers::quiet("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-EncodedCommand",
+        ])
         .arg(crate::leftovers::encode_command(&script))
         .current_dir(std::env::temp_dir())
         .spawn()
@@ -384,8 +418,14 @@ mod tests {
 
     #[test]
     fn the_app_always_gets_a_folder_of_its_own() {
-        assert_eq!(target_folder(Path::new(r"D:\Giochi")), Path::new(r"D:\Giochi\AFLA TWEAKS"));
-        assert_eq!(target_folder(Path::new(r"D:\App\afla tweaks")), Path::new(r"D:\App\afla tweaks"));
+        assert_eq!(
+            target_folder(Path::new(r"D:\Giochi")),
+            Path::new(r"D:\Giochi\AFLA TWEAKS")
+        );
+        assert_eq!(
+            target_folder(Path::new(r"D:\App\afla tweaks")),
+            Path::new(r"D:\App\afla tweaks")
+        );
     }
 
     #[test]

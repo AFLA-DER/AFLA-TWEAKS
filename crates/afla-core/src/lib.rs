@@ -4,8 +4,8 @@
 //! crate can depend on it and its logic can be unit-tested anywhere.
 
 pub mod backup;
-pub mod cleanup;
 pub mod changelog;
+pub mod cleanup;
 pub mod easing;
 pub mod emergency_kit;
 pub mod format;

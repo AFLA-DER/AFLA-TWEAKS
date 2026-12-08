@@ -52,7 +52,10 @@ pub fn run_after_exit(args: &[String]) -> i32 {
     };
     afla_system::cleanup::wait_for_exit(pid);
     let mut report = CleanupReport::default();
-    for item in args[1..].iter().filter_map(|key| CleanupItem::from_key(key)) {
+    for item in args[1..]
+        .iter()
+        .filter_map(|key| CleanupItem::from_key(key))
+    {
         afla_system::cleanup::run(item, &mut report);
     }
     if let Some(path) = report_path() {
@@ -75,8 +78,8 @@ pub fn show_report_if_any(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let Some(path) = report_path() else {
         return;
     };
-    let Some(report) = settings_store::read(Some(path.clone()))
-        .and_then(|text| CleanupReport::from_json(&text))
+    let Some(report) =
+        settings_store::read(Some(path.clone())).and_then(|text| CleanupReport::from_json(&text))
     else {
         return;
     };
@@ -90,7 +93,11 @@ pub fn show_report_if_any(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         tr.cleanup_files
     );
     if !report.skipped.is_empty() {
-        text.push_str(&format!("; {}: {}", tr.cleanup_skipped, report.skipped.len()));
+        text.push_str(&format!(
+            "; {}: {}",
+            tr.cleanup_skipped,
+            report.skipped.len()
+        ));
     }
     settings_store::set_notice_in(cx, LogTag::Windows, text, report.skipped.is_empty());
     app.navigate(Page::Cleaner, cx);
@@ -159,7 +166,11 @@ fn reason_text(reason: &SkipReason, tr: &Tr) -> String {
 fn name(item: CleanupItem, tr: &Tr) -> (&'static str, &'static str, IconName) {
     match item {
         CleanupItem::UserTemp => (tr.cleanup_temp, tr.cleanup_temp_desc, IconName::FileText),
-        CleanupItem::Thumbnails => (tr.cleanup_thumbs, tr.cleanup_thumbs_desc, IconName::LayoutGrid),
+        CleanupItem::Thumbnails => (
+            tr.cleanup_thumbs,
+            tr.cleanup_thumbs_desc,
+            IconName::LayoutGrid,
+        ),
     }
 }
 
@@ -202,9 +213,10 @@ pub fn render(
                     row.pt_3().border_t_1().border_color(p.border)
                 })
                 .when(!busy, |row| {
-                    row.cursor_pointer().on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        settings_store::save_view(cx, |s| s.cleanup.toggle(item));
-                    }))
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            settings_store::save_view(cx, |s| s.cleanup.toggle(item));
+                        }))
                 })
                 .child(check_box(on, &p))
                 .child(icon_badge(icon, if on { p.red } else { p.dim }, 34., &p))
@@ -225,9 +237,7 @@ pub fn render(
                                 .text_color(p.text)
                                 .child(size),
                         )
-                        .children(
-                            in_use.map(|text| div().text_xs().text_color(p.dim).child(text)),
-                        ),
+                        .children(in_use.map(|text| div().text_xs().text_color(p.dim).child(text))),
                 ),
         );
     }
@@ -321,20 +331,19 @@ fn report_card(report: &CleanupReport, tr: &'static Tr, p: &Palette) -> Div {
                 .border_t_1()
                 .border_color(p.border)
                 .child(div().text_xs().text_color(p.text).child(file.path.clone()))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .child(format!("{} · {}", bytes(file.bytes), reason_text(&file.reason, tr))),
-                ),
+                .child(div().text_xs().text_color(p.dim).child(format!(
+                    "{} · {}",
+                    bytes(file.bytes),
+                    reason_text(&file.reason, tr)
+                ))),
         );
     }
     if report.skipped.len() > SHOWN_SKIPPED {
         list = list.child(
-            div()
-                .text_xs()
-                .text_color(p.dim)
-                .child(tr.cleanup_more.replace("{n}", &(report.skipped.len() - SHOWN_SKIPPED).to_string())),
+            div().text_xs().text_color(p.dim).child(
+                tr.cleanup_more
+                    .replace("{n}", &(report.skipped.len() - SHOWN_SKIPPED).to_string()),
+            ),
         );
     }
     let left = report.skipped_tally();
