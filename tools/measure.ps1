@@ -20,6 +20,8 @@ $data = Join-Path $env:TEMP "afla-measure-data"
 New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content -Path (Join-Path $data "welcome.json") -Value '{"done": true}' -Encoding ascii
 $env:AFLA_DEV_DATA_DIR = $data
+# Measurements run on the second screen, in the same place every time, so runs can be compared.
+if (-not $env:AFLA_DEV_DISPLAY) { $env:AFLA_DEV_DISPLAY = "2" }
 
 if ($StartupRuns -gt 0) {
     $times = @()
