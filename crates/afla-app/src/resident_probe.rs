@@ -51,7 +51,12 @@ pub fn run(args: &[String]) -> i32 {
         launched.as_millis(),
         started.elapsed().as_millis()
     );
-    println!("hello: {}", hello.map(|value| value.to_string()).unwrap_or_else(|e| e.to_string()));
+    println!(
+        "hello: {}",
+        hello
+            .map(|value| value.to_string())
+            .unwrap_or_else(|e| e.to_string())
+    );
 
     let rounds = 1000;
     let timer = Instant::now();
@@ -145,7 +150,9 @@ pub fn switch(_args: &[String]) -> i32 {
                 let hello = new.request("hello").map(|v| v["admin"].clone());
                 println!(
                     "{step}: resident pid {new_pid}, admin {}, switch {} ms (start {start_ms} ms)",
-                    hello.map(|v| v.to_string()).unwrap_or_else(|e| e.to_string()),
+                    hello
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|e| e.to_string()),
                     timer.elapsed().as_millis()
                 );
                 client = Some(new);
@@ -203,7 +210,10 @@ pub fn tweak(_args: &[String]) -> i32 {
                 ("tweak_state", id.clone()),
                 ("apply_tweak", id.clone()),
                 ("tweak_state", id.clone()),
-                ("apply_tweak", serde_json::json!({ "tweak_id": "not_in_catalog" })),
+                (
+                    "apply_tweak",
+                    serde_json::json!({ "tweak_id": "not_in_catalog" }),
+                ),
             ]
         } else {
             &[("tweak_state", id.clone()), ("restore_tweak", id.clone())]
@@ -213,7 +223,9 @@ pub fn tweak(_args: &[String]) -> i32 {
             let reply = client.request_with(kind, fields.clone());
             println!(
                 "  {kind}: {} ({} us)",
-                reply.map(|v| v.to_string()).unwrap_or_else(|e| e.to_string()),
+                reply
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|e| e.to_string()),
                 timer.elapsed().as_micros()
             );
         }

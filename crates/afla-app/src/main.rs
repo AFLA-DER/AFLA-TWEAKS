@@ -20,11 +20,11 @@ mod notifications;
 mod optimize_page;
 mod pages;
 mod processes;
-mod resident_link;
-mod resident_probe;
 mod profile;
 mod programs_bar;
 mod programs_page;
+mod resident_link;
+mod resident_probe;
 mod sched_fields;
 mod schedule;
 mod search;
@@ -177,7 +177,10 @@ fn main() {
             parent,
         ));
     }
-    if all_args.iter().any(|arg| arg == afla_system::resident::REPORT_ARG) {
+    if all_args
+        .iter()
+        .any(|arg| arg == afla_system::resident::REPORT_ARG)
+    {
         std::process::exit(afla_system::resident::write_report());
     }
     if all_args.iter().any(|arg| arg == resident_probe::TWEAK_ARG) {
