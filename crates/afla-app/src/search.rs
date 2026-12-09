@@ -350,6 +350,30 @@ fn tweak_keywords(id: TweakId) -> &'static str {
             "accessibilita accessibility tasti keys maiusc shift permanenti sticky filtri filter"
         }
         TweakId::CallDucking => "chiamate calls audio suoni sound volume ducking comunicazioni",
+        TweakId::ActivityHistory => "cronologia attivita activity history timeline privacy",
+        TweakId::RemoteAssistance => {
+            "assistenza remota remote assistance controllo control sicurezza security"
+        }
+        TweakId::LongPaths => "percorsi lunghi long paths 260 caratteri characters file",
+        TweakId::OfficeTelemetry => {
+            "office telemetria telemetry diagnostica diagnostic word excel privacy"
+        }
+        TweakId::DeferFeatureUpdates => {
+            "aggiornamenti updates funzionalita feature rinvia defer anno year windows update"
+        }
+        TweakId::ActiveHours => {
+            "orario attivita active hours riavvio restart aggiornamenti updates windows update"
+        }
+        TweakId::UpdateSharing => {
+            "condivisione sharing aggiornamenti updates ottimizzazione recapito delivery optimization p2p"
+        }
+        TweakId::IndexOnBattery => {
+            "indicizzazione indexing batteria battery portatile laptop ricerca"
+        }
+        TweakId::RemovableIndexing => {
+            "indicizzazione indexing chiavette usb rimovibili removable dischi drives ricerca"
+        }
+        TweakId::SearchLocation => "ricerca search posizione location privacy",
     }
 }
 

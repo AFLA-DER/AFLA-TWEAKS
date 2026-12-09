@@ -232,6 +232,7 @@ pub struct Tr {
     pub opt_effect_now: &'static str,
     pub opt_effect_game: &'static str,
     pub opt_effect_signin: &'static str,
+    pub opt_effect_restart: &'static str,
     pub opt_by_afla: &'static str,
     /// Names of the risk levels (safe, low, medium, high), in the corner of a tweak's card.
     pub risk_names: [&'static str; 4],
@@ -1211,6 +1212,7 @@ pub static IT: Tr = Tr {
     opt_effect_now: "Subito",
     opt_effect_game: "Dal prossimo gioco",
     opt_effect_signin: "Dal prossimo accesso",
+    opt_effect_restart: "Dal prossimo riavvio",
     opt_by_afla: "Modificata da AFLA TWEAKS",
     risk_names: ["Sicuro", "Basso", "Medio", "Alto"],
     risk_descs: [
@@ -2457,6 +2459,7 @@ pub static EN: Tr = Tr {
     opt_effect_now: "Right away",
     opt_effect_game: "From the next game",
     opt_effect_signin: "From the next sign-in",
+    opt_effect_restart: "From the next restart",
     opt_by_afla: "Changed by AFLA TWEAKS",
     risk_names: ["Safe", "Low", "Medium", "High"],
     risk_descs: [

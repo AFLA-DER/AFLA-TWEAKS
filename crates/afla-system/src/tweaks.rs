@@ -80,8 +80,8 @@ mod imp {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WRITE, REG_DWORD,
-        REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW,
-        RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
+        REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW,
+        RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetKeyValueW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         ANIMATIONINFO, SPI_GETANIMATION, SPI_GETMENUSHOWDELAY, SPI_GETMOUSE, SPI_SETANIMATION,
@@ -241,6 +241,46 @@ mod imp {
         check(status, key)
     }
 
+    /// Deletes a key only if it holds no values and no subkeys; fine if it is
+    /// not there.
+    fn delete_key_if_empty_in(base: HKEY, key: &str) -> Result<(), String> {
+        let key_w = HSTRING::from(key);
+        let mut handle = HKEY::default();
+        let status =
+            unsafe { RegOpenKeyExW(base, PCWSTR(key_w.as_ptr()), None, KEY_READ, &mut handle) };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        check(status, key)?;
+        let (mut subkeys, mut values) = (0u32, 0u32);
+        let status = unsafe {
+            RegQueryInfoKeyW(
+                handle,
+                None,
+                None,
+                None,
+                Some(&mut subkeys),
+                None,
+                None,
+                Some(&mut values),
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let _ = unsafe { RegCloseKey(handle) };
+        check(status, key)?;
+        if subkeys > 0 || values > 0 {
+            return Ok(());
+        }
+        let status = unsafe { RegDeleteKeyW(base, PCWSTR(key_w.as_ptr())) };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        check(status, key)
+    }
+
     // The same helpers on HKEY_CURRENT_USER, used by the window and the installer.
 
     fn read_dword(key: &str, name: &str) -> Result<Option<u32>, String> {
@@ -347,6 +387,16 @@ mod imp {
         Ok(())
     }
 
+    /// A policy key that undo left empty is deleted: the tweak created it, or it
+    /// held nothing that worked. Only below `Software\Policies`, where an empty
+    /// key has no effect; other keys stay.
+    fn drop_empty_policy_keys(tweak: &CatalogTweak, user: HKEY) -> Result<(), String> {
+        for op in tweak.ops.iter().filter(|op| op.is_policy()) {
+            delete_key_if_empty_in(at(op, user), op.path)?;
+        }
+        Ok(())
+    }
+
     /// The saved state, exactly: absent values deleted, a key that was not there
     /// deleted again.
     fn catalog_put_back(
@@ -365,6 +415,7 @@ mod imp {
         for (op, value) in tweak.ops.iter().zip(values) {
             write_saved(op, user, value)?;
         }
+        drop_empty_policy_keys(tweak, user)?;
         match tweak.undo_deletes_key {
             Some(key) if !existed => delete_key_in(user, key),
             _ => Ok(()),
@@ -376,6 +427,7 @@ mod imp {
         for op in tweak.ops {
             write_kind(op, user, op.off)?;
         }
+        drop_empty_policy_keys(tweak, user)?;
         match tweak.undo_deletes_key {
             Some(key) => delete_key_in(user, key),
             None => Ok(()),

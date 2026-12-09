@@ -42,10 +42,31 @@ pub enum TweakId {
     AccessibilityHotkeys,
     /// Calls no longer lower the volume of other sounds.
     CallDucking,
+    // With the administrator (Pro only), from Microsoft's documented policies.
+    /// Windows no longer keeps the activity history (Timeline).
+    ActivityHistory,
+    /// Nobody can be invited to control the PC with Remote Assistance.
+    RemoteAssistance,
+    /// Paths longer than 260 characters, for the programs that support them.
+    LongPaths,
+    /// Office sends no telemetry (shown only with Office installed).
+    OfficeTelemetry,
+    /// Feature updates arrive one year later.
+    DeferFeatureUpdates,
+    /// No restarts for updates between 6:00 and 23:00.
+    ActiveHours,
+    /// Updates are not shared with other PCs.
+    UpdateSharing,
+    /// No search indexing on battery.
+    IndexOnBattery,
+    /// Removable drives are not indexed.
+    RemovableIndexing,
+    /// Search does not use the location.
+    SearchLocation,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 16] = [
+    pub const ALL: [TweakId; 26] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -62,6 +83,16 @@ impl TweakId {
         TweakId::StorageSense,
         TweakId::AccessibilityHotkeys,
         TweakId::CallDucking,
+        TweakId::ActivityHistory,
+        TweakId::RemoteAssistance,
+        TweakId::LongPaths,
+        TweakId::OfficeTelemetry,
+        TweakId::DeferFeatureUpdates,
+        TweakId::ActiveHours,
+        TweakId::UpdateSharing,
+        TweakId::IndexOnBattery,
+        TweakId::RemovableIndexing,
+        TweakId::SearchLocation,
     ];
 
     pub fn key(self) -> &'static str {
@@ -82,6 +113,16 @@ impl TweakId {
             TweakId::StorageSense => "storage_sense",
             TweakId::AccessibilityHotkeys => "accessibility_hotkeys",
             TweakId::CallDucking => "call_ducking",
+            TweakId::ActivityHistory => "activity_history",
+            TweakId::RemoteAssistance => "remote_assistance",
+            TweakId::LongPaths => "long_paths",
+            TweakId::OfficeTelemetry => "office_telemetry",
+            TweakId::DeferFeatureUpdates => "defer_feature_updates",
+            TweakId::ActiveHours => "active_hours",
+            TweakId::UpdateSharing => "update_sharing",
+            TweakId::IndexOnBattery => "index_on_battery",
+            TweakId::RemovableIndexing => "removable_indexing",
+            TweakId::SearchLocation => "search_location",
         }
     }
 
@@ -204,7 +245,155 @@ const fn text(
     }
 }
 
-pub const CATALOG: [CatalogTweak; 10] = [
+/// A number under HKEY_LOCAL_MACHINE (needs the administrator).
+const fn machine(path: &'static str, name: &'static str, on: u32, off: Option<u32>) -> RegOp {
+    let op = dword(path, name, on, off);
+    RegOp {
+        root: Root::Machine,
+        ..op
+    }
+}
+
+const SEARCH_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Windows Search";
+const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
+
+/// The tweaks that need the administrator come first. Every value of those is
+/// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
+/// `docs/ottimizzazioni-da-importare.md`. Policies switch off by deleting the
+/// value: an absent policy is Windows' own choice.
+pub const CATALOG: [CatalogTweak; 20] = [
+    CatalogTweak {
+        id: TweakId::ActivityHistory,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        ops: &[
+            machine(
+                r"SOFTWARE\Policies\Microsoft\Windows\System",
+                "EnableActivityFeed",
+                0,
+                None,
+            ),
+            machine(
+                r"SOFTWARE\Policies\Microsoft\Windows\System",
+                "PublishUserActivities",
+                0,
+                None,
+            ),
+        ],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::RemoteAssistance,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // The setting of System Properties, not the policy: it stays editable.
+        // Windows' own choice is 1 (allowed).
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Remote Assistance",
+            "fAllowToGetHelp",
+            0,
+            Some(1),
+        )],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::LongPaths,
+        risk: Risk::High,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+            "LongPathsEnabled",
+            1,
+            Some(0),
+        )],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::OfficeTelemetry,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // 3 = neither required nor optional diagnostic data (Microsoft 365 Apps
+        // privacy controls). User policy: read-only without the administrator.
+        ops: &[dword(
+            r"Software\Policies\Microsoft\office\common\clienttelemetry",
+            "SendTelemetry",
+            3,
+            None,
+        )],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::DeferFeatureUpdates,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // 365 days is the maximum for the general availability channel.
+        ops: &[
+            machine(UPDATE_POLICY, "DeferFeatureUpdates", 1, None),
+            machine(UPDATE_POLICY, "DeferFeatureUpdatesPeriodInDays", 365, None),
+        ],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::ActiveHours,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // 17 hours, inside Windows' default maximum range of 18.
+        ops: &[
+            machine(UPDATE_POLICY, "SetActiveHours", 1, None),
+            machine(UPDATE_POLICY, "ActiveHoursStart", 6, None),
+            machine(UPDATE_POLICY, "ActiveHoursEnd", 23, None),
+        ],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::UpdateSharing,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // 0 = HTTP only, no peering (Delivery Optimization reference).
+        ops: &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization",
+            "DODownloadMode",
+            0,
+            None,
+        )],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::IndexOnBattery,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        ops: &[machine(SEARCH_POLICY, "PreventIndexOnBattery", 1, None)],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::RemovableIndexing,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        ops: &[machine(
+            SEARCH_POLICY,
+            "DisableRemovableDriveIndexing",
+            1,
+            None,
+        )],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::SearchLocation,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        ops: &[machine(SEARCH_POLICY, "AllowSearchToUseLocation", 0, None)],
+        undo_deletes_key: None,
+    },
     CatalogTweak {
         id: TweakId::AdsSuggestions,
         risk: Risk::Safe,
@@ -360,11 +549,14 @@ impl RegOp {
     /// Only the administrator can write it: HKLM, or the user's policies
     /// (`HKCU\Software\Policies` is read-only for the user).
     pub fn needs_admin(&self) -> bool {
-        self.root == Root::Machine
-            || self
-                .path
-                .get(..POLICIES.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(POLICIES))
+        self.root == Root::Machine || self.is_policy()
+    }
+
+    /// Below `Software\Policies`, in either hive.
+    pub fn is_policy(&self) -> bool {
+        self.path
+            .get(..POLICIES.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(POLICIES))
     }
 }
 
@@ -413,6 +605,8 @@ pub enum Effect {
     Now,
     NextGame,
     NextSignIn,
+    /// After Windows restarts.
+    NextRestart,
 }
 
 /// The risk level of a tweak, shown by the color in the corner of its card.
@@ -650,6 +844,20 @@ mod tests {
     }
 
     #[test]
+    fn administrator_tweaks_are_pro_only_and_at_least_medium() {
+        let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
+        assert_eq!(admin.len(), 10);
+        for tweak in admin {
+            assert!(tweak.pro_only, "{:?}", tweak.id);
+            assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);
+            // Policies switch off by deleting the value, so undo can drop the key.
+            for op in tweak.ops.iter().filter(|op| op.is_policy()) {
+                assert_eq!(op.off, None, "{} {}", op.path, op.name);
+            }
+        }
+    }
+
+    #[test]
     fn keys_are_unique_snake_case_and_match_serde() {
         let mut seen = std::collections::HashSet::new();
         for id in TweakId::ALL {
@@ -668,6 +876,7 @@ mod tests {
         let pro: Vec<_> = TweakId::ALL
             .into_iter()
             .filter(|id| id.pro_only())
+            .filter(|id| !catalog(*id).is_some_and(CatalogTweak::needs_admin))
             .collect();
         assert_eq!(pro, [TweakId::ClassicContextMenu, TweakId::StorageSense]);
     }

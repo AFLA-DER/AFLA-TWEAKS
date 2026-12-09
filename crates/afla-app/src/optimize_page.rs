@@ -110,6 +110,46 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Suoni invariati durante le chiamate",
                 "Quando fai o ricevi una chiamata, Windows non abbassa più il volume di musica e giochi.",
             ),
+            TweakId::ActivityHistory => (
+                "Niente cronologia attività",
+                "Windows non tiene più l'elenco di app, file e siti che hai aperto.",
+            ),
+            TweakId::RemoteAssistance => (
+                "Assistenza remota spenta",
+                "Nessuno può essere invitato a vedere e comandare questo PC con Assistenza remota. Puoi riaccenderla da Proprietà del sistema.",
+            ),
+            TweakId::LongPaths => (
+                "Percorsi lunghi dei file",
+                "I programmi che lo supportano possono usare percorsi oltre i 260 caratteri. Utile soprattutto a chi programma. Serve un riavvio.",
+            ),
+            TweakId::OfficeTelemetry => (
+                "Office senza dati di diagnostica",
+                "Word, Excel e le altre app di Office smettono di inviare dati di diagnostica a Microsoft.",
+            ),
+            TweakId::DeferFeatureUpdates => (
+                "Grandi aggiornamenti dopo un anno",
+                "I nuovi aggiornamenti delle funzionalità di Windows arrivano 365 giorni dopo l'uscita, già corretti. Quelli di sicurezza arrivano come sempre.",
+            ),
+            TweakId::ActiveHours => (
+                "Niente riavvii dalle 6 alle 23",
+                "Windows non riavvia il PC per gli aggiornamenti in queste ore. In Impostazioni l'orario appare gestito dall'organizzazione.",
+            ),
+            TweakId::UpdateSharing => (
+                "Aggiornamenti non condivisi",
+                "Windows scarica gli aggiornamenti solo da Microsoft e non li passa ad altri PC. In Impostazioni l'opzione appare gestita dall'organizzazione.",
+            ),
+            TweakId::IndexOnBattery => (
+                "Niente indicizzazione a batteria",
+                "Sui portatili la ricerca di Windows non indicizza i file mentre il PC va a batteria.",
+            ),
+            TweakId::RemovableIndexing => (
+                "Chiavette e dischi esterni non indicizzati",
+                "La ricerca di Windows non indicizza i dischi rimovibili, come le chiavette USB.",
+            ),
+            TweakId::SearchLocation => (
+                "Ricerca senza posizione",
+                "La ricerca di Windows non usa la posizione del PC nei risultati.",
+            ),
         },
         Language::En => match id {
             TweakId::GameMode => (
@@ -176,6 +216,46 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Sound unchanged during calls",
                 "When you make or take a call, Windows no longer lowers the volume of music and games.",
             ),
+            TweakId::ActivityHistory => (
+                "No activity history",
+                "Windows no longer keeps the list of apps, files and sites you opened.",
+            ),
+            TweakId::RemoteAssistance => (
+                "Remote Assistance off",
+                "Nobody can be invited to see and control this PC with Remote Assistance. You can turn it back on in System Properties.",
+            ),
+            TweakId::LongPaths => (
+                "Long file paths",
+                "Programs that support it can use paths longer than 260 characters. Mostly useful to programmers. Needs a restart.",
+            ),
+            TweakId::OfficeTelemetry => (
+                "Office without diagnostic data",
+                "Word, Excel and the other Office apps stop sending diagnostic data to Microsoft.",
+            ),
+            TweakId::DeferFeatureUpdates => (
+                "Big updates one year later",
+                "New Windows feature updates arrive 365 days after release, already fixed. Security updates arrive as usual.",
+            ),
+            TweakId::ActiveHours => (
+                "No restarts from 6 to 23",
+                "Windows does not restart the PC for updates during these hours. Settings shows the hours as managed by your organization.",
+            ),
+            TweakId::UpdateSharing => (
+                "Updates not shared",
+                "Windows downloads updates only from Microsoft and does not pass them to other PCs. Settings shows the option as managed by your organization.",
+            ),
+            TweakId::IndexOnBattery => (
+                "No indexing on battery",
+                "On laptops, Windows Search does not index files while the PC runs on battery.",
+            ),
+            TweakId::RemovableIndexing => (
+                "USB drives not indexed",
+                "Windows Search does not index removable drives, like USB sticks.",
+            ),
+            TweakId::SearchLocation => (
+                "Search without location",
+                "Windows Search does not use the PC's location in its results.",
+            ),
         },
     }
 }
@@ -198,6 +278,16 @@ pub fn tweak_icon(id: TweakId) -> IconName {
         TweakId::StorageSense => IconName::HardDrive,
         TweakId::AccessibilityHotkeys => IconName::Accessibility,
         TweakId::CallDucking => IconName::Phone,
+        TweakId::ActivityHistory => IconName::Timeline,
+        TweakId::RemoteAssistance => IconName::ScreenShareOff,
+        TweakId::LongPaths => IconName::FolderTree,
+        TweakId::OfficeTelemetry => IconName::BriefcaseBusiness,
+        TweakId::DeferFeatureUpdates => IconName::CalendarClock,
+        TweakId::ActiveHours => IconName::Clock,
+        TweakId::UpdateSharing => IconName::Share2,
+        TweakId::IndexOnBattery => IconName::BatteryLow,
+        TweakId::RemovableIndexing => IconName::Usb,
+        TweakId::SearchLocation => IconName::MapPinOff,
     }
 }
 
@@ -402,6 +492,7 @@ pub fn tweak_card_view(
         Effect::Now => tr.opt_effect_now,
         Effect::NextGame => tr.opt_effect_game,
         Effect::NextSignIn => tr.opt_effect_signin,
+        Effect::NextRestart => tr.opt_effect_restart,
     };
     let readable = state.is_ok();
     let on = matches!(state, Ok(true));
