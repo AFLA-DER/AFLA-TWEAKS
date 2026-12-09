@@ -393,10 +393,12 @@ fn read_tweaks() -> Vec<(TweakId, Result<bool, String>)> {
         .collect()
 }
 
-/// Whether the window position is saved and restored. Screenshot runs
-/// (development only) leave it alone unless AFLA_DEV_SAVE_WINDOW is set.
+/// Whether the window position is saved and restored. Screenshot runs and
+/// runs placed on a given screen (development only) leave it alone unless
+/// AFLA_DEV_SAVE_WINDOW is set.
 pub fn remembers_window() -> bool {
-    dev_start_page().is_none() || dev_env("AFLA_DEV_SAVE_WINDOW").is_some()
+    (dev_start_page().is_none() && dev_env("AFLA_DEV_DISPLAY").is_none())
+        || dev_env("AFLA_DEV_SAVE_WINDOW").is_some()
 }
 
 /// The window's position and size as saved on disk (logical pixels).
