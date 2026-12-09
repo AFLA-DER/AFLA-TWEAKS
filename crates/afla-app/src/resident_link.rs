@@ -90,6 +90,8 @@ pub enum TweakError {
 struct TweakRequest {
     key: &'static str,
     action: TweakAction,
+    /// The restore point's name after "AFLA TWEAKS - ", in the app's language.
+    point: String,
     /// `true`: the tweak is now applied.
     reply: futures::channel::oneshot::Sender<Result<bool, TweakError>>,
 }
@@ -101,9 +103,16 @@ pub fn tweak(
     action: TweakAction,
 ) -> futures::channel::oneshot::Receiver<Result<bool, TweakError>> {
     let (reply, answer) = futures::channel::oneshot::channel();
+    let tr = crate::i18n::tr(cx);
+    let language = crate::settings_store::settings(cx).language;
     let request = TweakRequest {
         key: id.key(),
         action,
+        point: format!(
+            "{} {}",
+            tr.restore_point_before,
+            crate::optimize_page::tweak_text(id, language).0
+        ),
         reply,
     };
     let sent = match cx.try_global::<ResidentLink>() {
@@ -129,6 +138,7 @@ fn tweak_request(request: &TweakRequest) -> (&'static str, serde_json::Value) {
                 "tweak_id": request.key,
                 "without_restore_point": protection == Protection::Skip,
                 "enable_protection": protection == Protection::Enable,
+                "restore_point": request.point,
             }),
         ),
         TweakAction::Restore => (
@@ -178,7 +188,12 @@ pub fn cleanup(cx: &App, run: bool, items: &[afla_core::cleanup::CleanupItem]) -
 /// `devices::AT_ONCE`). The answer is the resident's: `removed`, `failed`
 /// and `restore_point`.
 pub fn remove_devices(cx: &App, ids: Vec<String>) -> Long {
-    send_long(cx, "devices_remove", serde_json::json!({ "ids": ids }))
+    let point = crate::i18n::tr(cx).restore_point_devices;
+    send_long(
+        cx,
+        "devices_remove",
+        serde_json::json!({ "ids": ids, "restore_point": point }),
+    )
 }
 
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {

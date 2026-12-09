@@ -206,12 +206,18 @@ mod imp {
 
         /// Restore point (first change of the day), kit, then the change.
         /// `without_restore_point`: the user chose to go on with System
-        /// Protection off.
-        pub fn apply(&mut self, key: &str, without_restore_point: bool) -> Result<(), AdminError> {
+        /// Protection off. `point`: the restore point's name after
+        /// "AFLA TWEAKS - ".
+        pub fn apply(
+            &mut self,
+            key: &str,
+            point: &str,
+            without_restore_point: bool,
+        ) -> Result<(), AdminError> {
             let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;
             let today = now_unix() / 86_400;
             if self.restore_point_day != Some(today) {
-                match recovery::ensure_restore_point(key).map_err(AdminError::Failed)? {
+                match recovery::ensure_restore_point(point).map_err(AdminError::Failed)? {
                     RestorePointOutcome::ProtectionOff if !without_restore_point => {
                         return Err(AdminError::ProtectionOff);
                     }

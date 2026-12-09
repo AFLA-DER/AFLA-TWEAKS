@@ -49,22 +49,41 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
     let request = serde_json::from_str::<serde_json::Value>(request).unwrap_or_default();
     let kind = request.get("kind").and_then(|k| k.as_str());
     // Only ids of the common catalog that need the administrator: never a key
-    // or value from the message (TRD §5.2).
+    // or value from the message (TRD §5.2). The one free text taken is the
+    // restore point's name below, a label and nothing else.
     let tweak = request
         .get("tweak_id")
         .and_then(|t| t.as_str())
         .unwrap_or_default();
+    // The restore point's name after "AFLA TWEAKS - ", in the window's
+    // language: plain text only, never used for anything else.
+    let point = |fallback: &str| {
+        let text: String = request
+            .get("restore_point")
+            .and_then(|p| p.as_str())
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        if text.trim().is_empty() {
+            fallback.to_string()
+        } else {
+            text
+        }
+    };
     let (body, quit) = match kind {
         Some(kind @ ("tweak_state" | "apply_tweak" | "restore_tweak")) => {
             let result = match kind {
                 "apply_tweak" => {
+                    let point = point(&format!("prima di {tweak}"));
                     let flag =
                         |name: &str| request.get(name).and_then(|w| w.as_bool()).unwrap_or(false);
                     // The user chose "Turn it on and continue" (PRD §6.6).
                     if flag("enable_protection") && admin_tweak(tweak).is_some() {
                         crate::recovery::enable_system_protection()
                             .map_err(AdminError::Failed)
-                            .and_then(|()| match admin.apply(tweak, false) {
+                            .and_then(|()| match admin.apply(tweak, &point, false) {
                                 // Still off after turning it on: no second notice.
                                 Err(AdminError::ProtectionOff) => Err(AdminError::Failed(
                                     "System Protection could not be turned on".into(),
@@ -72,7 +91,7 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                                 other => other,
                             })
                     } else {
-                        admin.apply(tweak, flag("without_restore_point"))
+                        admin.apply(tweak, &point, flag("without_restore_point"))
                     }
                 }
                 "restore_tweak" => admin.restore(tweak),
@@ -133,18 +152,19 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             // A removal can't be undone but by a restore point: the day's,
             // made now if there is none. With System Protection off the
             // removal goes on without (the author's rule of 9/12/2026).
-            let body = match admin.restore_point_if_on("rimozione dispositivi") {
-                Ok(point) => {
-                    let (removed, failed) = crate::devices::remove(&ids);
-                    serde_json::json!({
-                        "ok": true,
-                        "removed": removed,
-                        "failed": failed,
-                        "restore_point": point,
-                    })
-                }
-                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
-            };
+            let body =
+                match admin.restore_point_if_on(&point("prima della rimozione dei dispositivi")) {
+                    Ok(point) => {
+                        let (removed, failed) = crate::devices::remove(&ids);
+                        serde_json::json!({
+                            "ok": true,
+                            "removed": removed,
+                            "failed": failed,
+                            "restore_point": point,
+                        })
+                    }
+                    Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+                };
             working_on(None);
             (body, false)
         }

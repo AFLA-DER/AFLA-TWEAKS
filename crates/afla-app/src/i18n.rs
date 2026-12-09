@@ -287,6 +287,10 @@ pub struct Tr {
     pub protection_cancel: &'static str,
     /// An administrator tweak is being changed by the resident.
     pub opt_working: &'static str,
+    /// The restore point's name after "AFLA TWEAKS - ": "before" + the
+    /// optimization's name, or the whole phrase for removing devices.
+    pub restore_point_before: &'static str,
+    pub restore_point_devices: &'static str,
     /// An administrator tweak without a resident that has the administrator.
     pub opt_needs_admin: &'static str,
     pub install_mode: &'static str,
@@ -1318,6 +1322,8 @@ pub static IT: Tr = Tr {
     protection_skip: "Continua senza",
     protection_cancel: "Annulla",
     opt_working: "In corso",
+    restore_point_before: "prima di",
+    restore_point_devices: "prima della rimozione dei dispositivi",
     opt_needs_admin: "Questa ottimizzazione richiede la modalità Pro con i permessi di amministratore.",
     install_mode: "Installazione",
     install_mode_desc: "Silenziosa: opzioni di base, senza finestre. Con installer: scegli tu cartella e opzioni.",
@@ -2608,6 +2614,8 @@ pub static EN: Tr = Tr {
     protection_skip: "Continue without",
     protection_cancel: "Cancel",
     opt_working: "Working",
+    restore_point_before: "before",
+    restore_point_devices: "before removing devices",
     opt_needs_admin: "This optimization needs Pro mode with administrator rights.",
     install_mode: "Installation",
     install_mode_desc: "Silent: default options, no windows. With installer: you pick the folder and options.",

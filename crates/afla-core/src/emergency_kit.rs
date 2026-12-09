@@ -382,7 +382,8 @@ Serve se Windows non si avvia più dopo una modifica.
    dei comandi e scegli Continua per avviare Windows.
 
 Se non basta: Opzioni avanzate > Ripristino configurazione di sistema, e scegli
-il punto \"AFLA TWEAKS - prima di ...\". Ultima strada: Reimposta il PC
+il punto \"AFLA TWEAKS - prima di ...\" (o \"AFLA TWEAKS - before ...\"
+se l'app è in inglese). Ultima strada: Reimposta il PC
 mantenendo i file personali.
 
 Non modificare questi file: li scrive l'app. Solo gli amministratori possono
@@ -411,7 +412,8 @@ Use it if Windows no longer starts after a change.
    Command Prompt and choose Continue to start Windows.
 
 If that is not enough: Advanced options > System Restore, and pick the point
-\"AFLA TWEAKS - prima di ...\". Last resort: Reset this PC keeping your files.
+\"AFLA TWEAKS - before ...\" (or \"AFLA TWEAKS - prima di ...\" if the app is in
+Italian). Last resort: Reset this PC keeping your files.
 
 Do not edit these files: the app writes them. Only administrators can change
 them.

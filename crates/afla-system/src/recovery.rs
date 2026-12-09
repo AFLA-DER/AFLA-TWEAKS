@@ -63,9 +63,9 @@ fn parse_point(line: &str) -> Option<RestorePoint> {
     })
 }
 
-/// "AFLA TWEAKS - prima di …", cut to what Windows keeps.
+/// "AFLA TWEAKS - …" ("prima di Percorsi lunghi"), cut to what Windows keeps.
 fn point_name(before: &str) -> String {
-    format!("AFLA TWEAKS - prima di {before}")
+    format!("AFLA TWEAKS - {before}")
         .chars()
         .take(255)
         .collect()
@@ -100,7 +100,7 @@ pub fn enable_system_protection() -> Result<(), String> {
     powershell("Enable-ComputerRestore -Drive \"$env:SystemDrive\\\" -ErrorAction Stop").map(|_| ())
 }
 
-/// Creates the restore point "AFLA TWEAKS - prima di `before`", then checks
+/// Creates the restore point "AFLA TWEAKS - `before`", then checks
 /// that it is really there: Windows may skip it without an error.
 /// Slow (tens of seconds): never on the UI thread.
 pub fn ensure_restore_point(before: &str) -> Result<RestorePointOutcome, String> {
@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn point_names_fit_what_windows_keeps() {
         assert_eq!(
-            point_name("Telemetria"),
+            point_name("prima di Telemetria"),
             "AFLA TWEAKS - prima di Telemetria"
         );
         assert_eq!(point_name(&"x".repeat(400)).chars().count(), 255);
