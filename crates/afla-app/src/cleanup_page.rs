@@ -310,7 +310,17 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
     let busy = app.cleanup.busy;
     let mut card = card(&p)
         .gap_3()
-        .child(section_title(tr.devices_title))
+        .child(
+            // Like the other groups: the title, and how many were found.
+            h_flex()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .child(section_title(tr.devices_title))
+                .children(app.cleanup.devices.as_ref().map(|devices| {
+                    badge(devices.len().to_string(), Tone::Neutral, &p)
+                })),
+        )
         .child(body_text(tr.devices_desc, &p));
     let Some(devices) = &app.cleanup.devices else {
         return card.child(div().text_sm().text_color(p.dim).child(tr.cleanup_counting));
@@ -610,87 +620,169 @@ pub fn render(
     let info = Page::Cleaner.info(s.language, s.mode);
     let busy = app.cleanup.busy;
     let found = app.cleanup.scan;
+    let pro = s.mode == UiMode::Pro;
     let mut total = 0;
+    let mut found_total = 0;
     let mut ticked = 0;
+    let mut items = 0;
     let mut own_ticked = false;
-    // The account's items, then Windows' (Pro).
+    // The account's items, then Windows' (Pro), each with what its ticked
+    // items free.
     let mut groups: [Vec<AnyElement>; 2] = [Vec::new(), Vec::new()];
-    let mut counts = [0usize; 2];
+    let mut subtotals = [0u64; 2];
     for item in shown(s.mode) {
         let group = usize::from(item.needs_admin());
-        let index = counts[group];
-        counts[group] += 1;
-        let (title, desc, icon) = name(item, tr);
+        let index = groups[group].len();
         let on = s.cleanup.has(item);
         let sweep = found.map(|all| all[item.index()]);
+        let free = sweep.flatten().map_or(0, |sweep| sweep.free.bytes);
+        items += 1;
+        found_total += free;
         if on {
-            total += sweep.flatten().map_or(0, |sweep| sweep.free.bytes);
+            total += free;
+            subtotals[group] += free;
             ticked += 1;
             own_ticked |= !item.needs_admin();
         }
-        let size = match sweep {
-            None => tr.cleanup_counting.to_string(),
-            Some(None) => tr.cleanup_unknown.to_string(),
-            Some(Some(_)) if !item.has_size() => tr.cleanup_no_size.to_string(),
-            Some(Some(sweep)) => bytes(sweep.free.bytes),
-        };
-        let in_use = sweep
-            .flatten()
-            .filter(|sweep| sweep.held.files > 0)
-            .map(|sweep| format!("{} {}", sweep.held.files, tr.cleanup_in_use));
-        groups[group].push(
-            h_flex()
-                .id(ElementId::Name(format!("cleanup-{}", item.key()).into()))
-                .gap_4()
-                .items_center()
-                .when(index > 0, |row| {
-                    row.pt_3().border_t_1().border_color(p.border)
-                })
-                .when(!busy, |row| {
-                    row.cursor_pointer()
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            settings_store::save_view(cx, |s| s.cleanup.toggle(item));
-                        }))
-                })
-                .child(check_box(on, &p))
-                .child(icon_badge(icon, if on { p.red } else { p.dim }, 34., &p))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_sm().text_color(p.text).child(title))
-                        .child(div().text_xs().text_color(p.dim).child(desc)),
-                )
-                .child(
-                    v_flex()
-                        .items_end()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .child(size),
-                        )
-                        .children(in_use.map(|text| div().text_xs().text_color(p.dim).child(text))),
-                )
+        groups[group].push(item_row(item, on, sweep, index, busy, tr, &p, cx));
+    }
+    let bar = summary_bar(
+        app,
+        Summary {
+            total,
+            found: found_total,
+            ticked,
+            items,
+            own_ticked,
+        },
+        s,
+        ui,
+        tr,
+        cx,
+    );
+    let mut blocks = Vec::new();
+    if let Some(report) = &app.cleanup.report {
+        blocks.push(report_card(report, tr, &p).into_any_element());
+    }
+    let [own, windows] = groups;
+    // A group's title and what its ticked items free. In Base the page has
+    // one group: the bar above already says its total.
+    let header = |title: &'static str, subtotal: u64| {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .child(section_title(title))
+            .child(badge(
+                bytes(subtotal),
+                if subtotal > 0 {
+                    Tone::Accent
+                } else {
+                    Tone::Neutral
+                },
+                &p,
+            ))
+    };
+    blocks.push(
+        card(&p)
+            .gap_3()
+            .when(pro, |card| {
+                card.child(header(tr.cleanup_group_user, subtotals[0]))
+            })
+            .child(v_flex().gap_3().children(own))
+            .into_any_element(),
+    );
+    if pro {
+        blocks.push(
+            card(&p)
+                .gap_3()
+                .child(header(tr.cleanup_group_windows, subtotals[1]))
+                .child(v_flex().gap_3().children(windows))
                 .into_any_element(),
         );
+        blocks.push(devices_card(app, ui, tr, cx).into_any_element());
     }
-    let mut actions = h_flex().gap_3().items_center().flex_wrap();
+    page_with_sticky(
+        "cleanup",
+        Some(PAGE_MAX_WIDTH),
+        page_header(info.title, tr.cleanup_subtitle, &p).into_any_element(),
+        bar.into_any_element(),
+        blocks,
+        &ui.scroll,
+        &p,
+        cx,
+    )
+}
+
+/// What the bar at the top counts.
+struct Summary {
+    /// Bytes the ticked items free.
+    total: u64,
+    /// Bytes every shown item could free.
+    found: u64,
+    ticked: usize,
+    items: usize,
+    /// One of the account's items is ticked: the app closes to clean.
+    own_ticked: bool,
+}
+
+/// The bar that stays at the top while the page scrolls: what the ticked
+/// items free out of all that was found (the Home counter's look), and the
+/// actions. "Clean" turns it into the confirmation.
+fn summary_bar(
+    app: &AflaApp,
+    sum: Summary,
+    s: Settings,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let busy = app.cleanup.busy;
+    let value = if app.cleanup.cleaning {
+        tr.cleanup_working.to_string()
+    } else if busy {
+        tr.cleanup_counting.to_string()
+    } else {
+        bytes(sum.total)
+    };
+    let number = h_flex()
+        .items_baseline()
+        .gap_1()
+        .child(
+            div()
+                .font_family(MONO)
+                .text_size(text_px(22.))
+                .line_height(text_px(24.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.text)
+                .child(value),
+        )
+        .when(!busy, |number| {
+            number.child(
+                div()
+                    .font_family(MONO)
+                    .text_size(text_px(14.))
+                    .text_color(p.muted)
+                    .child(format!("/ {}", bytes(sum.found))),
+            )
+        });
+    let detail = if app.cleanup.confirm {
+        div().text_sm().text_color(p.text).child(if sum.own_ticked {
+            tr.cleanup_confirm
+        } else {
+            tr.cleanup_confirm_now
+        })
+    } else {
+        div().text_xs().text_color(p.dim).child(
+            tr.cleanup_picked
+                .replace("{n}", &sum.ticked.to_string())
+                .replace("{all}", &sum.items.to_string()),
+        )
+    };
+    let mut actions = h_flex().gap_2().items_center().flex_shrink_0();
     if app.cleanup.confirm {
         actions = actions
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(size_px(200.))
-                    .text_sm()
-                    .text_color(p.text)
-                    .child(if own_ticked {
-                        tr.cleanup_confirm
-                    } else {
-                        tr.cleanup_confirm_now
-                    }),
-            )
             .child(button(
                 "cleanup-cancel",
                 tr.cleanup_cancel,
@@ -713,22 +805,7 @@ pub fn render(
                 cx,
             ));
     } else {
-        let label = if app.cleanup.cleaning {
-            tr.cleanup_working.to_string()
-        } else if busy {
-            tr.cleanup_counting.to_string()
-        } else {
-            format!("{} {}", tr.cleanup_total, bytes(total))
-        };
         actions = actions
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
-                    .child(label),
-            )
             .child(button(
                 "cleanup-rescan",
                 tr.cleanup_rescan,
@@ -738,7 +815,7 @@ pub fn render(
                 ui,
                 cx,
             ))
-            .when(!busy && ticked > 0, |actions| {
+            .when(!busy && sum.ticked > 0, |actions| {
                 actions.child(button(
                     "cleanup-clean",
                     tr.cleanup_clean,
@@ -753,33 +830,91 @@ pub fn render(
                 ))
             });
     }
-    let mut blocks = vec![page_header(info.title, tr.cleanup_subtitle, &p).into_any_element()];
-    if let Some(report) = &app.cleanup.report {
-        blocks.push(report_card(report, tr, &p).into_any_element());
-    }
-    let [own, windows] = groups;
-    let pro = s.mode == UiMode::Pro;
-    blocks.push(
-        card(&p)
-            .gap_3()
-            .when(pro, |card| card.child(section_title(tr.cleanup_group_user)))
-            .child(v_flex().gap_3().children(own))
-            .into_any_element(),
-    );
-    if pro {
-        blocks.push(
-            card(&p)
-                .gap_3()
-                .child(section_title(tr.cleanup_group_windows))
-                .child(v_flex().gap_3().children(windows))
-                .into_any_element(),
-        );
-    }
-    blocks.push(card(&p).child(actions).into_any_element());
-    if pro {
-        blocks.push(devices_card(app, ui, tr, cx).into_any_element());
-    }
-    page("cleanup", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+    let percent = if sum.found > 0 && !busy {
+        sum.total as f32 * 100. / sum.found as f32
+    } else {
+        0.
+    };
+    card(&p)
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(size_px(220.))
+                        .gap_1()
+                        .child(eyebrow(tr.cleanup_total, &p))
+                        .child(number)
+                        .child(detail),
+                )
+                .child(actions),
+        )
+        .child(usage_bar(percent, p.red, 4., &p))
+}
+
+/// One item: tick, icon, name and what it does, and how much it frees.
+#[allow(clippy::too_many_arguments)]
+fn item_row(
+    item: CleanupItem,
+    on: bool,
+    sweep: Option<Option<Sweep>>,
+    index: usize,
+    busy: bool,
+    tr: &'static Tr,
+    p: &Palette,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let (title, desc, icon) = name(item, tr);
+    let size = match sweep {
+        None => tr.cleanup_counting.to_string(),
+        Some(None) => tr.cleanup_unknown.to_string(),
+        Some(Some(_)) if !item.has_size() => tr.cleanup_no_size.to_string(),
+        Some(Some(sweep)) => bytes(sweep.free.bytes),
+    };
+    let in_use = sweep
+        .flatten()
+        .filter(|sweep| sweep.held.files > 0)
+        .map(|sweep| format!("{} {}", sweep.held.files, tr.cleanup_in_use));
+    h_flex()
+        .id(ElementId::Name(format!("cleanup-{}", item.key()).into()))
+        .gap_4()
+        .items_center()
+        .when(index > 0, |row| {
+            row.pt_3().border_t_1().border_color(p.border)
+        })
+        .when(!busy, |row| {
+            row.cursor_pointer()
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    settings_store::save_view(cx, |s| s.cleanup.toggle(item));
+                }))
+        })
+        .child(check_box(on, p))
+        .child(icon_badge(icon, if on { p.red } else { p.dim }, 34., p))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_sm().text_color(p.text).child(title))
+                .child(div().text_xs().text_color(p.dim).child(desc)),
+        )
+        .child(
+            v_flex()
+                .items_end()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(size),
+                )
+                .children(in_use.map(|text| div().text_xs().text_color(p.dim).child(text))),
+        )
+        .into_any_element()
 }
 
 /// What the last cleanup freed, and each file it left with the reason.
