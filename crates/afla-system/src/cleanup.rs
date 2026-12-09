@@ -1,61 +1,214 @@
-//! Cleanup without administrator (PRD §6.3): counts and deletes the files of
-//! each item. Only two folders are ever touched: the user's temporary folder
-//! (every file in it, the author's choice of 2/12/2026) and Explorer's folder
-//! of thumbnail caches (there, only `thumbcache_*.db`). Links and junctions
-//! are never followed nor deleted, and the two folders themselves always stay.
+//! Cleanup (PRD §6.3): counts and deletes the files of each item, and runs
+//! the items that are not files (Recycle Bin, DNS, Delivery Optimization).
+//! The items that need the administrator run in the resident; the others in
+//! the copy of the app that waits for the window to close.
+//!
+//! Every folder comes from Windows (known folders), never from a message nor
+//! an environment variable, except the user's TEMP, which must look like a
+//! temporary folder. Links and junctions are never followed nor deleted, and
+//! the item's folders themselves always stay. A file is deleted through a
+//! handle opened without following links, and only if Windows says that
+//! handle is still inside the item's folder: so a folder swapped for a
+//! junction while the cleanup runs leads nowhere (this matters in folders
+//! every account can write to, like `C:\Windows\Temp`).
 //!
 //! The scan counts a file as "can go" only if it could be opened for deletion
-//! right now. The run happens after the app has closed (`wait_for_exit`), and
-//! every file it cannot delete is reported with the reason; for a file in use,
-//! Windows' Restart Manager names the programs holding it.
+//! right now. Every file the run cannot delete is reported with the reason;
+//! for a file in use, Windows' Restart Manager names the programs holding it.
 
 use std::path::{Path, PathBuf};
 
-use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep};
+use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep, Tally};
 
 /// At most this many files in use get the names of the programs holding
 /// them: each lookup asks Windows once.
 const HOLDER_LOOKUPS: usize = 200;
 
+/// Services stopped while Windows Update's downloads go (Microsoft's reset
+/// of Windows Update stops these before touching `SoftwareDistribution`).
+const UPDATE_SERVICES: [&str; 2] = ["wuauserv", "bits"];
+
+/// The per-user service that holds the activity history.
+const ACTIVITY_SERVICE: &str = "CDPUserSvc_";
+
+/// A Windows program the cleanup runs (PowerShell, ipconfig) is stopped
+/// after this long.
+const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// What deleting the item would free now (nothing is deleted).
 pub fn scan(item: CleanupItem) -> Sweep {
-    let mut sweep = Sweep::default();
-    if let Some(root) = root(item) {
-        walk(item, &root, &mut |path, meta| {
-            if can_delete(path) {
-                sweep.free.add(meta.len());
-            } else {
-                sweep.held.add(meta.len());
+    match item {
+        CleanupItem::RecycleBin => Sweep {
+            free: imp::recycle_bin(),
+            held: Tally::default(),
+        },
+        CleanupItem::DeliveryCache => Sweep {
+            free: delivery_cache_size().unwrap_or_default(),
+            held: Tally::default(),
+        },
+        CleanupItem::DnsCache => Sweep::default(),
+        _ => {
+            let mut sweep = Sweep::default();
+            for root in roots(item) {
+                walk(item, &root, &mut |path, meta| {
+                    if can_delete(path) {
+                        sweep.free.add(meta.len());
+                    } else {
+                        sweep.held.add(meta.len());
+                    }
+                });
             }
-        });
+            sweep
+        }
     }
-    sweep
 }
 
-/// Deletes the item's files and adds what went, and what stayed and why, to
-/// `report`. Folders left empty go too.
+/// Cleans the item and adds what went, and what stayed and why, to `report`.
+/// Folders left empty go too.
 pub fn run(item: CleanupItem, report: &mut CleanupReport) {
-    if let Some(root) = root(item) {
+    match item {
+        CleanupItem::RecycleBin => {
+            let before = imp::recycle_bin();
+            if before.files > 0 {
+                match imp::empty_recycle_bin() {
+                    Ok(()) => add(&mut report.freed, before),
+                    Err(error) => failed(report, "Recycle Bin", error),
+                }
+            }
+        }
+        CleanupItem::RecentFiles => {
+            run_files(item, report);
+            if let Err(error) = imp::clear_run_lists() {
+                failed(report, "Run", error);
+            }
+        }
+        CleanupItem::ActivityHistory => {
+            let mut stopped = crate::services::Stopped::default();
+            for name in crate::services::running_user_instances(ACTIVITY_SERVICE) {
+                if let Err(error) = stopped.stop(&name) {
+                    failed(report, &name, error);
+                }
+            }
+            run_files(item, report);
+            for error in stopped.start_again() {
+                failed(report, "CDPUserSvc", error);
+            }
+        }
+        CleanupItem::UpdateCache => {
+            if imp::update_installing() {
+                failed(
+                    report,
+                    "Windows Update",
+                    "an update is being installed".into(),
+                );
+                return;
+            }
+            let mut stopped = crate::services::Stopped::default();
+            let mut ready = true;
+            for name in UPDATE_SERVICES {
+                if let Err(error) = stopped.stop(name) {
+                    failed(report, name, error);
+                    ready = false;
+                    break;
+                }
+            }
+            if ready {
+                run_files(item, report);
+            }
+            // Started again in the opposite order, and only those that ran.
+            for error in stopped.start_again() {
+                failed(report, "Windows Update", error);
+            }
+        }
+        CleanupItem::DeliveryCache => {
+            let before = delivery_cache_size().unwrap_or_default();
+            match powershell("Delete-DeliveryOptimizationCache -Force") {
+                Ok(_) => {
+                    let after = delivery_cache_size().unwrap_or_default();
+                    add(
+                        &mut report.freed,
+                        Tally {
+                            files: before.files.saturating_sub(after.files),
+                            bytes: before.bytes.saturating_sub(after.bytes),
+                        },
+                    );
+                }
+                Err(error) => failed(report, "Delivery Optimization", error),
+            }
+        }
+        CleanupItem::DnsCache => {
+            let ipconfig = crate::processes::windows_dir().join(r"System32\ipconfig.exe");
+            if let Err(error) = quiet_run(&ipconfig, None, &["/flushdns"]) {
+                failed(report, "ipconfig /flushdns", error);
+            }
+        }
+        _ => run_files(item, report),
+    }
+}
+
+fn run_files(item: CleanupItem, report: &mut CleanupReport) {
+    for root in roots(item) {
         run_in(item, &root, report);
     }
 }
 
 fn run_in(item: CleanupItem, root: &Path, report: &mut CleanupReport) {
-    let mut lookups = 0;
-    walk(item, root, &mut |path, meta| match remove(path, meta) {
-        Ok(()) => report.freed.add(meta.len()),
-        Err(error) => {
-            let reason = reason_of(&error, path, &mut lookups);
-            report.skipped.push(Skipped {
-                path: path.display().to_string(),
-                bytes: meta.len(),
-                reason,
-            });
-        }
-    });
-    if item == CleanupItem::UserTemp {
-        remove_empty_folders(root);
+    let Some(inside) = imp::final_path(root) else {
+        return;
+    };
+    // With the administrator the folder must be where Windows says it is:
+    // a junction higher up would lead the cleanup elsewhere.
+    if item.needs_admin() && !same_folder(&inside, root) {
+        failed(
+            report,
+            &root.display().to_string(),
+            "the folder is a link".into(),
+        );
+        return;
     }
+    let mut lookups = 0;
+    walk(
+        item,
+        root,
+        &mut |path, meta| match imp::remove_inside(path, &inside) {
+            Ok(()) => report.freed.add(meta.len()),
+            Err(error) => {
+                let reason = reason_of(&error, path, &mut lookups);
+                report.skipped.push(Skipped {
+                    path: path.display().to_string(),
+                    bytes: meta.len(),
+                    reason,
+                });
+            }
+        },
+    );
+    if matches!(shape(item), Shape::Tree) {
+        remove_empty_folders(root, &inside);
+    }
+}
+
+/// Whether a `final_path` names `root` itself.
+fn same_folder(inside: &str, root: &Path) -> bool {
+    let real = inside.strip_prefix(r"\\?\").unwrap_or(inside);
+    let mut wanted = root.display().to_string().to_lowercase();
+    if !wanted.ends_with('\\') {
+        wanted.push('\\');
+    }
+    real == wanted
+}
+
+fn add(tally: &mut Tally, more: Tally) {
+    tally.files += more.files;
+    tally.bytes += more.bytes;
+}
+
+/// A step that is not a file went wrong: it is listed with what failed.
+fn failed(report: &mut CleanupReport, what: &str, message: String) {
+    report.skipped.push(Skipped {
+        path: what.to_string(),
+        bytes: 0,
+        reason: SkipReason::Other { message },
+    });
 }
 
 /// Waits until the process `pid` has ended (at most a minute), so its files
@@ -67,19 +220,89 @@ pub fn wait_for_exit(pid: u32) {
     let _ = pid;
 }
 
-/// The item's folder, or none when it is missing or not where it should be.
-fn root(item: CleanupItem) -> Option<PathBuf> {
-    let root = match item {
-        CleanupItem::UserTemp => std::env::temp_dir(),
-        CleanupItem::Thumbnails => {
-            PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Explorer")
+/// Which files of a folder belong to the item.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// Every file, in every folder below.
+    Tree,
+    /// Only the files right in the folder whose name passes the test.
+    Files(fn(&str) -> bool),
+}
+
+fn shape(item: CleanupItem) -> Shape {
+    match item {
+        CleanupItem::Thumbnails => Shape::Files(is_thumbnail_cache),
+        CleanupItem::RecentFiles => Shape::Files(is_shortcut),
+        CleanupItem::ActivityHistory => Shape::Files(is_activity_file),
+        _ => Shape::Tree,
+    }
+}
+
+/// The item's folders that exist now.
+fn roots(item: CleanupItem) -> Vec<PathBuf> {
+    let local = || known(Folder::LocalAppData);
+    let windows = || known(Folder::Windows);
+    let wer = |base: Option<PathBuf>| -> Vec<PathBuf> {
+        base.map(|base| {
+            ["ReportArchive", "ReportQueue", "Temp"]
+                .iter()
+                .map(|name| base.join(r"Microsoft\Windows\WER").join(name))
+                .collect()
+        })
+        .unwrap_or_default()
+    };
+    let found: Vec<PathBuf> = match item {
+        CleanupItem::UserTemp => {
+            let temp = std::env::temp_dir();
+            if is_temp_folder(&temp) {
+                vec![temp]
+            } else {
+                Vec::new()
+            }
         }
+        CleanupItem::Thumbnails => local()
+            .map(|dir| dir.join(r"Microsoft\Windows\Explorer"))
+            .into_iter()
+            .collect(),
+        CleanupItem::RecentFiles => known(Folder::Recent).into_iter().collect(),
+        // One folder per account signed in to Windows on this PC.
+        CleanupItem::ActivityHistory => local()
+            .and_then(|dir| std::fs::read_dir(dir.join("ConnectedDevicesPlatform")).ok())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.metadata().is_ok_and(|m| m.is_dir() && !is_link(&m)))
+                    .map(|entry| entry.path())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        CleanupItem::UserErrorReports => wer(local()),
+        CleanupItem::ShaderCache => local()
+            .map(|dir| {
+                [
+                    "D3DSCache",
+                    r"NVIDIA\DXCache",
+                    r"NVIDIA\GLCache",
+                    r"AMD\DxCache",
+                    r"AMD\GLCache",
+                ]
+                .iter()
+                .map(|name| dir.join(name))
+                .collect()
+            })
+            .unwrap_or_default(),
+        CleanupItem::WindowsTemp => windows().map(|dir| dir.join("Temp")).into_iter().collect(),
+        CleanupItem::UpdateCache => windows()
+            .map(|dir| dir.join(r"SoftwareDistribution\Download"))
+            .into_iter()
+            .collect(),
+        CleanupItem::ErrorReports => wer(known(Folder::ProgramData)),
+        CleanupItem::RecycleBin | CleanupItem::DeliveryCache | CleanupItem::DnsCache => Vec::new(),
     };
-    let safe = match item {
-        CleanupItem::UserTemp => is_temp_folder(&root),
-        CleanupItem::Thumbnails => true,
-    };
-    (safe && root.is_dir()).then_some(root)
+    found
+        .into_iter()
+        .filter(|root| std::fs::symlink_metadata(root).is_ok_and(|m| m.is_dir() && !is_link(&m)))
+        .collect()
 }
 
 /// A TEMP variable pointed at the wrong place (the drive, the profile...)
@@ -101,8 +324,19 @@ fn is_thumbnail_cache(name: &str) -> bool {
     name.starts_with("thumbcache_") && name.ends_with(".db")
 }
 
+/// The Recent folder's shortcuts; its subfolders (jump lists, with the
+/// pinned items) are never entered.
+fn is_shortcut(name: &str) -> bool {
+    name.to_lowercase().ends_with(".lnk")
+}
+
+fn is_activity_file(name: &str) -> bool {
+    name.to_lowercase().starts_with("activitiescache.db")
+}
+
 /// Calls `each` for every file of the item under `root`, links left out.
 fn walk(item: CleanupItem, root: &Path, each: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
+    let shape = shape(item);
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else {
@@ -117,13 +351,13 @@ fn walk(item: CleanupItem, root: &Path, each: &mut dyn FnMut(&Path, &std::fs::Me
                 continue;
             }
             let path = entry.path();
-            match item {
-                CleanupItem::Thumbnails => {
-                    if meta.is_dir() || !is_thumbnail_cache(&entry.file_name().to_string_lossy()) {
+            match shape {
+                Shape::Files(wanted) => {
+                    if meta.is_dir() || !wanted(&entry.file_name().to_string_lossy()) {
                         continue;
                     }
                 }
-                CleanupItem::UserTemp => {
+                Shape::Tree => {
                     if meta.is_dir() {
                         folders.push(path);
                         continue;
@@ -135,9 +369,127 @@ fn walk(item: CleanupItem, root: &Path, each: &mut dyn FnMut(&Path, &std::fs::Me
     }
 }
 
+/// The folders the items live in, as Windows names them.
+#[derive(Clone, Copy)]
+enum Folder {
+    Windows,
+    ProgramData,
+    LocalAppData,
+    Recent,
+}
+
+fn known(folder: Folder) -> Option<PathBuf> {
+    imp::known(folder)
+}
+
+/// Delivery Optimization's cache as its own counter reports it.
+fn delivery_cache_size() -> Result<Tally, String> {
+    let text =
+        powershell("$s = Get-DeliveryOptimizationPerfSnap; \"$($s.Files) $($s.CacheSizeBytes)\"")?;
+    let mut numbers = text.split_whitespace().map(|n| n.parse::<u64>());
+    match (numbers.next(), numbers.next()) {
+        (Some(Ok(files)), Some(Ok(bytes))) => Ok(Tally { files, bytes }),
+        _ => Err(format!("unexpected answer: {}", text.trim())),
+    }
+}
+
+/// Runs one line of Windows PowerShell (the copy in System32) and returns
+/// what it wrote.
+fn powershell(line: &str) -> Result<String, String> {
+    let folder = crate::processes::windows_dir().join(r"System32\WindowsPowerShell\v1.0");
+    // Only Windows' own modules: one the user's account could plant must
+    // never load with the administrator.
+    let modules = folder.join("Modules");
+    quiet_run(
+        &folder.join("powershell.exe"),
+        Some(&modules),
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            line,
+        ],
+    )
+}
+
+/// Runs a program of Windows without a console window; an exit code other
+/// than 0 is an error with what it wrote.
+fn quiet_run(exe: &Path, modules: Option<&Path>, args: &[&str]) -> Result<String, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(modules) = modules {
+        command.env("PSModulePath", modules);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    // Read on threads, so a full pipe never blocks the program.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut text);
+            }
+            text
+        })
+    };
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let since = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if since.elapsed() < RUN_WITHIN => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("no answer within {} s", RUN_WITHIN.as_secs()));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    };
+    let text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+    let error = err.join().unwrap_or_default();
+    if status.success() {
+        Ok(text)
+    } else {
+        let error = String::from_utf8_lossy(&error);
+        let detail = if error.trim().is_empty() {
+            text.trim()
+        } else {
+            error.trim()
+        };
+        Err(detail.lines().next().unwrap_or("failed").to_string())
+    }
+}
+
 /// Removes every folder under `root` that is empty, deepest first; the root
 /// itself stays. Links are never entered.
-fn remove_empty_folders(root: &Path) {
+fn remove_empty_folders(root: &Path, inside: &str) {
     let mut all = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(folder) = stack.pop() {
@@ -156,7 +508,8 @@ fn remove_empty_folders(root: &Path) {
     }
     all.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
     for folder in all {
-        let _ = std::fs::remove_dir(&folder);
+        // Like the files: through a handle, only inside the item's folder.
+        let _ = imp::remove_inside(&folder, inside);
     }
 }
 
@@ -180,9 +533,11 @@ fn can_delete(path: &Path) -> bool {
         use std::os::windows::fs::OpenOptionsExt;
         const DELETE: u32 = 0x0001_0000;
         const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         std::fs::OpenOptions::new()
             .access_mode(DELETE)
             .share_mode(SHARE_ALL)
+            .custom_flags(OPEN_REPARSE_POINT)
             .open(path)
             .is_ok()
     }
@@ -191,25 +546,6 @@ fn can_delete(path: &Path) -> bool {
         let _ = path;
         false
     }
-}
-
-/// Deletes one file; a read-only one loses the flag first, and gets it back
-/// if it could not go.
-fn remove(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<()> {
-    let read_only = meta.permissions().readonly();
-    if read_only {
-        let mut permissions = meta.permissions();
-        #[allow(clippy::permissions_set_readonly_false)]
-        permissions.set_readonly(false);
-        std::fs::set_permissions(path, permissions)?;
-    }
-    let result = std::fs::remove_file(path);
-    if result.is_err() && read_only {
-        let mut permissions = meta.permissions();
-        permissions.set_readonly(true);
-        let _ = std::fs::set_permissions(path, permissions);
-    }
-    result
 }
 
 /// Why a file could not go. Sharing and lock violations mean another program
@@ -322,6 +658,254 @@ mod imp {
             let _ = RmEndSession(session);
             names
         }
+    }
+
+    // ---------------------------------------------------------- the 0.2 items
+
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::PathBuf;
+
+    use afla_core::cleanup::Tally;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX,
+        FILE_DISPOSITION_INFO_EX_FLAGS, FILE_NAME_NORMALIZED, FileDispositionInfoEx,
+        GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW, GetFinalPathNameByHandleW,
+        GetLogicalDriveStringsW, SetFileInformationByHandle, VOLUME_NAME_DOS,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    };
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, RegCloseKey, RegDeleteTreeW, RegOpenKeyExW,
+    };
+    use windows::Win32::System::UpdateAgent::{IUpdateInstaller, UpdateInstaller};
+    use windows::Win32::UI::Shell::{
+        FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_Recent, FOLDERID_Windows,
+        KNOWN_FOLDER_FLAG, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+        SHEmptyRecycleBinW, SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW,
+    };
+
+    use super::Folder;
+
+    const DELETE: u32 = 0x0001_0000;
+    const READ_ATTRIBUTES: u32 = 0x80;
+    const SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+
+    pub fn known(folder: Folder) -> Option<PathBuf> {
+        let id = match folder {
+            Folder::Windows => &FOLDERID_Windows,
+            Folder::ProgramData => &FOLDERID_ProgramData,
+            Folder::LocalAppData => &FOLDERID_LocalAppData,
+            Folder::Recent => &FOLDERID_Recent,
+        };
+        // SAFETY: the returned string is read, then freed with CoTaskMemFree as
+        // the documentation asks.
+        unsafe {
+            let path = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0 as *const _));
+            text.map(PathBuf::from)
+        }
+    }
+
+    /// Opens the file or folder itself, never what a link points to.
+    fn open_no_follow(path: &Path, access: u32) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .access_mode(access)
+            .share_mode(SHARE_ALL)
+            .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
+            .open(path)
+    }
+
+    /// Where the handle really is, as Windows resolves it, in lower case.
+    fn final_of(file: &std::fs::File) -> std::io::Result<String> {
+        let handle = HANDLE(file.as_raw_handle());
+        let mut buffer = vec![0u16; 512];
+        loop {
+            // SAFETY: the buffer lives until the call returns.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle,
+                    &mut buffer,
+                    GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0),
+                )
+            } as usize;
+            if len == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if len < buffer.len() {
+                return Ok(String::from_utf16_lossy(&buffer[..len]).to_lowercase());
+            }
+            buffer.resize(len + 1, 0);
+        }
+    }
+
+    /// The item folder's real path, ending with a backslash.
+    pub fn final_path(root: &Path) -> Option<String> {
+        let folder = open_no_follow(root, READ_ATTRIBUTES).ok()?;
+        let mut path = final_of(&folder).ok()?;
+        if !path.ends_with('\\') {
+            path.push('\\');
+        }
+        Some(path)
+    }
+
+    /// Deletes the file through a handle that did not follow links, and only
+    /// if that handle is inside `inside` (a `final_path`). A read-only file
+    /// goes too.
+    pub fn remove_inside(path: &Path, inside: &str) -> std::io::Result<()> {
+        let file = open_no_follow(path, DELETE | READ_ATTRIBUTES)?;
+        if !final_of(&file)?.starts_with(inside) {
+            return Err(std::io::Error::from_raw_os_error(5));
+        }
+        let handle = HANDLE(file.as_raw_handle());
+        let set = |flags| {
+            let info = FILE_DISPOSITION_INFO_EX { Flags: flags };
+            // SAFETY: the structure lives until the call returns, with its size.
+            unsafe {
+                SetFileInformationByHandle(
+                    handle,
+                    FileDispositionInfoEx,
+                    std::ptr::from_ref(&info).cast(),
+                    size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+                )
+            }
+        };
+        let gone =
+            FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0;
+        // Removed from the folder at once on NTFS; elsewhere when the handle closes.
+        set(FILE_DISPOSITION_INFO_EX_FLAGS(
+            gone | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0,
+        ))
+        .or_else(|_| set(FILE_DISPOSITION_INFO_EX_FLAGS(gone)))
+        .map_err(|error| std::io::Error::from_raw_os_error(error.code().0 & 0xFFFF))
+    }
+
+    /// The Recycle Bins of the fixed and removable drives.
+    pub fn recycle_bin() -> Tally {
+        let mut tally = Tally::default();
+        let mut drives = [0u16; 512];
+        // SAFETY: the buffer lives until the call returns.
+        let len = unsafe { GetLogicalDriveStringsW(Some(&mut drives)) } as usize;
+        for drive in drives[..len.min(drives.len())]
+            .split(|c| *c == 0)
+            .filter(|drive| !drive.is_empty())
+        {
+            let root: Vec<u16> = drive.iter().copied().chain([0]).collect();
+            let root = windows::core::PCWSTR(root.as_ptr());
+            // SAFETY: `root` is a terminated string that lives until the calls return.
+            let kind = unsafe { GetDriveTypeW(root) };
+            if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE {
+                continue;
+            }
+            let mut info = SHQUERYRBINFO {
+                cbSize: size_of::<SHQUERYRBINFO>() as u32,
+                i64Size: 0,
+                i64NumItems: 0,
+            };
+            // SAFETY: as above; `info` has its size set.
+            if unsafe { SHQueryRecycleBinW(root, &mut info) }.is_ok() {
+                tally.files += info.i64NumItems.max(0) as u64;
+                tally.bytes += info.i64Size.max(0) as u64;
+            }
+        }
+        tally
+    }
+
+    pub fn empty_recycle_bin() -> Result<(), String> {
+        // SAFETY: no window, every drive.
+        unsafe {
+            SHEmptyRecycleBinW(
+                None,
+                windows::core::PCWSTR::null(),
+                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+            )
+        }
+        .map_err(|error| error.message().to_string())
+    }
+
+    /// Empties the lists of Run (Win+R) and of Explorer's address bar; the
+    /// keys themselves stay.
+    pub fn clear_run_lists() -> Result<(), String> {
+        for path in [
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths",
+        ] {
+            let mut key = HKEY::default();
+            // SAFETY: the key is closed below.
+            let opened = unsafe {
+                RegOpenKeyExW(
+                    HKEY_CURRENT_USER,
+                    &windows::core::HSTRING::from(path),
+                    None,
+                    KEY_ALL_ACCESS,
+                    &mut key,
+                )
+            };
+            if opened.is_err() {
+                continue;
+            }
+            // SAFETY: the key is open; no subkey name, so the key itself stays.
+            let cleared = unsafe { RegDeleteTreeW(key, windows::core::PCWSTR::null()) };
+            // SAFETY: opened above.
+            unsafe {
+                let _ = RegCloseKey(key);
+            }
+            if cleared.is_err() {
+                return Err(format!("{path}: {}", cleared.to_hresult().message()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Windows Update says it is installing or removing an update now.
+    pub fn update_installing() -> bool {
+        // SAFETY: COM is started on this thread (again is harmless), and the
+        // object is released when it goes out of scope.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance::<_, IUpdateInstaller>(&UpdateInstaller, None, CLSCTX_ALL)
+                .and_then(|installer| installer.IsBusy())
+                .is_ok_and(|busy| busy.as_bool())
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use std::path::{Path, PathBuf};
+
+    use afla_core::cleanup::Tally;
+
+    use super::Folder;
+
+    pub fn known(_: Folder) -> Option<PathBuf> {
+        None
+    }
+    pub fn final_path(_: &Path) -> Option<String> {
+        None
+    }
+    pub fn remove_inside(_: &Path, _: &str) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+    pub fn recycle_bin() -> Tally {
+        Tally::default()
+    }
+    pub fn empty_recycle_bin() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn clear_run_lists() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn update_installing() -> bool {
+        false
     }
 }
 
@@ -474,5 +1058,61 @@ mod tests {
         assert!(!is_temp_folder(Path::new(r"C:\Temp")));
         assert!(!is_temp_folder(Path::new(r"C:\Users\x")));
         assert!(!is_temp_folder(Path::new(r"C:\Windows")));
+    }
+
+    #[test]
+    fn a_file_outside_the_item_folder_is_never_deleted() {
+        let base = std::env::temp_dir().join(format!("afla-inside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        write(&outside.join("keep.txt"), 5);
+        let inside = imp::final_path(&root).unwrap();
+        // What a folder swapped for a junction would lead to.
+        let error = imp::remove_inside(&outside.join("keep.txt"), &inside).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert!(outside.join("keep.txt").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn recent_touches_only_its_own_shortcuts() {
+        let root = std::env::temp_dir().join(format!("afla-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("AutomaticDestinations")).unwrap();
+        write(&root.join("report.docx.lnk"), 8);
+        write(&root.join("desktop.ini"), 3);
+        write(
+            &root.join(r"AutomaticDestinations\pins.automaticDestinations-ms"),
+            4,
+        );
+        let mut report = CleanupReport::default();
+        run_in(CleanupItem::RecentFiles, &root, &mut report);
+        assert_eq!(report.freed, Tally { files: 1, bytes: 8 });
+        assert!(root.join("desktop.ini").exists());
+        assert!(
+            root.join(r"AutomaticDestinations\pins.automaticDestinations-ms")
+                .exists(),
+            "jump lists and pinned items stay"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_reached_through_a_link_is_not_the_item_folder() {
+        assert!(same_folder(
+            r"\\?\c:\windows\temp\",
+            Path::new(r"C:\Windows\Temp")
+        ));
+        assert!(!same_folder(
+            r"\\?\c:\windows\system32\",
+            Path::new(r"C:\Windows\Temp")
+        ));
+        assert!(!same_folder(
+            r"\\?\c:\windows\temp2\",
+            Path::new(r"C:\Windows\Temp")
+        ));
     }
 }

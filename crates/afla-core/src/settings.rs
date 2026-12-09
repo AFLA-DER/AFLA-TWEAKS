@@ -762,6 +762,7 @@ mod tests {
             cleanup: crate::cleanup::CleanupChoice {
                 user_temp: false,
                 thumbnails: true,
+                ..crate::cleanup::CleanupChoice::default()
             },
             logs: LogFilter {
                 tag: Some(crate::log::LogTag::Backup),

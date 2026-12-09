@@ -1,15 +1,13 @@
-//! Cleanup without administrator (PRD §6.3): the items, which ones the user
-//! ticked, and what a scan found or a run freed. The file work is in
-//! `afla_system::cleanup`.
+//! Cleanup (PRD §6.3): the items, which ones the user ticked, and what a scan
+//! found or a run freed. The file work is in `afla_system::cleanup`; the items
+//! that need the administrator run in the resident (`afla_system::admin_cleanup`).
 //!
-//! The DNS cache is left out of the 0.1: without administrator
-//! `ipconfig /flushdns` refuses, and the cache cannot be read to prove that
-//! the API emptied it (test of 2/12/2026). It comes back with the items that
-//! need the administrator.
+//! The DNS cache needs the administrator: without it `ipconfig /flushdns`
+//! refuses (test of 2/12/2026), so it is one of the resident's items.
 
 use serde::{Deserialize, Serialize};
 
-/// What the page can clean without administrator.
+/// What the page can clean. The author's list of 9/12/2026 (PRD §6.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CleanupItem {
     /// The user's temporary folder (%TEMP%), every file (the author's choice
@@ -18,61 +16,160 @@ pub enum CleanupItem {
     UserTemp,
     /// Explorer's thumbnail cache (`thumbcache_*.db`).
     Thumbnails,
+    /// The Recycle Bin of every drive.
+    RecycleBin,
+    /// The shortcuts in the Recent folder and the lists of Run and of the
+    /// address bar; pinned folders and jump lists stay.
+    RecentFiles,
+    /// Windows' activity history of this account (administrator: its service
+    /// holds the file, and is stopped for the cleanup).
+    ActivityHistory,
+    /// The error reports Windows keeps for this account.
+    UserErrorReports,
+    /// DirectX and graphics card shader caches: they come back by themselves,
+    /// but games may stutter for a few minutes. Not ticked by default.
+    ShaderCache,
+    /// `C:\Windows\Temp` (administrator).
+    WindowsTemp,
+    /// Windows Update's downloads, never its history (administrator).
+    UpdateCache,
+    /// Delivery Optimization's cache (administrator).
+    DeliveryCache,
+    /// The error reports Windows keeps for every account (administrator).
+    ErrorReports,
+    /// The DNS cache (administrator); frees no space.
+    DnsCache,
 }
 
 impl CleanupItem {
-    pub const ALL: [CleanupItem; 2] = [CleanupItem::UserTemp, CleanupItem::Thumbnails];
+    pub const ALL: [CleanupItem; 12] = [
+        CleanupItem::UserTemp,
+        CleanupItem::Thumbnails,
+        CleanupItem::RecycleBin,
+        CleanupItem::RecentFiles,
+        CleanupItem::ActivityHistory,
+        CleanupItem::UserErrorReports,
+        CleanupItem::ShaderCache,
+        CleanupItem::WindowsTemp,
+        CleanupItem::UpdateCache,
+        CleanupItem::DeliveryCache,
+        CleanupItem::ErrorReports,
+        CleanupItem::DnsCache,
+    ];
 
     pub fn index(self) -> usize {
-        match self {
-            CleanupItem::UserTemp => 0,
-            CleanupItem::Thumbnails => 1,
-        }
+        Self::ALL
+            .iter()
+            .position(|item| *item == self)
+            .unwrap_or_default()
     }
 
-    /// The item's name on the command line of the cleanup run.
+    /// The item's name on the command line of the cleanup run and on the pipe.
     pub fn key(self) -> &'static str {
         match self {
             CleanupItem::UserTemp => "temp",
             CleanupItem::Thumbnails => "thumbnails",
+            CleanupItem::RecycleBin => "recycle_bin",
+            CleanupItem::RecentFiles => "recent_files",
+            CleanupItem::ActivityHistory => "activity_history",
+            CleanupItem::UserErrorReports => "user_error_reports",
+            CleanupItem::ShaderCache => "shader_cache",
+            CleanupItem::WindowsTemp => "windows_temp",
+            CleanupItem::UpdateCache => "update_cache",
+            CleanupItem::DeliveryCache => "delivery_cache",
+            CleanupItem::ErrorReports => "error_reports",
+            CleanupItem::DnsCache => "dns",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|item| item.key() == key)
     }
+
+    /// Run by the resident with the administrator, only in Pro.
+    pub fn needs_admin(self) -> bool {
+        matches!(
+            self,
+            CleanupItem::ActivityHistory
+                | CleanupItem::WindowsTemp
+                | CleanupItem::UpdateCache
+                | CleanupItem::DeliveryCache
+                | CleanupItem::ErrorReports
+                | CleanupItem::DnsCache
+        )
+    }
+
+    /// Frees space that a scan can measure (the DNS cache does not).
+    pub fn has_size(self) -> bool {
+        self != CleanupItem::DnsCache
+    }
 }
 
-/// The items the user ticked; kept between runs.
+/// The items the user ticked; kept between runs. Items added later read as
+/// their default from older files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CleanupChoice {
     pub user_temp: bool,
     pub thumbnails: bool,
+    pub recycle_bin: bool,
+    pub recent_files: bool,
+    pub activity_history: bool,
+    pub user_error_reports: bool,
+    pub shader_cache: bool,
+    pub windows_temp: bool,
+    pub update_cache: bool,
+    pub delivery_cache: bool,
+    pub error_reports: bool,
+    pub dns: bool,
 }
 
 impl Default for CleanupChoice {
+    /// Caches and leftovers are ticked; what the user may want to keep (the
+    /// Recycle Bin, history) and the shader cache are not.
     fn default() -> Self {
         Self {
             user_temp: true,
             thumbnails: true,
+            recycle_bin: false,
+            recent_files: false,
+            activity_history: false,
+            user_error_reports: true,
+            shader_cache: false,
+            windows_temp: true,
+            update_cache: true,
+            delivery_cache: true,
+            error_reports: true,
+            dns: true,
         }
     }
 }
 
 impl CleanupChoice {
-    pub fn has(self, item: CleanupItem) -> bool {
+    fn slot(&mut self, item: CleanupItem) -> &mut bool {
         match item {
-            CleanupItem::UserTemp => self.user_temp,
-            CleanupItem::Thumbnails => self.thumbnails,
+            CleanupItem::UserTemp => &mut self.user_temp,
+            CleanupItem::Thumbnails => &mut self.thumbnails,
+            CleanupItem::RecycleBin => &mut self.recycle_bin,
+            CleanupItem::RecentFiles => &mut self.recent_files,
+            CleanupItem::ActivityHistory => &mut self.activity_history,
+            CleanupItem::UserErrorReports => &mut self.user_error_reports,
+            CleanupItem::ShaderCache => &mut self.shader_cache,
+            CleanupItem::WindowsTemp => &mut self.windows_temp,
+            CleanupItem::UpdateCache => &mut self.update_cache,
+            CleanupItem::DeliveryCache => &mut self.delivery_cache,
+            CleanupItem::ErrorReports => &mut self.error_reports,
+            CleanupItem::DnsCache => &mut self.dns,
         }
     }
 
+    pub fn has(mut self, item: CleanupItem) -> bool {
+        *self.slot(item)
+    }
+
     pub fn toggle(&mut self, item: CleanupItem) {
-        match item {
-            CleanupItem::UserTemp => self.user_temp = !self.user_temp,
-            CleanupItem::Thumbnails => self.thumbnails = !self.thumbnails,
-        }
+        let slot = self.slot(item);
+        *slot = !*slot;
     }
 }
 
@@ -91,7 +188,7 @@ impl Tally {
 }
 
 /// One item's scan: what can go now, and what is in use now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sweep {
     pub free: Tally,
     pub held: Tally,
@@ -166,6 +263,54 @@ mod tests {
     }
 
     #[test]
+    fn a_choice_saved_before_the_new_items_keeps_its_ticks() {
+        let choice: CleanupChoice =
+            serde_json::from_str(r#"{"user_temp":false,"thumbnails":true}"#).unwrap();
+        assert!(!choice.has(CleanupItem::UserTemp));
+        for item in CleanupItem::ALL.into_iter().skip(1) {
+            assert_eq!(choice.has(item), CleanupChoice::default().has(item));
+        }
+        assert!(!choice.has(CleanupItem::ShaderCache));
+        assert!(!choice.has(CleanupItem::RecycleBin));
+    }
+
+    #[test]
+    fn every_item_has_its_own_index_key_and_tick() {
+        for (at, item) in CleanupItem::ALL.into_iter().enumerate() {
+            assert_eq!(item.index(), at);
+            let mut choice = CleanupChoice::default();
+            let before = choice;
+            choice.toggle(item);
+            let changed: Vec<_> = CleanupItem::ALL
+                .into_iter()
+                .filter(|other| choice.has(*other) != before.has(*other))
+                .collect();
+            assert_eq!(changed, vec![item]);
+        }
+    }
+
+    #[test]
+    fn only_the_system_items_need_the_administrator() {
+        let admin: Vec<_> = CleanupItem::ALL
+            .into_iter()
+            .filter(|item| item.needs_admin())
+            .map(CleanupItem::key)
+            .collect();
+        assert_eq!(
+            admin,
+            [
+                "activity_history",
+                "windows_temp",
+                "update_cache",
+                "delivery_cache",
+                "error_reports",
+                "dns"
+            ]
+        );
+        assert!(!CleanupItem::DnsCache.has_size());
+    }
+
+    #[test]
     fn tally_counts_files_and_bytes() {
         let mut tally = Tally::default();
         tally.add(10);
@@ -184,7 +329,7 @@ mod tests {
         for item in CleanupItem::ALL {
             assert_eq!(CleanupItem::from_key(item.key()), Some(item));
         }
-        assert_eq!(CleanupItem::from_key("dns"), None);
+        assert_eq!(CleanupItem::from_key("prefetch"), None);
     }
 
     #[test]

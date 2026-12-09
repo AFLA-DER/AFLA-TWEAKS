@@ -6,10 +6,11 @@
 //! and every file that stayed, with the reason (the author's rules of
 //! 2/12/2026). The result also goes to the log.
 
-use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Sweep};
+use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep};
 use afla_core::format::bytes;
 use afla_core::log::LogTag;
-use afla_core::settings::Settings;
+use afla_core::settings::{Settings, UiMode};
+use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,6 +19,7 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::i18n::Tr;
 use crate::pages::Page;
+use crate::resident_link::TweakError;
 use crate::settings_store;
 use crate::theme::Palette;
 use crate::widgets::*;
@@ -30,12 +32,20 @@ const SHOWN_SKIPPED: usize = 100;
 /// The page's state while the app runs.
 #[derive(Default)]
 pub struct Cleanup {
-    /// The last scan, one per item (`CleanupItem::index`); none until it ends.
-    scan: Option<[Sweep; 2]>,
-    /// A scan is going on.
+    /// The last scan, one per item (`CleanupItem::index`); none until it
+    /// ends, and none for an item that could not be measured (no resident).
+    scan: Option<[Option<Sweep>; CleanupItem::ALL.len()]>,
+    /// A scan or a cleanup is going on.
     busy: bool,
+    /// The cleanup itself is going on (the Windows items, app open).
+    cleaning: bool,
     /// The user pressed "Clean" and the page asks to confirm.
     confirm: bool,
+    /// The mode the last scan was for: Pro adds Windows' items.
+    mode: Option<UiMode>,
+    /// The resident answered at the last scan: once it is ready, a scan made
+    /// while it was starting is made again.
+    resident: bool,
     /// What the last cleanup did, shown after the app opened again.
     report: Option<CleanupReport>,
 }
@@ -44,20 +54,11 @@ fn report_path() -> Option<std::path::PathBuf> {
     settings_store::data_dir().map(|dir| dir.join("cleanup-report.json"))
 }
 
-/// The cleanup copy (no window): waits for the app to end, deletes the
-/// items, saves the report and starts the app again. Returns the exit code.
-pub fn run_after_exit(args: &[String]) -> i32 {
-    let Some(pid) = args.first().and_then(|text| text.parse::<u32>().ok()) else {
-        return 2;
-    };
-    afla_system::cleanup::wait_for_exit(pid);
-    let mut report = CleanupReport::default();
-    for item in args[1..]
-        .iter()
-        .filter_map(|key| CleanupItem::from_key(key))
-    {
-        afla_system::cleanup::run(item, &mut report);
-    }
+fn read_report() -> Option<CleanupReport> {
+    settings_store::read(report_path()).and_then(|text| CleanupReport::from_json(&text))
+}
+
+fn save_report(report: &CleanupReport) {
     if let Some(path) = report_path() {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -66,6 +67,25 @@ pub fn run_after_exit(args: &[String]) -> i32 {
             eprintln!("Could not save the cleanup report: {error}");
         }
     }
+}
+
+/// The cleanup copy (no window): waits for the app to end, deletes the
+/// items, saves the report (after what the resident already did, if the
+/// window left it) and starts the app again. Returns the exit code.
+pub fn run_after_exit(args: &[String]) -> i32 {
+    let Some(pid) = args.first().and_then(|text| text.parse::<u32>().ok()) else {
+        return 2;
+    };
+    afla_system::cleanup::wait_for_exit(pid);
+    let mut report = read_report().unwrap_or_default();
+    for item in args[1..]
+        .iter()
+        .filter_map(|key| CleanupItem::from_key(key))
+        .filter(|item| !item.needs_admin())
+    {
+        afla_system::cleanup::run(item, &mut report);
+    }
+    save_report(&report);
     match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
         Ok(_) => 0,
         Err(_) => 1,
@@ -75,15 +95,18 @@ pub fn run_after_exit(args: &[String]) -> i32 {
 /// At start: a report left by the cleanup copy opens the Cleanup page with it,
 /// and goes to the log. The file is deleted, so it shows once.
 pub fn show_report_if_any(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
-    let Some(path) = report_path() else {
+    let Some(report) = read_report() else {
         return;
     };
-    let Some(report) =
-        settings_store::read(Some(path.clone())).and_then(|text| CleanupReport::from_json(&text))
-    else {
-        return;
-    };
-    let _ = std::fs::remove_file(&path);
+    if let Some(path) = report_path() {
+        let _ = std::fs::remove_file(&path);
+    }
+    app.navigate(Page::Cleaner, cx);
+    announce(app, report, cx);
+}
+
+/// Shows a finished cleanup on the page, in a notice and in the log.
+fn announce(app: &mut AflaApp, report: CleanupReport, cx: &mut Context<AflaApp>) {
     let tr = crate::i18n::tr(cx);
     let mut text = format!(
         "{}: {} ({} {})",
@@ -100,22 +123,41 @@ pub fn show_report_if_any(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         ));
     }
     settings_store::set_notice_in(cx, LogTag::Windows, text, report.skipped.is_empty());
-    app.navigate(Page::Cleaner, cx);
     app.cleanup.report = Some(report);
 }
 
-/// Counts every item off the window's thread.
-fn scan(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+/// The items the page shows: those with the administrator only in Pro.
+fn shown(mode: UiMode) -> impl Iterator<Item = CleanupItem> {
+    CleanupItem::ALL
+        .into_iter()
+        .filter(move |item| !item.needs_admin() || mode == UiMode::Pro)
+}
+
+/// Counts every item: the account's off the window's thread, Windows' in
+/// the resident.
+fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
     if app.cleanup.busy {
         return;
     }
     app.cleanup.busy = true;
+    app.cleanup.mode = Some(mode);
+    app.cleanup.resident = crate::resident_link::ready(cx);
     cx.notify();
-    let task = cx
-        .background_executor()
-        .spawn(async move { CleanupItem::ALL.map(afla_system::cleanup::scan) });
+    let task = cx.background_executor().spawn(async move {
+        CleanupItem::ALL.map(|item| (!item.needs_admin()).then(|| afla_system::cleanup::scan(item)))
+    });
+    let admin: Vec<CleanupItem> = shown(mode).filter(|item| item.needs_admin()).collect();
+    let answer = (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, false, &admin));
     cx.spawn(async move |this, cx| {
-        let found = task.await;
+        let mut found = task.await;
+        if let Some(answer) = answer
+            && let Ok(Ok(reply)) = answer.await
+        {
+            for item in admin {
+                found[item.index()] =
+                    serde_json::from_value::<Sweep>(reply["sweeps"][item.key()].clone()).ok();
+            }
+        }
         let _ = this.update(cx, |this, cx| {
             this.cleanup.scan = Some(found);
             this.cleanup.busy = false;
@@ -125,29 +167,91 @@ fn scan(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// Starts the cleanup copy with the ticked items, then closes the app.
+/// Cleans the ticked items: Windows' first, in the resident with the app
+/// open; then, if any of the account's are ticked, the app closes and its
+/// copy cleans them (TRD §5.3).
 fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
-    let keys: Vec<&str> = CleanupItem::ALL
-        .into_iter()
-        .filter(|item| s.cleanup.has(*item))
-        .map(CleanupItem::key)
-        .collect();
+    let ticked: Vec<CleanupItem> = shown(s.mode).filter(|item| s.cleanup.has(*item)).collect();
     app.cleanup.confirm = false;
-    if keys.is_empty() {
+    let (admin, own): (Vec<CleanupItem>, Vec<CleanupItem>) =
+        ticked.into_iter().partition(|item| item.needs_admin());
+    if admin.is_empty() && own.is_empty() {
         cx.notify();
         return;
+    }
+    app.cleanup.busy = true;
+    app.cleanup.cleaning = true;
+    cx.notify();
+    let answer = (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, true, &admin));
+    cx.spawn(async move |this, cx| {
+        let mut report = CleanupReport::default();
+        if let Some(answer) = answer {
+            match answer.await {
+                Ok(Ok(reply)) => {
+                    if let Ok(done) = serde_json::from_value(reply["report"].clone()) {
+                        report = done;
+                    }
+                }
+                Ok(Err(error)) => report.skipped.push(failure(error)),
+                Err(_) => report.skipped.push(failure(TweakError::NoResident)),
+            }
+        }
+        let _ = this.update(cx, |this, cx| {
+            this.cleanup.cleaning = false;
+            this.cleanup.busy = false;
+            if own.is_empty() {
+                announce(this, report, cx);
+                this.cleanup.scan = None;
+                cx.notify();
+            } else {
+                close_and_clean(this, &own, &report, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// The resident did not clean: one line of the report says why.
+fn failure(error: TweakError) -> Skipped {
+    let message = match error {
+        TweakError::NoResident => "no resident with the administrator".to_string(),
+        TweakError::ProtectionOff => "System Protection is off".to_string(),
+        TweakError::Failed(detail) => detail,
+    };
+    Skipped {
+        path: "Windows".into(),
+        bytes: 0,
+        reason: SkipReason::Other { message },
+    }
+}
+
+/// Leaves what the resident did for the copy, starts it with the account's
+/// items, then closes the app.
+fn close_and_clean(
+    app: &mut AflaApp,
+    own: &[CleanupItem],
+    done: &CleanupReport,
+    cx: &mut Context<AflaApp>,
+) {
+    if done.freed.files > 0 || !done.skipped.is_empty() {
+        save_report(done);
     }
     let started = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .arg(CLEANUP_ARG)
             .arg(std::process::id().to_string())
-            .args(&keys)
+            .args(own.iter().map(|item| item.key()))
             .spawn()
     });
     match started {
         Ok(_) => cx.quit(),
         Err(error) => {
+            // The copy did not start: what the resident did shows now.
+            if let Some(path) = report_path() {
+                let _ = std::fs::remove_file(path);
+            }
             settings_store::set_failure_in(cx, LogTag::Windows, error);
+            announce(app, done.clone(), cx);
             cx.notify();
         }
     }
@@ -171,6 +275,44 @@ fn name(item: CleanupItem, tr: &Tr) -> (&'static str, &'static str, IconName) {
             tr.cleanup_thumbs_desc,
             IconName::LayoutGrid,
         ),
+        CleanupItem::RecycleBin => (tr.cleanup_bin, tr.cleanup_bin_desc, IconName::Trash),
+        CleanupItem::RecentFiles => (tr.cleanup_recent, tr.cleanup_recent_desc, IconName::Clock),
+        CleanupItem::ActivityHistory => (
+            tr.cleanup_activity,
+            tr.cleanup_activity_desc,
+            IconName::Timeline,
+        ),
+        CleanupItem::UserErrorReports => (
+            tr.cleanup_user_reports,
+            tr.cleanup_user_reports_desc,
+            IconName::CircleAlert,
+        ),
+        CleanupItem::ShaderCache => (
+            tr.cleanup_shaders,
+            tr.cleanup_shaders_desc,
+            IconName::Gamepad2,
+        ),
+        CleanupItem::WindowsTemp => (
+            tr.cleanup_windows_temp,
+            tr.cleanup_windows_temp_desc,
+            IconName::FolderOpen,
+        ),
+        CleanupItem::UpdateCache => (
+            tr.cleanup_update,
+            tr.cleanup_update_desc,
+            IconName::Download,
+        ),
+        CleanupItem::DeliveryCache => (
+            tr.cleanup_delivery,
+            tr.cleanup_delivery_desc,
+            IconName::Share2,
+        ),
+        CleanupItem::ErrorReports => (
+            tr.cleanup_reports,
+            tr.cleanup_reports_desc,
+            IconName::ShieldAlert,
+        ),
+        CleanupItem::DnsCache => (tr.cleanup_dns, tr.cleanup_dns_desc, IconName::Globe),
     }
 }
 
@@ -181,32 +323,47 @@ pub fn render(
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    if app.cleanup.scan.is_none() && !app.cleanup.busy {
-        scan(app, cx);
+    let stale = app.cleanup.scan.is_none()
+        || app.cleanup.mode != Some(s.mode)
+        || (s.mode == UiMode::Pro && !app.cleanup.resident && crate::resident_link::ready(cx));
+    if stale && !app.cleanup.busy {
+        scan(app, s.mode, cx);
     }
     let p = ui.p;
     let info = Page::Cleaner.info(s.language, s.mode);
     let busy = app.cleanup.busy;
     let found = app.cleanup.scan;
     let mut total = 0;
-    let mut rows = v_flex().gap_3();
-    for (index, item) in CleanupItem::ALL.into_iter().enumerate() {
+    let mut ticked = 0;
+    let mut own_ticked = false;
+    // The account's items, then Windows' (Pro).
+    let mut groups: [Vec<AnyElement>; 2] = [Vec::new(), Vec::new()];
+    let mut counts = [0usize; 2];
+    for item in shown(s.mode) {
+        let group = usize::from(item.needs_admin());
+        let index = counts[group];
+        counts[group] += 1;
         let (title, desc, icon) = name(item, tr);
         let on = s.cleanup.has(item);
         let sweep = found.map(|all| all[item.index()]);
         if on {
-            total += sweep.map_or(0, |sweep| sweep.free.bytes);
+            total += sweep.flatten().map_or(0, |sweep| sweep.free.bytes);
+            ticked += 1;
+            own_ticked |= !item.needs_admin();
         }
         let size = match sweep {
             None => tr.cleanup_counting.to_string(),
-            Some(sweep) => bytes(sweep.free.bytes),
+            Some(None) => tr.cleanup_unknown.to_string(),
+            Some(Some(_)) if !item.has_size() => tr.cleanup_no_size.to_string(),
+            Some(Some(sweep)) => bytes(sweep.free.bytes),
         };
         let in_use = sweep
+            .flatten()
             .filter(|sweep| sweep.held.files > 0)
             .map(|sweep| format!("{} {}", sweep.held.files, tr.cleanup_in_use));
-        rows = rows.child(
+        groups[group].push(
             h_flex()
-                .id(ElementId::Name(format!("cleanup-{index}").into()))
+                .id(ElementId::Name(format!("cleanup-{}", item.key()).into()))
                 .gap_4()
                 .items_center()
                 .when(index > 0, |row| {
@@ -238,7 +395,8 @@ pub fn render(
                                 .child(size),
                         )
                         .children(in_use.map(|text| div().text_xs().text_color(p.dim).child(text))),
-                ),
+                )
+                .into_any_element(),
         );
     }
     let mut actions = h_flex().gap_3().items_center().flex_wrap();
@@ -250,7 +408,11 @@ pub fn render(
                     .min_w(size_px(200.))
                     .text_sm()
                     .text_color(p.text)
-                    .child(tr.cleanup_confirm),
+                    .child(if own_ticked {
+                        tr.cleanup_confirm
+                    } else {
+                        tr.cleanup_confirm_now
+                    }),
             )
             .child(button(
                 "cleanup-cancel",
@@ -274,7 +436,9 @@ pub fn render(
                 cx,
             ));
     } else {
-        let label = if busy {
+        let label = if app.cleanup.cleaning {
+            tr.cleanup_working.to_string()
+        } else if busy {
             tr.cleanup_counting.to_string()
         } else {
             format!("{} {}", tr.cleanup_total, bytes(total))
@@ -293,11 +457,11 @@ pub fn render(
                 tr.cleanup_rescan,
                 Some(IconName::RefreshCw),
                 ButtonKind::Secondary,
-                cx.listener(|this, _: &ClickEvent, _, cx| scan(this, cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| scan(this, s.mode, cx)),
                 ui,
                 cx,
             ))
-            .when(!busy && total > 0, |actions| {
+            .when(!busy && ticked > 0, |actions| {
                 actions.child(button(
                     "cleanup-clean",
                     tr.cleanup_clean,
@@ -316,7 +480,24 @@ pub fn render(
     if let Some(report) = &app.cleanup.report {
         blocks.push(report_card(report, tr, &p).into_any_element());
     }
-    blocks.push(card(&p).child(rows).into_any_element());
+    let [own, windows] = groups;
+    let pro = s.mode == UiMode::Pro;
+    blocks.push(
+        card(&p)
+            .gap_3()
+            .when(pro, |card| card.child(section_title(tr.cleanup_group_user)))
+            .child(v_flex().gap_3().children(own))
+            .into_any_element(),
+    );
+    if pro {
+        blocks.push(
+            card(&p)
+                .gap_3()
+                .child(section_title(tr.cleanup_group_windows))
+                .child(v_flex().gap_3().children(windows))
+                .into_any_element(),
+        );
+    }
     blocks.push(card(&p).child(actions).into_any_element());
     page("cleanup", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }

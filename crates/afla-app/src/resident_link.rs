@@ -55,6 +55,7 @@ pub enum Status {
 enum Command {
     Use(UiMode),
     Tweak(TweakRequest),
+    Cleanup(CleanupRequest),
 }
 
 /// What to do with a tweak that needs the administrator.
@@ -164,6 +165,70 @@ fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
     }
 }
 
+struct CleanupRequest {
+    run: bool,
+    items: Vec<&'static str>,
+    reply: futures::channel::oneshot::Sender<Result<serde_json::Value, TweakError>>,
+}
+
+/// Stopping Windows Update and emptying its downloads can take minutes.
+const CLEANUP_WITHIN: Duration = Duration::from_secs(600);
+
+/// Asks the resident to measure (`run` false) or clean the items that need
+/// the administrator. The answer is the resident's: `sweeps` or `report`.
+pub fn cleanup(
+    cx: &App,
+    run: bool,
+    items: &[afla_core::cleanup::CleanupItem],
+) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+    let (reply, answer) = futures::channel::oneshot::channel();
+    let request = CleanupRequest {
+        run,
+        items: items.iter().map(|item| item.key()).collect(),
+        reply,
+    };
+    let sent = match cx.try_global::<ResidentLink>() {
+        Some(link) => link.commands.send(Command::Cleanup(request)),
+        None => Err(mpsc::SendError(Command::Cleanup(request))),
+    };
+    if let Err(mpsc::SendError(Command::Cleanup(request))) = sent {
+        let _ = request.reply.send(Err(TweakError::NoResident));
+    }
+    answer
+}
+
+/// Runs one cleanup request on the link's thread. `false`: the pipe broke.
+fn run_cleanup(client: Option<&mut Client>, request: CleanupRequest) -> bool {
+    let Some(client) = client else {
+        let _ = request.reply.send(Err(TweakError::NoResident));
+        return true;
+    };
+    let kind = if request.run {
+        "cleanup_run"
+    } else {
+        "cleanup_scan"
+    };
+    let fields = serde_json::json!({ "items": request.items });
+    match client.request_within(kind, fields, CLEANUP_WITHIN) {
+        Ok(answer) => {
+            let result = if answer["ok"].as_bool() == Some(true) {
+                Ok(answer)
+            } else {
+                let error = answer["err"].as_str().unwrap_or("no answer");
+                Err(TweakError::Failed(error.to_string()))
+            };
+            let _ = request.reply.send(result);
+            true
+        }
+        Err(error) => {
+            let _ = request
+                .reply
+                .send(Err(TweakError::Failed(error.to_string())));
+            false
+        }
+    }
+}
+
 pub struct ResidentLink {
     pub status: Status,
     /// The mode the thread was last asked for.
@@ -254,6 +319,9 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
                         Command::Tweak(request) => {
                             let _ = request.reply.send(Err(TweakError::NoResident));
                         }
+                        Command::Cleanup(request) => {
+                            let _ = request.reply.send(Err(TweakError::NoResident));
+                        }
                     }
                 }
             }
@@ -265,6 +333,18 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
                 }
                 // A broken pipe mid-request: a late answer would be read as the
                 // next one's, so the resident is treated as lost.
+                client = None;
+                if mode == UiMode::Pro {
+                    let lost = Blocked::Lost("the resident stopped answering".into());
+                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
+                    continue;
+                }
+            }
+            Ok(Command::Cleanup(request)) => {
+                let admin = client.as_mut().filter(|_| mode == UiMode::Pro);
+                if run_cleanup(admin, request) {
+                    continue;
+                }
                 client = None;
                 if mode == UiMode::Pro {
                     let lost = Blocked::Lost("the resident stopped answering".into());
@@ -556,4 +636,10 @@ pub fn dialog(
                 }),
         );
     Some(crate::app::modal("pro-admin-backdrop", panel, |_, _, _| {}))
+}
+
+/// A resident is connected for the current mode.
+pub fn ready(cx: &App) -> bool {
+    cx.try_global::<ResidentLink>()
+        .is_some_and(|link| link.status == Status::Ready)
 }

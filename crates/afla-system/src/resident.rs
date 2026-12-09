@@ -11,6 +11,7 @@
 //! window never leaves an invisible resident behind, elevated in Pro.
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
+use afla_core::cleanup::{CleanupItem, CleanupReport};
 use std::io::{BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
 
@@ -84,6 +85,35 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                     false,
                 ),
             }
+        }
+        // Only names of the items that need the administrator: never a path
+        // (TRD §5.2).
+        Some(kind @ ("cleanup_scan" | "cleanup_run")) => {
+            let items: Vec<CleanupItem> = request
+                .get("items")
+                .and_then(|items| items.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|key| CleanupItem::from_key(key.as_str()?))
+                .filter(|item| item.needs_admin())
+                .collect();
+            let body = if kind == "cleanup_scan" {
+                let sweeps: serde_json::Map<String, serde_json::Value> = items
+                    .iter()
+                    .map(|item| {
+                        let sweep = crate::cleanup::scan(*item);
+                        (item.key().to_string(), serde_json::json!(sweep))
+                    })
+                    .collect();
+                serde_json::json!({ "ok": true, "sweeps": sweeps })
+            } else {
+                let mut report = CleanupReport::default();
+                for item in items {
+                    crate::cleanup::run(item, &mut report);
+                }
+                serde_json::json!({ "ok": true, "report": report })
+            };
+            (body, false)
         }
         Some("hello") => (
             serde_json::json!({
