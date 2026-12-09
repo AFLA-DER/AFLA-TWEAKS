@@ -1228,7 +1228,7 @@ fn shapes(
 
 /// Every icon the app uses. A test below checks it against the source files,
 /// so a new icon can't reach a page without passing through here.
-const ICONS: [IconName; 147] = [
+const ICONS: [IconName; 148] = [
     IconName::ALargeSmall,
     IconName::Accessibility,
     IconName::Activity,
@@ -1238,6 +1238,7 @@ const ICONS: [IconName; 147] = [
     IconName::ArrowLeft,
     IconName::ArrowRight,
     IconName::ArrowUp,
+    IconName::BadgeCheck,
     IconName::BatteryCharging,
     IconName::BatteryLow,
     IconName::Bell,
@@ -2722,8 +2723,9 @@ fn tweak_cards(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp
     {
         for (index, (id, risk)) in items.into_iter().enumerate() {
             let n = view * 4 + index;
-            // In the list, one "switched on by AFLA" and one that can't be read.
-            let by_afla = layout == ViewLayout::List && risk == Risk::Low;
+            // In the list and the tiles, one "switched on by AFLA"; in the
+            // list, one that can't be read.
+            let by_afla = layout != ViewLayout::Grid && risk == Risk::Low;
             let unreadable = layout == ViewLayout::List && risk == Risk::High;
             examples.push((n, id, risk, layout, unreadable, by_afla));
         }

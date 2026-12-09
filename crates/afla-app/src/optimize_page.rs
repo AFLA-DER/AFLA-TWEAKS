@@ -532,7 +532,28 @@ pub fn tweak_card_view(
                         .child(title),
                 )
                 .when(by_afla, |row| {
-                    row.child(badge(tr.opt_by_afla, Tone::Accent, &p))
+                    if layout == ViewLayout::Tiles {
+                        // A tile has no room for the badge: it covered the
+                        // name. An icon, with the words in its tooltip.
+                        row.child(
+                            div()
+                                .id(id2("by-afla", &key))
+                                .flex_shrink_0()
+                                .role(Role::Image)
+                                .aria_label(tr.opt_by_afla)
+                                .child(
+                                    Icon::new(IconName::BadgeCheck)
+                                        .size(size_px(15.))
+                                        .text_color(p.red_text),
+                                )
+                                .safe_tooltip(cx, move |window, cx| {
+                                    gpui_kit::component::tooltip::Tooltip::new(tr.opt_by_afla)
+                                        .build(window, cx)
+                                }),
+                        )
+                    } else {
+                        row.child(badge(tr.opt_by_afla, Tone::Accent, &p))
+                    }
                 }),
         )
         .when(layout != ViewLayout::Tiles, |text| {
