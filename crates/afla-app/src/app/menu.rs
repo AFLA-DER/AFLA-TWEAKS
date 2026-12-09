@@ -8,6 +8,7 @@
 //!
 //! The title-bar menu button and its shortcut move through the three styles.
 
+use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{
     AnimationLevel, MenuPosition, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, Settings, SidebarMode,
 };
@@ -387,7 +388,7 @@ impl AflaApp {
             item.size(size_px(44.))
                 .justify_center()
                 .rounded_full()
-                .tooltip(move |window, cx| Tooltip::new(title).build(window, cx))
+                .safe_tooltip(cx, move |window, cx| Tooltip::new(title).build(window, cx))
                 .child(icon(19.))
         } else {
             item.h(size_px(36.))
@@ -677,7 +678,7 @@ impl AflaApp {
                     button.px_3().rounded(px(R_CONTROL))
                 }
             })
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
             .when_some(links::DONATE, |button, url| {

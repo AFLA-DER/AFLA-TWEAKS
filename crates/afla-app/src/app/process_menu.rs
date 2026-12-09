@@ -4,6 +4,7 @@
 //! second click to confirm. Every result is shown under the buttons and
 //! written to the log.
 
+use crate::widgets::SafeTooltip as _;
 use std::time::{Duration, Instant};
 
 use afla_core::ProcessInfo;
@@ -152,7 +153,9 @@ impl AflaApp {
             .is_some_and(|since| since.elapsed() < CONFIRM_FOR);
         let restart = div()
             .id("restart-explorer-tip")
-            .tooltip(move |window, cx| Tooltip::new(tr.restart_explorer_tip).build(window, cx))
+            .safe_tooltip(cx, move |window, cx| {
+                Tooltip::new(tr.restart_explorer_tip).build(window, cx)
+            })
             .child(button(
                 "restart-explorer",
                 if armed {
@@ -191,7 +194,9 @@ impl AflaApp {
         let actions = selected.map(|process| {
             div()
                 .id("process-actions-tip")
-                .tooltip(move |window, cx| Tooltip::new(tr.process_actions_tip).build(window, cx))
+                .safe_tooltip(cx, move |window, cx| {
+                    Tooltip::new(tr.process_actions_tip).build(window, cx)
+                })
                 .child(small_button(
                     "process-actions",
                     tr.process_actions,
@@ -924,7 +929,7 @@ impl AflaApp {
             .justify_center()
             .rounded(px(R_CONTROL))
             .border_1()
-            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            .safe_tooltip(cx, move |window, cx| Tooltip::new(tip).build(window, cx))
             .child(
                 Icon::new(icon)
                     .size(size_px(15.))

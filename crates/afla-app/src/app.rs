@@ -2482,6 +2482,10 @@ impl Render for AflaApp {
             }
             _ => title_bar,
         };
+        // From here to the notices: the modals and popups, whose own tooltips
+        // stay (`widgets::SafeTooltip`).
+        cx.default_global::<crate::widgets::TooltipGate>()
+            .building_overlays = true;
         let changelog = self
             .show_changelog
             .then(|| crate::whats_new::overlay(self, window, &ui, tr, s, cx));
@@ -2557,6 +2561,28 @@ impl Render for AflaApp {
         let legal = crate::legal::dialog(self, &ui, tr, cx);
         let pro_admin = crate::resident_link::dialog(self, &ui, tr, cx);
         let protection = crate::resident_link::protection_dialog(self, &ui, tr, cx);
+        // A modal or popup open: the tooltips under it go (one more frame
+        // when this changes, since the page was built before).
+        let modal_open = changelog.is_some()
+            || search_overlay.is_some()
+            || customizer.is_some()
+            || profile_editor.is_some()
+            || install_terms.is_some()
+            || net_consent.is_some()
+            || sched_panel.is_some()
+            || leftovers.is_some()
+            || backup_offer.is_some()
+            || welcome.is_some()
+            || legal.is_some()
+            || pro_admin.is_some()
+            || protection.is_some()
+            || self.programs.popup.is_some();
+        let gate = cx.default_global::<crate::widgets::TooltipGate>();
+        gate.building_overlays = false;
+        if gate.modal_open != modal_open {
+            gate.modal_open = modal_open;
+            cx.notify();
+        }
         // Top menu list open: a click anywhere below the bar closes it.
         let top_backdrop = self.top_open.is_some().then(|| {
             div()

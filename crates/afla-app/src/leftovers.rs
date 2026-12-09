@@ -9,6 +9,7 @@
 //! `%APPDATA%\AFLA TWEAKS\tracce`, then removed. What needs administrator
 //! rights is done together, with one request of Windows.
 
+use crate::widgets::SafeTooltip as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -281,7 +282,7 @@ fn trace_row(
         div()
             .id(ElementId::Name(id.into()))
             .flex_shrink_0()
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
             })
             .child(child)

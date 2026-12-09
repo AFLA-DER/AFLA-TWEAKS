@@ -9,6 +9,7 @@
 //! search are deleted from there the next time the page opens in a later run,
 //! unless the program is installed by then; the recommended apps' icons stay.
 
+use crate::widgets::SafeTooltip as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -1408,7 +1409,7 @@ fn filter_menu(
         .rounded(px(R_CONTROL))
         .border_1()
         .cursor_pointer()
-        .tooltip(move |window, cx| {
+        .safe_tooltip(cx, move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tr.programs_filter_wheel).build(window, cx)
         })
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -2564,7 +2565,7 @@ fn version_action(
     Some(
         div()
             .id(ElementId::Name(format!("{key}-tip").into()))
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
             .child(small_button(
@@ -2674,7 +2675,7 @@ fn installed_item(
                 format!("installed-system-{}", package.id).into(),
             ))
             .flex_shrink_0()
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tr.programs_system_tip).build(window, cx)
             })
             .child(badge(tr.programs_system, Tone::Accent, &p))
@@ -2709,7 +2710,7 @@ fn installed_item(
         .text_xs()
         .text_color(if size.is_some() { p.muted } else { p.dim })
         .when(size.is_none(), |label| {
-            label.tooltip(move |window, cx| {
+            label.safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tr.programs_size_unknown)
                     .build(window, cx)
             })

@@ -10,6 +10,7 @@
 //! profile opens a menu (edit profile, back up settings, settings). The
 //! profile editor and the customizer are centered panels.
 
+use crate::widgets::SafeTooltip as _;
 use afla_core::notifications::ProfileProblem;
 
 use afla_core::settings::{Settings, ThemeChoice, TitleLine, UiMode};
@@ -240,7 +241,7 @@ impl AflaApp {
                         .id("title-version")
                         .role(Role::Button)
                         .aria_label(tr.whats_new_open)
-                        .tooltip(move |window, cx| {
+                        .safe_tooltip(cx, move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(tr.whats_new_open)
                                 .build(window, cx)
                         })
@@ -416,7 +417,9 @@ impl AflaApp {
             .bg(p.background)
             .border_color(p.background)
             .occlude()
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            .safe_tooltip(cx, move |window, cx| {
+                Tooltip::new(tooltip).build(window, cx)
+            })
             .child(Icon::new(icon).size(size_px(16.)).text_color(p.track));
         self.draggable(square, item, icon, &p, cx)
             .into_any_element()
@@ -460,7 +463,9 @@ impl AflaApp {
         let mut button = title_square(id, icon, active || ui.hover.is(id), &p)
             .occlude()
             .when(!active, |button| {
-                button.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                button.safe_tooltip(cx, move |window, cx| {
+                    Tooltip::new(tooltip.clone()).build(window, cx)
+                })
             })
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| action(this, window, cx)),
@@ -858,7 +863,9 @@ impl AflaApp {
             .cursor_pointer()
             .occlude()
             .when(!open, |button| {
-                button.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                button.safe_tooltip(cx, move |window, cx| {
+                    Tooltip::new(tooltip.clone()).build(window, cx)
+                })
             })
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_title_panel(TitlePanel::Profile, cx)
@@ -1757,7 +1764,7 @@ impl AflaApp {
                 .rounded(px(R_CONTROL))
                 .border_1()
                 .cursor_pointer()
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                .safe_tooltip(cx, move |window, cx| Tooltip::new(label).build(window, cx))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.profile_shape = shape;
                     cx.notify();
@@ -1979,7 +1986,9 @@ impl AflaApp {
                         s.title_bar.move_to(dragged.item, item);
                     });
                 }))
-                .tooltip(move |window, cx| Tooltip::new(tr.drag_to_move).build(window, cx))
+                .safe_tooltip(cx, move |window, cx| {
+                    Tooltip::new(tr.drag_to_move).build(window, cx)
+                })
                 .child(
                     Icon::new(IconName::GripVertical)
                         .size(size_px(16.))

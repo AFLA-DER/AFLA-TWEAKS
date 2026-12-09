@@ -5,6 +5,7 @@
 //! under the mouse, while a ring leaves the risk dot; the switch on the right
 //! flips it, and so does a click anywhere on the card.
 
+use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{Language, Settings, UiMode, ViewLayout};
 use afla_core::tweaks::{Effect, Risk, TweakId, TweakJournal};
 use gpui_kit::assets::IconName;
@@ -629,7 +630,7 @@ pub fn tweak_card_view(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(tr.risk_names[risk.index()]),
         )
-        .tooltip(move |window, cx| {
+        .safe_tooltip(cx, move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tr.risk_descs[risk.index()])
                 .build(window, cx)
         });
@@ -699,7 +700,7 @@ pub fn tweak_card_view(
         .rounded(px(R_TILE))
         .border_1()
         .when(layout == ViewLayout::Tiles, |card| {
-            card.tooltip(move |window, cx| {
+            card.safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(description).build(window, cx)
             })
         })

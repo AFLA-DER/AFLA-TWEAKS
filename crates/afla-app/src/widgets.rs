@@ -35,6 +35,34 @@ pub const R_INNER: f32 = 8.;
 /// Widest a reading page (settings, backup, upcoming sections) gets.
 pub const PAGE_MAX_WIDTH: f32 = 960.;
 
+/// Whether tooltips may show where they are being built (see `SafeTooltip`).
+#[derive(Default)]
+pub struct TooltipGate {
+    /// A modal or popup was open in the last frame.
+    pub modal_open: bool,
+    /// The modals and popups themselves are being built now.
+    pub building_overlays: bool,
+}
+impl Global for TooltipGate {}
+
+/// No tooltips under an open modal. GPUI drops a tooltip already shown when
+/// the mouse is pressed, but not one waiting for its delay: after a click that
+/// opens a modal it shows up over the modal and stays until the mouse moves.
+/// Leaving the tooltip out while the modal is open removes it at once.
+pub trait SafeTooltip: StatefulInteractiveElement + Sized {
+    fn safe_tooltip(
+        self,
+        cx: &App,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        let allowed = cx
+            .try_global::<TooltipGate>()
+            .is_none_or(|gate| !gate.modal_open || gate.building_overlays);
+        if allowed { self.tooltip(build) } else { self }
+    }
+}
+impl<T: StatefulInteractiveElement + Sized> SafeTooltip for T {}
+
 /// A text size given in pixels at 100%, scaled with the text size setting.
 pub fn text_px(size: f32) -> Rems {
     rems(size / crate::theme::REM_PX)
@@ -953,7 +981,7 @@ impl RenderOnce for ScrollRail {
                 .id((self.key, if up { 0usize } else { 1 }))
                 .role(Role::Button)
                 .aria_label(tip)
-                .tooltip(move |window, cx| {
+                .safe_tooltip(cx, move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                 })
                 .absolute()
@@ -1424,7 +1452,7 @@ pub fn icon_button<T: HoverHost>(
         .justify_center()
         .rounded(px(R_CONTROL))
         .border_1()
-        .tooltip(move |window, cx| {
+        .safe_tooltip(cx, move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tooltip).build(window, cx)
         })
         .child(
@@ -1571,7 +1599,7 @@ pub fn layout_choice<T: HoverHost>(
                 })
                 .on_mouse_up(MouseButton::Left, release_inner_hover)
                 .on_mouse_up_out(MouseButton::Left, release_inner_hover)
-                .tooltip(move |window, cx| {
+                .safe_tooltip(cx, move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
                 })
                 .on_click(move |_, _, cx| {
@@ -2171,7 +2199,7 @@ pub fn star_button<T: HoverHost>(
         None => element
             .bg(rest.bg)
             .border_color(rest.border)
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(not_ready).build(window, cx)
             })
             .into_any_element(),
@@ -2272,7 +2300,7 @@ pub fn link_button<T: HoverHost>(
         None => element
             .bg(rest.bg)
             .border_color(rest.border)
-            .tooltip(move |window, cx| {
+            .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(not_ready).build(window, cx)
             })
             .into_any_element(),

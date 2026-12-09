@@ -6,6 +6,7 @@
 //! minute. Each visit it comes in with a short, quiet motion. What it shows is
 //! chosen in Settings › Home.
 
+use crate::widgets::SafeTooltip as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -1055,7 +1056,9 @@ fn donate_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .safe_tooltip(cx, move |window, cx| {
+            Tooltip::new(tip.clone()).build(window, cx)
+        })
         .when_some(links::DONATE, |button, url| {
             button
                 .cursor_pointer()
@@ -1114,7 +1117,9 @@ fn discord_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .safe_tooltip(cx, move |window, cx| {
+            Tooltip::new(tip.clone()).build(window, cx)
+        })
         .when_some(links::DISCORD, |button, url| {
             button
                 .cursor_pointer()
