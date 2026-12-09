@@ -419,7 +419,7 @@ pub fn entries(s: Settings) -> Vec<Entry> {
         });
     }
     for id in TweakId::ALL {
-        if id.pro_only() && s.mode != UiMode::Pro {
+        if (id.pro_only() && s.mode != UiMode::Pro) || !afla_system::tweaks::on_this_pc(id) {
             continue;
         }
         let (title, description) = tweak_text(id, s.language);

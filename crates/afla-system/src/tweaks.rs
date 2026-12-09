@@ -28,14 +28,14 @@ pub(crate) use imp::{delete_key, read_text, write_dword, write_text};
 
 #[cfg(windows)]
 pub use imp::{
-    apply, apply_for, is_applied, is_applied_for, restore, restore_exact, restore_for, snapshot,
-    snapshot_for,
+    apply, apply_for, is_applied, is_applied_for, on_this_pc, restore, restore_exact, restore_for,
+    snapshot, snapshot_for,
 };
 
 #[cfg(not(windows))]
 pub use fallback::{
-    apply, apply_for, is_applied, is_applied_for, restore, restore_exact, restore_for, snapshot,
-    snapshot_for,
+    apply, apply_for, is_applied, is_applied_for, on_this_pc, restore, restore_exact, restore_for,
+    snapshot, snapshot_for,
 };
 
 #[cfg(not(windows))]
@@ -70,6 +70,9 @@ mod fallback {
     }
     pub fn restore_for(_: TweakId, _: &str, _: Option<&[SavedValue]>) -> Result<(), String> {
         Err(UNSUPPORTED.into())
+    }
+    pub fn on_this_pc(_: TweakId) -> bool {
+        true
     }
 }
 
@@ -494,6 +497,25 @@ mod imp {
     /// Like `apply`, for the user with this SID.
     pub fn apply_for(id: TweakId, sid: &str) -> Result<(), String> {
         catalog_apply(catalog_for(id)?, UserHive::open(sid)?.0)
+    }
+
+    /// Whether the tweak means something on this PC: the Office one only with
+    /// Office installed (Click-to-Run, or MSI in 64 or 32 bit), or already on
+    /// so it can still be undone.
+    pub fn on_this_pc(id: TweakId) -> bool {
+        match id {
+            TweakId::OfficeTelemetry => {
+                [
+                    r"SOFTWARE\Microsoft\Office\ClickToRun",
+                    r"SOFTWARE\Microsoft\Office\16.0\Common\InstallRoot",
+                    r"SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Common\InstallRoot",
+                ]
+                .iter()
+                .any(|key| key_exists_in(HKEY_LOCAL_MACHINE, key) == Ok(true))
+                    || is_applied(id) == Ok(true)
+            }
+            _ => true,
+        }
     }
 
     /// Like `restore`, for the user with this SID.

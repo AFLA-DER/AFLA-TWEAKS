@@ -14,11 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
 use afla_core::log::LogTag;
 use afla_core::settings::{AnimationLevel, Settings, UiMode};
-use afla_core::tweaks::{TweakId, TweakJournal};
+use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
 use gpui_kit::{App, Global, PathPromptOptions, SharedString};
 
 use crate::i18n::tr;
+use crate::resident_link::{Protection, TweakAction, TweakError};
 
 pub struct AppSettings(pub Settings);
 impl Global for AppSettings {}
@@ -615,7 +616,9 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
             });
             let mut switched = 0;
             for state in &bundle.tweaks {
-                if afla_system::tweaks::is_applied(state.id) == Ok(!state.on) {
+                if afla_system::tweaks::on_this_pc(state.id)
+                    && afla_system::tweaks::is_applied(state.id) == Ok(!state.on)
+                {
                     apply_tweak(cx, state.id, state.on, None);
                     switched += 1;
                 }
@@ -761,6 +764,17 @@ pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
         auto_backup(cx);
     }
     let was_on = afla_system::tweaks::is_applied(id).unwrap_or(!on);
+    if needs_admin(id) {
+        // Ctrl+Z is remembered when the resident answers.
+        let switch = AdminSwitch {
+            id,
+            on,
+            was_on: Some(was_on),
+            remember: true,
+        };
+        switch_admin(cx, switch, Protection::Ask);
+        return true;
+    }
     let done = apply_tweak(cx, id, on, Some(was_on));
     if done {
         remember(cx, Undo::Tweak(id, was_on));
@@ -768,13 +782,103 @@ pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
     done
 }
 
+/// Written by the resident with the administrator, never by the window.
+fn needs_admin(id: TweakId) -> bool {
+    catalog(id).is_some_and(CatalogTweak::needs_admin)
+}
+
+/// One administrator tweak sent to the resident.
+#[derive(Clone, Copy, Debug)]
+pub struct AdminSwitch {
+    pub id: TweakId,
+    pub on: bool,
+    /// Given for the user's own changes (see `apply_tweak`).
+    pub was_on: Option<bool>,
+    /// Ctrl+Z gets an entry when it worked (not when Ctrl+Z itself asked).
+    pub remember: bool,
+}
+
+/// The administrator tweaks waiting for the resident's answer: a second
+/// click on one of them waits too.
+#[derive(Default)]
+struct AdminPending(std::collections::HashSet<TweakId>);
+impl Global for AdminPending {}
+
+/// Asks the resident to switch an administrator tweak (restore point and
+/// emergency kit come first, on its side) and reports when it answers. With
+/// System Protection off the user chooses first (`ProtectionAsk`).
+pub fn switch_admin(cx: &mut App, switch: AdminSwitch, protection: Protection) {
+    if cx.try_global::<AdminPending>().is_none() {
+        cx.set_global(AdminPending::default());
+    }
+    if !cx.global_mut::<AdminPending>().0.insert(switch.id) {
+        return;
+    }
+    let action = if switch.on {
+        TweakAction::Apply(protection)
+    } else {
+        TweakAction::Restore
+    };
+    let answer = crate::resident_link::tweak(cx, switch.id, action);
+    let working = format!("{}: {}", tr(cx).opt_working, tweak_title(cx, switch.id));
+    show_notice(cx, working.into(), true);
+    cx.spawn(async move |cx| {
+        let result = answer
+            .await
+            .unwrap_or_else(|_| Err(TweakError::Failed("no answer".into())));
+        let _ = cx.update(|cx| admin_answered(cx, switch, result));
+    })
+    .detach();
+}
+
+fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakError>) {
+    cx.global_mut::<AdminPending>().0.remove(&switch.id);
+    let tr = tr(cx);
+    let AdminSwitch {
+        id,
+        on,
+        was_on,
+        remember: keep,
+    } = switch;
+    let result = match result {
+        Ok(true) if on => Ok(tr.opt_applied),
+        // Undo put the originals back, even when those were already optimized.
+        Ok(_) if !on => Ok(tr.opt_restored),
+        Ok(_) => Err("the values did not change".to_string()),
+        Err(TweakError::ProtectionOff) => {
+            crate::resident_link::ask_protection(cx, switch);
+            cx.set_global(AppNotice(None));
+            cx.refresh_windows();
+            return;
+        }
+        Err(TweakError::NoResident) => Err(tr.opt_needs_admin.to_string()),
+        Err(TweakError::Failed(error)) => Err(error),
+    };
+    if report_tweak(cx, id, on, was_on, result)
+        && keep
+        && let Some(was_on) = was_on
+    {
+        remember(cx, Undo::Tweak(id, was_on));
+    }
+    cx.refresh_windows();
+}
+
 /// Switches a tweak and says how it went. `was_on` is given for the user's own
 /// changes: they get a notification and a log entry that can be taken back; a
 /// bigger action (a restore) reports for the others. A failure always gets a
 /// notification, with the system's message in Pro mode. Returns whether it worked.
 fn apply_tweak(cx: &mut App, id: TweakId, on: bool, was_on: Option<bool>) -> bool {
+    if needs_admin(id) {
+        let switch = AdminSwitch {
+            id,
+            on,
+            was_on,
+            remember: false,
+        };
+        switch_admin(cx, switch, Protection::Ask);
+        return true;
+    }
     let tr = tr(cx);
-    let title = tweak_title(cx, id);
     let mut journal = tweak_journal(cx);
     let result = if on {
         // The original is saved to disk before anything changes.
@@ -791,6 +895,18 @@ fn apply_tweak(cx: &mut App, id: TweakId, on: bool, was_on: Option<bool>) -> boo
             .and_then(|()| save_journal(cx, journal).map_err(|error| error.to_string()))
             .map(|()| tr.opt_restored)
     };
+    report_tweak(cx, id, on, was_on, result)
+}
+
+/// The notification, log entry and Windows notification for a switched tweak.
+fn report_tweak(
+    cx: &mut App,
+    id: TweakId,
+    on: bool,
+    was_on: Option<bool>,
+    result: Result<&str, String>,
+) -> bool {
+    let title = tweak_title(cx, id);
     match result {
         Ok(done) => {
             let text = format!("{done}: {title}");
@@ -831,8 +947,14 @@ pub fn restore_all_tweaks(cx: &mut App) {
         }
     }
     let saved = save_journal(cx, journal);
+    // The administrator tweaks the app applied are the ones in the emergency
+    // kit: those go back to their originals, each reported when the resident
+    // answers. A policy that was already set before AFLA TWEAKS stays.
+    let admin = admin_tweaks_in_kit();
     if errors.is_empty() && saved.is_ok() {
-        set_notice_in(cx, LogTag::Windows, tr.opt_all_restored, true);
+        if admin.is_empty() {
+            set_notice_in(cx, LogTag::Windows, tr.opt_all_restored, true);
+        }
     } else {
         let mut detail = errors.join(" · ");
         if let Err(error) = saved {
@@ -840,6 +962,27 @@ pub fn restore_all_tweaks(cx: &mut App) {
         }
         set_failure_in(cx, LogTag::Windows, detail);
     }
+    for id in admin {
+        let switch = AdminSwitch {
+            id,
+            on: false,
+            was_on: None,
+            remember: false,
+        };
+        switch_admin(cx, switch, Protection::Ask);
+    }
+}
+
+fn admin_tweaks_in_kit() -> Vec<TweakId> {
+    let file = afla_system::admin_tweaks::kit_file(&afla_system::recovery::kit_dir());
+    let kit = std::fs::read_to_string(file)
+        .map(|text| afla_core::emergency_kit::EmergencyKit::from_json(&text))
+        .unwrap_or_default();
+    TweakId::ALL
+        .into_iter()
+        .filter(|id| needs_admin(*id))
+        .filter(|id| kit.entries.iter().any(|entry| entry.tweak == id.key()))
+        .collect()
 }
 
 // ---------------------------------------------------------------- Window

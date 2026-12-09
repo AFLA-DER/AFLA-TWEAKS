@@ -23,7 +23,7 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
-use crate::settings_store::{self, AppSettings, settings};
+use crate::settings_store::{self, AdminSwitch, AppSettings, settings};
 use crate::widgets::*;
 
 /// How often the thread checks that the resident still answers.
@@ -61,11 +61,19 @@ enum Command {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TweakAction {
     State,
-    Apply {
-        /// The user chose to go on with System Protection off.
-        without_restore_point: bool,
-    },
+    Apply(Protection),
     Restore,
+}
+
+/// What to do when System Protection is off (PRD §6.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    /// Stop and ask the user.
+    Ask,
+    /// "Turn it on and continue".
+    Enable,
+    /// "Continue without".
+    Skip,
 }
 
 /// Why the resident did not change a tweak.
@@ -121,13 +129,12 @@ fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
             "tweak_state",
             serde_json::json!({ "tweak_id": request.key }),
         ),
-        TweakAction::Apply {
-            without_restore_point,
-        } => (
+        TweakAction::Apply(protection) => (
             "apply_tweak",
             serde_json::json!({
                 "tweak_id": request.key,
-                "without_restore_point": without_restore_point,
+                "without_restore_point": protection == Protection::Skip,
+                "enable_protection": protection == Protection::Enable,
             }),
         ),
         TweakAction::Restore => (
@@ -321,9 +328,120 @@ fn connect(sid: &str, mode: UiMode, client: &mut Option<Client>) -> Status {
     }
 }
 
-/// Whether the notice is over the app (the app's keys wait for a choice).
+/// Whether a notice is over the app (the app's keys wait for a choice).
 pub fn notice_open(cx: &App) -> bool {
-    blocked(cx).is_some()
+    blocked(cx).is_some() || protection_asked(cx).is_some()
+}
+
+/// The tweaks stopped because System Protection is off, oldest first: the
+/// notice asks about one at a time (a backup restore can stop several).
+#[derive(Default)]
+struct ProtectionAsk(Vec<AdminSwitch>);
+impl Global for ProtectionAsk {}
+
+/// Queues a tweak for the System Protection notice.
+pub fn ask_protection(cx: &mut App, switch: AdminSwitch) {
+    if cx.try_global::<ProtectionAsk>().is_none() {
+        cx.set_global(ProtectionAsk::default());
+    }
+    cx.global_mut::<ProtectionAsk>().0.push(switch);
+}
+
+fn protection_asked(cx: &App) -> Option<AdminSwitch> {
+    cx.try_global::<ProtectionAsk>()?.0.first().copied()
+}
+
+/// System Protection is off: "Turn it on and continue", "Continue without" or
+/// "Cancel" (PRD §6.6). Esc and a click outside do nothing, like the other
+/// notices; the safe choice sits on the right.
+pub fn protection_dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    if app.legal_pending || blocked(cx).is_some() {
+        return None;
+    }
+    let switch = protection_asked(cx)?;
+    let p = ui.p;
+    let title = crate::optimize_page::tweak_text(switch.id, settings(cx).language).0;
+    let choose = move |protection: Option<Protection>| {
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            cx.global_mut::<ProtectionAsk>().0.remove(0);
+            if let Some(protection) = protection {
+                settings_store::switch_admin(cx, switch, protection);
+            }
+            cx.refresh_windows();
+        }
+    };
+    let panel = card(&p)
+        .id("protection-notice")
+        .w(size_px(480.))
+        .max_w(relative(0.92))
+        .max_h(relative(0.86))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(
+                    IconName::ShieldAlert,
+                    p.risk[afla_core::tweaks::Risk::High.index()],
+                    40.,
+                    &p,
+                ))
+                .child(section_title(tr.protection_title)),
+        )
+        .child(
+            div()
+                .id("protection-notice-text")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    body_text(format!("{} {}", tr.protection_text, title), &p).text_color(p.text),
+                ),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .flex_shrink_0()
+                .child(button(
+                    "protection-cancel",
+                    tr.protection_cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    choose(None),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    "protection-skip",
+                    tr.protection_skip,
+                    None,
+                    ButtonKind::Secondary,
+                    choose(Some(Protection::Skip)),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    "protection-enable",
+                    tr.protection_enable,
+                    Some(IconName::ShieldCheck),
+                    ButtonKind::Primary,
+                    choose(Some(Protection::Enable)),
+                    ui,
+                    cx,
+                )),
+        );
+    Some(crate::app::modal(
+        "protection-backdrop",
+        panel,
+        |_, _, _| {},
+    ))
 }
 
 fn blocked(cx: &App) -> Option<Blocked> {

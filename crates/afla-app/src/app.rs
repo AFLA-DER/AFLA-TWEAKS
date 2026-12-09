@@ -378,6 +378,7 @@ fn read_tweaks() -> Vec<(TweakId, Result<bool, String>)> {
     let shown_off = dev_env("AFLA_DEV_TWEAKS_OFF");
     TweakId::ALL
         .into_iter()
+        .filter(|id| afla_system::tweaks::on_this_pc(*id))
         .map(|id| {
             let off = shown_off
                 .as_deref()
@@ -2553,6 +2554,7 @@ impl Render for AflaApp {
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
         let legal = crate::legal::dialog(self, &ui, tr, cx);
         let pro_admin = crate::resident_link::dialog(self, &ui, tr, cx);
+        let protection = crate::resident_link::protection_dialog(self, &ui, tr, cx);
         // Top menu list open: a click anywhere below the bar closes it.
         let top_backdrop = self.top_open.is_some().then(|| {
             div()
@@ -2623,6 +2625,7 @@ impl Render for AflaApp {
             .when_some(welcome, |root, welcome| root.child(welcome))
             .when_some(legal, |root, legal| root.child(legal))
             .when_some(pro_admin, |root, notice| root.child(notice))
+            .when_some(protection, |root, notice| root.child(notice))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
             .when_some(switch_tracker, |root, tracker| root.child(tracker))

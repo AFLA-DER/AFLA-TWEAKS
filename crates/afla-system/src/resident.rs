@@ -10,7 +10,7 @@
 //! window and exits when that window's connection closes: so a closed or crashed
 //! window never leaves an invisible resident behind, elevated in Pro.
 
-use crate::admin_tweaks::AdminTweaks;
+use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use std::io::{BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
 
@@ -57,11 +57,22 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
         Some(kind @ ("tweak_state" | "apply_tweak" | "restore_tweak")) => {
             let result = match kind {
                 "apply_tweak" => {
-                    let without = request
-                        .get("without_restore_point")
-                        .and_then(|w| w.as_bool())
-                        .unwrap_or(false);
-                    admin.apply(tweak, without)
+                    let flag =
+                        |name: &str| request.get(name).and_then(|w| w.as_bool()).unwrap_or(false);
+                    // The user chose "Turn it on and continue" (PRD §6.6).
+                    if flag("enable_protection") && admin_tweak(tweak).is_some() {
+                        crate::recovery::enable_system_protection()
+                            .map_err(AdminError::Failed)
+                            .and_then(|()| match admin.apply(tweak, false) {
+                                // Still off after turning it on: no second notice.
+                                Err(AdminError::ProtectionOff) => Err(AdminError::Failed(
+                                    "System Protection could not be turned on".into(),
+                                )),
+                                other => other,
+                            })
+                    } else {
+                        admin.apply(tweak, flag("without_restore_point"))
+                    }
                 }
                 "restore_tweak" => admin.restore(tweak),
                 _ => Ok(()),
