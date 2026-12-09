@@ -115,6 +115,22 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // Only instance IDs, and only those that are phantoms when it runs
+        // (`devices::remove` lists them again).
+        Some("devices_remove") => {
+            let ids: Vec<String> = request
+                .get("ids")
+                .and_then(|ids| ids.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            let (removed, failed) = crate::devices::remove(&ids);
+            (
+                serde_json::json!({ "ok": true, "removed": removed, "failed": failed }),
+                false,
+            )
+        }
         Some("hello") => (
             serde_json::json!({
                 "ok": true,

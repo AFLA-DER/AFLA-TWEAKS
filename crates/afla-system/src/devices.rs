@@ -1,0 +1,245 @@
+//! Phantom devices (PRD §6.3): devices Windows remembers but that are not
+//! connected now, such as a USB stick or a monitor used once. Listing needs no
+//! administrator; removing them does, so it runs in the resident, and only
+//! for devices that are still phantoms when it runs. A removed device comes
+//! back by itself the next time it is connected, with its driver installed
+//! again; what Windows remembered about it (a COM port number, for example)
+//! does not. It cannot be undone.
+
+/// A device Windows remembers but that is not connected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phantom {
+    /// Windows' device instance ID, such as `USB\VID_0781&PID_5567\...`.
+    pub id: String,
+    /// The name Device Manager shows.
+    pub name: String,
+    /// The type Device Manager groups it under, in Windows' language.
+    pub class: String,
+}
+
+/// Never listed, so never removed: devices made by software, not plugged
+/// in (`ROOT`, `SWD`, `SW`, `UMB`, `HTREE` and buses named by a GUID); volumes,
+/// including those of past shadow copies, which would read like restore
+/// points; and Bluetooth ones, which show as phantoms while Bluetooth is off
+/// and would lose their pairing.
+const KEPT: [&str; 14] = [
+    r"ROOT\",
+    r"SWD\",
+    r"SW\",
+    "{",
+    r"UMB\",
+    r"STORAGE\VOLUMESNAPSHOT\",
+    // A volume keeps the drive letter Windows gave an external disk.
+    r"STORAGE\VOLUME\",
+    r"HTREE\",
+    r"BTH\",
+    // Keyboards and mice on Bluetooth.
+    r"HID\{",
+    r"BTHENUM\",
+    r"BTHLE\",
+    r"BTHLEDEVICE\",
+    r"BTHHFENUM\",
+];
+
+fn kept(id: &str) -> bool {
+    let id = id.to_uppercase();
+    KEPT.iter().any(|prefix| id.starts_with(prefix))
+}
+
+/// The phantom devices, sorted by type and name.
+pub fn phantoms() -> Vec<Phantom> {
+    let mut found = imp::phantoms();
+    found.retain(|device| !kept(&device.id));
+    found.sort_by(|a, b| (&a.class, &a.name).cmp(&(&b.class, &b.name)));
+    found
+}
+
+/// Removes the devices among `ids` that are phantoms right now; any other ID
+/// is ignored. Returns how many went and one line for each that failed.
+pub fn remove(ids: &[String]) -> (usize, Vec<String>) {
+    let now = phantoms();
+    let mut removed = 0;
+    let mut failed = Vec::new();
+    for device in now.iter().filter(|device| ids.contains(&device.id)) {
+        match imp::uninstall(&device.id) {
+            Ok(()) => removed += 1,
+            Err(error) => failed.push(format!("{}: {error}", device.name)),
+        }
+    }
+    (removed, failed)
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::Phantom;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_Status, CM_PROB, CR_NO_SUCH_DEVINST,
+        DIGCF_ALLCLASSES, DiUninstallDevice, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA,
+        SPDRP_CLASS, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SetupDiCreateDeviceInfoList,
+        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDescriptionW,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
+        SetupDiOpenDeviceInfoW,
+    };
+    use windows::Win32::Foundation::HWND;
+    use windows::core::{GUID, HSTRING, PCWSTR};
+
+    /// A device list, destroyed when it goes away.
+    struct List(HDEVINFO);
+
+    impl Drop for List {
+        fn drop(&mut self) {
+            // SAFETY: the list was made by SetupDi and is destroyed once.
+            let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+
+    fn text(wide: &[u16]) -> String {
+        let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+        String::from_utf16_lossy(&wide[..end])
+    }
+
+    fn property(
+        list: &List,
+        data: &SP_DEVINFO_DATA,
+        which: SETUP_DI_REGISTRY_PROPERTY,
+    ) -> Option<String> {
+        let mut buffer = [0u8; 1024];
+        // SAFETY: the buffer and data live until the call returns.
+        unsafe {
+            SetupDiGetDeviceRegistryPropertyW(list.0, data, which, None, Some(&mut buffer), None)
+        }
+        .ok()?;
+        let wide: Vec<u16> = buffer
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        Some(text(&wide)).filter(|name| !name.trim().is_empty())
+    }
+
+    fn class_name(guid: &GUID, list: &List, data: &SP_DEVINFO_DATA) -> String {
+        let mut wide = [0u16; 256];
+        // SAFETY: the buffer lives until the call returns.
+        if unsafe { SetupDiGetClassDescriptionW(guid, &mut wide, None) }.is_ok() {
+            let name = text(&wide);
+            if !name.trim().is_empty() {
+                return name;
+            }
+        }
+        property(list, data, SPDRP_CLASS).unwrap_or_else(|| "?".into())
+    }
+
+    pub fn phantoms() -> Vec<Phantom> {
+        // Without DIGCF_PRESENT: every device Windows remembers.
+        // SAFETY: no pointers are passed.
+        let Ok(handle) =
+            (unsafe { SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES) })
+        else {
+            return Vec::new();
+        };
+        let list = List(handle);
+        let mut found = Vec::new();
+        for index in 0.. {
+            let mut data = SP_DEVINFO_DATA {
+                cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the data lives until the call returns.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, index, &mut data) }.is_err() {
+                break;
+            }
+            let mut status = CM_DEVNODE_STATUS_FLAGS::default();
+            let mut problem = CM_PROB::default();
+            // SAFETY: both outputs live until the call returns.
+            let answer =
+                unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, data.DevInst, 0) };
+            // Only a device with no node now: one that is connected, even
+            // stopped or with a problem, is not a phantom.
+            if answer != CR_NO_SUCH_DEVINST {
+                continue;
+            }
+            let mut wide = [0u16; 512];
+            // SAFETY: the buffer and data live until the call returns.
+            if unsafe { SetupDiGetDeviceInstanceIdW(list.0, &data, Some(&mut wide), None) }.is_err()
+            {
+                continue;
+            }
+            let id = text(&wide);
+            let name = property(&list, &data, SPDRP_FRIENDLYNAME)
+                .or_else(|| property(&list, &data, SPDRP_DEVICEDESC))
+                .unwrap_or_else(|| id.clone());
+            let class = class_name(&data.ClassGuid, &list, &data);
+            found.push(Phantom { id, name, class });
+        }
+        found
+    }
+
+    pub fn uninstall(id: &str) -> Result<(), String> {
+        // SAFETY: no pointers are passed.
+        let list = List(
+            unsafe { SetupDiCreateDeviceInfoList(None, None) }.map_err(|error| error.message())?,
+        );
+        let mut data = SP_DEVINFO_DATA {
+            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        let id = HSTRING::from(id);
+        // SAFETY: the ID and data live until the calls return.
+        unsafe {
+            SetupDiOpenDeviceInfoW(list.0, &id, None, 0, Some(&mut data))
+                .map_err(|error| error.message())?;
+            // Checked again right before: one connected since the list was
+            // made is never removed.
+            let mut status = CM_DEVNODE_STATUS_FLAGS::default();
+            let mut problem = CM_PROB::default();
+            if CM_Get_DevNode_Status(&mut status, &mut problem, data.DevInst, 0)
+                != CR_NO_SUCH_DEVINST
+            {
+                return Err("connected again".into());
+            }
+            DiUninstallDevice(HWND::default(), list.0, &data, 0, None)
+                .map_err(|error| error.message())
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub fn phantoms() -> Vec<super::Phantom> {
+        Vec::new()
+    }
+
+    pub fn uninstall(_: &str) -> Result<(), String> {
+        Err("only on Windows".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_and_bluetooth_devices_are_never_listed() {
+        assert!(kept(r"ROOT\LEGACY_BEEP\0000"));
+        assert!(kept(r"swd\printenum\{1234}"));
+        assert!(kept(r"SW\{EEC12DB6-AD9C}\{ABD61E00}"));
+        assert!(kept(r"{8E7BD593-6E6C}\MSVHDHBA\1&3030E83"));
+        assert!(kept(r"STORAGE\VolumeSnapshot\HarddiskVolumeSnapshot2"));
+        assert!(kept(r"HID\{00001124-0000}_VID&0002046D\9&1"));
+        assert!(kept(r"STORAGE\Volume\_??_USBSTOR#Disk"));
+        assert!(kept(
+            r"BTHENUM\{0000110B-0000-1000-8000-00805F9B34FB}_VID&0001"
+        ));
+        assert!(kept(r"BTHLEDevice\{00001800}_Dev_VID&02"));
+        assert!(!kept(r"USB\VID_0781&PID_5567\4C530001"));
+        assert!(!kept(r"DISPLAY\DELA0F4\5&1A2B3C"));
+    }
+
+    #[test]
+    fn listing_the_phantoms_works_without_the_administrator() {
+        // Read only: it never removes anything.
+        for device in phantoms() {
+            assert!(!device.id.is_empty());
+            assert!(!kept(&device.id));
+        }
+    }
+}

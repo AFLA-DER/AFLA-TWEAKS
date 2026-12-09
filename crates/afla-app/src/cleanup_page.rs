@@ -10,11 +10,13 @@ use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep}
 use afla_core::format::bytes;
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
+use afla_system::devices::Phantom;
 use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashSet;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
@@ -48,6 +50,14 @@ pub struct Cleanup {
     resident: bool,
     /// What the last cleanup did, shown after the app opened again.
     report: Option<CleanupReport>,
+    /// The phantom devices (Pro), none until listed.
+    devices: Option<Vec<Phantom>>,
+    /// The devices picked to be removed, by instance ID.
+    picked: HashSet<String>,
+    /// The device types opened to show their devices.
+    open: HashSet<String>,
+    /// The user pressed "Remove" and the card asks to confirm.
+    confirm_devices: bool,
 }
 
 fn report_path() -> Option<std::path::PathBuf> {
@@ -146,10 +156,19 @@ fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
     let task = cx.background_executor().spawn(async move {
         CleanupItem::ALL.map(|item| (!item.needs_admin()).then(|| afla_system::cleanup::scan(item)))
     });
+    // Phantom devices only in Pro: removing them needs the resident.
+    let devices = (mode == UiMode::Pro).then(|| {
+        cx.background_executor()
+            .spawn(async { afla_system::devices::phantoms() })
+    });
     let admin: Vec<CleanupItem> = shown(mode).filter(|item| item.needs_admin()).collect();
     let answer = (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, false, &admin));
     cx.spawn(async move |this, cx| {
         let mut found = task.await;
+        let listed = match devices {
+            Some(devices) => Some(devices.await),
+            None => None,
+        };
         if let Some(answer) = answer
             && let Ok(Ok(reply)) = answer.await
         {
@@ -160,6 +179,13 @@ fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
         }
         let _ = this.update(cx, |this, cx| {
             this.cleanup.scan = Some(found);
+            if let Some(listed) = &listed {
+                this.cleanup
+                    .picked
+                    .retain(|id| listed.iter().any(|device| &device.id == id));
+            }
+            this.cleanup.devices = listed;
+            this.cleanup.confirm_devices = false;
             this.cleanup.busy = false;
             cx.notify();
         });
@@ -211,18 +237,269 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// The resident did not clean: one line of the report says why.
-fn failure(error: TweakError) -> Skipped {
-    let message = match error {
+/// Why the resident did not do what was asked.
+fn error_text(error: TweakError) -> String {
+    match error {
         TweakError::NoResident => "no resident with the administrator".to_string(),
         TweakError::ProtectionOff => "System Protection is off".to_string(),
         TweakError::Failed(detail) => detail,
-    };
+    }
+}
+
+/// The resident did not clean: one line of the report says why.
+fn failure(error: TweakError) -> Skipped {
     Skipped {
         path: "Windows".into(),
         bytes: 0,
-        reason: SkipReason::Other { message },
+        reason: SkipReason::Other {
+            message: error_text(error),
+        },
     }
+}
+
+/// Removes the picked phantom devices in the resident, then lists them again.
+fn remove_devices(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    app.cleanup.confirm_devices = false;
+    let ids: Vec<String> = app.cleanup.picked.iter().cloned().collect();
+    if ids.is_empty() {
+        cx.notify();
+        return;
+    }
+    app.cleanup.busy = true;
+    app.cleanup.cleaning = true;
+    cx.notify();
+    let answer = crate::resident_link::remove_devices(cx, ids);
+    cx.spawn(async move |this, cx| {
+        let result = answer.await.unwrap_or(Err(TweakError::NoResident));
+        let _ = this.update(cx, |this, cx| {
+            this.cleanup.busy = false;
+            this.cleanup.cleaning = false;
+            this.cleanup.picked.clear();
+            let tr = crate::i18n::tr(cx);
+            match result {
+                Ok(reply) => {
+                    let removed = reply["removed"].as_u64().unwrap_or(0);
+                    let failed: Vec<&str> = reply["failed"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|line| line.as_str())
+                        .collect();
+                    let mut text = tr.devices_done.replace("{n}", &removed.to_string());
+                    if !failed.is_empty() {
+                        text.push_str(&format!("; {}: {}", tr.devices_failed, failed.join("; ")));
+                    }
+                    settings_store::set_notice_in(cx, LogTag::Windows, text, failed.is_empty());
+                }
+                Err(error) => {
+                    settings_store::set_failure_in(cx, LogTag::Windows, error_text(error));
+                }
+            }
+            // Listed again, with the sizes.
+            this.cleanup.scan = None;
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// The phantom devices by type: a type opens to show its devices; a tick
+/// picks one device or a whole type. Nothing is picked at first.
+fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let busy = app.cleanup.busy;
+    let mut card = card(&p)
+        .gap_3()
+        .child(section_title(tr.devices_title))
+        .child(body_text(tr.devices_desc, &p));
+    let Some(devices) = &app.cleanup.devices else {
+        return card.child(div().text_sm().text_color(p.dim).child(tr.cleanup_counting));
+    };
+    if devices.is_empty() {
+        return card.child(div().text_sm().text_color(p.dim).child(tr.devices_none));
+    }
+    let picked = &app.cleanup.picked;
+    let mut rows = v_flex().gap_3();
+    for (n, group) in devices.chunk_by(|a, b| a.class == b.class).enumerate() {
+        let class = group[0].class.clone();
+        let ids: Vec<String> = group.iter().map(|device| device.id.clone()).collect();
+        let all = ids.iter().all(|id| picked.contains(id));
+        let open = app.cleanup.open.contains(&class);
+        let pick = div()
+            .id(ElementId::Name(format!("devices-pick-{class}").into()))
+            .child(check_box(all, &p))
+            // Busy, a click on the tick still does not open or close the type.
+            .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
+            .when(!busy, |pick| {
+                pick.cursor_pointer()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.cleanup.confirm_devices = false;
+                        let picked = &mut this.cleanup.picked;
+                        if all {
+                            ids.iter().for_each(|id| {
+                                picked.remove(id);
+                            });
+                        } else {
+                            picked.extend(ids.iter().cloned());
+                        }
+                        cx.notify();
+                    }))
+            });
+        let class_key = class.clone();
+        rows = rows.child(
+            h_flex()
+                .id(ElementId::Name(format!("devices-class-{class_key}").into()))
+                .gap_3()
+                .items_center()
+                .when(n > 0, |row| row.pt_3().border_t_1().border_color(p.border))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let open = &mut this.cleanup.open;
+                    if !open.remove(&class_key) {
+                        open.insert(class_key.clone());
+                    }
+                    cx.notify();
+                }))
+                .child(pick)
+                .child(
+                    Icon::new(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .size(size_px(14.))
+                    .text_color(p.dim),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(p.text)
+                        .child(class),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(group.len().to_string()),
+                ),
+        );
+        if !open {
+            continue;
+        }
+        for device in group {
+            let on = picked.contains(&device.id);
+            let id = device.id.clone();
+            rows = rows.child(
+                h_flex()
+                    .id(ElementId::Name(format!("devices-{}", device.id).into()))
+                    .pl(size_px(30.))
+                    .gap_3()
+                    .items_center()
+                    .when(!busy, |row| {
+                        row.cursor_pointer().on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.cleanup.confirm_devices = false;
+                                let picked = &mut this.cleanup.picked;
+                                if !picked.remove(&id) {
+                                    picked.insert(id.clone());
+                                }
+                                cx.notify();
+                            },
+                        ))
+                    })
+                    .child(check_box(on, &p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.text)
+                                    .child(device.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.dim)
+                                    .truncate()
+                                    .child(device.id.clone()),
+                            ),
+                    ),
+            );
+        }
+    }
+    card = card.child(rows);
+    let count = picked.len();
+    if count == 0 || busy {
+        return card;
+    }
+    let mut actions = h_flex()
+        .gap_3()
+        .items_center()
+        .flex_wrap()
+        .pt_3()
+        .border_t_1()
+        .border_color(p.border);
+    if app.cleanup.confirm_devices {
+        actions = actions
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(size_px(200.))
+                    .text_sm()
+                    .text_color(p.text)
+                    .child(tr.devices_confirm.replace("{n}", &count.to_string())),
+            )
+            .child(button(
+                "devices-cancel",
+                tr.cleanup_cancel,
+                None,
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.cleanup.confirm_devices = false;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ))
+            .child(button(
+                "devices-remove-now",
+                tr.devices_remove,
+                Some(IconName::Trash),
+                ButtonKind::Danger,
+                cx.listener(|this, _: &ClickEvent, _, cx| remove_devices(this, cx)),
+                ui,
+                cx,
+            ));
+    } else {
+        actions = actions
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(tr.devices_picked.replace("{n}", &count.to_string())),
+            )
+            .child(button(
+                "devices-remove",
+                tr.devices_remove,
+                Some(IconName::Trash),
+                ButtonKind::Danger,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.cleanup.confirm_devices = true;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+    }
+    card.child(actions)
 }
 
 /// Leaves what the resident did for the copy, starts it with the account's
@@ -499,6 +776,9 @@ pub fn render(
         );
     }
     blocks.push(card(&p).child(actions).into_any_element());
+    if pro {
+        blocks.push(devices_card(app, ui, tr, cx).into_any_element());
+    }
     page("cleanup", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 

@@ -11,6 +11,7 @@ pub mod browser;
 pub mod cleanup;
 pub mod console;
 pub mod desktop;
+pub mod devices;
 pub mod exe_info;
 pub mod install;
 pub mod installed;

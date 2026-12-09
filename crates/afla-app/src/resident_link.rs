@@ -165,9 +165,10 @@ fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
     }
 }
 
+/// A request that can take minutes: a cleanup or removing devices.
 struct CleanupRequest {
-    run: bool,
-    items: Vec<&'static str>,
+    kind: &'static str,
+    fields: serde_json::Value,
     reply: futures::channel::oneshot::Sender<Result<serde_json::Value, TweakError>>,
 }
 
@@ -181,10 +182,29 @@ pub fn cleanup(
     run: bool,
     items: &[afla_core::cleanup::CleanupItem],
 ) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+    let keys: Vec<&str> = items.iter().map(|item| item.key()).collect();
+    let kind = if run { "cleanup_run" } else { "cleanup_scan" };
+    send_long(cx, kind, serde_json::json!({ "items": keys }))
+}
+
+/// Asks the resident to remove the phantom devices among `ids`. The answer is
+/// the resident's: `removed` and `failed`.
+pub fn remove_devices(
+    cx: &App,
+    ids: Vec<String>,
+) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+    send_long(cx, "devices_remove", serde_json::json!({ "ids": ids }))
+}
+
+fn send_long(
+    cx: &App,
+    kind: &'static str,
+    fields: serde_json::Value,
+) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
     let (reply, answer) = futures::channel::oneshot::channel();
     let request = CleanupRequest {
-        run,
-        items: items.iter().map(|item| item.key()).collect(),
+        kind,
+        fields,
         reply,
     };
     let sent = match cx.try_global::<ResidentLink>() {
@@ -203,13 +223,7 @@ fn run_cleanup(client: Option<&mut Client>, request: CleanupRequest) -> bool {
         let _ = request.reply.send(Err(TweakError::NoResident));
         return true;
     };
-    let kind = if request.run {
-        "cleanup_run"
-    } else {
-        "cleanup_scan"
-    };
-    let fields = serde_json::json!({ "items": request.items });
-    match client.request_within(kind, fields, CLEANUP_WITHIN) {
+    match client.request_within(request.kind, request.fields, CLEANUP_WITHIN) {
         Ok(answer) => {
             let result = if answer["ok"].as_bool() == Some(true) {
                 Ok(answer)
@@ -517,11 +531,24 @@ pub fn protection_dialog(
                     cx,
                 )),
         );
-    Some(crate::app::modal(
-        "protection-backdrop",
-        panel,
-        |_, _, _| {},
-    ))
+    // One id per question: when a second one waits in line it fades in as
+    // a new notice, instead of its text taking the place of the first.
+    Some(
+        div()
+            .id(ElementId::Name(
+                format!("protection-{}", switch.id.key()).into(),
+            ))
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(crate::app::modal(
+                "protection-backdrop",
+                panel,
+                |_, _, _| {},
+            ))
+            .into_any_element(),
+    )
 }
 
 fn blocked(cx: &App) -> Option<Blocked> {
