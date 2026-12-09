@@ -175,6 +175,7 @@ fn main() {
             value("--user-sid"),
             value("--pipe"),
             parent,
+            value("--replace").parse().ok(),
         ));
     }
     if all_args

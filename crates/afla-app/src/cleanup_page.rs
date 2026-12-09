@@ -10,7 +10,7 @@ use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep}
 use afla_core::format::bytes;
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
-use afla_system::devices::Phantom;
+use afla_system::devices::{AT_ONCE, Phantom};
 use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -58,6 +58,8 @@ pub struct Cleanup {
     open: HashSet<String>,
     /// The user pressed "Remove" and the card asks to confirm.
     confirm_devices: bool,
+    /// The item the resident is on while it cleans (its beats).
+    working_on: Option<String>,
 }
 
 fn report_path() -> Option<std::path::PathBuf> {
@@ -162,7 +164,8 @@ fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
             .spawn(async { afla_system::devices::phantoms() })
     });
     let admin: Vec<CleanupItem> = shown(mode).filter(|item| item.needs_admin()).collect();
-    let answer = (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, false, &admin));
+    let answer =
+        (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, false, &admin).answer);
     cx.spawn(async move |this, cx| {
         let mut found = task.await;
         let listed = match devices {
@@ -208,7 +211,8 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     app.cleanup.busy = true;
     app.cleanup.cleaning = true;
     cx.notify();
-    let answer = (!admin.is_empty()).then(|| crate::resident_link::cleanup(cx, true, &admin));
+    let answer =
+        (!admin.is_empty()).then(|| follow(crate::resident_link::cleanup(cx, true, &admin), cx));
     cx.spawn(async move |this, cx| {
         let mut report = CleanupReport::default();
         if let Some(answer) = answer {
@@ -225,6 +229,7 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |this, cx| {
             this.cleanup.cleaning = false;
             this.cleanup.busy = false;
+            this.cleanup.working_on = None;
             if own.is_empty() {
                 announce(this, report, cx);
                 this.cleanup.scan = None;
@@ -235,6 +240,27 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Shows on the bar the item the resident is on, until the request ends.
+fn follow(
+    long: crate::resident_link::Long,
+    cx: &mut Context<AflaApp>,
+) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+    let crate::resident_link::Long {
+        answer,
+        mut progress,
+    } = long;
+    cx.spawn(async move |this, cx| {
+        while let Some(item) = futures::StreamExt::next(&mut progress).await {
+            let _ = this.update(cx, |this, cx| {
+                this.cleanup.working_on = Some(item);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+    answer
 }
 
 /// Why the resident did not do what was asked.
@@ -268,12 +294,13 @@ fn remove_devices(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.cleanup.busy = true;
     app.cleanup.cleaning = true;
     cx.notify();
-    let answer = crate::resident_link::remove_devices(cx, ids);
+    let answer = follow(crate::resident_link::remove_devices(cx, ids), cx);
     cx.spawn(async move |this, cx| {
         let result = answer.await.unwrap_or(Err(TweakError::NoResident));
         let _ = this.update(cx, |this, cx| {
             this.cleanup.busy = false;
             this.cleanup.cleaning = false;
+            this.cleanup.working_on = None;
             this.cleanup.picked.clear();
             let tr = crate::i18n::tr(cx);
             match result {
@@ -286,6 +313,9 @@ fn remove_devices(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                         .filter_map(|line| line.as_str())
                         .collect();
                     let mut text = tr.devices_done.replace("{n}", &removed.to_string());
+                    if reply["restore_point"].as_bool() == Some(false) {
+                        text.push_str(&format!(" ({})", tr.devices_no_point));
+                    }
                     if !failed.is_empty() {
                         text.push_str(&format!("; {}: {}", tr.devices_failed, failed.join("; ")));
                     }
@@ -317,9 +347,12 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
                 .items_center()
                 .justify_between()
                 .child(section_title(tr.devices_title))
-                .children(app.cleanup.devices.as_ref().map(|devices| {
-                    badge(devices.len().to_string(), Tone::Neutral, &p)
-                })),
+                .children(
+                    app.cleanup
+                        .devices
+                        .as_ref()
+                        .map(|devices| badge(devices.len().to_string(), Tone::Neutral, &p)),
+                ),
         )
         .child(body_text(tr.devices_desc, &p));
     let Some(devices) = &app.cleanup.devices else {
@@ -329,18 +362,22 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
         return card.child(div().text_sm().text_color(p.dim).child(tr.devices_none));
     }
     let picked = &app.cleanup.picked;
+    // At most `AT_ONCE` per removal: once full, only ticks can be taken off.
+    let full = picked.len() >= AT_ONCE;
     let mut rows = v_flex().gap_3();
     for (n, group) in devices.chunk_by(|a, b| a.class == b.class).enumerate() {
         let class = group[0].class.clone();
         let ids: Vec<String> = group.iter().map(|device| device.id.clone()).collect();
         let all = ids.iter().all(|id| picked.contains(id));
         let open = app.cleanup.open.contains(&class);
+        let shut = full && !all;
         let pick = div()
             .id(ElementId::Name(format!("devices-pick-{class}").into()))
             .child(check_box(all, &p))
+            .when(shut, |pick| pick.opacity(0.4))
             // Busy, a click on the tick still does not open or close the type.
             .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
-            .when(!busy, |pick| {
+            .when(!busy && !shut, |pick| {
                 pick.cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -351,7 +388,13 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
                                 picked.remove(id);
                             });
                         } else {
-                            picked.extend(ids.iter().cloned());
+                            // The type's devices, up to the limit.
+                            for id in &ids {
+                                if picked.len() >= AT_ONCE {
+                                    break;
+                                }
+                                picked.insert(id.clone());
+                            }
                         }
                         cx.notify();
                     }))
@@ -402,6 +445,7 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
         }
         for device in group {
             let on = picked.contains(&device.id);
+            let shut = full && !on;
             let id = device.id.clone();
             rows = rows.child(
                 h_flex()
@@ -409,7 +453,8 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
                     .pl(size_px(30.))
                     .gap_3()
                     .items_center()
-                    .when(!busy, |row| {
+                    .when(shut, |row| row.opacity(0.4))
+                    .when(!busy && !shut, |row| {
                         row.cursor_pointer().on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| {
                                 this.cleanup.confirm_devices = false;
@@ -773,6 +818,19 @@ fn summary_bar(
         } else {
             tr.cleanup_confirm_now
         })
+    } else if let Some(now) = app
+        .cleanup
+        .working_on
+        .as_deref()
+        .filter(|_| app.cleanup.cleaning)
+    {
+        // The item the resident is on, from its beats.
+        let item = match CleanupItem::from_key(now) {
+            Some(item) => name(item, tr).0,
+            None if now == "devices" => tr.devices_title,
+            None => "",
+        };
+        div().text_xs().text_color(p.dim).child(item)
     } else {
         div().text_xs().text_color(p.dim).child(
             tr.cleanup_picked

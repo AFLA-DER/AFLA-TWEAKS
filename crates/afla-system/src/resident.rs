@@ -101,6 +101,7 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                 let sweeps: serde_json::Map<String, serde_json::Value> = items
                     .iter()
                     .map(|item| {
+                        working_on(Some(item.key()));
                         let sweep = crate::cleanup::scan(*item);
                         (item.key().to_string(), serde_json::json!(sweep))
                     })
@@ -109,14 +110,16 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             } else {
                 let mut report = CleanupReport::default();
                 for item in items {
+                    working_on(Some(item.key()));
                     crate::cleanup::run(item, &mut report);
                 }
                 serde_json::json!({ "ok": true, "report": report })
             };
+            working_on(None);
             (body, false)
         }
         // Only instance IDs, and only those that are phantoms when it runs
-        // (`devices::remove` lists them again).
+        // (`devices::remove` lists them again); at most `AT_ONCE`.
         Some("devices_remove") => {
             let ids: Vec<String> = request
                 .get("ids")
@@ -124,12 +127,26 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                 .into_iter()
                 .flatten()
                 .filter_map(|id| id.as_str().map(str::to_string))
+                .take(crate::devices::AT_ONCE)
                 .collect();
-            let (removed, failed) = crate::devices::remove(&ids);
-            (
-                serde_json::json!({ "ok": true, "removed": removed, "failed": failed }),
-                false,
-            )
+            working_on(Some("devices"));
+            // A removal can't be undone but by a restore point: the day's,
+            // made now if there is none. With System Protection off the
+            // removal goes on without (the author's rule of 9/12/2026).
+            let body = match admin.restore_point_if_on("rimozione dispositivi") {
+                Ok(point) => {
+                    let (removed, failed) = crate::devices::remove(&ids);
+                    serde_json::json!({
+                        "ok": true,
+                        "removed": removed,
+                        "failed": failed,
+                        "restore_point": point,
+                    })
+                }
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            working_on(None);
+            (body, false)
         }
         Some("hello") => (
             serde_json::json!({
@@ -167,9 +184,33 @@ fn finish(mut body: serde_json::Value, id: u64) -> String {
     body.to_string()
 }
 
+/// While a request runs, the resident writes a beat line this often: the
+/// window knows it still works, and on what.
+pub const BEAT: Duration = Duration::from_secs(10);
+
+/// Beats missed in a row before the window counts the resident as stuck:
+/// 30 seconds without a sign of life (the author's rule of 9/12/2026).
+pub const MISSED_BEATS: u32 = 3;
+
+/// The item the running request is on, for the beats.
+static WORKING_ON: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+fn working_on(item: Option<&'static str>) {
+    if let Ok(mut now) = WORKING_ON.lock() {
+        *now = item;
+    }
+}
+
+/// The line that says "still working on request `id`".
+fn beat(id: u64) -> String {
+    let item = WORKING_ON.lock().ok().and_then(|now| *now);
+    finish(serde_json::json!({ "working": true, "item": item }), id)
+}
+
 /// Runs the resident until `quit` or until its window goes away. Returns the
-/// process exit code.
-pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
+/// process exit code. `replace`: the stuck resident this one takes over from
+/// (the window's "Try again"); it is ended first.
+pub fn serve(user_sid: &str, token: &str, parent: u32, replace: Option<u32>) -> i32 {
     let Ok(own) = imp::current_sid() else {
         return 1;
     };
@@ -182,6 +223,14 @@ pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
     // The window that started it goes away (even while Windows' request is
     // still open, before any connection): the resident goes too.
     imp::exit_with(parent);
+    // Only another copy of this program, never the window: the resident
+    // can't be made to end anything else.
+    if let Some(old) = replace
+        && old != parent
+        && old != std::process::id()
+    {
+        imp::end_resident(old, parent);
+    }
     // Nobody connects in time: the window gave up on this resident.
     let connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = connected.clone();
@@ -195,15 +244,60 @@ pub fn serve(user_sid: &str, token: &str, parent: u32) -> i32 {
         return 2;
     };
     connected.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The work runs on a thread of its own, so this one can write the beats.
+    let (jobs, inbox) = std::sync::mpsc::channel::<(u64, String)>();
+    let (done, answers) = std::sync::mpsc::channel::<(String, bool)>();
+    let worker_sid = own.clone();
+    std::thread::spawn(move || {
+        let kit = crate::recovery::kit_dir();
+        let mut recover = imp::is_elevated();
+        if recover {
+            crate::services::keep_journal(&kit);
+        }
+        let mut admin = AdminTweaks::new(&worker_sid, kit);
+        for (id, request) in inbox {
+            // Services an earlier resident stopped and left stopped (it was
+            // ended mid-cleanup) run again before any work, but after the
+            // `hello` the window waits for when it starts this one.
+            let kind = serde_json::from_str::<serde_json::Value>(&request)
+                .ok()
+                .and_then(|asked| asked["kind"].as_str().map(str::to_string));
+            if recover && kind.as_deref() != Some("hello") {
+                recover = false;
+                working_on(Some("services"));
+                // Those that fail stay in the journal for the next resident.
+                let _ = crate::services::recover(crate::cleanup::stops_service);
+                working_on(None);
+            }
+            if done.send(answer(id, &request, &mut admin)).is_err() {
+                break;
+            }
+        }
+    });
     let mut reader = BufReader::new(&pipe);
     let mut writer = &pipe;
     let mut line = String::new();
     let mut id = 0u64;
-    let mut admin = AdminTweaks::new(&own, crate::recovery::kit_dir());
     while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
         id += 1;
-        let (reply, quit) = answer(id, line.trim_end(), &mut admin);
+        if jobs.send((id, line.trim_end().to_string())).is_err() {
+            return 1;
+        }
         line.clear();
+        let (reply, quit) = loop {
+            match answers.recv_timeout(BEAT) {
+                Ok(answer) => break answer,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // The window went away: the work still ends properly
+                    // (services started again) before the resident exits.
+                    if writeln!(writer, "{}", beat(id)).is_err() {
+                        let _ = answers.recv();
+                        return 0;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return 1,
+            }
+        };
         if writeln!(writer, "{reply}").is_err() || quit {
             break;
         }
@@ -258,19 +352,25 @@ fn valid_token(token: &str) -> bool {
     token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The arguments that start a resident for this window.
-pub fn resident_args(sid: &str, token: &str) -> String {
-    format!(
+/// The arguments that start a resident for this window; `replace`: the
+/// stuck resident it ends first.
+pub fn resident_args(sid: &str, token: &str, replace: Option<u32>) -> String {
+    let mut args = format!(
         "--resident --user-sid {sid} --pipe {token} --parent-pid {}",
         std::process::id()
-    )
+    );
+    if let Some(old) = replace {
+        args.push_str(&format!(" --replace {old}"));
+    }
+    args
 }
 
 /// Starts a resident for this user (as administrator if asked: Windows asks
 /// the user) and waits for its `hello`. Blocks: never call it on the UI thread.
-pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
+/// `replace`: a stuck resident of this window, which the new one ends.
+pub fn start(sid: &str, admin: bool, replace: Option<u32>) -> Result<Started, StartError> {
     let token = new_token();
-    let process = imp::launch(&resident_args(sid, &token), admin)?;
+    let process = imp::launch(&resident_args(sid, &token, replace), admin)?;
     let pid = process.pid();
     let since = Instant::now();
     loop {
@@ -303,10 +403,10 @@ pub fn start(sid: &str, admin: bool) -> Result<Started, StartError> {
     }
 }
 
-/// The longest wait for the resident's answer to one request. Past it the
-/// request fails as `TimedOut` and the connection must be dropped: a late
-/// answer would be read as the answer to the next request.
-pub const REPLY_WITHIN: Duration = Duration::from_secs(10);
+/// The longest one request may run even with beats coming: the beats come
+/// from the resident's main thread, so a call stuck inside Windows would beat
+/// for ever. No cleanup or removal comes near it.
+pub const WORK_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 /// The window's side of the pipe.
 pub struct Client {
@@ -332,35 +432,80 @@ impl Client {
         })
     }
 
-    /// Sends one request and waits for its answer, at most `REPLY_WITHIN`.
+    /// Sends one request and waits for its answer (see `request_watching`).
     pub fn request(&mut self, kind: &str) -> std::io::Result<serde_json::Value> {
         self.request_with(kind, serde_json::json!({}))
     }
 
     /// Sends one request with extra fields (such as `tweak_id`) and waits for
-    /// its answer, at most `REPLY_WITHIN`.
+    /// its answer (see `request_watching`).
     pub fn request_with(
         &mut self,
         kind: &str,
         fields: serde_json::Value,
     ) -> std::io::Result<serde_json::Value> {
-        self.request_within(kind, fields, REPLY_WITHIN)
+        self.request_watching(kind, fields, |_| {})
     }
 
-    /// Like `request_with`, with its own longest wait: a tweak may first make
-    /// a restore point, which takes Windows tens of seconds.
-    pub fn request_within(
+    /// Sends one request and waits for its answer as long as the resident
+    /// shows it still works: each beat goes to `on_beat` (with the item it is
+    /// on). `MISSED_BEATS` beats missed in a row, or a request longer than
+    /// `WORK_WITHIN`, and it fails as `TimedOut`: the resident is stuck, and
+    /// the connection must be dropped (a late answer would be read as the
+    /// next request's).
+    pub fn request_watching(
         &mut self,
         kind: &str,
         mut fields: serde_json::Value,
-        within: Duration,
+        mut on_beat: impl FnMut(&serde_json::Value),
     ) -> std::io::Result<serde_json::Value> {
         fields["v"] = 1.into();
         fields["kind"] = kind.into();
         let line = fields.to_string();
         writeln!(self.pipe, "{line}")?;
-        let reply = self.read_reply(within)?;
-        serde_json::from_slice(&reply).map_err(std::io::Error::other)
+        self.await_answer(BEAT, &mut on_beat)
+    }
+
+    /// Reads beats until the answer comes (see `request_watching`).
+    fn await_answer(
+        &mut self,
+        beat: Duration,
+        on_beat: &mut impl FnMut(&serde_json::Value),
+    ) -> std::io::Result<serde_json::Value> {
+        let since = Instant::now();
+        let mut missed = 0;
+        loop {
+            let reply = match self.read_reply(beat) {
+                Ok(reply) => reply,
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                    missed += 1;
+                    if missed >= MISSED_BEATS {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!(
+                                "no sign of life within {} s",
+                                (beat * MISSED_BEATS).as_secs()
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let reply: serde_json::Value =
+                serde_json::from_slice(&reply).map_err(std::io::Error::other)?;
+            if reply["working"].as_bool() != Some(true) {
+                return Ok(reply);
+            }
+            missed = 0;
+            on_beat(&reply);
+            if since.elapsed() > WORK_WITHIN {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("still working after {} minutes", WORK_WITHIN.as_secs() / 60),
+                ));
+            }
+        }
     }
 
     /// Reads one line. A blocking read could wait forever on a stuck
@@ -528,10 +673,59 @@ mod imp {
     }
 
     fn is_own_image(pid: u32) -> bool {
-        let Ok(own) = std::env::current_exe() else {
-            return false;
+        image_of(pid).is_some_and(|image| is_own_path(&image))
+    }
+
+    fn is_own_path(image: &str) -> bool {
+        std::env::current_exe().is_ok_and(|own| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+    }
+
+    /// The image of an open process.
+    ///
+    /// # Safety
+    /// `process` is an open handle with query rights.
+    unsafe fn image_of_handle(process: HANDLE) -> Option<String> {
+        let mut buffer = [0u16; 1024];
+        let mut size = buffer.len() as u32;
+        // SAFETY: the buffer and size live until the call returns.
+        unsafe {
+            QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &mut size,
+            )
+        }
+        .ok()?;
+        Some(String::from_utf16_lossy(&buffer[..size as usize]))
+    }
+
+    /// The process that started `pid`, from a snapshot of the processes.
+    fn parent_of(pid: u32) -> Option<u32> {
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
         };
-        image_of(pid).is_some_and(|image| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+        // SAFETY: the snapshot is closed before returning; the entry lives
+        // for the calls.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut found = None;
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                if entry.th32ProcessID == pid {
+                    found = Some(entry.th32ParentProcessID);
+                    break;
+                }
+                more = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+            found
+        }
     }
 
     /// Whether the process serving this pipe is this same program file.
@@ -618,6 +812,30 @@ mod imp {
                 }
                 return Ok(File::from_raw_handle(pipe.0));
             }
+        }
+    }
+
+    /// Ends a stuck resident of this window and waits (at most 5 s) until it
+    /// is gone. Only a copy of this same program file started by the same
+    /// window (`parent`); anything else, or a process it has no rights on (an
+    /// elevated resident, from Base), stays. The checks are made through the
+    /// open handle: its number can't pass to another process meanwhile.
+    pub fn end_resident(pid: u32, parent: u32) {
+        use windows::Win32::System::Threading::{
+            PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+        };
+        let access = PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+        // SAFETY: the handle is closed before returning.
+        unsafe {
+            let Ok(process) = OpenProcess(access, false, pid) else {
+                return;
+            };
+            let ours = image_of_handle(process).is_some_and(|image| is_own_path(&image))
+                && parent_of(pid) == Some(parent);
+            if ours && TerminateProcess(process, 1).is_ok() {
+                WaitForSingleObject(process, 5_000);
+            }
+            let _ = CloseHandle(process);
         }
     }
 
@@ -797,6 +1015,7 @@ mod imp {
         Err("Windows only".into())
     }
     pub fn exit_with(_parent: u32) {}
+    pub fn end_resident(_pid: u32, _parent: u32) {}
     pub fn stats() -> serde_json::Value {
         serde_json::json!({ "ok": false })
     }
@@ -858,5 +1077,57 @@ mod tests {
         let within = Duration::from_secs(1);
         assert_eq!(client.read_reply(within).unwrap(), b"{\"a\":1}\n");
         assert_eq!(client.read_reply(within).unwrap(), b"{\"b\":2}\n");
+    }
+
+    #[test]
+    fn beats_keep_a_working_resident_waited_for() {
+        let (mut client, mut writer) = client_and_writer();
+        let beat = Duration::from_millis(60);
+        let writing = std::thread::spawn(move || {
+            // Five beats, each closer than a beat apart: 300 ms in all, longer
+            // than the three beats of silence that would mean stuck.
+            for _ in 0..5 {
+                std::thread::sleep(Duration::from_millis(40));
+                writer
+                    .write_all(b"{\"working\":true,\"item\":\"update_cache\"}\n")
+                    .unwrap();
+            }
+            writer.write_all(b"{\"ok\":true}\n").unwrap();
+            writer
+        });
+        let mut items = Vec::new();
+        let answer = client
+            .await_answer(beat, &mut |beat: &super::serde_json::Value| {
+                items.push(beat["item"].as_str().unwrap_or_default().to_string());
+            })
+            .unwrap();
+        drop(writing.join());
+        assert_eq!(answer["ok"], true);
+        assert_eq!(items, vec!["update_cache"; 5]);
+    }
+
+    #[test]
+    fn a_resident_silent_for_three_beats_is_stuck() {
+        let (mut client, _writer) = client_and_writer();
+        let beat = Duration::from_millis(50);
+        let since = Instant::now();
+        let error = client.await_answer(beat, &mut |_| {}).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        // Not after one or two missed beats: after the third.
+        assert!(since.elapsed() >= beat * super::MISSED_BEATS);
+        assert!(since.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn only_a_copy_of_this_program_is_ended() {
+        let mut other = std::process::Command::new("ping")
+            .args(["-n", "5", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        super::imp::end_resident(other.id(), std::process::id());
+        let still_running = other.try_wait().unwrap().is_none();
+        let _ = other.kill();
+        assert!(still_running);
     }
 }

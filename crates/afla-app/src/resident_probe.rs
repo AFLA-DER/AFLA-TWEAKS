@@ -24,7 +24,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let started = Instant::now();
     let token = resident::new_token();
-    let process = match resident::launch(&resident::resident_args(&sid, &token), admin) {
+    let process = match resident::launch(&resident::resident_args(&sid, &token, None), admin) {
         Ok(process) => process,
         Err(error) => {
             println!("launch failed: {error:?}");
@@ -126,7 +126,7 @@ pub const SWITCH_ARG: &str = "--switch-probe";
 fn start(sid: &str, admin: bool) -> Result<(Client, u32, u128), String> {
     let started = Instant::now();
     let resident::Started { client, pid, .. } =
-        resident::start(sid, admin).map_err(|error| format!("{error:?}"))?;
+        resident::start(sid, admin, None).map_err(|error| format!("{error:?}"))?;
     Ok((client, pid, started.elapsed().as_millis()))
 }
 

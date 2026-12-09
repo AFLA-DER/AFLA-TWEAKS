@@ -31,6 +31,15 @@ const UPDATE_SERVICES: [&str; 2] = ["wuauserv", "bits"];
 /// The per-user service that holds the activity history.
 const ACTIVITY_SERVICE: &str = "CDPUserSvc_";
 
+/// Whether a cleanup can stop this service: a resident starts again only
+/// these, when an earlier one left them stopped (`services::recover`).
+pub fn stops_service(name: &str) -> bool {
+    UPDATE_SERVICES.contains(&name)
+        || name.strip_prefix(ACTIVITY_SERVICE).is_some_and(|rest| {
+            !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
 /// A Windows program the cleanup runs (PowerShell, ipconfig) is stopped
 /// after this long.
 const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -915,6 +924,16 @@ mod tests {
     use afla_core::cleanup::Tally;
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn only_the_services_a_cleanup_stops_are_started_again() {
+        assert!(stops_service("wuauserv"));
+        assert!(stops_service("bits"));
+        assert!(stops_service("CDPUserSvc_1a2b3"));
+        assert!(!stops_service("CDPUserSvc_"));
+        assert!(!stops_service("CDPUserSvc_x y"));
+        assert!(!stops_service("Spooler"));
+    }
 
     fn write(path: &Path, bytes: usize) {
         std::fs::write(path, vec![b'x'; bytes]).unwrap();

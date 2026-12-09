@@ -54,6 +54,10 @@ pub fn phantoms() -> Vec<Phantom> {
     found
 }
 
+/// The most devices one removal takes (the author's rule of 9/12/2026):
+/// it bounds the time and what one wrong pick can cost.
+pub const AT_ONCE: usize = 30;
+
 /// Removes the devices among `ids` that are phantoms right now; any other ID
 /// is ignored. Returns how many went and one line for each that failed.
 pub fn remove(ids: &[String]) -> (usize, Vec<String>) {

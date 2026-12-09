@@ -187,6 +187,23 @@ mod imp {
             crate::tweaks::is_applied_for(tweak.id, &self.sid).map_err(AdminError::Failed)
         }
 
+        /// Before a change the kit can't undo (removing devices): the day's
+        /// restore point, made now if there is none. `Ok(false)`: System
+        /// Protection is off and the change goes on without one.
+        pub fn restore_point_if_on(&mut self, before: &str) -> Result<bool, AdminError> {
+            let today = now_unix() / 86_400;
+            if self.restore_point_day == Some(today) {
+                return Ok(true);
+            }
+            match recovery::ensure_restore_point(before).map_err(AdminError::Failed)? {
+                RestorePointOutcome::ProtectionOff => Ok(false),
+                _ => {
+                    self.restore_point_day = Some(today);
+                    Ok(true)
+                }
+            }
+        }
+
         /// Restore point (first change of the day), kit, then the change.
         /// `without_restore_point`: the user chose to go on with System
         /// Protection off.

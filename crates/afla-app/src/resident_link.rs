@@ -94,9 +94,6 @@ struct TweakRequest {
     reply: futures::channel::oneshot::Sender<Result<bool, TweakError>>,
 }
 
-/// A tweak can wait for a restore point first.
-const TWEAK_WITHIN: Duration = Duration::from_secs(180);
-
 /// Asks the resident to read, apply or undo an administrator tweak.
 pub fn tweak(
     cx: &App,
@@ -119,13 +116,9 @@ pub fn tweak(
     answer
 }
 
-/// Runs one tweak request on the link's thread. `false`: the pipe broke.
-fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
-    let Some(client) = client else {
-        let _ = request.reply.send(Err(TweakError::NoResident));
-        return true;
-    };
-    let (kind, fields) = match request.action {
+/// The resident's request for a tweak.
+fn tweak_request(request: &TweakRequest) -> (&'static str, serde_json::Value) {
+    match request.action {
         TweakAction::State => (
             "tweak_state",
             serde_json::json!({ "tweak_id": request.key }),
@@ -142,25 +135,17 @@ fn run_tweak(client: Option<&mut Client>, request: TweakRequest) -> bool {
             "restore_tweak",
             serde_json::json!({ "tweak_id": request.key }),
         ),
-    };
-    match client.request_within(kind, fields, TWEAK_WITHIN) {
-        Ok(answer) => {
-            let result = if answer["ok"].as_bool() == Some(true) {
-                Ok(answer["applied"].as_bool().unwrap_or(false))
-            } else {
-                match answer["err"].as_str().unwrap_or("no answer") {
-                    "protection_off" => Err(TweakError::ProtectionOff),
-                    other => Err(TweakError::Failed(other.to_string())),
-                }
-            };
-            let _ = request.reply.send(result);
-            true
-        }
-        Err(error) => {
-            let _ = request
-                .reply
-                .send(Err(TweakError::Failed(error.to_string())));
-            false
+    }
+}
+
+/// The resident's answer to a tweak, as the page wants it.
+fn tweak_result(answer: &serde_json::Value) -> Result<bool, TweakError> {
+    if answer["ok"].as_bool() == Some(true) {
+        Ok(answer["applied"].as_bool().unwrap_or(false))
+    } else {
+        match answer["err"].as_str().unwrap_or("no answer") {
+            "protection_off" => Err(TweakError::ProtectionOff),
+            other => Err(TweakError::Failed(other.to_string())),
         }
     }
 }
@@ -170,42 +155,40 @@ struct CleanupRequest {
     kind: &'static str,
     fields: serde_json::Value,
     reply: futures::channel::oneshot::Sender<Result<serde_json::Value, TweakError>>,
+    /// The item the resident is on, from its beats.
+    progress: async_mpsc::UnboundedSender<String>,
 }
 
-/// Stopping Windows Update and emptying its downloads can take minutes.
-const CLEANUP_WITHIN: Duration = Duration::from_secs(600);
+/// The answer to a long request, and the items the resident works on as it
+/// goes (the stream ends with the request).
+pub struct Long {
+    pub answer: futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>>,
+    pub progress: async_mpsc::UnboundedReceiver<String>,
+}
 
 /// Asks the resident to measure (`run` false) or clean the items that need
 /// the administrator. The answer is the resident's: `sweeps` or `report`.
-pub fn cleanup(
-    cx: &App,
-    run: bool,
-    items: &[afla_core::cleanup::CleanupItem],
-) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+pub fn cleanup(cx: &App, run: bool, items: &[afla_core::cleanup::CleanupItem]) -> Long {
     let keys: Vec<&str> = items.iter().map(|item| item.key()).collect();
     let kind = if run { "cleanup_run" } else { "cleanup_scan" };
     send_long(cx, kind, serde_json::json!({ "items": keys }))
 }
 
-/// Asks the resident to remove the phantom devices among `ids`. The answer is
-/// the resident's: `removed` and `failed`.
-pub fn remove_devices(
-    cx: &App,
-    ids: Vec<String>,
-) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+/// Asks the resident to remove the phantom devices among `ids` (at most
+/// `devices::AT_ONCE`). The answer is the resident's: `removed`, `failed`
+/// and `restore_point`.
+pub fn remove_devices(cx: &App, ids: Vec<String>) -> Long {
     send_long(cx, "devices_remove", serde_json::json!({ "ids": ids }))
 }
 
-fn send_long(
-    cx: &App,
-    kind: &'static str,
-    fields: serde_json::Value,
-) -> futures::channel::oneshot::Receiver<Result<serde_json::Value, TweakError>> {
+fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
     let (reply, answer) = futures::channel::oneshot::channel();
+    let (progress, items) = async_mpsc::unbounded();
     let request = CleanupRequest {
         kind,
         fields,
         reply,
+        progress,
     };
     let sent = match cx.try_global::<ResidentLink>() {
         Some(link) => link.commands.send(Command::Cleanup(request)),
@@ -214,32 +197,79 @@ fn send_long(
     if let Err(mpsc::SendError(Command::Cleanup(request))) = sent {
         let _ = request.reply.send(Err(TweakError::NoResident));
     }
-    answer
+    Long {
+        answer,
+        progress: items,
+    }
 }
 
-/// Runs one cleanup request on the link's thread. `false`: the pipe broke.
-fn run_cleanup(client: Option<&mut Client>, request: CleanupRequest) -> bool {
-    let Some(client) = client else {
-        let _ = request.reply.send(Err(TweakError::NoResident));
-        return true;
-    };
-    match client.request_within(request.kind, request.fields, CLEANUP_WITHIN) {
-        Ok(answer) => {
-            let result = if answer["ok"].as_bool() == Some(true) {
-                Ok(answer)
-            } else {
-                let error = answer["err"].as_str().unwrap_or("no answer");
-                Err(TweakError::Failed(error.to_string()))
-            };
-            let _ = request.reply.send(result);
-            true
+/// Sends a tweak or a long request to the resident and waits while it shows
+/// it works. `Err`: the resident is stuck or gone, and the command is given
+/// back unanswered, so a new resident can do it.
+fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> {
+    match command {
+        Command::Tweak(request) => {
+            let (kind, fields) = tweak_request(&request);
+            match client.request_watching(kind, fields, |_| {}) {
+                Ok(answer) => {
+                    let _ = request.reply.send(tweak_result(&answer));
+                    Ok(())
+                }
+                Err(error) => Err((Command::Tweak(request), error.to_string())),
+            }
         }
-        Err(error) => {
-            let _ = request
-                .reply
-                .send(Err(TweakError::Failed(error.to_string())));
-            false
+        Command::Cleanup(request) => {
+            let progress = request.progress.clone();
+            let answer = client.request_watching(request.kind, request.fields.clone(), |beat| {
+                if let Some(item) = beat["item"].as_str() {
+                    let _ = progress.unbounded_send(item.to_string());
+                }
+            });
+            match answer {
+                Ok(answer) => {
+                    let result = if answer["ok"].as_bool() == Some(true) {
+                        Ok(answer)
+                    } else {
+                        let error = answer["err"].as_str().unwrap_or("no answer");
+                        Err(TweakError::Failed(error.to_string()))
+                    };
+                    let _ = request.reply.send(result);
+                    Ok(())
+                }
+                Err(error) => Err((Command::Cleanup(request), error.to_string())),
+            }
         }
+        Command::Use(_) => Ok(()),
+    }
+}
+
+/// Answers a command no resident with the administrator can do.
+/// Remembers a resident found stuck. One with the administrator still to be
+/// ended is never forgotten for one without, which can do no harm.
+fn note_stuck(stuck: &mut Option<(u32, bool)>, lost: Option<(u32, bool)>) {
+    if !stuck.is_some_and(|(_, admin)| admin) {
+        *stuck = lost;
+    }
+}
+
+/// Nobody waits for its answer any more (the page that asked is gone).
+fn abandoned(command: &Command) -> bool {
+    match command {
+        Command::Tweak(request) => request.reply.is_canceled(),
+        Command::Cleanup(request) => request.reply.is_canceled(),
+        Command::Use(_) => false,
+    }
+}
+
+fn refuse(command: Command) {
+    match command {
+        Command::Tweak(request) => {
+            let _ = request.reply.send(Err(TweakError::NoResident));
+        }
+        Command::Cleanup(request) => {
+            let _ = request.reply.send(Err(TweakError::NoResident));
+        }
+        Command::Use(_) => {}
     }
 }
 
@@ -320,9 +350,25 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
         }
     };
     let mut client: Option<Client> = None;
+    // The process behind `client`, and one found stuck: the next resident
+    // ends it before taking over. Each with whether it has the administrator.
+    let mut current: Option<(u32, bool)> = None;
+    let mut stuck: Option<(u32, bool)> = None;
+    // A request the stuck resident never answered: the next resident with
+    // the administrator does it again (the parts already done cost nothing:
+    // files already deleted, devices already gone, a tweak already applied).
+    let mut pending: Option<Command> = None;
     let mut mode = UiMode::Base;
     loop {
-        match inbox.recv_timeout(PING_EVERY) {
+        let next = match pending.take() {
+            Some(command) if abandoned(&command) => continue,
+            Some(command) if client.is_some() || mode == UiMode::Base => Ok(command),
+            held => {
+                pending = held;
+                inbox.recv_timeout(PING_EVERY)
+            }
+        };
+        match next {
             Ok(Command::Use(wanted)) => {
                 // Only the latest choice counts when several arrived together;
                 // tweaks asked meanwhile were meant for the mode being left.
@@ -330,38 +376,26 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
                 for command in inbox.try_iter() {
                     match command {
                         Command::Use(latest) => mode = latest,
-                        Command::Tweak(request) => {
-                            let _ = request.reply.send(Err(TweakError::NoResident));
-                        }
-                        Command::Cleanup(request) => {
-                            let _ = request.reply.send(Err(TweakError::NoResident));
-                        }
+                        other => refuse(other),
                     }
                 }
             }
-            Ok(Command::Tweak(request)) => {
+            Ok(command) => {
                 // Only a resident with the administrator changes the system.
-                let admin = client.as_mut().filter(|_| mode == UiMode::Pro);
-                if run_tweak(admin, request) {
+                let Some(admin) = client.as_mut().filter(|_| mode == UiMode::Pro) else {
+                    refuse(command);
                     continue;
-                }
-                // A broken pipe mid-request: a late answer would be read as the
-                // next one's, so the resident is treated as lost.
+                };
+                let Err((command, error)) = send(admin, command) else {
+                    continue;
+                };
+                // Stuck or gone mid-request: a late answer would be read as
+                // the next one's, so the resident is treated as lost.
+                pending = Some(command);
+                note_stuck(&mut stuck, current.take());
                 client = None;
                 if mode == UiMode::Pro {
-                    let lost = Blocked::Lost("the resident stopped answering".into());
-                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
-                    continue;
-                }
-            }
-            Ok(Command::Cleanup(request)) => {
-                let admin = client.as_mut().filter(|_| mode == UiMode::Pro);
-                if run_cleanup(admin, request) {
-                    continue;
-                }
-                client = None;
-                if mode == UiMode::Pro {
-                    let lost = Blocked::Lost("the resident stopped answering".into());
+                    let lost = Blocked::Lost(error);
                     let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
                     continue;
                 }
@@ -370,12 +404,14 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
                 let Some(alive) = client.as_mut() else {
                     continue;
                 };
-                if alive.request("ping").is_ok() {
-                    continue;
-                }
+                let error = match alive.request("ping") {
+                    Ok(_) => continue,
+                    Err(error) => error.to_string(),
+                };
+                note_stuck(&mut stuck, current.take());
                 client = None;
                 if mode == UiMode::Pro {
-                    let lost = Blocked::Lost("the resident stopped answering".into());
+                    let lost = Blocked::Lost(error);
                     let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
                     continue;
                 }
@@ -386,16 +422,36 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
             let _ = old.request("quit");
         }
         let _ = report.unbounded_send((mode, Status::Starting));
-        let status = connect(&sid, mode, &mut client);
+        let replace = stuck.map(|(pid, _)| pid);
+        let status = connect(&sid, mode, &mut client, &mut current, replace);
+        // Ended only by a resident with at least its rights: one with the
+        // administrator stays known until a Pro resident ends it, so two
+        // never work at once.
+        if let (Some((_, admin)), Some((_, was_admin))) = (current, stuck)
+            && (admin || !was_admin)
+        {
+            stuck = None;
+        }
         let _ = report.unbounded_send((mode, status));
+    }
+    if let Some(command) = pending {
+        refuse(command);
     }
     if let Some(mut last) = client {
         let _ = last.request("quit");
     }
 }
 
-/// Starts a resident for `mode` and keeps its pipe in `client`.
-fn connect(sid: &str, mode: UiMode, client: &mut Option<Client>) -> Status {
+/// Starts a resident for `mode` and keeps its pipe in `client`, its process
+/// in `current`. `replace`: a stuck resident, which the new one ends first
+/// (from Base it can't end one with the administrator).
+fn connect(
+    sid: &str,
+    mode: UiMode,
+    client: &mut Option<Client>,
+    current: &mut Option<(u32, bool)>,
+    replace: Option<u32>,
+) -> Status {
     let pro = mode == UiMode::Pro;
     if pro && !resident::is_admin_account() {
         return Status::ProBlocked(Blocked::StandardAccount);
@@ -407,9 +463,10 @@ fn connect(sid: &str, mode: UiMode, client: &mut Option<Client>) -> Status {
             Status::Failed(detail)
         }
     };
-    match resident::start(sid, pro) {
+    match resident::start(sid, pro, replace) {
         Ok(started) if started.admin == pro => {
             *client = Some(started.client);
+            *current = Some((started.pid, started.admin));
             Status::Ready
         }
         Ok(mut started) => {

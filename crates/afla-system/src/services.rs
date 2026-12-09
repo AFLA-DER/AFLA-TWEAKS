@@ -2,10 +2,84 @@
 //! A service is started again only if it was running before: one the user or
 //! Windows had stopped or disabled stays as it was (the author's rule of
 //! 9/12/2026).
+//!
+//! Each stopped service is also written to a journal file until it runs
+//! again: a resident ended in the middle of a cleanup (stuck and replaced, or
+//! killed) can't start its services again, so the next resident does it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// How long a service may take to stop or start.
 #[cfg(windows)]
 const WAIT_SECONDS: u64 = 30;
+
+/// The journal's file, and the services stopped and not yet running again.
+static JOURNAL: Mutex<(Option<PathBuf>, Vec<String>)> = Mutex::new((None, Vec::new()));
+
+/// The journal's name in the resident's folder.
+pub const JOURNAL_FILE: &str = "servizi-fermati.txt";
+
+/// Keeps the journal in `dir` from now on (the resident's protected folder).
+pub fn keep_journal(dir: &Path) {
+    if let Ok(mut journal) = JOURNAL.lock() {
+        journal.0 = Some(dir.join(JOURNAL_FILE));
+    }
+}
+
+fn note(name: &str, stopped: bool) {
+    let Ok(mut journal) = JOURNAL.lock() else {
+        return;
+    };
+    let (path, names) = &mut *journal;
+    if stopped {
+        names.push(name.to_string());
+    } else if let Some(at) = names.iter().position(|known| known == name) {
+        names.remove(at);
+    }
+    if let Some(path) = path {
+        let _ = if names.is_empty() {
+            std::fs::remove_file(path).or_else(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            })
+        } else {
+            crate::atomic_file::write(path, names.join("\n").as_bytes())
+        };
+    }
+}
+
+/// Starts the services a resident before this one stopped and left stopped.
+/// Only names that `allowed` accepts: the file is never trusted to name any
+/// service. The journal then keeps only those that failed to start, for the
+/// next resident to try again; says which failed.
+pub fn recover(allowed: impl Fn(&str) -> bool) -> Vec<String> {
+    let path = JOURNAL.lock().ok().and_then(|journal| journal.0.clone());
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut left = Vec::new();
+    let mut failed = Vec::new();
+    for name in text
+        .lines()
+        .map(str::trim)
+        .filter(|name| allowed(name))
+        .rev()
+    {
+        if let Err(error) = start(name) {
+            left.insert(0, name.to_string());
+            failed.push(format!("{name}: {error}"));
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    for name in left {
+        note(&name, true);
+    }
+    failed
+}
 
 /// The services a cleanup stopped. Each one is started again by
 /// `start_again`, or when this goes away for any other reason (an error, a
@@ -19,7 +93,9 @@ impl Stopped {
     pub fn stop(&mut self, name: &str) -> Result<(), String> {
         #[cfg(windows)]
         {
-            match imp::stop(name) {
+            // In the journal once it is known to run and before it is asked
+            // to stop: a resident ended right after still leaves its name.
+            match imp::stop(name, || note(name, true)) {
                 Ok(running) => {
                     if running {
                         self.0.push(name.to_string());
@@ -29,6 +105,8 @@ impl Stopped {
                 Err((asked, error)) => {
                     if asked {
                         self.0.push(name.to_string());
+                    } else {
+                        note(name, false);
                     }
                     Err(error)
                 }
@@ -47,7 +125,7 @@ impl Stopped {
         names
             .into_iter()
             .rev()
-            .filter_map(|name| start(&name).err())
+            .filter_map(|name| start_noted(&name).err())
             .collect()
     }
 }
@@ -55,9 +133,16 @@ impl Stopped {
 impl Drop for Stopped {
     fn drop(&mut self) {
         for name in self.0.drain(..).rev() {
-            let _ = start(&name);
+            let _ = start_noted(&name);
         }
     }
+}
+
+/// Starts a service this cleanup stopped; out of the journal once it runs.
+fn start_noted(name: &str) -> Result<(), String> {
+    start(name)?;
+    note(name, false);
+    Ok(())
 }
 
 /// Starts the service and waits until it runs.
@@ -159,11 +244,14 @@ mod imp {
 
     /// `Ok(true)`: it ran and is now stopped. The error says whether it was
     /// asked to stop all the same.
-    pub fn stop(name: &str) -> Result<bool, (bool, String)> {
+    /// `running` is called once the service is known to run, before it is
+    /// asked to stop.
+    pub fn stop(name: &str, running: impl FnOnce()) -> Result<bool, (bool, String)> {
         let service = open(name).map_err(|error| (false, error))?;
         if state(&service).map_err(|error| (false, error))? == SERVICE_STOPPED {
             return Ok(false);
         }
+        running();
         let mut status = SERVICE_STATUS::default();
         // SAFETY: the status lives until the call returns.
         unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) }
@@ -256,5 +344,37 @@ mod imp {
                 (name.to_lowercase().starts_with(&prefix) && same).then_some(name)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_journal_starts_only_allowed_services_and_keeps_those_that_fail() {
+        let dir = std::env::temp_dir().join(format!("afla-journal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::keep_journal(&dir);
+        let file = dir.join(super::JOURNAL_FILE);
+        // A name the file can't make the resident start, and one it may
+        // (which does not exist, so starting it fails and is reported).
+        std::fs::write(&file, "Spooler\nAFLA-no-such-service").unwrap();
+        let failed = super::recover(|name| name == "AFLA-no-such-service");
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].starts_with("AFLA-no-such-service"));
+        // The one that failed stays for the next resident; Spooler is gone.
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "AFLA-no-such-service"
+        );
+        // The journal follows what is stopped and running again.
+        super::note("wuauserv", true);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "AFLA-no-such-service\nwuauserv"
+        );
+        super::note("wuauserv", false);
+        super::note("AFLA-no-such-service", false);
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
