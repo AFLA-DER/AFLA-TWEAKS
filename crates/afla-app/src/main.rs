@@ -7,6 +7,7 @@ mod backup_page;
 mod cleanup_page;
 mod coming_soon;
 mod downloads;
+mod hardware_page;
 mod home;
 mod i18n;
 mod installer;
@@ -41,6 +42,9 @@ mod widgets;
 mod zoom_bar;
 
 use std::borrow::Cow;
+use std::time::Duration;
+
+use afla_system::protected;
 
 use afla_core::window_state::{MIN_HEIGHT, MIN_WIDTH, WindowState};
 use gpui_kit::component::TitleBar;
@@ -94,6 +98,26 @@ fn window_bounds(state: WindowState) -> WindowBounds {
 
 /// Where the window opens: where the user left it last time, if that place is
 /// still on a connected screen (made to fit inside it); on the first launch,
+/// After a screen changes (a new resolution from the app or from Windows'
+/// settings, a screen unplugged), moves and if needed shrinks the window so no
+/// part of it is left off its screen (the author's request of 11/12/2026).
+fn keep_windows_on_screen(cx: &mut App) {
+    // Windows may resize the window a moment after the change: once more then.
+    const FIT_AGAIN: Duration = Duration::from_millis(700);
+    cx.observe_displays(|event, cx| {
+        if matches!(event, DisplayEvent::Added(_)) {
+            return;
+        }
+        afla_system::display::fit_own_windows();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(FIT_AGAIN).await;
+            cx.update(|_| afla_system::display::fit_own_windows());
+        })
+        .detach();
+    })
+    .detach();
+}
+
 /// maximized, over a centered window that fits the screen when made smaller.
 fn initial_bounds(cx: &App) -> WindowBounds {
     let displays = cx.displays();
@@ -150,6 +174,7 @@ fn display_for(bounds: &WindowBounds, cx: &App) -> Option<DisplayId> {
 }
 
 fn main() {
+    protected::harden_dll_search();
     // No window: checks every registry tweak and exits (see selftest.rs).
     if std::env::args().any(|arg| arg == "--selftest-tweaks") {
         std::process::exit(selftest::run());
@@ -178,20 +203,47 @@ fn main() {
             value("--replace").parse().ok(),
         ));
     }
+    // The protected copy (afla_system::protected): the resident its task
+    // starts, for the user it runs as, and the elevated setup and removal.
+    if all_args.iter().any(|arg| arg == protected::TASK_ARG) {
+        protected::detach_console();
+        let own = afla_system::resident::current_sid().unwrap_or_default();
+        std::process::exit(afla_system::resident::serve(
+            &own,
+            protected::TASK_TOKEN,
+            0,
+            None,
+        ));
+    }
+    if let Some(at) = all_args
+        .iter()
+        .position(|arg| arg == protected::INSTALL_ARG)
+    {
+        let sid = all_args.get(at + 1).map_or("", String::as_str);
+        std::process::exit(protected::install(sid));
+    }
+    if all_args.iter().any(|arg| arg == protected::REMOVE_ARG) {
+        std::process::exit(protected::remove());
+    }
     if all_args
         .iter()
         .any(|arg| arg == afla_system::resident::REPORT_ARG)
     {
         std::process::exit(afla_system::resident::write_report());
     }
-    if all_args.iter().any(|arg| arg == resident_probe::TWEAK_ARG) {
-        std::process::exit(resident_probe::tweak(&all_args));
-    }
-    if all_args.iter().any(|arg| arg == resident_probe::SWITCH_ARG) {
-        std::process::exit(resident_probe::switch(&all_args));
-    }
-    if all_args.iter().any(|arg| arg == resident_probe::ARG) {
-        std::process::exit(resident_probe::run(&all_args));
+    // Development builds only: with the protected copy on, a probe would get
+    // the elevated resident from the task without Windows' request and change
+    // a tweak without a click.
+    if cfg!(debug_assertions) {
+        if all_args.iter().any(|arg| arg == resident_probe::TWEAK_ARG) {
+            std::process::exit(resident_probe::tweak(&all_args));
+        }
+        if all_args.iter().any(|arg| arg == resident_probe::SWITCH_ARG) {
+            std::process::exit(resident_probe::switch(&all_args));
+        }
+        if all_args.iter().any(|arg| arg == resident_probe::ARG) {
+            std::process::exit(resident_probe::run(&all_args));
+        }
     }
     // No window: the cleanup that runs once the app has closed (cleanup_page.rs).
     if let Some(at) = all_args
@@ -247,6 +299,7 @@ fn main() {
             updates::check(cx);
             downloads::init(cx);
             schedule::init(cx, scheduled || startup, minimized);
+            keep_windows_on_screen(cx);
 
             // Development builds only: AFLA_DEV_LIST_DISPLAYS=1 prints the screens as
             // GPUI sees them and the bounds the window would get, then quits.

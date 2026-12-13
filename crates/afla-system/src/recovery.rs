@@ -134,6 +134,35 @@ pub fn write_kit_to(dir: &Path, kit: &EmergencyKit) -> Result<(), String> {
     write("LEGGIMI.txt", readme().as_bytes())
 }
 
+/// The log of every change the resident made with the administrator, one
+/// JSON line each. Only the elevated resident writes it, in the kit folder
+/// (administrators write, users only read): a program running as the user
+/// can't add, change or erase a line.
+pub const ADMIN_LOG: &str = "registro-amministratore.jsonl";
+
+/// [`ADMIN_LOG`] in the kit folder.
+pub fn admin_log_path() -> PathBuf {
+    kit_dir().join(ADMIN_LOG)
+}
+
+/// Adds one line to [`ADMIN_LOG`] in `dir`, securing the folder first.
+pub fn append_admin_log(dir: &Path, line: &str) -> Result<(), String> {
+    use std::io::Write;
+    imp::secure_folder(dir)?;
+    let path = dir.join(ADMIN_LOG);
+    // Never through a link a user could have left (the folder is the
+    // administrators' anyway).
+    if std::fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_file()) {
+        return Err(format!("{}: not a plain file", path.display()));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    writeln!(file, "{line}").map_err(|error| format!("{}: {error}", path.display()))
+}
+
 #[cfg(not(windows))]
 mod imp {
     use std::path::Path;

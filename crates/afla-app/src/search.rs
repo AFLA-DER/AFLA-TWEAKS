@@ -218,7 +218,7 @@ impl SettingAnchor {
                 "posizione position menu sinistra left destra right alto top barra bar"
             }
             Self::Sidebar => {
-                "menu laterale sidebar icone icons fluttuante floating larghezza width nascondi hide"
+                "menu laterale sidebar icone icons fluttuante floating larghezza width nascondi hide maniglia handle"
             }
             Self::Shortcut => {
                 "scorciatoia shortcut tasti keys tastiera keyboard menu fluttuante floating ctrl"
@@ -247,7 +247,7 @@ impl SettingAnchor {
             Self::Presets => "preset profili profiles salva save esporta export importa import",
             Self::Refresh => "aggiornamento refresh frequenza interval monitor dati data",
             Self::Permissions => {
-                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry"
+                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected"
             }
             Self::About => {
                 "informazioni about info versione version licenza license autore author community discord dona donate"
@@ -309,7 +309,9 @@ fn page_keywords(page: Page) -> &'static str {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system"
         }
         Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
-        Page::Hardware => "hardware cpu gpu ram scheda video componenti components",
+        Page::Hardware => {
+            "hardware cpu gpu ram scheda video componenti components monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
+        }
         Page::Backup => "backup ripristina restore esporta export importa import salva save",
         Page::Logs => {
             "logs log registro errori errors cronologia history eventi events codice code"

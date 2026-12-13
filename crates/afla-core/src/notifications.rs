@@ -43,6 +43,9 @@ pub enum NotificationKind {
         done: Vec<String>,
         failed: Vec<String>,
     },
+    /// The resident made a change with the administrator that this window
+    /// did not ask for (11/12/2026): what changed and the program that asked.
+    AdminElsewhere { what: String, program: String },
 }
 
 /// What was done to programs.

@@ -234,39 +234,49 @@ impl AflaApp {
             ),
             TitleItem::Back => self.history_button(true, ui, tr, s, cx),
             TitleItem::Forward => self.history_button(false, ui, tr, s, cx),
-            // A click opens "What's new" (the user's request, 28/11/2026).
-            TitleItem::Version => self
-                .draggable(
-                    div()
-                        .id("title-version")
-                        .role(Role::Button)
-                        .aria_label(tr.whats_new_open)
-                        .safe_tooltip(cx, move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tr.whats_new_open)
-                                .build(window, cx)
-                        })
-                        .h(size_px(30.))
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .rounded(px(R_CONTROL))
-                        .cursor_pointer()
-                        .hover(|style| style.opacity(0.8))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_whats_new();
-                            cx.notify();
-                        })),
-                    item,
-                    IconName::Tag,
-                    &ui.p,
-                    cx,
-                )
-                .child(badge(
-                    concat!("v", env!("CARGO_PKG_VERSION")),
-                    Tone::Neutral,
-                    &ui.p,
-                ))
-                .into_any_element(),
+            // Only while a newer version is known: a button that opens its
+            // notes, to update or put it off (10/12/2026, the user's request;
+            // until then the version number stood here and opened "What's new",
+            // now in Settings › About).
+            TitleItem::Version => match crate::updates::offered(cx) {
+                Some(offer) => self
+                    .draggable(
+                        div()
+                            .id("title-version")
+                            .role(Role::Button)
+                            .aria_label(tr.update_pill_tip)
+                            .safe_tooltip(cx, move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(tr.update_pill_tip)
+                                    .build(window, cx)
+                            })
+                            .h(size_px(26.))
+                            .px_2()
+                            .gap_1()
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(ui.p.red.opacity(0.14))
+                            .border_1()
+                            .border_color(ui.p.red.opacity(0.45))
+                            .text_color(ui.p.red_text)
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(|style| style.opacity(0.85))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.show_update = true;
+                                cx.notify();
+                            })),
+                        item,
+                        IconName::Download,
+                        &ui.p,
+                        cx,
+                    )
+                    .child(Icon::new(IconName::Download).size(size_px(14.)))
+                    .child(tr.update_pill.replace("{version}", &offer.version))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
             // Drawn in the middle by `render_title_bar`.
             TitleItem::Search => div().into_any_element(),
             // They step aside on the home page; back elsewhere, they fade in.
@@ -349,7 +359,7 @@ impl AflaApp {
             TitleItem::Notifications => self.show_notifications(cx),
             TitleItem::Downloads => self.toggle_title_panel(TitlePanel::Downloads, cx),
             TitleItem::Profile => self.toggle_title_panel(TitlePanel::Profile, cx),
-            TitleItem::Version => self.open_whats_new(),
+            TitleItem::Version => self.show_update = true,
             _ => {}
         }
         cx.notify();
@@ -524,7 +534,12 @@ impl AflaApp {
             cx,
             |this, _, cx| this.show_notifications(cx),
         );
-        let panel = open.then(|| self.notifications_panel(ui, tr, cx));
+        // A new resolution or rate waiting for "Keep" opens its panel here,
+        // over the list, on any page.
+        let panel = match self.keep_popover(ui, tr, cx) {
+            Some(keep) => Some(keep),
+            None => open.then(|| self.notifications_panel(ui, tr, cx)),
+        };
         with_popover(
             button,
             (unread > 0).then_some(unread),
@@ -582,6 +597,10 @@ impl AflaApp {
                     item.kind,
                     afla_core::notifications::NotificationKind::UpdateInstalled { .. }
                 );
+                let opens_update = matches!(
+                    item.kind,
+                    afla_core::notifications::NotificationKind::UpdateAvailable { .. }
+                );
                 let opens_backup = matches!(
                     item.kind,
                     afla_core::notifications::NotificationKind::BackupDue { .. }
@@ -601,6 +620,10 @@ impl AflaApp {
                         notifications::mark_read(cx, id);
                         if opens_news {
                             this.open_whats_new();
+                            this.title_panel = None;
+                        }
+                        if opens_update {
+                            this.show_update = true;
                             this.title_panel = None;
                         }
                         if opens_backup {
@@ -719,18 +742,20 @@ impl AflaApp {
             |this, _, cx| this.toggle_title_panel(TitlePanel::Downloads, cx),
         );
         let panel = open.then(|| self.downloads_panel(ui, tr, cx));
+        let progress = downloads_in_progress(cx);
+        // While the ring shows the progress, no number over it (the author, 10/12).
         let button = with_popover(
             button,
-            (active > 0).then_some(active),
+            (active > 0 && progress.is_none()).then_some(active),
             panel,
             on_right,
             &ui.p,
         );
-        match downloads_in_progress(cx) {
+        match progress {
             Some(progress) => div()
                 .relative()
                 .child(button)
-                .child(download_meter("downloads-meter", progress, ui))
+                .child(download_meter("downloads-meter", progress, METER_INSIDE, ui))
                 .into_any_element(),
             None => button,
         }
@@ -739,16 +764,34 @@ impl AflaApp {
     fn downloads_panel(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
         let p = ui.p;
         let list = downloads::downloads(cx).to_vec();
+        // The speed of everything downloading now, beside the title.
+        let speeds: Vec<f64> = list
+            .iter()
+            .filter(|download| download.state == DownloadState::Downloading)
+            .filter_map(|download| download.speed)
+            .collect();
+        let speed =
+            (!speeds.is_empty()).then(|| afla_core::format::speed(speeds.iter().sum::<f64>()));
         let header = h_flex()
             .px_4()
             .py_3()
+            .justify_between()
             .border_b_1()
             .border_color(p.border)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr.downloads_title),
-            );
+            )
+            .when_some(speed, |header, speed| {
+                header.child(
+                    h_flex()
+                        .gap_1()
+                        .text_color(p.muted)
+                        .child(Icon::new(IconName::ArrowDown).size(size_px(13.)))
+                        .child(speed),
+                )
+            });
         let body = if list.is_empty() {
             empty_state(
                 IconName::Download,
@@ -815,6 +858,24 @@ impl AflaApp {
         crate::motion::pop_in(panel, "downloads-panel-in", -crate::motion::POP_SHIFT, ui.m)
     }
 
+    /// Whether the notifications bell is in the title bar: not when hidden in
+    /// the settings, nor on the home page while its widget shows the list.
+    fn bell_shown(&self, s: Settings) -> bool {
+        s.title_bar.is_visible(TitleItem::Notifications)
+            && !self.shown_on_home(TitleItem::Notifications, s)
+    }
+
+    /// The panel of a new resolution or rate waiting for "Keep", if any.
+    fn keep_popover(
+        &self,
+        ui: &Ui,
+        tr: &'static Tr,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let keep = self.hardware_keep_panel(ui, tr, cx)?;
+        Some(popover_panel(380., &ui.p).child(keep).into_any_element())
+    }
+
     // ------------------------------------------------------------ Profile
 
     fn profile_button(
@@ -827,9 +888,16 @@ impl AflaApp {
         let p = ui.p;
         let key = "profile-button";
         let s = settings(cx);
+        // Without the bell, the panel of a change waiting for "Keep" opens here.
+        let keep = if self.bell_shown(s) {
+            None
+        } else {
+            self.keep_popover(ui, tr, cx)
+        };
         // A hidden button's panel (notifications, downloads) opens under the profile,
         // where its row is.
         let panel = match self.title_panel {
+            _ if keep.is_some() => keep,
             Some(TitlePanel::Profile) => Some(self.profile_panel(ui, tr, s, cx)),
             Some(TitlePanel::Notifications)
                 if !s.title_bar.is_visible(TitleItem::Notifications) =>
@@ -879,18 +947,17 @@ impl AflaApp {
         };
         let button = glow(button, key, GlowKind::Control, rest, ui, cx);
         // With the downloads button hidden, the profile shows the downloads in
-        // progress: their number, a falling arrow and the progress bar under it.
+        // progress: a falling arrow and the ring around it.
         let progress = (!s.title_bar.is_visible(TitleItem::Downloads))
             .then(|| downloads_in_progress(cx))
             .flatten();
-        let count = progress.map(|_| downloads::active_count(cx));
-        let button = with_popover(button, count, panel, on_right, &p);
+        let button = with_popover(button, None, panel, on_right, &p);
         match progress {
             Some(progress) => div()
                 .relative()
                 .child(button)
                 .child(download_arrow(ui))
-                .child(download_meter("profile-download-meter", progress, ui))
+                .child(download_meter("profile-download-meter", progress, METER_AROUND, ui))
                 .into_any_element(),
             None => button,
         }
@@ -968,6 +1035,8 @@ impl AflaApp {
             |this, _, cx| this.navigate(Page::Backup, cx),
         );
         // Buttons hidden from the title bar are still one click away here.
+        // The update notice only while there is an update.
+        let has_update = crate::updates::offered(cx).is_some();
         let hidden: Vec<AnyElement> = [
             TitleItem::Menu,
             TitleItem::Back,
@@ -979,6 +1048,7 @@ impl AflaApp {
         ]
         .into_iter()
         .filter(|item| !s.title_bar.is_visible(*item))
+        .filter(|item| *item != TitleItem::Version || has_update)
         .map(|item| {
             let (icon, label) = item_look(item, tr);
             let key = match item {
@@ -1012,7 +1082,7 @@ impl AflaApp {
                     }
                     TitleItem::Version => {
                         this.title_panel = None;
-                        this.open_whats_new();
+                        this.show_update = true;
                     }
                     TitleItem::Search => {
                         this.title_panel = None;
@@ -2182,7 +2252,7 @@ fn item_look(item: TitleItem, tr: &'static Tr) -> (IconName, &'static str) {
         TitleItem::Menu => (IconName::PanelLeft, tr.title_item_menu),
         TitleItem::Back => (IconName::ArrowLeft, tr.title_item_back),
         TitleItem::Forward => (IconName::ArrowRight, tr.title_item_forward),
-        TitleItem::Version => (IconName::Tag, tr.title_item_version),
+        TitleItem::Version => (IconName::Download, tr.title_item_version),
         TitleItem::Search => (IconName::Search, tr.title_item_search),
         TitleItem::Notifications => (IconName::Bell, tr.notifications_tooltip),
         TitleItem::Downloads => (IconName::Download, tr.downloads_tooltip),
@@ -2398,81 +2468,72 @@ fn downloads_in_progress(cx: &App) -> Option<f32> {
     (!active.is_empty()).then(|| active.iter().sum::<f32>() / active.len() as f32)
 }
 
-/// One pass of the light along the download bar, and one pulse of its head
-/// and one sway of the profile's arrow, at 1x (ms).
-pub(super) const DOWNLOAD_SWEEP_MS: f32 = 1600.;
+/// One sway of the profile's download arrow, at 1x (ms).
+pub(super) const DOWNLOAD_SWEEP_MS: f32 = 1000.;
 
-/// Under a title-bar button while something downloads: a thin red bar with
-/// the progress (redone on 1/12/2026 at the author's request). The filled part
-/// goes from deep to bright red, its head glows, and a soft light passes along
-/// it (inside it only), at an even pace: it shows the work goes on (the
-/// design skills: constant motion is linear; the head no longer breathes,
-/// repeating motion is kept to one). With animations Minimal or Off it stands
-/// still (DESIGN-SYSTEM.md §10).
-pub(super) fn download_meter(id: &'static str, progress: f32, ui: &Ui) -> AnyElement {
+/// Around a title-bar button while something downloads: a grey ring that fills
+/// with red, clockwise from the top, as the download goes on (10/12/2026, the
+/// user's request: it replaced the thin bar under the button). It stands still:
+/// the filling itself shows the work goes on.
+/// Inside a square button, 3 px from its edge: the button keeps its own
+/// outline and red glow under the mouse (11/12/2026, the author: the ring
+/// around the button was too big and covered the glow).
+pub(super) const METER_INSIDE: f32 = 3.;
+/// Around the round profile picture, 2 px out.
+pub(super) const METER_AROUND: f32 = -2.;
+
+pub(super) fn download_meter(
+    id: &'static str,
+    progress: f32,
+    inset: f32,
+    ui: &Ui,
+) -> AnyElement {
     let p = ui.p;
-    let m = ui.m;
-    let share = progress.clamp(0.06, 1.);
-    // The light: clear, then a soft white, then clear again.
-    let light = h_flex()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .w(relative(0.6))
-        .child(div().flex_1().h_full().bg(linear_gradient(
-            90.,
-            linear_color_stop(gpui_kit::white().opacity(0.), 0.),
-            linear_color_stop(gpui_kit::white().opacity(0.32), 1.),
-        )))
-        .child(div().flex_1().h_full().bg(linear_gradient(
-            90.,
-            linear_color_stop(gpui_kit::white().opacity(0.32), 0.),
-            linear_color_stop(gpui_kit::white().opacity(0.), 1.),
-        )));
-    let mut fill = div()
-        .relative()
-        .h_full()
-        .w(relative(share))
-        .rounded_full()
-        .overflow_hidden()
-        .bg(linear_gradient(
-            90.,
-            linear_color_stop(p.red_fill.opacity(0.75), 0.),
-            linear_color_stop(p.red, 1.),
-        ));
-    let head = div()
-        .absolute()
-        .top(px(-1.))
-        .left(relative(share))
-        .ml(px(-3.))
-        .size(px(5.))
-        .rounded_full()
-        .bg(p.red);
-    let glow = move |strength: f32| {
-        vec![crate::widgets::glow_shadow(
-            p.red.opacity(strength * p.glow_factor),
-            6.,
-            false,
-        )]
-    };
-    if m.full() {
-        fill = fill.child(light.with_animation(
-            id,
-            Animation::new(m.ms(DOWNLOAD_SWEEP_MS)).repeat(),
-            |light, t| light.left(relative(-0.6 + 1.6 * t)),
-        ));
-    }
-    let head = head.shadow(glow(0.6));
+    let share = progress.clamp(0.02, 1.);
+    let track = p.border_strong;
+    let fill = p.red;
+    let ring = canvas(
+        |_, _, _| {},
+        move |area, _, window, _| {
+            let width = 2.;
+            let center = area.center();
+            let radius = f32::from(area.size.width.min(area.size.height)) / 2. - width / 2.;
+            // A circle (or part of one) as short straight steps, from the top.
+            let arc = |turn: f32| {
+                let steps = ((96. * turn).ceil() as usize).max(2);
+                let mut path = PathBuilder::stroke(px(width));
+                for step in 0..=steps {
+                    let angle = std::f32::consts::TAU * turn * step as f32 / steps as f32
+                        - std::f32::consts::FRAC_PI_2;
+                    let at = point(
+                        center.x + px(radius * angle.cos()),
+                        center.y + px(radius * angle.sin()),
+                    );
+                    if step == 0 {
+                        path.move_to(at);
+                    } else {
+                        path.line_to(at);
+                    }
+                }
+                path.build().ok()
+            };
+            if let Some(path) = arc(1.) {
+                window.paint_path(path, track);
+            }
+            if let Some(path) = arc(share) {
+                window.paint_path(path, fill);
+            }
+        },
+    )
+    .size_full();
     div()
+        .id(id)
         .absolute()
-        .left(px(4.))
-        .right(px(4.))
-        .bottom(px(-5.))
-        .h(px(3.))
-        .rounded_full()
-        .bg(p.track)
-        .child(fill)
-        .child(head)
+        .top(size_px(inset))
+        .left(size_px(inset))
+        .right(size_px(inset))
+        .bottom(size_px(inset))
+        .child(ring)
         .into_any_element()
 }
 
@@ -2492,7 +2553,7 @@ pub(super) fn download_arrow(ui: &Ui) -> AnyElement {
         arrow
             .with_animation(
                 "profile-download-arrow",
-                Animation::new(m.ms(1000.)).repeat(),
+                Animation::new(m.ms(DOWNLOAD_SWEEP_MS)).repeat(),
                 // Falls from above, fades out at the bottom.
                 |arrow, t| arrow.top(px(-6. + 10. * t)).opacity(1. - t * t),
             )

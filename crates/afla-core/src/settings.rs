@@ -97,6 +97,60 @@ pub enum ViewLayout {
     Tiles,
 }
 
+/// The Optimization page's own choices, kept across restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptimizeView {
+    /// Which optimizations the page lists.
+    pub filter: crate::tweaks::TweakFilter,
+    /// The badges under each optimization show their names, not only their
+    /// icons: on by default in Base mode, off in Pro mode.
+    pub labels_base: bool,
+    pub labels_pro: bool,
+    /// "Apply in one go" turns on everything up to this risk level
+    /// (0 safe ... 3 high; Base mode stops at 1).
+    pub apply_level: u8,
+}
+
+impl Default for OptimizeView {
+    fn default() -> Self {
+        Self {
+            filter: crate::tweaks::TweakFilter::All,
+            labels_base: true,
+            labels_pro: false,
+            apply_level: 0,
+        }
+    }
+}
+
+impl OptimizeView {
+    /// The highest risk "apply in one go" reaches in this mode.
+    pub fn apply_level_in(&self, mode: UiMode) -> usize {
+        let max = match mode {
+            UiMode::Base => 1,
+            UiMode::Pro => 3,
+        };
+        usize::from(self.apply_level).min(max)
+    }
+
+    /// Whether the badges show their names in this mode.
+    pub fn labels(&self, mode: UiMode) -> bool {
+        match mode {
+            UiMode::Base => self.labels_base,
+            UiMode::Pro => self.labels_pro,
+        }
+    }
+
+    /// The filter in this mode: one Base mode does not offer lists them all.
+    pub fn filter_in(&self, mode: UiMode) -> crate::tweaks::TweakFilter {
+        if crate::tweaks::TweakFilter::of_mode(mode).contains(&self.filter) {
+            self.filter
+        } else {
+            crate::tweaks::TweakFilter::All
+        }
+    }
+}
+
 /// Where the search opens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +160,31 @@ pub enum SearchBarMode {
     Top,
     /// A floating panel in the middle of the window.
     Center,
+}
+
+/// The small bar on the window's edge that shows where the floating menu
+/// opens (10/12/2026, the user's request): its size, or hidden. Hidden, the
+/// edge still opens the menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuHandle {
+    Hidden,
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl MenuHandle {
+    /// Length of the bar in pixels; none when hidden.
+    pub fn length(self) -> Option<f32> {
+        match self {
+            MenuHandle::Hidden => None,
+            MenuHandle::Small => Some(40.),
+            MenuHandle::Medium => Some(72.),
+            MenuHandle::Large => Some(120.),
+        }
+    }
 }
 
 /// Where the navigation menu sits.
@@ -469,6 +548,9 @@ pub struct Settings {
     pub menu_position: MenuPosition,
     /// The docked style (full or icons) to go back to when the floating menu is turned off.
     pub docked_style: SidebarMode,
+    /// The floating menu's bar on the window's edge (since 10/12/2026).
+    #[serde(default)]
+    pub menu_handle: MenuHandle,
     pub font: FontChoice,
     /// Size of text, spacing and controls, in percent (25-200; 100 = 14 px text).
     #[serde(alias = "text_size", deserialize_with = "text_scale_from_json")]
@@ -501,6 +583,9 @@ pub struct Settings {
     pub programs: ProgramsView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
     pub optimize_layout: ViewLayout,
+    /// The Optimization page's filter and badge names (since 9/12/2026).
+    #[serde(default)]
+    pub optimize: OptimizeView,
     /// The Cleanup page: which items are ticked (PRD §6.3).
     #[serde(default)]
     pub cleanup: crate::cleanup::CleanupChoice,
@@ -530,6 +615,7 @@ impl Default for Settings {
             search_bar: SearchBarMode::default(),
             menu_position: MenuPosition::default(),
             docked_style: SidebarMode::Expanded,
+            menu_handle: MenuHandle::default(),
             font: FontChoice::default(),
             text_scale: TEXT_SCALE_DEFAULT,
             menu_shortcut: Shortcut::default(),
@@ -545,6 +631,7 @@ impl Default for Settings {
             processes: ProcessView::default(),
             programs: ProgramsView::default(),
             optimize_layout: ViewLayout::default(),
+            optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice::default(),
             logs: LogFilter::default(),
             shortcuts_version: 1,
@@ -722,6 +809,7 @@ mod tests {
             search_bar: SearchBarMode::Center,
             menu_position: MenuPosition::Right,
             docked_style: SidebarMode::Compact,
+            menu_handle: MenuHandle::Large,
             font: FontChoice::Bahnschrift,
             text_scale: 135,
             menu_shortcut: Shortcut::parse("ctrl-shift-m").unwrap(),
@@ -759,6 +847,7 @@ mod tests {
                 ..ProgramsView::default()
             },
             optimize_layout: ViewLayout::Grid,
+            optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice {
                 user_temp: false,
                 thumbnails: true,
@@ -776,6 +865,39 @@ mod tests {
     #[test]
     fn invalid_json_gives_defaults() {
         assert_eq!(Settings::from_json("not json"), Settings::default());
+    }
+
+    #[test]
+    fn old_files_get_the_optimization_view_defaults() {
+        let old = Settings::from_json(r#"{ "optimize_layout": "grid" }"#);
+        assert_eq!(old.optimize_layout, ViewLayout::Grid);
+        assert_eq!(old.optimize, OptimizeView::default());
+        assert!(old.optimize.labels(UiMode::Base));
+        assert!(!old.optimize.labels(UiMode::Pro));
+    }
+
+    #[test]
+    fn the_optimization_view_survives_a_restart() {
+        let mut settings = Settings::default();
+        settings.optimize.filter = crate::tweaks::TweakFilter::Reverted;
+        settings.optimize.labels_pro = true;
+        settings.optimize.labels_base = false;
+        settings.optimize.apply_level = 2;
+        let again = Settings::from_json(&settings.to_json());
+        assert_eq!(again.optimize, settings.optimize);
+        // A Pro-only filter lists everything in Base mode.
+        assert_eq!(
+            again.optimize.filter_in(UiMode::Base),
+            crate::tweaks::TweakFilter::All
+        );
+        assert_eq!(
+            again.optimize.filter_in(UiMode::Pro),
+            crate::tweaks::TweakFilter::Reverted
+        );
+        // Base mode reaches the low risk at most.
+        settings.optimize.apply_level = 3;
+        assert_eq!(settings.optimize.apply_level_in(UiMode::Base), 1);
+        assert_eq!(settings.optimize.apply_level_in(UiMode::Pro), 3);
     }
 
     #[test]

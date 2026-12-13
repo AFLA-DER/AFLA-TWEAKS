@@ -42,16 +42,41 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-/// The version name in a GitHub "latest release" answer ("tag_name").
-pub fn latest_tag(json: &str) -> Option<String> {
+/// The latest release in a GitHub "latest release" answer: its version name
+/// ("tag_name"), its notes ("body", the text the author wrote, at most 6000
+/// characters) and its page ("html_url", kept only when it is a GitHub
+/// address: the update button opens it in the browser).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LatestRelease {
+    pub tag: String,
+    pub notes: String,
+    pub page: Option<String>,
+}
+
+pub fn latest_release(json: &str) -> Option<LatestRelease> {
     #[derive(Deserialize)]
     struct Release {
         tag_name: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        html_url: Option<String>,
     }
-    serde_json::from_str::<Release>(json)
-        .ok()
-        .map(|release| release.tag_name)
-        .filter(|tag| parse_version(tag).is_some())
+    let release = serde_json::from_str::<Release>(json).ok()?;
+    parse_version(&release.tag_name)?;
+    Some(LatestRelease {
+        tag: release.tag_name,
+        notes: release
+            .body
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(6000)
+            .collect(),
+        page: release
+            .html_url
+            .filter(|url| url.starts_with("https://github.com/")),
+    })
 }
 
 #[cfg(test)]
@@ -77,11 +102,18 @@ mod tests {
     }
 
     #[test]
-    fn the_tag_comes_from_the_release() {
-        let json = r#"{"tag_name":"v0.0.2","name":"AFLA TWEAKS 0.0.2","draft":false}"#;
-        assert_eq!(latest_tag(json).as_deref(), Some("v0.0.2"));
-        assert_eq!(latest_tag(r#"{"message":"Not Found"}"#), None);
-        assert_eq!(latest_tag("<html>"), None);
+    fn the_tag_notes_and_page_come_from_the_release() {
+        let json = r#"{"tag_name":"v0.0.2","name":"AFLA TWEAKS 0.0.2","draft":false,"body":" Faster.\n","html_url":"https://github.com/AFLA-DER/AFLA-TWEAKS/releases/tag/v0.0.2"}"#;
+        let release = latest_release(json).unwrap();
+        assert_eq!(release.tag, "v0.0.2");
+        assert_eq!(release.notes, "Faster.");
+        assert!(release.page.is_some());
+        let elsewhere = r#"{"tag_name":"v0.0.2","html_url":"https://example.com/x"}"#;
+        assert_eq!(latest_release(elsewhere).unwrap().page, None);
+        assert_eq!(latest_release(elsewhere).unwrap().notes, "");
+        assert_eq!(latest_release(r#"{"message":"Not Found"}"#), None);
+        assert_eq!(latest_release(r#"{"tag_name":"latest"}"#), None);
+        assert_eq!(latest_release("<html>"), None);
     }
 
     #[test]

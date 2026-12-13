@@ -3,9 +3,9 @@
 
 use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB};
 use afla_core::settings::{
-    ANIMATION_SPEEDS, AnimationLevel, Consent, FontChoice, InternetUse, Language, MenuPosition,
-    REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut, ShortcutAction, Shortcuts,
-    SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
+    ANIMATION_SPEEDS, AnimationLevel, Consent, FontChoice, InternetUse, Language, MenuHandle,
+    MenuPosition, REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut, ShortcutAction,
+    Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
 };
 use afla_core::title_bar::TitleItem;
 use afla_core::updates::UpdateMode;
@@ -26,8 +26,9 @@ use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, Rest, Tone, Ui, badge, body_text, button,
-    card, choice_card, flash_card, glow, icon_badge, id2, link_button, list_row, notice_banner,
-    page, page_header, row_text, section_title, segmented, segmented_with_fonts, size_px,
+    card, choice_card, eyebrow, flash_card, glow, icon_badge, id2, link_button, list_row,
+    notice_banner, page, page_header, row_text, section_title, segmented, segmented_with_fonts,
+    size_px,
 };
 
 /// Width of the list of parts on the left.
@@ -62,6 +63,31 @@ impl SettingsTab {
         SettingsTab::Permissions,
         SettingsTab::About,
     ];
+
+    /// The parts in three groups with a small title, like the sections of
+    /// the side menu.
+    pub fn groups(tr: &'static Tr) -> [(&'static str, &'static [SettingsTab]); 3] {
+        [
+            (
+                tr.settings_group_personal,
+                &[
+                    SettingsTab::Appearance,
+                    SettingsTab::Accessibility,
+                    SettingsTab::Home,
+                    SettingsTab::Shortcuts,
+                    SettingsTab::Account,
+                ],
+            ),
+            (
+                tr.settings_group_features,
+                &[SettingsTab::Downloads, SettingsTab::Backup],
+            ),
+            (
+                tr.settings_group_app,
+                &[SettingsTab::Permissions, SettingsTab::About],
+            ),
+        ]
+    }
 
     pub fn id(self) -> &'static str {
         match self {
@@ -149,7 +175,10 @@ pub fn render(
         }
         SettingsTab::Accessibility => accessibility_tab(app, ui, tr, s, cx),
         SettingsTab::Permissions => {
-            vec![(permissions_section(ui, tr, s, cx), "settings-permissions")]
+            vec![(
+                permissions_section(app, ui, tr, s, cx),
+                "settings-permissions",
+            )]
         }
         SettingsTab::About => vec![
             (about_section(ui, tr, s, cx), "settings-about"),
@@ -201,37 +230,45 @@ fn nav(
 ) -> impl IntoElement {
     let p = ui.p;
     let mut list = v_flex().gap_1();
-    for tab in SettingsTab::ALL {
-        let key = format!("settings-tab-{}", tab.id());
-        let active = tab == current;
-        let lit = active || ui.hover.is(&key);
-        let item = h_flex()
-            .id(ElementId::Name(key.clone().into()))
-            .h(size_px(38.))
-            .px_3()
-            .gap_3()
-            .items_center()
-            .rounded(px(R_CONTROL))
-            .border_1()
-            .text_sm()
-            .cursor_pointer()
-            .text_color(if lit { p.text } else { p.muted })
-            .when(active, |item| item.font_weight(FontWeight::SEMIBOLD))
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.show_settings_tab(tab, cx)),
-            )
-            .child(Icon::new(tab.icon()).size(size_px(17.)).text_color(if lit {
-                p.red
+    for (at, (group, tabs)) in SettingsTab::groups(tr).into_iter().enumerate() {
+        list = list.child(
+            eyebrow(group, &p)
+                .px_3()
+                .pb_1()
+                .when(at > 0, |title| title.pt_3()),
+        );
+        for &tab in tabs {
+            let key = format!("settings-tab-{}", tab.id());
+            let active = tab == current;
+            let lit = active || ui.hover.is(&key);
+            let item = h_flex()
+                .id(ElementId::Name(key.clone().into()))
+                .h(size_px(38.))
+                .px_3()
+                .gap_3()
+                .items_center()
+                .rounded(px(R_CONTROL))
+                .border_1()
+                .text_sm()
+                .cursor_pointer()
+                .text_color(if lit { p.text } else { p.muted })
+                .when(active, |item| item.font_weight(FontWeight::SEMIBOLD))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.show_settings_tab(tab, cx)),
+                )
+                .child(Icon::new(tab.icon()).size(size_px(17.)).text_color(if lit {
+                    p.red
+                } else {
+                    p.dim
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(tab.title(tr)));
+            let rest = if active {
+                Rest::selected(&p)
             } else {
-                p.dim
-            }))
-            .child(div().flex_1().min_w_0().truncate().child(tab.title(tr)));
-        let rest = if active {
-            Rest::selected(&p)
-        } else {
-            Rest::on(p.surface)
-        };
-        list = list.child(glow(item, key, GlowKind::Control, rest, ui, cx));
+                Rest::on(p.surface)
+            };
+            list = list.child(glow(item, key, GlowKind::Control, rest, ui, cx));
+        }
     }
     let title = Page::Settings.info(s.language, s.mode).title;
     v_flex()
@@ -390,6 +427,19 @@ fn appearance_tab(
         cx,
         |mode, cx| settings_store::update(cx, |s| s.sidebar = mode),
     );
+    let handle = segmented(
+        "menu-handle",
+        vec![
+            (MenuHandle::Hidden, tr.menu_handle_sizes[0].into()),
+            (MenuHandle::Small, tr.menu_handle_sizes[1].into()),
+            (MenuHandle::Medium, tr.menu_handle_sizes[2].into()),
+            (MenuHandle::Large, tr.menu_handle_sizes[3].into()),
+        ],
+        s.menu_handle,
+        ui,
+        cx,
+        |handle, cx| settings_store::update(cx, |s| s.menu_handle = handle),
+    );
     let shortcut = shortcut_control(app, ui, tr, s, cx);
     let menu = section(tr.menu, &p)
         .child(
@@ -399,6 +449,9 @@ fn appearance_tab(
                 .child(positions),
         )
         .child(row(tr.sidebar, tr.sidebar_desc, sidebar, &p))
+        .when(s.sidebar == SidebarMode::Floating, |menu| {
+            menu.child(row(tr.menu_handle, tr.menu_handle_desc, handle, &p))
+        })
         .child(row(tr.shortcut, tr.shortcut_desc, shortcut, &p));
 
     let customize = button(
@@ -754,7 +807,13 @@ fn accessibility_tab(
 }
 
 /// What the app may do on this PC, plainly: each line with its state.
-fn permissions_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+fn permissions_section(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let automatic = s.updates == UpdateMode::Automatic;
     let line = |icon: IconName,
@@ -773,6 +832,25 @@ fn permissions_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<A
             .child(label(title, description, &p).flex_1().min_w(size_px(240.)))
             .child(state)
     };
+    // Only where it can work (afla_system::protected::possible).
+    let this = cx.entity().downgrade();
+    let protected = app.protected.map(|on| {
+        if app.protected_busy {
+            badge(tr.perm_protected_busy, Tone::Neutral, &p).into_any_element()
+        } else {
+            segmented(
+                "perm-protected",
+                vec![(true, tr.on.into()), (false, tr.off.into())],
+                on,
+                ui,
+                cx,
+                move |on, cx| {
+                    let _ = this.update(cx, |app, cx| app.set_protected(on, cx));
+                },
+            )
+            .into_any_element()
+        }
+    });
     // One Internet permission: On allows it, Off is "Not now" (PRD §6.8).
     let mut consent = |what: InternetUse, id: &'static str| {
         segmented(
@@ -817,6 +895,17 @@ fn permissions_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<A
             badge(tr.perm_not_used, Tone::Success, &p).into_any_element(),
             true,
         ))
+        .when_some(protected, |card, state| {
+            card.child(line(
+                IconName::ShieldCheck,
+                tr.perm_protected,
+                tr.perm_protected_desc,
+                state,
+                false,
+            ))
+            // How turning it on or off went ("No" to Windows included).
+            .child(notice_banner(notice(cx), &p))
+        })
         .child(line(
             IconName::SlidersHorizontal,
             tr.perm_changes,
@@ -1099,6 +1188,23 @@ fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp
                         )),
                 ),
         )
+        .child(row(
+            tr.whats_new_row,
+            tr.whats_new_row_desc,
+            button(
+                "about-whats-new",
+                tr.whats_new_row_open,
+                Some(IconName::Sparkles),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_whats_new();
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ),
+            &p,
+        ))
         .child(h_flex().child(reset))
 }
 
@@ -1904,4 +2010,60 @@ fn shortcuts_section(
         cx,
     );
     section.child(h_flex().justify_end().child(reset))
+}
+
+impl AflaApp {
+    /// Reads off the window thread whether the protected copy can be used
+    /// and whether it is on (the Task Scheduler takes a moment to answer).
+    pub(crate) fn check_protected(&mut self, cx: &mut Context<Self>) {
+        // Development builds only: AFLA_DEV_PROTECTED=1 offers it outside
+        // the installed app.
+        let dev =
+            cfg!(debug_assertions) && std::env::var("AFLA_DEV_PROTECTED").as_deref() == Ok("1");
+        cx.spawn(async move |this, cx| {
+            let state = cx
+                .background_executor()
+                .spawn(async move {
+                    use afla_system::protected;
+                    protected::possible(dev).then(protected::task_exists)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.protected = state;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Turns the protected copy on or off: Windows asks the user once.
+    fn set_protected(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.protected_busy || self.protected == Some(on) {
+            return;
+        }
+        self.protected_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let sid = afla_system::resident::current_sid()?;
+                    afla_system::protected::run_elevated(on, &sid)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.protected_busy = false;
+                let tr = crate::i18n::tr(cx);
+                let (text, ok) = match result {
+                    Ok(true) if on => (tr.perm_protected_on.to_string(), true),
+                    Ok(true) => (tr.perm_protected_off.to_string(), true),
+                    Ok(false) => (tr.perm_protected_cancelled.to_string(), false),
+                    Err(error) => (tr.perm_protected_failed.replace("{error}", &error), false),
+                };
+                settings_store::set_notice(cx, text, ok);
+                app.check_protected(cx);
+            });
+        })
+        .detach();
+    }
 }

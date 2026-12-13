@@ -471,8 +471,14 @@ fn answer_offer(app: &mut AflaApp, backup: bool, cx: &mut Context<AflaApp>) {
     } else {
         settings_store::answer_original_offer();
     }
-    settings_store::set_tweak(cx, id, on);
-    app.refresh_tweaks();
+    // "Apply in one go" waited for the answer; otherwise one switch.
+    if let Some(ids) = app.optimize.bulk_after_offer.take() {
+        crate::optimize_page::run_apply_in_one_go(app, ids, cx);
+    } else {
+        settings_store::remember_hand_switch(cx, id, on);
+        settings_store::set_tweak(cx, id, on);
+        app.refresh_tweaks();
+    }
     app.refresh_backups();
     cx.notify();
 }

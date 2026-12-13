@@ -49,7 +49,7 @@ fn hidden(command: &mut Command) {
     let _ = command;
 }
 
-fn run(args: &[&str]) -> Result<(), String> {
+pub(crate) fn run(args: &[&str]) -> Result<(), String> {
     let mut command = Command::new("schtasks.exe");
     command.args(args);
     hidden(&mut command);

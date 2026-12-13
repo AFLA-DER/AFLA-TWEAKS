@@ -897,13 +897,22 @@ impl AflaApp {
     }
 
     /// Windows asks the user; if they agree, the new copy opens and this one closes.
+    /// Away from the window's thread: ShellExecute waits for Windows' prompt
+    /// and runs the window's messages meanwhile.
     fn restart_as_admin(&mut self, cx: &mut Context<Self>) {
-        match system::relaunch_as_admin() {
-            Ok(true) => cx.quit(),
-            // The user said no in Windows' prompt: nothing to report.
-            Ok(false) => {}
-            Err(error) => settings_store::set_failure_in(cx, LogTag::Processes, error),
-        }
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { system::relaunch_as_admin() })
+                .await;
+            cx.update(|cx| match result {
+                Ok(true) => cx.quit(),
+                // The user said no in Windows' prompt: nothing to report.
+                Ok(false) => {}
+                Err(error) => settings_store::set_failure_in(cx, LogTag::Processes, error),
+            });
+        })
+        .detach();
     }
 
     /// One "earlier" or "later" button of the columns menu; grey and still

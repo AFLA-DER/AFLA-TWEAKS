@@ -26,6 +26,43 @@ pub fn technical(id: TweakId) -> String {
 #[cfg(windows)]
 pub(crate) use imp::{delete_key, read_text, write_dword, write_text};
 
+/// Opens Regedit on `root\path`: Regedit starts on the key saved as its last
+/// one, and `-m` opens a new copy even when one is already open. Windows asks
+/// for the administrator; `Ok(false)` when the user says no.
+#[cfg(windows)]
+pub fn open_in_regedit(root: afla_core::tweaks::Root, path: &str) -> Result<bool, String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{PCWSTR, w};
+
+    imp::write_text(
+        r"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit",
+        "LastKey",
+        Some(&format!(r"Computer\{}\{path}", root.full())),
+    )?;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("regedit.exe"),
+            w!("-m"),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32: started. SE_ERR_ACCESSDENIED (5): the user said no.
+    match result.0 as isize {
+        code if code > 32 => Ok(true),
+        5 => Ok(false),
+        code => Err(format!("ShellExecute regedit ({code})")),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn open_in_regedit(_: afla_core::tweaks::Root, _: &str) -> Result<bool, String> {
+    Err("Windows only".into())
+}
+
 #[cfg(windows)]
 pub use imp::{
     apply, apply_for, is_applied, is_applied_for, on_this_pc, restore, restore_exact, restore_for,

@@ -80,6 +80,9 @@ pub struct Installer {
     folder: PathBuf,
     /// The installed copy's folder, if there is one.
     existing: Option<PathBuf>,
+    /// Uninstall only: the Pro mode's protected copy and its task are there,
+    /// so removing them needs the administrator.
+    protected: bool,
     accepted: bool,
     /// How many times the notice was ticked, and when the last time was: the
     /// lock of the Install button opens and goes away (`unlocking_button`).
@@ -125,6 +128,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
         .iter()
         .find(|backup| backup.first)
         .map(|backup| backup.path.clone());
+    let protected = mode == Mode::Uninstall && afla_system::protected::task_exists();
     gpui_kit::open_window(options, cx, move |_, cx| {
         cx.new(|_| Installer {
             mode,
@@ -135,6 +139,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 .or_else(install::default_folder)
                 .unwrap_or_default(),
             existing,
+            protected,
             accepted: false,
             unlocks: 0,
             unlocked_at: None,
@@ -260,6 +265,38 @@ impl Installer {
     /// the data folder after it is deleted).
     fn work(&mut self, cx: &mut Context<Self>) {
         self.step = Step::Working;
+        // The protected copy in Program Files and its task go first, with the
+        // administrator (Windows asks once more). Off the window's thread:
+        // waiting there for Windows' answer pumps messages and GPUI breaks.
+        if self.mode == Mode::Uninstall && self.protected {
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let sid = afla_system::resident::current_sid()?;
+                        afla_system::protected::run_elevated(false, &sid)
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(true) => {
+                        this.protected = false;
+                        this.work(cx);
+                    }
+                    Ok(false) => {
+                        this.step =
+                            Step::Failed(crate::i18n::tr(cx).perm_protected_cancelled.into());
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.step = Step::Failed(error);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         let result = match self.mode {
             Mode::Install => self.install(cx),
             Mode::Uninstall => self.uninstall(cx),
@@ -399,7 +436,12 @@ impl Render for Installer {
                     .into_any_element(),
             ],
         };
-        let mut blocks = vec![page_header(title, tr.inst_subtitle, &p).into_any_element()];
+        let subtitle = if self.mode == Mode::Uninstall && self.protected {
+            tr.inst_subtitle_protected
+        } else {
+            tr.inst_subtitle
+        };
+        let mut blocks = vec![page_header(title, subtitle, &p).into_any_element()];
         blocks.extend(body);
         v_flex()
             .size_full()

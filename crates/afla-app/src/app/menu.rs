@@ -145,7 +145,7 @@ impl AflaApp {
                     .child(self.floating_tracker(cx))
                     .into_any_element()
             } else {
-                body.child(self.edge_opener(s.menu_position, &p, cx))
+                body.child(self.edge_opener(s.menu_position, s.menu_handle, &p, cx))
                     .into_any_element()
             };
         }
@@ -990,37 +990,53 @@ impl AflaApp {
         }
     }
 
-    /// Every section and page at once, sliding down from the top.
+    /// Every section and page at once, sliding down from the top. Built like
+    /// the side menu: Home pinned above a line, then each section as a
+    /// column as wide as the side menu, so both floating menus look alike.
     fn mega_panel(&self, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Self>) -> Div {
         let p = ui.p;
+        let width = self.full_menu_width(s);
         let sections: Vec<(Section, Vec<Page>)> = Section::ALL
             .into_iter()
-            .map(|section| (section, section_pages(section, s)))
+            .map(|section| (section, listed_pages(section, s)))
             .filter(|(_, pages)| !pages.is_empty())
             .collect();
-        // Two rows of equal columns, so names are never cut.
-        let per_row = sections.len().div_ceil(2).max(1);
-        let mut grid = v_flex().gap_5().p_4();
+        // As many columns as fit, in rows of equal length (7 sections: 4 + 3).
+        let room = self.window_width / s.text_factor() - 2. * MENU_MARGIN - 16.;
+        let fit = ((room / (width - 16.)).floor() as usize).max(1);
+        let rows = sections.len().div_ceil(fit).max(1);
+        let per_row = sections.len().div_ceil(rows).max(1);
+        let mut columns = v_flex().px_2().pb_4();
         for chunk in sections.chunks(per_row) {
-            let mut row = h_flex().gap_5().items_start();
+            let mut row = h_flex().items_start();
             for (section, pages) in chunk {
+                let section = *section;
                 let mut column = v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .w(size_px(width - 16.))
                     .gap_0p5()
-                    .child(eyebrow(section.label(tr), &p).px_3().pb_1());
+                    .child(eyebrow(section.label(tr), &p).px_3().pt(size_px(8.)).pb_1());
                 for page in pages {
                     let title = page.info(s.language, s.mode).title;
                     column = column.child(self.nav_item(*page, title, false, ui, tr, cx));
                 }
                 row = row.child(column);
             }
-            for _ in chunk.len()..per_row {
-                row = row.child(div().flex_1());
-            }
-            grid = grid.child(row);
+            columns = columns.child(row);
         }
-        panel(&p).rounded(px(R_PANEL)).overflow_hidden().child(grid)
+        let home_title = Page::Dashboard.info(s.language, s.mode).title;
+        let home = self.nav_item(Page::Dashboard, home_title, false, ui, tr, cx);
+        let pinned = v_flex()
+            .px_2()
+            .pt_2()
+            .gap_2()
+            .child(div().w(size_px(width - 16.)).child(home))
+            .child(div().mx_2().h(px(1.)).bg(p.border));
+        panel(&p)
+            .rounded(px(R_PANEL))
+            .overflow_hidden()
+            .max_w_full()
+            .child(pinned)
+            .child(columns)
     }
 
     /// The floating menu over the page. It takes the mouse wheel and clicks,
@@ -1042,39 +1058,47 @@ impl AflaApp {
             .top_0()
             .left_0()
             .size_full();
+        let styled = |panel: Div| {
+            panel
+                .id("floating-menu")
+                .border_color(p.border_strong)
+                .shadow({
+                    let mut shadows = p.card_shadow();
+                    shadows.extend(p.glow(PANEL_GLOW));
+                    shadows
+                })
+                .occlude()
+                .child(measure)
+        };
         let panel = match position {
-            MenuPosition::Top => self
-                .mega_panel(ui, tr, s, cx)
+            // As wide as its columns, centered under the title bar.
+            MenuPosition::Top => h_flex()
+                .id("floating-menu-place")
                 .absolute()
                 .top_0()
                 .left(size_px(MENU_MARGIN))
-                .right(size_px(MENU_MARGIN)),
+                .right(size_px(MENU_MARGIN))
+                .justify_center()
+                .child(styled(self.mega_panel(ui, tr, s, cx))),
             side => {
                 let menu = self.render_menu(false, ui, tr, s, cx);
                 // As tall as the space between the top and the bottom margin:
                 // the docked panel's full height ignored the margin, and the
                 // panel touched the bottom of the window (28/11/2026).
-                let panel = Self::menu_panel(menu, self.full_menu_width(s), false, &p)
-                    .h_auto()
+                let panel = Self::menu_panel(menu, self.full_menu_width(s), false, &p);
+                let place = div()
+                    .id("floating-menu-place")
                     .absolute()
                     .top_0()
-                    .bottom(size_px(MENU_MARGIN));
+                    .bottom(size_px(MENU_MARGIN))
+                    .child(styled(panel));
                 if side == MenuPosition::Right {
-                    panel.right(size_px(MENU_MARGIN))
+                    place.right(size_px(MENU_MARGIN))
                 } else {
-                    panel.left(size_px(MENU_MARGIN))
+                    place.left(size_px(MENU_MARGIN))
                 }
             }
-        }
-        .id("floating-menu")
-        .border_color(p.border_strong)
-        .shadow({
-            let mut shadows = p.card_shadow();
-            shadows.extend(p.glow(PANEL_GLOW));
-            shadows
-        })
-        .occlude()
-        .child(measure);
+        };
 
         // With Minimal animations it only fades: nothing moves.
         let distance = if m.full() {
@@ -1125,11 +1149,13 @@ impl AflaApp {
     }
 
     /// Floating style, menu closed: touching that edge of the window opens it.
-    /// At the top only the small handle opens it, so reaching for the title bar
-    /// does not.
+    /// At the top a wide band around the handle opens it, not the whole edge,
+    /// so reaching for the title bar's corners does not. The handle follows
+    /// the settings (size, or hidden: the band still opens the menu).
     fn edge_opener(
         &self,
         position: MenuPosition,
+        handle: afla_core::settings::MenuHandle,
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1138,25 +1164,29 @@ impl AflaApp {
                 this.open_floating(cx);
             }
         });
-        let handle = div().rounded_full().bg(p.border_strong);
+        let length = handle.length();
+        let bar = |long: f32| div().rounded_full().bg(p.border_strong).w(px(long));
         match position {
             MenuPosition::Top => div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(EDGE_WIDTH))
+                .h(px(EDGE_WIDTH + 6.))
                 .flex()
                 .justify_center()
                 .child(
                     div()
                         .id("menu-edge")
-                        .w(px(180.))
+                        .w(relative(0.4))
+                        .min_w(px(260.))
                         .h_full()
                         .flex()
                         .justify_center()
                         .on_hover(open)
-                        .child(handle.mt(px(3.)).w(px(56.)).h(px(4.))),
+                        .when_some(length, |band, long| {
+                            band.child(bar(long).mt(px(3.)).h(px(4.)))
+                        }),
                 )
                 .into_any_element(),
             side => {
@@ -1176,12 +1206,13 @@ impl AflaApp {
                         }
                     })
                     .on_hover(open)
-                    .child(
-                        handle
-                            .w(px(4.))
-                            .h(px(56.))
-                            .map(|h| if right { h.mr(px(3.)) } else { h.ml(px(3.)) }),
-                    )
+                    .when_some(length, |strip, long| {
+                        strip.child(
+                            bar(4.)
+                                .h(px(long))
+                                .map(|h| if right { h.mr(px(3.)) } else { h.ml(px(3.)) }),
+                        )
+                    })
                     .into_any_element()
             }
         }

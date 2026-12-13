@@ -32,7 +32,8 @@ use crate::widgets::{
     eyebrow, feature_line, flash_card, floating_panel, glow, icon_badge, icon_button, id2,
     layout_choice, link_button, list_row, loading_balls, menu_row, notice_banner, page,
     page_header, row_text, scroll_frame, search_box, section_title, segmented,
-    segmented_with_fonts, size_px, small_button, star_button, text_field, text_px, usage_bar,
+    segmented_with_counts, segmented_with_fonts, size_px, small_button, star_button, text_field,
+    text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -54,6 +55,8 @@ pub struct Catalog {
     switches: [bool; 2],
     /// The live segmented control and layout choice.
     segment: ThemeChoice,
+    /// The filter of the segmented control with counts.
+    filter: afla_core::tweaks::TweakFilter,
     /// The live font picker.
     font: FontChoice,
     layout: ViewLayout,
@@ -298,6 +301,7 @@ impl Catalog {
             replay: 0,
             switches: [false, true],
             segment: ThemeChoice::Dark,
+            filter: afla_core::tweaks::TweakFilter::All,
             font: FontChoice::ALL[0],
             layout: ViewLayout::List,
             slider,
@@ -1228,10 +1232,10 @@ fn shapes(
 
 /// Every icon the app uses. A test below checks it against the source files,
 /// so a new icon can't reach a page without passing through here.
-const ICONS: [IconName; 148] = [
-    IconName::ALargeSmall,
+const ICONS: [IconName; 158] = [
     IconName::Accessibility,
     IconName::Activity,
+    IconName::ALargeSmall,
     IconName::AppWindow,
     IconName::AppWindowMac,
     IconName::ArrowDown,
@@ -1248,16 +1252,18 @@ const ICONS: [IconName; 148] = [
     IconName::BriefcaseBusiness,
     IconName::BrushCleaning,
     IconName::CalendarClock,
+    IconName::Cable,
     IconName::Cat,
     IconName::Check,
     IconName::CheckCheck,
     IconName::ChevronDown,
     IconName::ChevronLeft,
     IconName::ChevronRight,
-    IconName::ChevronUp,
     IconName::ChevronsDown,
     IconName::ChevronsUp,
     IconName::ChevronsUpDown,
+    IconName::ChevronUp,
+    IconName::Circle,
     IconName::CircleAlert,
     IconName::CircleCheck,
     IconName::CircleUser,
@@ -1266,6 +1272,7 @@ const ICONS: [IconName; 148] = [
     IconName::Close,
     IconName::Club,
     IconName::Cog,
+    IconName::Copy,
     IconName::CornerDownLeft,
     IconName::Cpu,
     IconName::Crosshair,
@@ -1290,6 +1297,7 @@ const ICONS: [IconName; 148] = [
     IconName::GripVertical,
     IconName::HardDrive,
     IconName::Heart,
+    IconName::Hourglass,
     IconName::House,
     IconName::ImagePlus,
     IconName::Info,
@@ -1302,11 +1310,15 @@ const ICONS: [IconName; 148] = [
     IconName::ListOrdered,
     IconName::Lock,
     IconName::LockOpen,
+    IconName::LogIn,
     IconName::MapPinOff,
+    IconName::Maximize,
     IconName::Megaphone,
     IconName::Menu,
     IconName::Microchip,
     IconName::Minus,
+    IconName::Monitor,
+    IconName::MonitorCog,
     IconName::MonitorUp,
     IconName::MoonStar,
     IconName::MousePointer2,
@@ -1335,11 +1347,12 @@ const ICONS: [IconName; 148] = [
     IconName::RotateCcw,
     IconName::RotateCw,
     IconName::Save,
+    IconName::ScreenShareOff,
     IconName::Search,
     IconName::SearchX,
-    IconName::ScreenShareOff,
     IconName::Settings,
     IconName::Share2,
+    IconName::Shield,
     IconName::ShieldAlert,
     IconName::ShieldCheck,
     IconName::ShieldUser,
@@ -1358,6 +1371,7 @@ const ICONS: [IconName; 148] = [
     IconName::Timer,
     IconName::Trash,
     IconName::TreePine,
+    IconName::TriangleAlert,
     IconName::Type,
     IconName::Undo2,
     IconName::Upload,
@@ -1608,6 +1622,44 @@ fn components(
         cx,
         on_font,
     );
+    // The Optimization page's filters: each option with its icon and count.
+    let on_filter = on_catalog(cx, |c, filter| c.filter = filter);
+    let counts = {
+        use afla_core::tweaks::TweakFilter;
+        segmented_with_counts(
+            "catalog-counts",
+            vec![
+                (
+                    TweakFilter::All,
+                    tr.opt_filter_all.into(),
+                    IconName::List,
+                    26,
+                ),
+                (
+                    TweakFilter::ByAfla,
+                    tr.opt_filter_by_afla.into(),
+                    IconName::BadgeCheck,
+                    9,
+                ),
+                (
+                    TweakFilter::Off,
+                    tr.opt_filter_off.into(),
+                    IconName::Circle,
+                    14,
+                ),
+                (
+                    TweakFilter::Reverted,
+                    tr.opt_filter_reverted.into(),
+                    IconName::RotateCcw,
+                    1,
+                ),
+            ],
+            c.filter,
+            ui,
+            cx,
+            on_filter,
+        )
+    };
     let on_layout = on_catalog(cx, |c, layout| c.layout = layout);
     let segment = segmented(
         "catalog-segmented",
@@ -1968,6 +2020,7 @@ fn components(
         .child(switches)
         .child(group("segmented", segment.into_any_element()))
         .child(group("segmented_with_fonts", fonts.into_any_element()))
+        .child(group("segmented_with_counts", counts.into_any_element()))
         .child(group("choice_card", choices.into_any_element()))
         .child(group("layout_choice", layout))
         .child(group("badge", badges.into_any_element()))
@@ -2442,6 +2495,7 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
         .child(super::title_bar::download_meter(
             "catalog-download-meter",
             0.6,
+            super::title_bar::METER_INSIDE,
             ui,
         ));
     let avatar = div()
@@ -2625,6 +2679,97 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
     // 14 and 16. (The title bar fade and the app opening were removed on
     // 1/12/2026, the author's decision: the app opens at once.)
 
+    // The Optimization page: its optimizations rise one after the other, the
+    // risk levels of "apply in one go" light up, then a light crosses what it
+    // turned on (crate::optimize_page).
+    let small = |color: Hsla| {
+        div()
+            .w(size_px(44.))
+            .h(size_px(36.))
+            .rounded(px(R_TILE))
+            .bg(p.surface)
+            .border_1()
+            .border_color(color)
+    };
+    let rising = h_flex().gap_2().children((0..5).map(|turn| {
+        crate::optimize_page::rise_into_place(
+            small(p.border),
+            Some((replay.to_string().into(), turn)),
+            &format!("catalog-rise-{turn}"),
+            m,
+        )
+    }));
+    tiles.push(
+        demo(
+            names[14],
+            format!(
+                "{} · {} {} ms",
+                pair(crate::motion::OPT_RISE_MS),
+                tr.anim_full,
+                crate::motion::OPT_STAGGER_MS
+            ),
+            360.,
+            rising,
+            p,
+        )
+        .into_any_element(),
+    );
+    let lighting = h_flex().gap_2().children((0..4).map(|index| {
+        crate::optimize_page::light_level(
+            div().child(small(p.risk[index]).bg(p.risk[index].opacity(0.17))),
+            fresh(&format!("catalog-level-{index}"), replay),
+            index,
+            m,
+        )
+    }));
+    tiles.push(
+        demo(
+            names[15],
+            format!(
+                "{} {} ms + {} ms",
+                tr.anim_full,
+                crate::motion::OPT_LEVEL_MS,
+                crate::motion::OPT_LEVEL_STAGGER_MS
+            ),
+            360.,
+            lighting,
+            p,
+        )
+        .into_any_element(),
+    );
+    let swept = v_flex().gap_2().children((0..3).map(|turn| {
+        div()
+            .relative()
+            .overflow_hidden()
+            .w(size_px(240.))
+            .h(size_px(28.))
+            .rounded(px(R_TILE))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .children(crate::optimize_page::sweep_light(
+                Some((replay, turn)),
+                &format!("catalog-sweep-{turn}"),
+                p,
+                m,
+            ))
+    }));
+    tiles.push(
+        demo(
+            names[16],
+            format!(
+                "{} {} ms + {} ms",
+                tr.anim_full,
+                crate::motion::OPT_SWEEP_MS,
+                crate::motion::OPT_SWEEP_STEP_MS
+            ),
+            360.,
+            swept,
+            p,
+        )
+        .into_any_element(),
+    );
+
     // The loading balls (Knock, chosen by the author): white, the one carrying
     // the energy red. Beside it, as it stands with animations Minimal or Off.
     let still = Motion {
@@ -2708,8 +2853,8 @@ fn tweak_cards(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp
     let p = &ui.p;
     let s = settings(cx);
     let states = app.catalog.tweaks;
-    // Every risk level in every view; they light, lift and beat under the
-    // real mouse, like on the page.
+    // Every risk level in every view; they light under the real mouse, like
+    // on the page.
     let items = [
         (TweakId::GameMode, Risk::Safe),
         (TweakId::GameDvr, Risk::Low),
@@ -2723,8 +2868,8 @@ fn tweak_cards(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp
     {
         for (index, (id, risk)) in items.into_iter().enumerate() {
             let n = view * 4 + index;
-            // In the list and the tiles, one "switched on by AFLA"; in the
-            // list, one that can't be read.
+            // In the list and the tiles, one "switched on by AFLA" (put back by
+            // Windows while it is off); in the list, one that can't be read.
             let by_afla = layout != ViewLayout::Grid && risk == Risk::Low;
             let unreadable = layout == ViewLayout::List && risk == Risk::High;
             examples.push((n, id, risk, layout, unreadable, by_afla));
@@ -2750,32 +2895,45 @@ fn tweak_cards(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp
             by_afla,
             highlighted: false,
             toggle,
+            // The low one needs the administrator: its lock shows in Pro mode.
+            admin: risk == Risk::Low,
+            labels: true,
+            open: None,
+            rise: None,
+            sweep: None,
+            first: n % 4 == 0,
         };
         let element = tweak_card_view(look, layout, s, tr, ui, cx);
         cards.push((layout, element));
     }
-    // Columns as on the page: the list one under the other, the grid in two,
-    // the tiles in three.
-    // Rows that stretch their cards (h_flex would center them): side by side
-    // they are as tall as the tallest, as on the page.
-    let rows = |width: f32| {
-        div()
-            .w(size_px(width))
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap_3()
-    };
-    let mut list = v_flex().w(size_px(760.)).gap_3();
-    let mut grid = rows(760.);
-    let mut tiles = rows(880.);
+    // As on the page: the list in one panel, the grid and the tiles in columns.
+    let mut views: [Vec<AnyElement>; 3] = Default::default();
     for (layout, element) in cards {
-        match layout {
-            ViewLayout::List => list = list.child(element),
-            ViewLayout::Grid => grid = grid.child(div().w(size_px(372.)).child(element)),
-            ViewLayout::Tiles => tiles = tiles.child(div().w(size_px(284.)).child(element)),
-        }
+        views[layout as usize].push(element);
     }
+    let [list, grid, tiles] = views;
+    let list = div()
+        .w(size_px(760.))
+        .child(crate::optimize_page::cards_box(
+            ViewLayout::List,
+            list,
+            s,
+            p,
+            cx,
+        ));
+    // Fixed columns: the page's grids measure their own width.
+    let grid = div()
+        .w(size_px(880.))
+        .grid()
+        .grid_cols(3)
+        .gap(size_px(14.))
+        .children(grid);
+    let tiles = div()
+        .w(size_px(1180.))
+        .grid()
+        .grid_cols(4)
+        .gap(size_px(10.))
+        .children(tiles);
     card(p)
         .child(section_title(tr.catalog_tweaks))
         .child(body_text(tr.catalog_tweaks_note, p))

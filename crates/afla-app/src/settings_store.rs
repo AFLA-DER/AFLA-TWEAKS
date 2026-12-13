@@ -244,7 +244,7 @@ pub fn show_tip(cx: &mut App, text: impl Into<SharedString>) {
     show_notice(cx, text.into(), true);
 }
 
-fn show_notice(cx: &mut App, text: SharedString, ok: bool) {
+pub(crate) fn show_notice(cx: &mut App, text: SharedString, ok: bool) {
     cx.set_global(AppNotice(Some(Notice { text, ok })));
     cx.refresh_windows();
 }
@@ -782,6 +782,105 @@ pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
     done
 }
 
+/// Tweaks the app switched on and that were found off: someone else changed
+/// them (see `TweakJournal::changed_elsewhere`).
+pub fn note_changed_elsewhere(cx: &mut App, ids: &[TweakId]) {
+    let mut journal = tweak_journal(cx);
+    let mut new = false;
+    for &id in ids {
+        new |= journal.changed_elsewhere(id);
+    }
+    if new && let Err(error) = save_journal(cx, journal) {
+        eprintln!("Could not save the tweak journal: {error}");
+    }
+}
+
+/// The user switched a tweak with its own switch: switched off, "apply in one
+/// go" leaves it alone unless asked; switched on, that is forgotten.
+pub fn remember_hand_switch(cx: &mut App, id: TweakId, on: bool) {
+    let mut journal = tweak_journal(cx);
+    if journal.turned_off_by_hand(id) == !on {
+        return;
+    }
+    journal.switched_by_hand(id, on);
+    if let Err(error) = save_journal(cx, journal) {
+        eprintln!("Could not save the tweak journal: {error}");
+    }
+}
+
+/// "Apply in one go": one backup first (Settings › Backup › "Before every
+/// change"), then each tweak, reported one by one. The administrator ones
+/// answer later, through the resident.
+pub fn apply_in_one_go(cx: &mut App, ids: &[TweakId]) {
+    if ids.is_empty() {
+        return;
+    }
+    if settings(cx).backups.before_changes {
+        auto_backup(cx);
+    }
+    for &id in ids {
+        if apply_tweak(cx, id, true, Some(false)) {
+            remember(cx, Undo::Tweak(id, false));
+        }
+    }
+}
+
+/// File Explorer could not be restarted after a tweak that needs it: the
+/// change still waits for it.
+#[derive(Default)]
+pub struct ExplorerWaiting(pub bool);
+impl Global for ExplorerWaiting {}
+
+/// Restarts File Explorer in the background, so the window never freezes,
+/// after a tweak that only shows once it starts again.
+fn restart_explorer_soon(cx: &mut App) {
+    cx.set_global(ExplorerWaiting(false));
+    let restart = cx
+        .background_executor()
+        .spawn(async { afla_system::processes::restart_explorer() });
+    cx.spawn(async move |cx| {
+        let result = restart.await;
+        let _ = cx.update(|cx| {
+            if let Err(error) = result {
+                cx.set_global(ExplorerWaiting(true));
+                let tr = tr(cx);
+                set_failure_in(
+                    cx,
+                    LogTag::Windows,
+                    format!("{} {error}", tr.opt_explorer_failed),
+                );
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// Restarts the PC, after the user confirmed it. Development builds only
+/// restart with AFLA_DEV_ALLOW_REBOOT=1: tests click the button too.
+pub fn restart_pc(cx: &mut App) {
+    let tr = tr(cx);
+    if cfg!(debug_assertions)
+        && crate::app::dev_env("AFLA_DEV_ALLOW_REBOOT").as_deref() != Some("1")
+    {
+        crate::logs::info(
+            cx,
+            LogTag::Windows,
+            "Development build: the PC restart was skipped.",
+        );
+        show_notice(cx, tr.opt_reboot_skipped.into(), true);
+        return;
+    }
+    crate::logs::info(cx, LogTag::Windows, tr.opt_reboot_now);
+    if let Err(error) = afla_system::session::restart_pc() {
+        set_failure_in(
+            cx,
+            LogTag::Windows,
+            format!("{} {error}", tr.opt_reboot_failed),
+        );
+    }
+}
+
 /// Written by the resident with the administrator, never by the window.
 fn needs_admin(id: TweakId) -> bool {
     catalog(id).is_some_and(CatalogTweak::needs_admin)
@@ -895,7 +994,11 @@ fn apply_tweak(cx: &mut App, id: TweakId, on: bool, was_on: Option<bool>) -> boo
             .and_then(|()| save_journal(cx, journal).map_err(|error| error.to_string()))
             .map(|()| tr.opt_restored)
     };
-    report_tweak(cx, id, on, was_on, result)
+    let done = report_tweak(cx, id, on, was_on, result);
+    if done && id.takes_effect() == afla_core::tweaks::Effect::ExplorerRestart {
+        restart_explorer_soon(cx);
+    }
+    done
 }
 
 /// The notification, log entry and Windows notification for a switched tweak.
@@ -909,6 +1012,13 @@ fn report_tweak(
     let title = tweak_title(cx, id);
     match result {
         Ok(done) => {
+            // Switched by the app itself: it counts as the app's again.
+            let mut journal = tweak_journal(cx);
+            if journal.switched_by_app(id)
+                && let Err(error) = save_journal(cx, journal)
+            {
+                eprintln!("Could not save the tweak journal: {error}");
+            }
             let text = format!("{done}: {title}");
             match was_on {
                 Some(was_on) => {
@@ -921,7 +1031,18 @@ fn report_tweak(
                     );
                     crate::notifications::report_tweak(cx, title.to_string(), on, None);
                 }
-                None => crate::logs::info(cx, LogTag::Windows, text),
+                None => {
+                    // The "In corso" notice of this tweak gives way to the result.
+                    let working = format!("{}: {title}", tr(cx).opt_working);
+                    let shown = cx
+                        .try_global::<AppNotice>()
+                        .and_then(|notice| notice.0.as_ref())
+                        .is_some_and(|notice| notice.text.as_ref() == working);
+                    if shown {
+                        show_notice(cx, text.clone().into(), true);
+                    }
+                    crate::logs::info(cx, LogTag::Windows, text);
+                }
             }
             true
         }
@@ -942,11 +1063,22 @@ pub fn restore_all_tweaks(cx: &mut App) {
         match afla_system::tweaks::restore(entry.id, Some(&entry.saved)) {
             Ok(()) => {
                 journal.take(entry.id);
+                let text = format!("{}: {}", tr.opt_restored, tweak_title(cx, entry.id));
+                crate::logs::info(cx, LogTag::Windows, text);
             }
             Err(error) => errors.push(format!("{}: {error}", tweak_title(cx, entry.id))),
         }
     }
+    let explorer = errors.is_empty()
+        && TweakId::ALL.into_iter().any(|id| {
+            id.takes_effect() == afla_core::tweaks::Effect::ExplorerRestart
+                && tweak_journal(cx).contains(id)
+                && !journal.contains(id)
+        });
     let saved = save_journal(cx, journal);
+    if explorer {
+        restart_explorer_soon(cx);
+    }
     // The administrator tweaks the app applied are the ones in the emergency
     // kit: those go back to their originals, each reported when the resident
     // answers. A policy that was already set before AFLA TWEAKS stays.
@@ -971,6 +1103,23 @@ pub fn restore_all_tweaks(cx: &mut App) {
         };
         switch_admin(cx, switch, Protection::Ask);
     }
+}
+
+/// The administrator tweaks the app applied (the emergency kit) and when
+/// each was last changed, in Unix seconds.
+pub fn admin_applied_times() -> std::collections::HashMap<TweakId, u64> {
+    let file = afla_system::admin_tweaks::kit_file(&afla_system::recovery::kit_dir());
+    let kit = std::fs::read_to_string(file)
+        .map(|text| afla_core::emergency_kit::EmergencyKit::from_json(&text))
+        .unwrap_or_default();
+    let mut times = std::collections::HashMap::new();
+    for entry in &kit.entries {
+        if let Some(id) = TweakId::ALL.into_iter().find(|id| id.key() == entry.tweak) {
+            let time = times.entry(id).or_insert(0);
+            *time = entry.changed_unix.max(*time);
+        }
+    }
+    times
 }
 
 fn admin_tweaks_in_kit() -> Vec<TweakId> {

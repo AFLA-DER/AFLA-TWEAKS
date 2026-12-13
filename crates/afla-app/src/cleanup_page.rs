@@ -134,7 +134,13 @@ fn announce(app: &mut AflaApp, report: CleanupReport, cx: &mut Context<AflaApp>)
             report.skipped.len()
         ));
     }
-    settings_store::set_notice_in(cx, LogTag::Windows, text, report.skipped.is_empty());
+    // Files in use are expected (the page lists them with their program):
+    // only a refusal or another error makes the cleanup a failure.
+    let ok = report
+        .skipped
+        .iter()
+        .all(|skipped| matches!(skipped.reason, SkipReason::InUse { .. }));
+    settings_store::set_notice_in(cx, LogTag::Windows, text, ok);
     app.cleanup.report = Some(report);
 }
 

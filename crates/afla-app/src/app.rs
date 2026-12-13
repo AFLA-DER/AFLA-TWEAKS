@@ -185,6 +185,9 @@ pub struct AflaApp {
     pub(crate) hover: Hover,
     /// The floating menu is open (Floating mode only).
     floating_open: bool,
+    /// Width of the window's content, from the last frame: the floating
+    /// menu at the top fits its columns to it.
+    window_width: f32,
     /// Where the floating menu is on screen, and whether the mouse has been over it.
     floating_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     floating_entered: Rc<Cell<bool>>,
@@ -243,6 +246,8 @@ pub struct AflaApp {
     pub confirm: Option<SharedString>,
     /// "What's new" is open (whats_new.rs).
     pub(crate) show_changelog: bool,
+    /// The window of an available update is open (updates.rs).
+    pub(crate) show_update: bool,
     /// The change "What's new" shows (see whats_new.rs).
     pub(crate) whats_new_index: usize,
     /// Back and forward between pages.
@@ -310,7 +315,7 @@ pub struct AflaApp {
     home_measures: std::rc::Rc<home::HomeMeasures>,
     /// The first-run setup is open at this step.
     welcome: Option<WelcomeStep>,
-    /// The legal notice must be accepted again (PRD §6.10); it stays over everything.
+    /// The legal notice must be accepted again (PRD Â§6.10); it stays over everything.
     pub(crate) legal_pending: bool,
     /// A backup was made from the first-run setup.
     pub(crate) welcome_backup_done: bool,
@@ -327,22 +332,31 @@ pub struct AflaApp {
     /// The first change to Windows waits for an answer to "make a backup first?"
     /// (the optimization and the state it is being switched to).
     pub(crate) backup_offer: Option<(TweakId, bool)>,
+    /// The Optimization page: its dialogs and what it remembers while the app runs.
+    pub(crate) optimize: crate::optimize_page::OptimizeState,
+    /// The Hardware page: the monitors and their refresh rate.
+    pub(crate) hardware: crate::hardware_page::HardwareState,
+    /// The protected copy (Settings › Permissions): None when this PC or this
+    /// copy of the app can't use it (or not checked yet), else whether it is on.
+    pub(crate) protected: Option<bool>,
+    /// Waiting for Windows' answer to turning it on or off.
+    pub(crate) protected_busy: bool,
     pub backup_input: Entity<InputState>,
     /// The search box of the Processes page.
     pub process_query: Entity<InputState>,
     /// The Programs page: search, installed programs, selection, icons.
     pub(crate) programs: crate::programs_page::Programs,
-    /// The Cleanup page: last scan and whether it is busy (PRD §6.3).
+    /// The Cleanup page: last scan and whether it is busy (PRD Â§6.3).
     pub(crate) cleanup: crate::cleanup_page::Cleanup,
     /// The search box of the Programs page.
     pub program_query: Entity<InputState>,
-    /// Programs › Installed: the search among the installed programs (28/11/2026).
+    /// Programs âº Installed: the search among the installed programs (28/11/2026).
     pub installed_query: Entity<InputState>,
-    /// Programs › Startup: the search among the startup entries (PRD §6.4).
+    /// Programs âº Startup: the search among the startup entries (PRD Â§6.4).
     pub startup_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
-    /// The fields typed in "Automatic updates" and "Later…" (sched_fields.rs).
+    /// The fields typed in "Automatic updates" and "Laterâ¦" (sched_fields.rs).
     pub(crate) sched_fields: crate::sched_fields::SchedFields,
     /// "Start with Windows" as last written to the Run key (schedule.rs).
     synced_startup: Option<(bool, bool)>,
@@ -798,6 +812,7 @@ impl AflaApp {
             // Development builds only, for screenshots without touching the mouse.
             hover: Hover::new(dev_env("AFLA_DEV_HOVER").map(SharedString::from)),
             floating_open: dev_env("AFLA_DEV_MENU_OPEN").is_some(),
+            window_width: 1280.,
             floating_bounds: Rc::new(Cell::new(None)),
             floating_entered: Rc::new(Cell::new(false)),
             // Development builds only: AFLA_DEV_TOP_OPEN=<section id> opens a top-menu list.
@@ -831,6 +846,7 @@ impl AflaApp {
             confirm: None,
             // Development builds only: AFLA_DEV_CHANGELOG=1 opens "All updates".
             show_changelog: dev_env("AFLA_DEV_CHANGELOG").is_some(),
+            show_update: dev_env("AFLA_DEV_UPDATE_OPEN").is_some(),
             whats_new_index: 0,
             history: History::new(),
             // Development builds only: AFLA_DEV_PANEL=notifications|downloads|profile.
@@ -884,6 +900,14 @@ impl AflaApp {
             preset_name,
             backup_edit: None,
             backup_offer: None,
+            optimize: Default::default(),
+            hardware: {
+                let mut state = crate::hardware_page::HardwareState::default();
+                state.refresh();
+                state
+            },
+            protected: None,
+            protected_busy: false,
             backup_input,
             log_query,
             process_query,
@@ -1036,12 +1060,13 @@ impl AflaApp {
         }
         // Back from a cleanup that ran with the app closed: show what it did.
         crate::cleanup_page::show_report_if_any(&mut app, cx);
+        app.check_protected(cx);
         app.start_backup_watch(cx);
         app
     }
 
     /// At startup and every 30 minutes: an automatic backup when one is due
-    /// (Settings › Backup); at startup also a notification when the last backup
+    /// (Settings âº Backup); at startup also a notification when the last backup
     /// is missing or old (not during the first-run setup, which suggests one).
     fn start_backup_watch(&mut self, cx: &mut Context<Self>) {
         if dev_start_page().is_some() {
@@ -1134,7 +1159,7 @@ impl AflaApp {
         .detach();
     }
 
-    /// Settings › Appearance: opens the title bar customizer.
+    /// Settings âº Appearance: opens the title bar customizer.
     pub(crate) fn open_title_customizer(&mut self, cx: &mut Context<Self>) {
         self.customizing_title = true;
         self.title_menu = None;
@@ -1256,6 +1281,7 @@ impl AflaApp {
         self.autoscroll = None;
         match page {
             Page::Backup => self.backups = list_backups(),
+            Page::Hardware => self.hardware.refresh(),
             Page::Optimize => self.refresh_tweaks(),
             Page::Dashboard => {
                 self.refresh_tweaks();
@@ -1274,6 +1300,7 @@ impl AflaApp {
 
     pub fn refresh_tweaks(&mut self) {
         self.tweaks = read_tweaks();
+        self.optimize.admin_applied = settings_store::admin_applied_times();
     }
 
     /// The window moved or changed size: save it half a second after the last change.
@@ -1309,7 +1336,7 @@ impl AflaApp {
     }
 
     /// Menu button in the title bar (and its shortcut): the menu moves to its
-    /// next style, full → icons only → floating → full.
+    /// next style, full â icons only â floating â full.
     fn toggle_menu(&mut self, cx: &mut Context<Self>) {
         self.top_open = None;
         self.floating_open = false;
@@ -1427,7 +1454,7 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        // Every shortcut can be changed in Settings › Shortcuts.
+        // Every shortcut can be changed in Settings âº Shortcuts.
         let s = settings(cx);
         let Some(action) = s.action_for(ctrl, alt, shift, win, &keys.key) else {
             return self.other_keys(keys, window, cx);
@@ -1482,6 +1509,11 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && self.optimize.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.backup_offer.is_some() {
             self.backup_offer = None;
             cx.notify();
@@ -1505,6 +1537,12 @@ impl AflaApp {
             self.title_menu = None;
             self.title_panel = None;
             self.customizing_title = false;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.show_update {
+            self.show_update = false;
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2271,6 +2309,7 @@ impl Render for AflaApp {
             window.request_animation_frame();
         }
 
+        self.window_width = f32::from(window.viewport_size().width);
         // A page hidden in Base mode falls back to the dashboard.
         if !self.page.visible_in(s.mode) {
             self.page = Page::Dashboard;
@@ -2448,6 +2487,7 @@ impl Render for AflaApp {
                 Page::Backup => backup_page::render(self, &ui, tr, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
+                Page::Hardware => crate::hardware_page::render(self, &ui, tr, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
             let content = reveal(
@@ -2489,6 +2529,7 @@ impl Render for AflaApp {
         let changelog = self
             .show_changelog
             .then(|| crate::whats_new::overlay(self, window, &ui, tr, s, cx));
+        let update_dialog = crate::updates::dialog(self, &ui, tr, cx);
         let resizing = self.drag_width.is_some();
         let right = s.menu_position == MenuPosition::Right;
         let search_overlay = self
@@ -2525,6 +2566,7 @@ impl Render for AflaApp {
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
+        let optimize_dialog = crate::optimize_page::dialog(self, &ui, tr, s, cx);
         let backup_offer = self
             .backup_offer
             .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));
@@ -2564,6 +2606,7 @@ impl Render for AflaApp {
         // A modal or popup open: the tooltips under it go (one more frame
         // when this changes, since the page was built before).
         let modal_open = changelog.is_some()
+            || update_dialog.is_some()
             || search_overlay.is_some()
             || customizer.is_some()
             || profile_editor.is_some()
@@ -2572,6 +2615,7 @@ impl Render for AflaApp {
             || sched_panel.is_some()
             || leftovers.is_some()
             || backup_offer.is_some()
+            || optimize_dialog.is_some()
             || welcome.is_some()
             || legal.is_some()
             || pro_admin.is_some()
@@ -2640,12 +2684,14 @@ impl Render for AflaApp {
             .when_some(search_overlay, |root, overlay| root.child(overlay))
             .when_some(panel_backdrop, |root, backdrop| root.child(backdrop))
             .when_some(changelog, |root, overlay| root.child(overlay))
+            .when_some(update_dialog, |root, overlay| root.child(overlay))
             .when_some(customizer, |root, overlay| root.child(overlay))
             .when_some(profile_editor, |root, overlay| root.child(overlay))
             .when_some(install_terms, |root, overlay| root.child(overlay))
             .when_some(net_consent, |root, overlay| root.child(overlay))
             .when_some(sched_panel, |root, overlay| root.child(overlay))
             .when_some(leftovers, |root, overlay| root.child(overlay))
+            .when_some(optimize_dialog, |root, overlay| root.child(overlay))
             .when_some(backup_offer, |root, overlay| root.child(overlay))
             .when_some(title_menu, |root, menu| root.child(menu))
             .when_some(process_menu, |root, menu| root.child(menu))

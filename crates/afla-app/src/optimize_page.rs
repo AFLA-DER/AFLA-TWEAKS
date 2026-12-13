@@ -1,47 +1,54 @@
 //! Optimization: safe, reversible Windows tweaks for the current user.
 //!
-//! Each tweak is a wide card, one under the other ("Alone", docs/DESIGN.md 9.10):
-//! the color of its risk level glows from the bottom-left corner and spreads
-//! under the mouse, while a ring leaves the risk dot; the switch on the right
-//! flips it, and so does a click anywhere on the card.
+//! The page (proposal approved on 9/12/2026): "apply in one go" up to a risk
+//! level; a bar pinned at the top with the filters, what waits for a restart,
+//! the counters and the view; then the optimizations grouped by section, as a
+//! list in one panel, cards in three columns or tiles in four. A click on an
+//! optimization opens its details; its switch flips it.
 
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{Language, Settings, UiMode, ViewLayout};
-use afla_core::tweaks::{Effect, Risk, TweakId, TweakJournal};
+use afla_core::tweaks::{
+    Effect, RegKind, Risk, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
+};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
-use crate::assets::{halo_path, ring_path};
+use crate::assets::halo_path;
 use crate::i18n::Tr;
-use crate::motion::ease_out;
+use crate::motion::{
+    OPT_LEVEL_MS, OPT_LEVEL_STAGGER_MS, OPT_RISE, OPT_RISE_MS, OPT_STAGGER_MAX, OPT_STAGGER_MS,
+    OPT_SWEEP_MS, OPT_SWEEP_STEP_MS, ease_out,
+};
 use crate::pages::Page;
 use crate::settings_store::{self, notice, tweak_journal};
-use crate::switch::switch_over;
+use crate::switch::{Toggle, switch_over};
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, PAGE_MAX_WIDTH, R_TILE, Rest, Tone, Ui, badge, body_text, button,
-    card, flash_card, glow, icon_badge, id2, notice_banner, page, page_header, section_title,
-    size_px, text_px,
+    ButtonKind, GlowKind, MONO, R_CONTROL, R_PANEL, R_TILE, Rest, Ui, body_text, button, card,
+    eyebrow, flash_card, floating_panel, glow, glow_shadow, icon_badge, icon_button, id2,
+    notice_banner, page_header, page_with_sticky, scroll_frame, section_title,
+    segmented_with_counts, size_px, small_button, text_px, tint, usage_bar,
 };
 
-/// Size of the drawing of the light and the ring in a card's corner (fixed
-/// pixels, like the card's corners).
+/// Seven rows of 28 px chips, 6 px apart.
+const BULK_LIST_HEIGHT: f32 = 7. * 28. + 6. * 6.;
+/// Size of the drawing of the light in a card's corner (fixed pixels, like the
+/// card's corners).
 const CORNER_SIZE: f32 = crate::assets::CORNER_SIZE as f32;
-/// Strength and radius (px) of the light in a card's corner, at rest and under
-/// the mouse. Strengths are capped by the contrast tests in theme.rs.
-const HALO_REST: (f32, f32) = (0.30, 96.);
-const HALO_LIT: (f32, f32) = (0.32, 168.);
-/// The ring that leaves the risk dot under the mouse: radius from and to (px).
-const RING: (f32, f32) = (12., 102.);
-/// How long the ring takes to leave the dot, and the dot to beat, under the
-/// mouse (ms at 1x). The author's choice, against the animation skills
-/// (docs/DESIGN-SYSTEM.md section 10).
-const RING_MS: f32 = 900.;
-/// Where the risk dot's center is, from the card's bottom-left corner (px at 100%).
-const DOT_FROM_LEFT: f32 = 20.;
-const DOT_FROM_BOTTOM: f32 = 29.;
+/// Radius (px) of the light in a card's corner, and how strong it gets under
+/// the mouse: the color of the risk level, none at rest.
+const HALO_RADIUS: f32 = 168.;
+const HALO_LIT: f32 = 0.22;
+/// Widest the page gets: three cards or four tiles in a row.
+const PAGE_WIDTH: f32 = 1240.;
 
 /// Name and one-sentence explanation of a tweak.
 pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static str) {
@@ -302,6 +309,244 @@ fn switch_key(id: TweakId) -> String {
     format!("tweak-switch-{}", id.key())
 }
 
+// ---------------------------------------------------------------- State
+
+/// What the Optimization page keeps while the app runs.
+pub struct OptimizeState {
+    /// The optimization whose details are open.
+    pub detail: Option<TweakId>,
+    /// "Restart the PC" asks first.
+    pub reboot_confirm: bool,
+    /// "Restore all" asks first.
+    pub restore_confirm: bool,
+    /// "Apply in one go" lists what changes first.
+    pub bulk_confirm: bool,
+    /// "Apply in one go" also turns back on what the user switched off.
+    pub include_manual: bool,
+    /// "Apply in one go" waiting for the answer to the original backup offer.
+    pub bulk_after_offer: Option<Vec<TweakId>>,
+    /// The last "apply in one go": its number (a new one sweeps again) and
+    /// what it turned on, in order.
+    pub sweep: Option<(u32, Vec<TweakId>)>,
+    /// Which copy button of the details was just used (0 .reg, 1 PowerShell).
+    pub copied: Option<u8>,
+    /// The list of the "apply in one go" confirmation.
+    pub bulk_scroll: ScrollHandle,
+    /// When Windows started and the user signed in, in Unix seconds.
+    pub boot: Option<u64>,
+    pub signin: Option<u64>,
+    /// The administrator tweaks the app applied, and when.
+    pub admin_applied: HashMap<TweakId, u64>,
+}
+
+impl Default for OptimizeState {
+    fn default() -> Self {
+        // Development builds only, for screenshots: AFLA_DEV_OPT_DIALOG=reboot|restore|bulk|<key>
+        // opens that dialog of the page (<key>: the details of that optimization).
+        let dialog = crate::app::dev_env("AFLA_DEV_OPT_DIALOG");
+        let dialog = dialog.as_deref();
+        Self {
+            detail: dialog.and_then(|key| TweakId::ALL.into_iter().find(|id| id.key() == key)),
+            reboot_confirm: dialog == Some("reboot"),
+            restore_confirm: dialog == Some("restore"),
+            bulk_confirm: dialog == Some("bulk"),
+            include_manual: false,
+            bulk_after_offer: None,
+            sweep: None,
+            copied: None,
+            bulk_scroll: ScrollHandle::new(),
+            boot: afla_system::session::boot_unix(),
+            signin: afla_system::session::signin_unix(),
+            admin_applied: HashMap::new(),
+        }
+    }
+}
+
+impl OptimizeState {
+    /// Closes the dialog on top (Esc); false when none is open.
+    pub fn close_dialog(&mut self) -> bool {
+        if self.reboot_confirm {
+            self.reboot_confirm = false;
+        } else if self.restore_confirm {
+            self.restore_confirm = false;
+        } else if self.bulk_confirm {
+            self.bulk_confirm = false;
+        } else if self.detail.is_some() {
+            self.detail = None;
+            self.copied = None;
+        } else {
+            return false;
+        }
+        true
+    }
+}
+
+/// One optimization as the page shows it.
+#[derive(Clone)]
+struct Row {
+    id: TweakId,
+    state: Result<bool, String>,
+    /// When the app switched it on (its original is saved); `None` if it never did.
+    applied: Option<u64>,
+    /// Found off since the app switched it on: another program changed it.
+    elsewhere: bool,
+}
+
+impl Row {
+    fn on(&self) -> bool {
+        matches!(self.state, Ok(true))
+    }
+
+    /// Its original is saved and the app's change still stands: off again,
+    /// it is "undone"; turned on again by another program, it is not the
+    /// app's any more.
+    fn by_afla(&self) -> bool {
+        self.applied.is_some() && !(self.elsewhere && self.on())
+    }
+}
+
+fn rows(app: &AflaApp, journal: &TweakJournal, mode: UiMode) -> Vec<Row> {
+    app.tweak_states()
+        .into_iter()
+        // The medium and high ones are for Pro mode only.
+        .filter(|(id, _)| mode == UiMode::Pro || !id.pro_only())
+        .map(|(id, state)| Row {
+            id,
+            state,
+            applied: journal
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(|entry| entry.applied_unix)
+                .or_else(|| app.optimize.admin_applied.get(&id).copied()),
+            elsewhere: journal.changed_elsewhere.contains(&id),
+        })
+        .collect()
+}
+
+/// Whether a filter lists a row. Base mode has no "undone by Windows": there
+/// those count as off.
+fn listed(filter: TweakFilter, row: &Row, mode: UiMode) -> bool {
+    filter.shows(&row.state, mode == UiMode::Pro && row.by_afla())
+}
+
+/// Section of the page an optimization sits in (`Tr::opt_sections`).
+fn section_of(id: TweakId) -> usize {
+    match id {
+        TweakId::GameMode
+        | TweakId::GameDvr
+        | TweakId::PointerPrecision
+        | TweakId::AccessibilityHotkeys
+        | TweakId::CallDucking => 0,
+        TweakId::StartupDelay
+        | TweakId::MenuDelay
+        | TweakId::WindowAnimations
+        | TweakId::Transparency
+        | TweakId::AeroShake
+        | TweakId::ClassicContextMenu => 1,
+        TweakId::AdsSuggestions
+        | TweakId::SearchHighlights
+        | TweakId::ActivityHistory
+        | TweakId::OfficeTelemetry
+        | TweakId::RemoteAssistance => 2,
+        TweakId::FileExtensions
+        | TweakId::HiddenFiles
+        | TweakId::StorageSense
+        | TweakId::LongPaths => 3,
+        TweakId::SearchLocation | TweakId::IndexOnBattery | TweakId::RemovableIndexing => 4,
+        TweakId::DeferFeatureUpdates | TweakId::ActiveHours | TweakId::UpdateSharing => 5,
+    }
+}
+
+pub fn risk_icon(risk: Risk) -> IconName {
+    match risk {
+        Risk::Safe => IconName::ShieldCheck,
+        Risk::Low => IconName::Shield,
+        Risk::Medium => IconName::ShieldAlert,
+        Risk::High => IconName::TriangleAlert,
+    }
+}
+
+/// When a change shows: its name and icon.
+fn effect_info(effect: Effect, tr: &'static Tr) -> (&'static str, IconName) {
+    match effect {
+        Effect::Now => (tr.opt_effect_now, IconName::Zap),
+        Effect::NextGame => (tr.opt_effect_game, IconName::Gamepad2),
+        Effect::NextSignIn => (tr.opt_effect_signin, IconName::LogIn),
+        Effect::NextRestart => (tr.opt_effect_restart, IconName::Power),
+        Effect::ExplorerRestart => (tr.opt_effect_explorer, IconName::RefreshCw),
+    }
+}
+
+fn needs_admin(id: TweakId) -> bool {
+    catalog(id).is_some_and(|tweak| tweak.needs_admin())
+}
+
+/// A registry value as the page writes it: a number, or a text in quotes.
+fn value_text(value: &RegKind) -> String {
+    match value {
+        RegKind::Dword(value) => value.to_string(),
+        RegKind::Str(value) => format!("\"{value}\""),
+    }
+}
+
+/// How far an element that waits `delay` ms and then moves for `length` ms is,
+/// at `t` of an animation `delay + length` ms long.
+fn after_delay(t: f32, delay: f32, length: f32) -> f32 {
+    ((t * (delay + length) - delay) / length).clamp(0., 1.)
+}
+
+/// The switch of an optimization: on, it is turned on by the app; off, it is
+/// remembered as switched off by hand, so "apply in one go" leaves it alone.
+fn tweak_toggle(id: TweakId, on: bool) -> Toggle {
+    Rc::new(move |this: &mut AflaApp, _, cx| {
+        // The first change with no original backup (setup's backup skipped):
+        // the app offers one first.
+        if settings_store::original_offer_pending() {
+            this.optimize.bulk_after_offer = None;
+            this.backup_offer = Some((id, !on));
+            cx.notify();
+            return;
+        }
+        settings_store::remember_hand_switch(cx, id, !on);
+        settings_store::set_tweak(cx, id, !on);
+        this.refresh_tweaks();
+    })
+}
+
+/// "Apply in one go", after the original backup offer if it is still open.
+fn apply_in_one_go(app: &mut AflaApp, ids: Vec<TweakId>, cx: &mut Context<AflaApp>) {
+    app.optimize.bulk_confirm = false;
+    let Some(&first) = ids.first() else {
+        return;
+    };
+    if settings_store::original_offer_pending() {
+        app.optimize.bulk_after_offer = Some(ids);
+        app.backup_offer = Some((first, true));
+        cx.notify();
+        return;
+    }
+    run_apply_in_one_go(app, ids, cx);
+}
+
+/// Turns the optimizations on, then a light sweeps them one after the other.
+pub fn run_apply_in_one_go(app: &mut AflaApp, ids: Vec<TweakId>, cx: &mut Context<AflaApp>) {
+    for &id in &ids {
+        settings_store::remember_hand_switch(cx, id, true);
+    }
+    settings_store::apply_in_one_go(cx, &ids);
+    app.refresh_tweaks();
+    let number = app
+        .optimize
+        .sweep
+        .as_ref()
+        .map_or(0, |(number, _)| number + 1);
+    app.optimize.sweep = Some((number, ids));
+    cx.notify();
+}
+
+// ---------------------------------------------------------------- Page
+
 pub fn render(
     app: &AflaApp,
     ui: &Ui,
@@ -310,146 +555,786 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
+    let mode = s.mode;
+    let view = s.optimize;
     let journal = tweak_journal(cx);
-
-    let restore_all = button(
-        "tweaks-restore-all",
-        tr.opt_restore_all,
-        Some(IconName::Undo2),
-        ButtonKind::Secondary,
-        cx.listener(|this, _: &ClickEvent, _, cx| {
-            settings_store::restore_all_tweaks(cx);
-            this.refresh_tweaks();
-            cx.notify();
-        }),
-        ui,
-        cx,
-    );
-
-    // Wide cards one under the other, cards in two columns, or small tiles in
-    // three (the user's request, 28/11/2026); the choice is kept.
-    let layout = s.optimize_layout;
-    let cards: Vec<AnyElement> = app
-        .tweak_states()
-        .into_iter()
-        // The medium-risk ones are for Pro mode only.
-        .filter(|(id, _)| s.mode == UiMode::Pro || !id.pro_only())
-        .map(|(id, state)| tweak_card(app, id, state, &journal, layout, s, tr, ui, cx))
+    let rows = rows(app, &journal, mode);
+    // Switched on by the app and found off: remembered, so that turned on
+    // again by another program it no longer counts as the app's.
+    let changed: Vec<TweakId> = rows
+        .iter()
+        .filter(|row| row.applied.is_some() && !row.elsewhere && matches!(row.state, Ok(false)))
+        .map(|row| row.id)
         .collect();
-    let grid = match layout {
-        ViewLayout::List => v_flex().w_full().gap_3(),
-        ViewLayout::Grid => {
-            crate::widgets::fitting_grid("optimize-grid", 2, 340. * s.text_factor(), cx).gap_3()
-        }
-        ViewLayout::Tiles => {
-            crate::widgets::fitting_grid("optimize-tiles", 3, 280. * s.text_factor(), cx).gap_3()
-        }
+    if !changed.is_empty() {
+        cx.defer(move |cx| settings_store::note_changed_elsewhere(cx, &changed));
     }
-    .children(cards);
-    let layout_choice =
-        crate::widgets::layout_choice("optimize-layout", layout, ui, tr, cx, |layout, cx| {
-            settings_store::save_view(cx, |s| s.optimize_layout = layout)
-        });
+    let filter = view.filter_in(mode);
+    let layout = s.optimize_layout;
 
-    let quick = v_flex()
-        .gap_4()
-        .child(
-            v_flex()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .items_center()
-                        .gap_4()
-                        .child(section_title(tr.opt_quick_title))
-                        .child(
-                            h_flex()
-                                .gap_3()
-                                .items_center()
-                                .when(!journal.entries.is_empty(), |row| row.child(restore_all))
-                                .child(layout_choice),
-                        ),
-                )
-                .child(body_text(tr.opt_quick_desc, &p))
-                .child(notice_banner(notice(cx), &p)),
+    // Also when only administrator tweaks were applied (they are not in the journal).
+    let restore_all = rows.iter().any(Row::by_afla).then(|| {
+        button(
+            "tweaks-restore-all",
+            tr.opt_restore_all,
+            Some(IconName::Undo2),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.optimize.restore_confirm = true;
+                cx.notify();
+            }),
+            ui,
+            cx,
         )
-        .child(grid);
+    });
+    let title = Page::Optimize.info(s.language, mode).title;
+    let subtitle = match mode {
+        UiMode::Base => tr.opt_subtitle,
+        UiMode::Pro => tr.opt_subtitle_pro,
+    };
+    let top = v_flex()
+        .gap_5()
+        .child(
+            h_flex()
+                .flex_wrap()
+                .justify_between()
+                .items_end()
+                .gap_4()
+                .child(page_header(title, subtitle, &p))
+                .children(restore_all),
+        )
+        .child(notice_banner(notice(cx), &p))
+        .child(apply_panel(app, &rows, &journal, s, tr, ui, cx));
 
-    let honest =
-        card(&p)
-            .child(section_title(tr.opt_honest_title))
-            .children(tr.opt_honest.iter().map(|line| {
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        Icon::new(IconName::Info)
-                            .size(size_px(17.))
-                            .text_color(p.dim),
-                    )
-                    .child(body_text(*line, &p))
-            }));
+    let bar = sticky_bar(app, &rows, filter, layout, s, tr, ui, cx);
 
-    let title = Page::Optimize.info(s.language, s.mode).title;
-    page(
+    // A search that lands on an optimization shows it whatever the filter.
+    let highlighted = |row: &Row| app.highlight.as_deref() == Some(highlight_key(row.id).as_str());
+    let sweep = app.optimize.sweep.as_ref();
+    let mut blocks = Vec::new();
+    let mut order = 0;
+    for (section, name) in tr.opt_sections.iter().enumerate() {
+        let mine: Vec<&Row> = rows
+            .iter()
+            .filter(|row| section_of(row.id) == section)
+            .collect();
+        let shown: Vec<&Row> = mine
+            .iter()
+            .copied()
+            .filter(|row| listed(filter, row, mode) || highlighted(row))
+            .collect();
+        if shown.is_empty() {
+            continue;
+        }
+        let on = mine.iter().filter(|row| row.on()).count();
+        let mut items = Vec::new();
+        for (index, row) in shown.into_iter().enumerate() {
+            let key = highlight_key(row.id);
+            let look = TweakCardLook {
+                id: row.id,
+                highlighted: highlighted(row),
+                switch_key: switch_key(row.id),
+                risk: row.id.risk(),
+                state: row.state.clone(),
+                by_afla: row.by_afla(),
+                toggle: tweak_toggle(row.id, row.on()),
+                admin: needs_admin(row.id),
+                labels: view.labels(mode),
+                open: Some(open_detail(row.id)),
+                rise: Some((format!("{filter:?}-{layout:?}").into(), order)),
+                sweep: sweep.and_then(|(number, ids)| {
+                    ids.iter()
+                        .position(|id| *id == row.id)
+                        .map(|place| (*number, place))
+                }),
+                first: index == 0,
+                key,
+            };
+            order += 1;
+            items.push(tweak_card_view(look, layout, s, tr, ui, cx));
+        }
+        let header = h_flex()
+            .px(size_px(6.))
+            .gap(size_px(10.))
+            .items_center()
+            .child(eyebrow(name, &p))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(format!("{on}/{}", mine.len())),
+            );
+        blocks.push(
+            v_flex()
+                .gap_3()
+                .child(header)
+                .child(cards_box(layout, items, s, &p, cx))
+                .into_any_element(),
+        );
+    }
+    if blocks.is_empty() {
+        blocks.push(
+            card(&p)
+                .child(body_text(tr.opt_filter_empty, &p))
+                .into_any_element(),
+        );
+    }
+    blocks.push(honest_card(tr, mode, &p).into_any_element());
+
+    page_with_sticky(
         "optimize",
-        Some(PAGE_MAX_WIDTH),
-        vec![
-            page_header(title, tr.opt_subtitle, &p).into_any_element(),
-            quick.into_any_element(),
-            honest.into_any_element(),
-        ],
+        Some(PAGE_WIDTH),
+        top.into_any_element(),
+        bar,
+        blocks,
         &ui.scroll,
+        &p,
+        cx,
     )
 }
 
-/// One optimization: icon, name and explanation with the switch; along the
-/// bottom its risk level (colored light in the corner, dot and name) and when
-/// the change shows. As a wide card (List) the switch is on the right of the
-/// text; as a card in columns (Grid) icon and switch sit above the text; as a
-/// tile (Tiles) the explanation moves to the tooltip.
-#[allow(clippy::too_many_arguments)]
-fn tweak_card(
-    app: &AflaApp,
-    id: TweakId,
-    state: Result<bool, String>,
+/// Where the optimizations of a section go: one panel with a row each (List),
+/// cards in up to three columns (Grid) or tiles in up to four (Tiles).
+pub fn cards_box(
+    layout: ViewLayout,
+    items: Vec<AnyElement>,
+    s: Settings,
+    p: &crate::theme::Palette,
+    cx: &App,
+) -> Div {
+    let f = s.text_factor();
+    match layout {
+        ViewLayout::List => v_flex()
+            .w_full()
+            .rounded(px(R_PANEL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow(p.card_shadow())
+            .overflow_hidden()
+            .children(items),
+        ViewLayout::Grid => crate::widgets::fitting_grid("optimize-grid", 3, 280. * f, cx)
+            .gap(size_px(14.))
+            .children(items),
+        ViewLayout::Tiles => crate::widgets::fitting_grid("optimize-tiles", 4, 280. * f, cx)
+            .gap(size_px(10.))
+            .children(items),
+    }
+}
+
+fn honest_card(tr: &'static Tr, mode: UiMode, p: &crate::theme::Palette) -> Div {
+    let lines = match mode {
+        UiMode::Base => &tr.opt_honest,
+        UiMode::Pro => &tr.opt_honest_pro,
+    };
+    card(p)
+        .child(section_title(tr.opt_honest_title))
+        .children(lines.iter().map(|line| {
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    Icon::new(IconName::Info)
+                        .size(size_px(17.))
+                        .text_color(p.dim),
+                )
+                .child(body_text(*line, p))
+        }))
+}
+
+fn open_detail(id: TweakId) -> Toggle {
+    Rc::new(move |this: &mut AflaApp, _, cx| {
+        this.optimize.detail = Some(id);
+        this.optimize.copied = None;
+        cx.notify();
+    })
+}
+
+// ---------------------------------------------------------------- Apply in one go
+
+/// The optimizations "apply in one go" turns on at the chosen level, and
+/// those it skips because the user switched them off.
+fn candidates(
+    rows: &[Row],
     journal: &TweakJournal,
+    level: usize,
+    include_manual: bool,
+) -> (Vec<TweakId>, usize) {
+    let off: Vec<&Row> = rows
+        .iter()
+        .filter(|row| matches!(row.state, Ok(false)) && row.id.risk().index() <= level)
+        .collect();
+    let manual = off
+        .iter()
+        .filter(|row| journal.turned_off_by_hand(row.id))
+        .count();
+    let ids = off
+        .iter()
+        .filter(|row| include_manual || !journal.turned_off_by_hand(row.id))
+        .map(|row| row.id)
+        .collect();
+    (ids, manual)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_panel(
+    app: &AflaApp,
+    rows: &[Row],
+    journal: &TweakJournal,
+    s: Settings,
+    tr: &'static Tr,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let m = ui.m;
+    let max = match s.mode {
+        UiMode::Base => 1,
+        UiMode::Pro => 3,
+    };
+    let level = s.optimize.apply_level_in(s.mode);
+    let (ids, manual) = candidates(rows, journal, level, app.optimize.include_manual);
+
+    // What the level means; it fades in when the level changes.
+    let text = div()
+        .text_size(text_px(13.))
+        .line_height(text_px(19.5))
+        .min_h(size_px(39.))
+        .text_color(p.muted)
+        .child(tr.opt_bulk_descs[level]);
+    let text = if m.off() {
+        text.into_any_element()
+    } else {
+        text.with_animation(
+            ElementId::Name(format!("opt-level-text-{level}").into()),
+            Animation::new(m.ms(OPT_LEVEL_MS)).with_easing(ease_out),
+            |text, t| text.opacity(t),
+        )
+        .into_any_element()
+    };
+    let about = v_flex()
+        .w(size_px(300.))
+        .flex_shrink_0()
+        .gap_1()
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(
+                    Icon::new(IconName::Zap)
+                        .size(size_px(17.))
+                        .text_color(p.red_text),
+                )
+                .child(
+                    div()
+                        .text_size(text_px(16.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .child(tr.opt_bulk_title),
+                ),
+        )
+        .child(text);
+
+    // The levels: each one up to the chosen lights in its color, one after the other.
+    let mut levels = div().grid().grid_cols(max as u16 + 1).gap(size_px(6.));
+    for index in 0..=max {
+        let risk = Risk::ALL[index];
+        let color = p.risk[index];
+        let lit = index <= level;
+        let chosen = index == level;
+        let key: SharedString = format!("opt-level-{index}").into();
+        let rest = Rest {
+            bg: if chosen {
+                tint(p.surface, color, 0.17)
+            } else if lit {
+                tint(p.surface, color, 0.08)
+            } else {
+                p.surface
+            },
+            border: if chosen {
+                color
+            } else if lit {
+                color.opacity(0.4)
+            } else {
+                p.border_strong
+            },
+            shadow: if chosen {
+                vec![glow_shadow(color.opacity(0.33 * p.glow_factor), 20., false)]
+            } else {
+                Vec::new()
+            },
+        };
+        let tip: SharedString = if index == max {
+            tr.opt_bulk_all_levels.into()
+        } else {
+            format!(
+                "{} {}",
+                tr.opt_bulk_up_to,
+                tr.risk_names[index].to_lowercase()
+            )
+            .into()
+        };
+        let element = h_flex()
+            .id(ElementId::Name(key.clone()))
+            .role(Role::RadioButton)
+            .aria_label(tr.risk_names[index])
+            .h(size_px(38.))
+            .justify_center()
+            .items_center()
+            .gap(size_px(7.))
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .cursor_pointer()
+            .text_size(text_px(13.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(if lit { p.text } else { p.dim })
+            .child(
+                Icon::new(risk_icon(risk))
+                    .size(size_px(15.))
+                    .text_color(if lit { color } else { p.dim }),
+            )
+            .child(tr.risk_names[index])
+            .safe_tooltip(cx, move |window, cx| {
+                Tooltip::new(tip.clone()).build(window, cx)
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.optimize.bulk_confirm = false;
+                settings_store::save_view(cx, |s| s.optimize.apply_level = index as u8);
+            }));
+        let element = glow(element, key, GlowKind::CardIn(color), rest, ui, cx);
+        let place = div().w_full().child(element);
+        levels = levels.child(if lit {
+            light_level(
+                place,
+                ElementId::Name(format!("opt-level-lit-{level}-{index}").into()),
+                index,
+                m,
+            )
+        } else {
+            place.into_any_element()
+        });
+    }
+    // Under the levels, a bar filled up to the chosen one in their colors.
+    let filled = (level + 1) as f32 / (max + 1) as f32;
+    let bar = div()
+        .relative()
+        .h(size_px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(p.track)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .w(relative(filled))
+                .rounded_full()
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(p.risk[0], 0.),
+                    linear_color_stop(p.risk[level], 1.),
+                ))
+                .shadow(vec![glow_shadow(
+                    p.risk[level].opacity(0.6 * p.glow_factor),
+                    12.,
+                    false,
+                )]),
+        );
+    let choose = v_flex()
+        .flex_1()
+        .min_w(size_px(280.))
+        .gap(size_px(10.))
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.muted)
+                .child(tr.opt_bulk_choose),
+        )
+        .child(levels)
+        .child(bar);
+
+    // The button, and the switch that also takes back what the user switched off.
+    let action = if ids.is_empty() {
+        h_flex()
+            .h(size_px(40.))
+            .justify_center()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .border_color(p.border)
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(p.dim)
+            .child(tr.opt_bulk_nothing)
+            .into_any_element()
+    } else {
+        button(
+            "opt-bulk-apply",
+            format!("{} {}", tr.opt_bulk_apply, ids.len()),
+            Some(IconName::Zap),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.optimize.bulk_confirm = true;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    };
+    let include = (manual > 0).then(|| {
+        let toggle: Toggle = Rc::new(|this: &mut AflaApp, _, cx| {
+            this.optimize.include_manual = !this.optimize.include_manual;
+            cx.notify();
+        });
+        h_flex()
+            .gap(size_px(10.))
+            .items_center()
+            .child(switch_over(
+                "opt-bulk-manual",
+                app.optimize.include_manual,
+                toggle,
+                ui,
+                cx,
+            ))
+            // Wraps inside the column instead of running past its edge.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(if manual == 1 {
+                        tr.opt_bulk_manual_one
+                    } else {
+                        tr.opt_bulk_manual_many
+                    }),
+            )
+    });
+    let act = v_flex()
+        .w(size_px(240.))
+        .flex_shrink_0()
+        .gap(size_px(10.))
+        .child(action)
+        .children(include);
+
+    h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(size_px(32.))
+        .px(size_px(22.))
+        .py(size_px(18.))
+        .rounded(px(R_PANEL + 2.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border)
+        .shadow(p.card_shadow())
+        .child(about)
+        .child(choose)
+        .child(act)
+}
+
+// ---------------------------------------------------------------- Bar
+
+/// The bar pinned at the top: filters with their counts, what waits for a
+/// restart and the button that does it, the counters, the view.
+#[allow(clippy::too_many_arguments)]
+fn sticky_bar(
+    app: &AflaApp,
+    rows: &[Row],
+    filter: TweakFilter,
     layout: ViewLayout,
     s: Settings,
     tr: &'static Tr,
     ui: &Ui,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    let on = matches!(state, Ok(true));
-    let toggle: crate::switch::Toggle = std::rc::Rc::new(move |this, _, cx| {
-        // The first change with no original backup (setup's backup skipped):
-        // the app offers one first.
-        if settings_store::original_offer_pending() {
-            this.backup_offer = Some((id, !on));
-            cx.notify();
-            return;
-        }
-        settings_store::set_tweak(cx, id, !on);
-        this.refresh_tweaks();
+    let p = ui.p;
+    let mode = s.mode;
+    let filters = TweakFilter::of_mode(mode)
+        .iter()
+        .map(|&f| {
+            let (label, icon) = match f {
+                TweakFilter::All => (tr.opt_filter_all, IconName::List),
+                TweakFilter::On => (tr.opt_filter_on, IconName::CircleCheck),
+                TweakFilter::ByAfla => (tr.opt_filter_by_afla, IconName::BadgeCheck),
+                TweakFilter::AlreadyOn => (tr.opt_filter_already, IconName::CircleCheck),
+                TweakFilter::Off => (tr.opt_filter_off, IconName::Circle),
+                TweakFilter::Reverted => (tr.opt_filter_reverted, IconName::RotateCcw),
+            };
+            let count = rows.iter().filter(|row| listed(f, row, mode)).count();
+            (f, SharedString::from(label), icon, count)
+        })
+        .collect();
+    let filters = segmented_with_counts("opt-filter", filters, filter, ui, cx, |f, cx| {
+        settings_store::save_view(cx, |s| s.optimize.filter = f)
     });
-    let key = highlight_key(id);
-    let look = TweakCardLook {
-        id,
-        highlighted: app.highlight.as_deref() == Some(key.as_str()),
-        key,
-        switch_key: switch_key(id),
-        risk: id.risk(),
-        state,
-        by_afla: journal.contains(id),
-        toggle,
+
+    // Switched on by the app and not working yet: after a new sign-in, a
+    // restart, or File Explorer's restart when it failed.
+    let explorer_waiting = cx
+        .try_global::<settings_store::ExplorerWaiting>()
+        .is_some_and(|waiting| waiting.0);
+    let mut waiting = [0usize; 3];
+    for row in rows.iter().filter(|row| row.on()) {
+        let Some(applied) = row.applied else {
+            continue;
+        };
+        let effect = row.id.takes_effect();
+        match effect {
+            Effect::ExplorerRestart if explorer_waiting => waiting[2] += 1,
+            Effect::NextSignIn if effect.waits(applied, app.optimize.boot, app.optimize.signin) => {
+                waiting[0] += 1
+            }
+            Effect::NextRestart
+                if effect.waits(applied, app.optimize.boot, app.optimize.signin) =>
+            {
+                waiting[1] += 1
+            }
+            _ => {}
+        }
+    }
+    let total_waiting: usize = waiting.iter().sum();
+    let pending = (total_waiting > 0).then(|| pending_pill(waiting, tr, ui, cx));
+    // A restart also brings the sign-in and File Explorer.
+    let reboot = (total_waiting > 0).then(|| {
+        button(
+            "opt-reboot",
+            tr.opt_reboot,
+            Some(IconName::Power),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.optimize.reboot_confirm = true;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    });
+
+    let on = rows.iter().filter(|row| row.on()).count();
+    let by_afla = rows.iter().filter(|row| row.on() && row.by_afla()).count();
+    let total = rows.len().max(1);
+    let counter = |id: &'static str, count: usize, color: Hsla, text: Hsla, tip: &'static str| {
+        h_flex()
+            .id(id)
+            .gap(size_px(6.))
+            .items_center()
+            .text_xs()
+            .text_color(p.muted)
+            .child(div().w(size_px(44.)).child(usage_bar(
+                count as f32 / total as f32 * 100.,
+                color,
+                4.,
+                &p,
+            )))
+            .child(
+                h_flex()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(text)
+                            .child(count.to_string()),
+                    )
+                    .child(format!("/{}", rows.len())),
+            )
+            .safe_tooltip(cx, move |window, cx| Tooltip::new(tip).build(window, cx))
     };
-    tweak_card_view(look, layout, s, tr, ui, cx)
+    // In a box like the view choice next to it, instead of between rules.
+    let counters = h_flex()
+        .h(size_px(38.))
+        .px_3()
+        .gap_4()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.background)
+        .child(counter(
+            "opt-count-afla",
+            by_afla,
+            p.red,
+            p.red_text,
+            tr.opt_count_afla,
+        ))
+        .child(counter(
+            "opt-count-on",
+            on,
+            p.green,
+            p.green_text,
+            tr.opt_count_windows,
+        ));
+
+    let layouts =
+        crate::widgets::layout_choice("optimize-layout", layout, ui, tr, cx, |layout, cx| {
+            settings_store::save_view(cx, |s| s.optimize_layout = layout)
+        });
+    let labels = view_toggle(
+        "opt-labels",
+        IconName::Tag,
+        tr.opt_labels,
+        s.optimize.labels(mode),
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            settings_store::save_view(cx, |s| match mode {
+                UiMode::Base => s.optimize.labels_base = !s.optimize.labels_base,
+                UiMode::Pro => s.optimize.labels_pro = !s.optimize.labels_pro,
+            })
+        }),
+        ui,
+        cx,
+    );
+
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .gap(size_px(10.))
+        .py(size_px(10.))
+        .bg(p.background)
+        .child(filters)
+        .child(div().flex_1())
+        .children(pending)
+        .children(reboot)
+        .child(counters)
+        .child(
+            h_flex()
+                .gap(size_px(6.))
+                .items_center()
+                .child(layouts)
+                .child(labels),
+        )
+        .into_any_element()
 }
 
-/// What a tweak's card shows, apart from where its state comes from: the
-/// Optimization page passes the state read from Windows and the real switch;
-/// the design catalog passes made-up ones, so it never touches Windows.
+/// How many optimizations wait, and for what under the mouse.
+fn pending_pill(
+    waiting: [usize; 3],
+    tr: &'static Tr,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let amber = p.risk[2];
+    let key: SharedString = "opt-pending".into();
+    let open = ui.hover.is(&key);
+    let listen = key.clone();
+    let reasons = [
+        (tr.opt_wait_signin, IconName::LogIn),
+        (tr.opt_wait_restart, IconName::Power),
+        (tr.opt_wait_explorer, IconName::RefreshCw),
+    ];
+    let list = open.then(|| {
+        let panel = floating_panel(&p)
+            .w(size_px(280.))
+            .p_3()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(tr.opt_pending_title),
+            )
+            .children(
+                reasons
+                    .into_iter()
+                    .zip(waiting)
+                    .filter(|(_, n)| *n > 0)
+                    .map(|((text, icon), n)| {
+                        h_flex()
+                            .gap(size_px(9.))
+                            .items_center()
+                            .text_sm()
+                            .child(Icon::new(icon).size(size_px(15.)).text_color(amber))
+                            .child(div().flex_1().child(text))
+                            .child(div().font_weight(FontWeight::BOLD).child(n.to_string()))
+                    }),
+            );
+        deferred(div().absolute().top(size_px(44.)).right_0().child(panel)).with_priority(3)
+    });
+    let total: usize = waiting.iter().sum();
+    div()
+        .relative()
+        .child(
+            h_flex()
+                .id("opt-pending")
+                .role(Role::Status)
+                .h(size_px(38.))
+                .px(size_px(13.))
+                .gap_2()
+                .items_center()
+                .rounded(px(R_TILE))
+                .bg(tint(p.background, amber, 0.08))
+                .border_1()
+                .border_color(amber.opacity(0.28))
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(amber)
+                .child(
+                    Icon::new(IconName::Hourglass)
+                        .size(size_px(15.))
+                        .text_color(amber),
+                )
+                .child(format!("{total} {}", tr.opt_pending))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if this.hover_mut().set(listen.clone(), *hovered) {
+                        cx.notify();
+                    }
+                })),
+        )
+        .children(list)
+        .into_any_element()
+}
+
+/// A button that stays lit while its choice is on (the badges' names).
+fn view_toggle(
+    key: &'static str,
+    icon: IconName,
+    label: &'static str,
+    on: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let rest = if on {
+        Rest {
+            bg: p.selected,
+            border: p.border_strong,
+            shadow: Vec::new(),
+        }
+    } else {
+        Rest::on(p.background)
+    };
+    let element = div()
+        .id(key)
+        .role(Role::Switch)
+        .aria_label(label)
+        .size(size_px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .cursor_pointer()
+        .child(
+            Icon::new(icon)
+                .size(size_px(16.))
+                .text_color(if on || ui.hover.is(key) {
+                    p.red
+                } else {
+                    p.muted
+                }),
+        )
+        .safe_tooltip(cx, move |window, cx| Tooltip::new(label).build(window, cx))
+        .on_click(on_click);
+    glow(element, key, GlowKind::Control, rest, ui, cx)
+}
+
+// ---------------------------------------------------------------- Cards
+
+/// What an optimization's card shows, apart from where its state comes from:
+/// the Optimization page passes the state read from Windows and the real
+/// switch; the design catalog passes made-up ones, so it never touches Windows.
 pub struct TweakCardLook {
     pub id: TweakId,
     /// The card's key: its hover and the search's highlight.
@@ -457,14 +1342,26 @@ pub struct TweakCardLook {
     pub switch_key: String,
     pub risk: Risk,
     pub state: Result<bool, String>,
-    /// Switched on by the app ("by AFLA" badge).
+    /// Its original is saved: on, the app switched it on; off, Windows put it back.
     pub by_afla: bool,
     /// A search just landed on it.
     pub highlighted: bool,
-    pub toggle: crate::switch::Toggle,
+    pub toggle: Toggle,
+    /// Written with the administrator (a lock, in Pro mode).
+    pub admin: bool,
+    /// The badges show their names.
+    pub labels: bool,
+    /// A click on it opens its details; `None` in the catalog.
+    pub open: Option<Toggle>,
+    /// It rises into place: what makes the cards rise again, and its turn.
+    pub rise: Option<(SharedString, usize)>,
+    /// "Apply in one go" turned it on: which time, and its turn in the sweep.
+    pub sweep: Option<(u32, usize)>,
+    /// The first row of a list has no line above it.
+    pub first: bool,
 }
 
-/// Draws a tweak's card from its look (see [`tweak_card`]).
+/// Draws an optimization: a row of a list, a card or a tile (see [`TweakCardLook`]).
 pub fn tweak_card_view(
     look: TweakCardLook,
     layout: ViewLayout,
@@ -484,298 +1381,1330 @@ pub fn tweak_card_view(
         by_afla,
         highlighted,
         toggle,
+        admin,
+        labels,
+        open,
+        rise,
+        sweep,
+        first,
     } = look;
-    let color = p.risk[risk.index()];
-    // The lights (corner glow, ring, edge) use the level's bright version.
+    let pro = s.mode == UiMode::Pro;
     let light = p.risk_glow[risk.index()];
     let (title, description) = tweak_text(id, s.language);
-    let effect = match id.takes_effect() {
-        Effect::Now => tr.opt_effect_now,
-        Effect::NextGame => tr.opt_effect_game,
-        Effect::NextSignIn => tr.opt_effect_signin,
-        Effect::NextRestart => tr.opt_effect_restart,
-    };
     let readable = state.is_ok();
     let on = matches!(state, Ok(true));
-    let hovered = ui.hover.is(&key);
-    let lit = ui.hover.level(&key);
+    let reverted = by_afla && matches!(state, Ok(false));
 
-    let control = if readable {
-        switch_over(switch_key.clone(), on, toggle.clone(), ui, cx)
-    } else {
-        div().into_any_element()
+    // The icon: red while the optimization is on.
+    let (box_size, icon_size) = match layout {
+        ViewLayout::List if pro => (40., 19.),
+        ViewLayout::List => (44., 21.),
+        ViewLayout::Grid => (48., 23.),
+        ViewLayout::Tiles => (36., 18.),
     };
+    let icon = div()
+        .size(size_px(box_size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(R_TILE))
+        .border_1()
+        .bg(if on {
+            tint(p.surface, p.red, 0.12)
+        } else {
+            p.raised
+        })
+        .border_color(if on {
+            p.red.opacity(0.35)
+        } else {
+            p.border_strong
+        })
+        .when(on, |icon| {
+            icon.shadow(vec![glow_shadow(
+                p.red.opacity(0.45 * p.glow_factor),
+                18.,
+                false,
+            )])
+        })
+        .child(
+            Icon::new(tweak_icon(id))
+                .size(size_px(icon_size))
+                .text_color(if on { p.red_text } else { p.muted }),
+        );
 
-    let mut text = v_flex()
+    // Name and explanation, cut where the view has no room: then whole in a tooltip.
+    let (name_lines, text_lines, long_text) = match layout {
+        ViewLayout::List => (1, 1, 70),
+        ViewLayout::Grid => (2, 3, 120),
+        ViewLayout::Tiles => (2, 2, 60),
+    };
+    let name = div()
+        .id(id2("tweak-name", &key))
+        .text_size(text_px(15.))
+        .line_height(text_px(19.5))
+        .font_weight(FontWeight::BOLD)
+        .map(|name| {
+            if name_lines == 1 {
+                name.truncate()
+            } else {
+                // Always the same height, so the explanations below line up.
+                name.h(size_px(19.5 * name_lines as f32))
+                    .text_ellipsis()
+                    .line_clamp(name_lines)
+            }
+        })
+        .child(title)
+        .when(title.chars().count() > long_text / 2, |name| {
+            name.safe_tooltip(cx, move |window, cx| Tooltip::new(title).build(window, cx))
+        });
+    let text = div()
+        .id(id2("tweak-text", &key))
+        .text_size(text_px(13.))
+        .line_height(text_px(19.5))
+        .text_color(p.muted)
+        .map(|text| {
+            if text_lines == 1 {
+                text.truncate()
+            } else {
+                text.min_h(size_px(19.5 * text_lines as f32))
+                    .text_ellipsis()
+                    .line_clamp(text_lines)
+            }
+        })
+        .child(description)
+        .when(description.chars().count() > long_text, |text| {
+            text.safe_tooltip(cx, move |window, cx| {
+                Tooltip::new(description).build(window, cx)
+            })
+        });
+
+    let mut words = v_flex()
         .flex_1()
         .min_w_0()
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                // A tile has room for one line: a long name ends in "…".
-                .map(|row| {
-                    if layout == ViewLayout::Tiles {
-                        row.min_w_0()
-                    } else {
-                        row.flex_wrap()
-                    }
-                })
-                .child(
-                    div()
-                        .text_size(text_px(16.))
-                        .font_weight(FontWeight::BOLD)
-                        .when(layout == ViewLayout::Tiles, |name| {
-                            name.min_w_0().truncate()
-                        })
-                        .child(title),
-                )
-                .when(by_afla, |row| {
-                    if layout == ViewLayout::Tiles {
-                        // A tile has no room for the badge: it covered the
-                        // name. An icon, with the words in its tooltip.
-                        row.child(
-                            div()
-                                .id(id2("by-afla", &key))
-                                .flex_shrink_0()
-                                .role(Role::Image)
-                                .aria_label(tr.opt_by_afla)
-                                .child(
-                                    Icon::new(IconName::BadgeCheck)
-                                        .size(size_px(15.))
-                                        .text_color(p.red_text),
-                                )
-                                .safe_tooltip(cx, move |window, cx| {
-                                    gpui_kit::component::tooltip::Tooltip::new(tr.opt_by_afla)
-                                        .build(window, cx)
-                                }),
-                        )
-                    } else {
-                        row.child(badge(tr.opt_by_afla, Tone::Accent, &p))
-                    }
-                }),
-        )
-        .when(layout != ViewLayout::Tiles, |text| {
-            text.child(body_text(description, &p))
-        });
-    if s.mode == UiMode::Pro && layout != ViewLayout::Tiles {
-        text = text.child(
-            div()
-                .font_family(MONO)
-                .text_xs()
-                .text_color(p.dim)
-                .child(afla_system::tweaks::technical(id)),
-        );
-    }
+        .gap(size_px(6.))
+        .child(name)
+        .child(text);
     if let Err(error) = &state {
         let message = match s.mode {
             UiMode::Base => tr.opt_state_unknown.to_string(),
             UiMode::Pro => format!("{} {error}", tr.operation_failed),
         };
-        text = text.child(div().text_xs().text_color(p.red_text).child(message));
+        words = words.child(div().text_xs().text_color(p.red_text).child(message));
     }
-    let top = match layout {
+    let key_line = (pro && layout == ViewLayout::List).then(|| key_line(id, on, &key, &p, cx));
+    words = words.child(
+        h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(size_px(14.))
+            .gap_y(size_px(6.))
+            .mt_auto()
+            .min_h(size_px(18.))
+            .child(badges(
+                id,
+                &key,
+                risk,
+                on,
+                by_afla,
+                admin && pro,
+                labels,
+                layout == ViewLayout::Tiles,
+                tr,
+                &p,
+                cx,
+            ))
+            .children(key_line),
+    );
+
+    let control = if readable {
+        switch_over(switch_key, on, toggle.clone(), ui, cx)
+    } else {
+        div().into_any_element()
+    };
+    let reapply = (reverted && layout != ViewLayout::Tiles).then(|| {
+        let toggle = toggle.clone();
+        small_button(
+            id2("tweak-reapply", &key).to_string(),
+            tr.opt_reapply,
+            Some(IconName::RotateCcw),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, window, cx| toggle(this, window, cx)),
+            ui,
+            cx,
+        )
+    });
+
+    let body = match layout {
         ViewLayout::List => h_flex()
+            .flex_1()
+            .min_w_0()
             .items_center()
             .gap_4()
-            .child(icon_badge(tweak_icon(id), p.red, 40., &p))
-            .child(text)
+            .child(icon)
+            .child(words)
+            .children(reapply)
             .child(control),
         ViewLayout::Grid => v_flex()
             .flex_1()
-            .gap_3()
+            .min_w_0()
+            .gap(size_px(14.))
             .child(
                 h_flex()
                     .justify_between()
-                    .items_center()
-                    .child(icon_badge(tweak_icon(id), p.red, 40., &p))
+                    .items_start()
+                    .child(icon)
                     .child(control),
             )
-            .child(text),
+            .child(words)
+            .children(reapply.map(|button| h_flex().child(button))),
         ViewLayout::Tiles => h_flex()
             .flex_1()
-            .items_center()
+            .min_w_0()
+            .items_start()
             .gap_3()
-            .child(icon_badge(tweak_icon(id), p.red, 32., &p))
-            .child(text)
+            .child(icon)
+            .child(words)
             .child(control),
     };
 
-    // The risk level: a dot that beats when the mouse arrives, and its name,
-    // explained in the tooltip.
-    let dot = div()
-        .absolute()
-        .rounded_full()
-        .bg(color)
-        .shadow(vec![crate::widgets::glow_shadow(
-            light.opacity(0.7 * p.glow_factor),
-            8.,
-            false,
-        )]);
-    let beat = |dot: Div, t: f32| {
-        // Grows to 1.7 times its size a third of the way, then settles.
-        let scale = if t < 0.35 {
-            1. + 0.7 * ease_out(t / 0.35)
-        } else {
-            1.7 - 0.7 * ease_out((t - 0.35) / 0.65)
-        };
-        let size = 8. * scale;
-        dot.size(size_px(size))
-            .top(size_px((8. - size) / 2.))
-            .left(size_px((8. - size) / 2.))
-    };
-    // Back on 1/12/2026 at the author's wish, against the animation skills
-    // (900 ms on a frequent gesture, moving size and place). Only with All
-    // animations: with Minimal nothing moves.
-    let dot = if hovered && m.full() {
-        dot.with_animation(id2("risk-beat", &key), Animation::new(m.ms(RING_MS)), beat)
-            .into_any_element()
-    } else {
-        beat(dot, 1.).into_any_element()
-    };
-    let risk_label = h_flex()
-        .id(id2("risk", &key))
-        .gap(size_px(7.))
-        .items_center()
-        .child(
-            div()
-                .relative()
-                .flex_shrink_0()
-                .size(size_px(8.))
-                .child(dot),
-        )
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(tr.risk_names[risk.index()]),
-        )
-        .safe_tooltip(cx, move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tr.risk_descs[risk.index()])
-                .build(window, cx)
-        });
-    // A fixed height, so the dot sits where the ring starts (DOT_FROM_BOTTOM).
-    let foot = h_flex()
-        .h(size_px(26.))
-        .justify_between()
-        .items_center()
-        .gap_2()
-        .child(risk_label)
-        .child(
-            div()
-                .font_family(MONO)
-                .text_size(text_px(11.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(p.dim)
-                .child(effect.to_uppercase()),
-        );
-
-    // The light in the corner grows under the mouse, and a ring leaves the dot
-    // once, widening and fading. Their drawings already follow the card's rounded
-    // corner (assets.rs), so none of it shows outside the card.
-    let corner = |path: String| {
-        svg()
-            .path(path)
-            .absolute()
-            .left_0()
-            .bottom_0()
-            .size(px(CORNER_SIZE))
-    };
-    let halo_at = move |halo: Svg, t: f32| {
-        let strength = HALO_REST.0 + (HALO_LIT.0 - HALO_REST.0) * t;
-        let radius = HALO_REST.1 + (HALO_LIT.1 - HALO_REST.1) * t;
-        halo.path(halo_path(radius))
-            .text_color(light.opacity(strength))
-    };
-    let halo = halo_at(corner(halo_path(HALO_REST.1)), lit);
-    let f = s.text_factor();
-    let (dot_x, dot_y) = (DOT_FROM_LEFT * f, DOT_FROM_BOTTOM * f);
-    // Development builds only: AFLA_DEV_RING=<0-1> holds the ring at that point, for screenshots.
-    let held_ring = crate::app::dev_env("AFLA_DEV_RING").and_then(|t| t.parse::<f32>().ok());
-    let ring_at = move |ring: Svg, t: f32| {
-        ring.path(ring_path(dot_x, dot_y, RING.0 + (RING.1 - RING.0) * t))
-            .text_color(light.opacity(0.9 * (1. - t)))
-    };
-    let ring = (hovered && m.full()).then(|| match held_ring {
-        Some(t) => ring_at(corner(ring_path(dot_x, dot_y, RING.0)), t).into_any_element(),
-        None => corner(ring_path(dot_x, dot_y, RING.0))
-            .with_animation(
-                id2("risk-ring", &key),
-                Animation::new(m.ms(RING_MS)).with_easing(ease_out),
-                ring_at,
-            )
-            .into_any_element(),
-    });
-
-    // Side by side, the cards of a row are as tall as the tallest.
-    let side_by_side = layout != ViewLayout::List;
-    let card = v_flex()
+    // The card: a row of the list's panel, or a panel of its own whose edge
+    // and corner glow in the risk level's color under the mouse.
+    let lit = ui.hover.level(&key);
+    let element = div()
         .id(ElementId::Name(key.clone().into()))
         .relative()
         .overflow_hidden()
         .w_full()
-        .when(side_by_side, |card| card.h_full())
-        .p_4()
-        .gap_3()
-        .rounded(px(R_TILE))
-        .border_1()
-        .when(layout == ViewLayout::Tiles, |card| {
-            card.safe_tooltip(cx, move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(description).build(window, cx)
-            })
-        })
-        .when(readable, |card| card.cursor_pointer())
-        .when(readable, |card| {
-            let switch: SharedString = switch_key.into();
-            let press = (switch.clone(), toggle.clone());
-            card.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.press_switch(
-                        press.0.clone(),
-                        on,
-                        false,
-                        press.1.clone(),
-                        f32::from(event.position.x),
-                        window,
-                        cx,
-                    );
-                }),
+        .flex()
+        .role(Role::Button)
+        .aria_label(title)
+        .when_some(open, |card, open| {
+            card.cursor_pointer().on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| open(this, window, cx)),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.click_switch(switch.clone(), toggle.clone(), window, cx)
-            }))
         })
-        .child(halo)
-        .children(ring)
-        .child(top)
-        .child(foot);
-    let card = glow(
-        card,
-        key.clone(),
-        GlowKind::CardIn(light),
-        Rest::panel(&p),
+        .when(layout != ViewLayout::List && lit > 0., |card| {
+            card.child(
+                svg()
+                    .path(halo_path(HALO_RADIUS))
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .size(px(CORNER_SIZE))
+                    .text_color(light.opacity(HALO_LIT * lit)),
+            )
+        })
+        .children(sweep_light(sweep, &key, &p, m))
+        .child(body);
+    let card = match layout {
+        ViewLayout::List => element
+            .px(size_px(20.))
+            .py(size_px(14.))
+            .when(!first, |row| row.border_t_1().border_color(p.border))
+            .bg(if lit > 0. { p.raised } else { p.surface })
+            .on_hover({
+                let key: SharedString = key.clone().into();
+                cx.listener(move |this, hovered: &bool, _, cx| {
+                    if this.hover_mut().set(key.clone(), *hovered) {
+                        cx.notify();
+                    }
+                })
+            })
+            .into_any_element(),
+        _ => {
+            let element = element
+                .h_full()
+                .p(size_px(if layout == ViewLayout::Grid { 20. } else { 14. }))
+                .rounded(px(R_TILE))
+                .border_1();
+            glow(
+                element,
+                key.clone(),
+                GlowKind::CardIn(light),
+                Rest::panel(&p),
+                ui,
+                cx,
+            )
+        }
+    };
+
+    // After a search, a red light around it shows where it landed.
+    let place = div()
+        .w_full()
+        .when(layout != ViewLayout::List, |place| place.h_full())
+        .when(layout != ViewLayout::List, |place| {
+            place.rounded(px(R_TILE))
+        })
+        .child(card);
+    let place = div()
+        .w_full()
+        .when(layout != ViewLayout::List, |place| place.h_full())
+        .child(flash_card(place, &key, highlighted, &p, m));
+    rise_into_place(place, rise, &key, m)
+}
+
+/// After a change of level, the lit levels light up from the first, 70 ms
+/// apart (only with All animations). A new `id` lights them again.
+pub(crate) fn light_level(
+    place: Div,
+    id: ElementId,
+    index: usize,
+    m: crate::motion::Motion,
+) -> AnyElement {
+    if !m.full() {
+        return place.into_any_element();
+    }
+    let delay = index as f32 * OPT_LEVEL_STAGGER_MS;
+    place
+        .with_animation(
+            id,
+            Animation::new(m.ms(delay + OPT_LEVEL_MS)),
+            move |place, t| {
+                place.opacity(0.45 + 0.55 * ease_out(after_delay(t, delay, OPT_LEVEL_MS)))
+            },
+        )
+        .into_any_element()
+}
+
+/// The optimizations rise 8 px into place one after the other when the page
+/// opens or the filter or view changes; with Minimal they only fade in.
+pub(crate) fn rise_into_place(
+    place: Div,
+    rise: Option<(SharedString, usize)>,
+    key: &str,
+    m: crate::motion::Motion,
+) -> AnyElement {
+    let Some((reason, turn)) = rise else {
+        return place.into_any_element();
+    };
+    if m.off() {
+        return place.into_any_element();
+    }
+    let length = if m.full() {
+        OPT_RISE_MS.0
+    } else {
+        OPT_RISE_MS.1
+    };
+    let delay = turn.min(OPT_STAGGER_MAX) as f32 * OPT_STAGGER_MS;
+    let full = m.full();
+    place
+        .relative()
+        .with_animation(
+            ElementId::Name(format!("opt-rise-{reason}-{key}").into()),
+            Animation::new(m.ms(delay + length)),
+            move |place, t| {
+                let t = ease_out(after_delay(t, delay, length));
+                place
+                    .opacity(t)
+                    .top(size_px(if full { OPT_RISE * (1. - t) } else { 0. }))
+            },
+        )
+        .into_any_element()
+}
+
+/// After "apply in one go", a red light crosses each optimization it turned
+/// on, 110 ms after the one before.
+pub(crate) fn sweep_light(
+    sweep: Option<(u32, usize)>,
+    key: &str,
+    p: &crate::theme::Palette,
+    m: crate::motion::Motion,
+) -> Option<AnyElement> {
+    let (number, turn) = sweep?;
+    if !m.full() {
+        return None;
+    }
+    let red = p.red;
+    let half = |from: f32, to: f32| {
+        div().w(relative(0.5)).h_full().bg(linear_gradient(
+            90.,
+            linear_color_stop(red.opacity(from), 0.),
+            linear_color_stop(red.opacity(to), 1.),
+        ))
+    };
+    let delay = turn as f32 * OPT_SWEEP_STEP_MS;
+    Some(
+        h_flex()
+            .absolute()
+            .top_0()
+            .h_full()
+            .w(relative(0.45))
+            .left(relative(-0.45))
+            .child(half(0., 0.16))
+            .child(half(0.16, 0.))
+            .with_animation(
+                ElementId::Name(format!("opt-sweep-{number}-{key}").into()),
+                Animation::new(m.ms(delay + OPT_SWEEP_MS)),
+                move |light, t| {
+                    let t = after_delay(t, delay, OPT_SWEEP_MS);
+                    light
+                        .left(relative(-0.45 + 1.45 * ease_out(t)))
+                        .opacity(if t <= 0. || t >= 1. { 0. } else { 1. })
+                },
+            )
+            .into_any_element(),
+    )
+}
+
+/// The small badges under an optimization: risk, when it works, switched on
+/// by the app, the administrator (Pro), put back by Windows. Their names show
+/// when the user wants them; the tooltip always says it.
+#[allow(clippy::too_many_arguments)]
+fn badges(
+    id: TweakId,
+    key: &str,
+    risk: Risk,
+    on: bool,
+    by_afla: bool,
+    admin: bool,
+    labels: bool,
+    // Tiles: with their names, one under the other, never side by side.
+    stacked: bool,
+    tr: &'static Tr,
+    p: &crate::theme::Palette,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let effect = id.takes_effect();
+    let (when, when_icon) = effect_info(effect, tr);
+    let amber = p.risk[2];
+    // (name, icon, icon color, name color, tooltip, name shown)
+    let mut list: Vec<(&str, IconName, Hsla, Hsla, &'static str, bool)> = vec![
+        (
+            "risk",
+            risk_icon(risk),
+            p.risk[risk.index()],
+            p.muted,
+            tr.risk_descs[risk.index()],
+            true,
+        ),
+        (
+            "when",
+            when_icon,
+            if effect == Effect::ExplorerRestart {
+                amber
+            } else {
+                p.dim
+            },
+            p.dim,
+            when,
+            true,
+        ),
+    ];
+    if on && by_afla {
+        list.push((
+            "afla",
+            IconName::BadgeCheck,
+            p.red_text,
+            p.red_text,
+            tr.opt_by_afla,
+            true,
+        ));
+    }
+    if admin {
+        list.push(("admin", IconName::Lock, amber, p.dim, tr.opt_admin, false));
+    }
+    if !on && by_afla {
+        list.push((
+            "reverted",
+            IconName::RotateCcw,
+            amber,
+            amber,
+            tr.opt_reverted,
+            true,
+        ));
+    }
+    let names = [
+        tr.risk_names[risk.index()],
+        when,
+        tr.opt_filter_by_afla,
+        tr.opt_admin,
+        tr.opt_reverted,
+    ];
+    let row = if stacked && labels {
+        v_flex().items_start()
+    } else {
+        h_flex().flex_wrap().items_center()
+    };
+    row.gap_x(size_px(14.))
+        .gap_y(size_px(6.))
+        .children(
+            list.into_iter()
+                .map(|(kind, icon, color, text, tip, named)| {
+                    let name = match kind {
+                        "risk" => names[0],
+                        "when" => names[1],
+                        "afla" => names[2],
+                        "admin" => names[3],
+                        _ => names[4],
+                    };
+                    h_flex()
+                        .id(id2(&format!("badge-{kind}"), key))
+                        .role(Role::Image)
+                        .aria_label(tip)
+                        .gap(size_px(5.))
+                        .items_center()
+                        .child(Icon::new(icon).size(size_px(14.)).text_color(color))
+                        .when(labels && named, |badge| {
+                            badge.child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text)
+                                    .whitespace_nowrap()
+                                    .child(name),
+                            )
+                        })
+                        .safe_tooltip(cx, move |window, cx| Tooltip::new(tip).build(window, cx))
+                }),
+        )
+}
+
+/// Pro mode, list: the value the optimization writes, from what to what; the
+/// key in the tooltip.
+fn key_line(
+    id: TweakId,
+    on: bool,
+    key: &str,
+    p: &crate::theme::Palette,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let Some(tweak) = catalog(id) else {
+        return div()
+            .font_family(MONO)
+            .text_xs()
+            .text_color(p.dim)
+            .child(afla_system::tweaks::technical(id))
+            .into_any_element();
+    };
+    let Some(op) = tweak.ops.first() else {
+        return div().into_any_element();
+    };
+    let name = if op.name.is_empty() { "@" } else { op.name };
+    let more = match tweak.ops.len() {
+        1 => String::new(),
+        n => format!(" +{}", n - 1),
+    };
+    let now = if on {
+        value_text(&op.on)
+    } else {
+        op.off.as_ref().map_or_else(|| "—".to_string(), value_text)
+    };
+    // As the optimizations without a catalog entry show it: where, which
+    // value and what it holds; while off, also what it becomes.
+    let full: SharedString = format!(r"{}\{}", op.root.hive(), op.path).into();
+    h_flex()
+        .id(id2("tweak-key", key))
+        .min_w_0()
+        .gap(size_px(5.))
+        .font_family(MONO)
+        .text_size(text_px(11.5))
+        .text_color(p.muted)
+        .child(div().min_w_0().truncate().child(full.clone()))
+        .child(div().flex_shrink_0().text_color(p.dim).child("·"))
+        .child(
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(format!("{name} = {now}{more}")),
+        )
+        .when(!on, |line| {
+            line.child(
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_color(p.red_text)
+                    .child(format!("→ {}", value_text(&op.on))),
+            )
+        })
+        .safe_tooltip(cx, move |window, cx| {
+            Tooltip::new(full.clone()).build(window, cx)
+        })
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- Dialogs
+
+/// The dialog of the Optimization page that is open, if any: the restart,
+/// "apply in one go" or an optimization's details.
+pub fn dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    if app.optimize.reboot_confirm {
+        return Some(reboot_dialog(ui, tr, cx));
+    }
+    if app.optimize.restore_confirm {
+        return Some(restore_dialog(ui, tr, cx));
+    }
+    if app.optimize.bulk_confirm {
+        return Some(bulk_dialog(app, ui, tr, s, cx));
+    }
+    let id = app.optimize.detail?;
+    Some(detail_dialog(app, id, ui, tr, s, cx))
+}
+
+fn reboot_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+    let p = ui.p;
+    let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        this.optimize.reboot_confirm = false;
+        cx.notify();
+    };
+    let panel = card(&p)
+        .id("opt-reboot-dialog")
+        .role(Role::AlertDialog)
+        .w(size_px(480.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::Power, p.risk[2], 40., &p))
+                .child(section_title(tr.opt_reboot_title)),
+        )
+        .child(body_text(tr.opt_reboot_text, &p))
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(button(
+                    "opt-reboot-cancel",
+                    tr.cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    "opt-reboot-yes",
+                    tr.opt_reboot_yes,
+                    Some(IconName::Power),
+                    ButtonKind::Danger,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.optimize.reboot_confirm = false;
+                        settings_store::restart_pc(cx);
+                        cx.notify();
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    crate::app::modal(
+        "opt-reboot-backdrop",
+        panel,
+        cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+    )
+}
+
+fn restore_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+    let p = ui.p;
+    let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        this.optimize.restore_confirm = false;
+        cx.notify();
+    };
+    let panel = card(&p)
+        .id("opt-restore-dialog")
+        .role(Role::AlertDialog)
+        .w(size_px(480.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::Undo2, p.red, 40., &p))
+                .child(section_title(tr.opt_restore_title)),
+        )
+        .child(body_text(tr.opt_restore_text, &p))
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(button(
+                    "opt-restore-cancel",
+                    tr.cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    "opt-restore-yes",
+                    tr.opt_restore_all,
+                    Some(IconName::Undo2),
+                    ButtonKind::Primary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.optimize.restore_confirm = false;
+                        settings_store::restore_all_tweaks(cx);
+                        this.refresh_tweaks();
+                        cx.notify();
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    crate::app::modal(
+        "opt-restore-backdrop",
+        panel,
+        cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+    )
+}
+
+fn bulk_dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let m = ui.m;
+    let journal = tweak_journal(cx);
+    let rows = rows(app, &journal, s.mode);
+    let level = s.optimize.apply_level_in(s.mode);
+    let (ids, _) = candidates(&rows, &journal, level, app.optimize.include_manual);
+    let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        this.optimize.bulk_confirm = false;
+        cx.notify();
+    };
+    let chips = ids.iter().enumerate().map(|(turn, &id)| {
+        let risk = id.risk();
+        let chip = h_flex()
+            .h(size_px(28.))
+            .px(size_px(11.))
+            .gap(size_px(7.))
+            .items_center()
+            .rounded_full()
+            .bg(p.background)
+            .border_1()
+            .border_color(p.border)
+            .text_xs()
+            .child(
+                Icon::new(risk_icon(risk))
+                    .size(size_px(13.))
+                    .text_color(p.risk[risk.index()]),
+            )
+            .child(tweak_text(id, s.language).0);
+        if m.full() {
+            let delay = turn.min(OPT_STAGGER_MAX) as f32 * 30.;
+            chip.with_animation(
+                ElementId::Name(format!("opt-bulk-chip-{}", id.key()).into()),
+                Animation::new(m.ms(delay + OPT_LEVEL_MS)),
+                move |chip, t| chip.opacity(ease_out(after_delay(t, delay, OPT_LEVEL_MS))),
+            )
+            .into_any_element()
+        } else {
+            chip.into_any_element()
+        }
+    });
+    let confirm_ids = ids.clone();
+    let panel = card(&p)
+        .id("opt-bulk-dialog")
+        .role(Role::Dialog)
+        .w(size_px(540.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::Zap, p.red, 40., &p))
+                .child(section_title(tr.opt_bulk_title)),
+        )
+        .child(body_text(tr.opt_bulk_confirm, &p))
+        // Seven rows of chips at most, then the list scrolls with its rail.
+        .child(
+            div().max_h(size_px(BULK_LIST_HEIGHT)).child(scroll_frame(
+                "opt-bulk-list",
+                div()
+                    .id("opt-bulk-list")
+                    .max_h(size_px(BULK_LIST_HEIGHT))
+                    .overflow_y_scroll()
+                    .track_scroll(&app.optimize.bulk_scroll)
+                    .child(h_flex().flex_wrap().gap(size_px(6.)).children(chips)),
+                &app.optimize.bulk_scroll,
+            )),
+        )
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(button(
+                    "opt-bulk-cancel",
+                    tr.cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    "opt-bulk-yes",
+                    format!("{} {}", tr.opt_bulk_apply, ids.len()),
+                    Some(IconName::Zap),
+                    ButtonKind::Primary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        apply_in_one_go(this, confirm_ids.clone(), cx)
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    crate::app::modal(
+        "opt-bulk-backdrop",
+        panel,
+        cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn detail_dialog(
+    app: &AflaApp,
+    id: TweakId,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let pro = s.mode == UiMode::Pro;
+    let journal = tweak_journal(cx);
+    let row = rows(app, &journal, s.mode)
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap_or(Row {
+            id,
+            state: Ok(false),
+            applied: None,
+            elsewhere: false,
+        });
+    let on = row.on();
+    let by_afla = row.by_afla();
+    let risk = id.risk();
+    let amber = p.risk[2];
+    let (title, description) = tweak_text(id, s.language);
+    let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        this.optimize.detail = None;
+        this.optimize.copied = None;
+        cx.notify();
+    };
+
+    // Its state: on by the app (red), already on (green), put back by Windows
+    // (amber) or off.
+    let chip = match &row.state {
+        Ok(true) if by_afla => Some((tr.opt_by_afla, p.red_text)),
+        Ok(true) => Some((tr.opt_state_on, p.green_text)),
+        Ok(false) if by_afla => Some((tr.opt_reverted, amber)),
+        Ok(false) => Some((tr.opt_state_off, p.muted)),
+        Err(_) => None,
+    };
+    let chip = chip.map(|(text, color)| {
+        h_flex()
+            .self_start()
+            .h(size_px(26.))
+            .px(size_px(11.))
+            .gap(size_px(7.))
+            .items_center()
+            .rounded_full()
+            .bg(tint(p.surface, color, 0.1))
+            .border_1()
+            .border_color(color.opacity(0.3))
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(
+                div()
+                    .size(size_px(7.))
+                    .rounded_full()
+                    .bg(color)
+                    .shadow(vec![glow_shadow(
+                        color.opacity(0.8 * p.glow_factor),
+                        8.,
+                        false,
+                    )]),
+            )
+            .child(text)
+    });
+    let close_button = icon_button(
+        "opt-detail-close",
+        IconName::X,
+        tr.close,
+        34.,
+        p.surface,
+        Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            close(this, cx)
+        }))),
         ui,
         cx,
     );
+    let icon = div()
+        .size(size_px(64.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(size_px(18.))
+        .border_1()
+        .bg(if on {
+            tint(p.surface, p.red, 0.13)
+        } else {
+            p.raised
+        })
+        .border_color(if on {
+            p.red.opacity(0.45)
+        } else {
+            p.border_strong
+        })
+        .when(on, |icon| {
+            icon.shadow(vec![glow_shadow(
+                p.red.opacity(0.4 * p.glow_factor),
+                40.,
+                false,
+            )])
+        })
+        .child(
+            Icon::new(tweak_icon(id))
+                .size(size_px(30.))
+                .text_color(if on { p.red_text } else { p.muted }),
+        );
+    let head = h_flex()
+        .gap(size_px(18.))
+        .items_center()
+        .child(icon)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(size_px(6.))
+                .child(eyebrow(tr.opt_sections[section_of(id)], &p))
+                .child(
+                    div()
+                        .text_size(text_px(22.))
+                        .line_height(text_px(27.5))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .child(title),
+                )
+                .children(chip),
+        )
+        .child(div().self_start().child(close_button));
 
-    // Under the mouse the card rises a little.
-    // With Minimal animations nothing moves: no lift.
-    let lift = |wrapper: Div, t: f32| wrapper.top(size_px(if m.full() { -3. * t } else { 0. }));
-    let lifted = lift(
-        div()
-            .relative()
-            .w_full()
-            .when(side_by_side, |lifted| lifted.h_full())
-            .child(card),
-        lit,
-    );
-    // After a search, a red light around the card shows where it landed.
-    let place = div()
-        .w_full()
-        .when(side_by_side, |place| place.h_full())
-        .rounded(px(R_TILE))
-        .child(lifted);
-    flash_card(place, &key, highlighted, &p, m)
+    // The facts, two by two.
+    let (when, when_icon) = effect_info(id.takes_effect(), tr);
+    let mut facts = vec![
+        (
+            tr.opt_fact_risk,
+            tr.risk_names[risk.index()],
+            risk_icon(risk),
+            p.risk[risk.index()],
+        ),
+        (
+            tr.opt_fact_when,
+            when,
+            when_icon,
+            if id.takes_effect() == Effect::ExplorerRestart {
+                amber
+            } else {
+                p.muted
+            },
+        ),
+    ];
+    if pro {
+        let admin = needs_admin(id);
+        facts.push((
+            tr.opt_fact_rights,
+            if admin {
+                tr.opt_admin
+            } else {
+                tr.opt_rights_user
+            },
+            if admin {
+                IconName::Lock
+            } else {
+                IconName::User
+            },
+            if admin { amber } else { p.muted },
+        ));
+        facts.push((
+            tr.opt_fact_by,
+            if on && by_afla {
+                "AFLA TWEAKS"
+            } else if on {
+                tr.opt_by_windows
+            } else {
+                tr.opt_by_nobody
+            },
+            IconName::BadgeCheck,
+            if on && by_afla { p.red_text } else { p.dim },
+        ));
+    } else {
+        facts.push((
+            tr.opt_fact_undo,
+            tr.opt_fact_undo_value,
+            IconName::RotateCcw,
+            p.green_text,
+        ));
+    }
+    let facts = div()
+        .grid()
+        .grid_cols(2)
+        .gap(size_px(8.))
+        .children(facts.into_iter().map(|(name, value, icon, color)| {
+            h_flex()
+                .gap_3()
+                .items_center()
+                .px(size_px(14.))
+                .py(size_px(12.))
+                .rounded(px(R_TILE))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .child(Icon::new(icon).size(size_px(17.)).text_color(color))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .gap(size_px(2.))
+                        .child(
+                            div()
+                                .text_size(text_px(11.))
+                                .text_color(p.muted)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(text_px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(value),
+                        ),
+                )
+        }));
+
+    // Pro: what it writes in Windows, and how to copy it.
+    let writes = pro.then(|| writes_block(app, id, ui, tr, cx));
+
+    let saved = match row.applied {
+        Some(time) => format!("{} {}", tr.opt_saved_on, settings_store::format_time(time)),
+        None => tr.opt_not_saved.to_string(),
+    };
+    let foot = h_flex()
+        .gap_2()
+        .items_center()
+        .pt(size_px(14.))
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .text_color(p.muted)
+        .child(
+            Icon::new(if by_afla {
+                IconName::Check
+            } else {
+                IconName::Info
+            })
+            .size(size_px(14.))
+            .text_color(if by_afla { p.green_text } else { p.dim }),
+        )
+        .child(saved);
+
+    let panel = v_flex()
+        .id("opt-detail")
+        .role(Role::Dialog)
+        .aria_label(title)
+        .w(size_px(if pro { 660. } else { 520. }))
+        .max_w(relative(0.92))
+        .max_h(relative(0.9))
+        .overflow_y_scroll()
+        .occlude()
+        .p(size_px(26.))
+        .gap(size_px(20.))
+        .rounded(px(R_PANEL + 6.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.border_strong)
+        .shadow({
+            let mut shadow = p.card_shadow();
+            shadow.extend(p.glow(crate::theme::PANEL_GLOW));
+            shadow
+        })
+        .child(head)
+        .child(
+            div()
+                .text_size(text_px(15.))
+                .line_height(text_px(24.))
+                .text_color(p.text)
+                .child(description),
+        )
+        .child(facts)
+        .children(writes)
+        .child(foot);
+    crate::app::modal(
+        "opt-detail-backdrop",
+        panel,
+        cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
+    )
+}
+
+/// Pro details: each value the optimization writes, from what to what and how
+/// it is undone; then copy it as a .reg file or PowerShell commands.
+fn writes_block(
+    app: &AflaApp,
+    id: TweakId,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let amber = p.risk[2];
+    let Some(tweak) = catalog(id) else {
+        return v_flex()
+            .gap_2()
+            .child(eyebrow(tr.opt_writes, &p))
+            .child(body_text(tr.opt_own_code, &p))
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(afla_system::tweaks::technical(id)),
+            );
+    };
+    let undo = if tweak.undo_deletes_key.is_some() {
+        tr.opt_undo_deletes
+    } else {
+        tr.opt_undo_puts_back
+    };
+    let ops = tweak
+        .ops
+        .iter()
+        .enumerate()
+        .map(|(index, op)| {
+            let machine = op.root.hive() == "HKLM";
+            let name = if op.name.is_empty() { "@" } else { op.name };
+            let (root, path) = (op.root, op.path);
+            let regedit = icon_button(
+                format!("opt-regedit-{index}"),
+                IconName::FolderTree,
+                tr.opt_open_regedit,
+                26.,
+                p.background,
+                Some(Box::new(move |_, _, cx| {
+                    // Away from the window's thread: ShellExecute waits for
+                    // Windows' prompt and runs the window's messages meanwhile.
+                    cx.spawn(async move |cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move { afla_system::tweaks::open_in_regedit(root, path) })
+                            .await;
+                        // `Ok(false)`: the user said no in Windows' prompt.
+                        if let Err(error) = result {
+                            cx.update(|cx| {
+                                settings_store::set_failure_in(
+                                    cx,
+                                    afla_core::log::LogTag::Windows,
+                                    error,
+                                )
+                            });
+                        }
+                    })
+                    .detach();
+                })),
+                ui,
+                cx,
+            );
+            v_flex()
+                .gap(size_px(7.))
+                .px(size_px(14.))
+                .py(size_px(12.))
+                .rounded(px(R_TILE))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(
+                            div()
+                                .px(size_px(6.))
+                                .py(size_px(3.))
+                                .rounded(size_px(6.))
+                                .bg(if machine {
+                                    tint(p.background, amber, 0.12)
+                                } else {
+                                    p.raised
+                                })
+                                .font_family(MONO)
+                                .text_size(text_px(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(if machine { amber } else { p.muted })
+                                .child(op.root.hive()),
+                        )
+                        .child(regedit),
+                )
+                .child(
+                    div()
+                        .font_family(MONO)
+                        .text_size(text_px(11.5))
+                        .text_color(p.muted)
+                        .child(op.path),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .font_family(MONO)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name)
+                        .child(div().text_color(p.dim).child(op.on.shown()))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_color(p.muted)
+                                .child(op.off.as_ref().map_or_else(|| "—".to_string(), value_text)),
+                        )
+                        .child(
+                            div()
+                                .text_color(p.red_text)
+                                .child(format!("→ {}", value_text(&op.on))),
+                        ),
+                )
+                .child(div().text_xs().text_color(p.muted).child(undo))
+        })
+        .collect::<Vec<_>>();
+    let copied = app.optimize.copied;
+    let copy = |which: u8, label: &'static str, text: String, cx: &mut Context<AflaApp>| {
+        let done = copied == Some(which);
+        small_button(
+            format!("opt-copy-{which}"),
+            if done { tr.opt_copied } else { label },
+            Some(if done {
+                IconName::Check
+            } else {
+                IconName::Copy
+            }),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                this.optimize.copied = Some(which);
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    };
+    let reg = copy(0, tr.opt_copy_reg, reg_file(&[tweak]), cx);
+    let ps = copy(1, tr.opt_copy_ps, powershell(tweak), cx);
+    v_flex()
+        .gap(size_px(10.))
+        .child(eyebrow(
+            &format!("{} · {}", tr.opt_writes, tweak.ops.len()),
+            &p,
+        ))
+        .children(ops)
+        .child(h_flex().gap(size_px(6.)).child(reg).child(ps))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Row, candidates, listed};
+    use afla_core::settings::UiMode;
+    use afla_core::tweaks::{TweakFilter, TweakId, TweakJournal};
+
+    fn row(id: TweakId, state: Result<bool, String>, by_afla: bool) -> Row {
+        Row {
+            id,
+            state,
+            applied: by_afla.then_some(1),
+            elsewhere: false,
+        }
+    }
+
+    /// One optimization of each risk level, from safe to high.
+    fn one_per_level() -> [TweakId; 4] {
+        [0, 1, 2, 3].map(|level| {
+            TweakId::ALL
+                .into_iter()
+                .find(|id| id.risk().index() == level)
+                .expect("an optimization at every level")
+        })
+    }
+
+    #[test]
+    fn base_counts_put_back_by_windows_as_off() {
+        let reverted = row(TweakId::GameMode, Ok(false), true);
+        assert!(listed(TweakFilter::Off, &reverted, UiMode::Base));
+        assert!(!listed(TweakFilter::Off, &reverted, UiMode::Pro));
+        assert!(listed(TweakFilter::Reverted, &reverted, UiMode::Pro));
+    }
+
+    #[test]
+    fn the_filters_of_a_mode_split_every_optimization_once() {
+        let rows = [
+            row(TweakId::GameMode, Ok(true), true),
+            row(TweakId::GameDvr, Ok(true), false),
+            row(TweakId::PointerPrecision, Ok(false), false),
+            row(TweakId::CallDucking, Ok(false), true),
+        ];
+        for mode in [UiMode::Base, UiMode::Pro] {
+            let filters = TweakFilter::of_mode(mode);
+            assert_eq!(filters[0], TweakFilter::All);
+            for row in &rows {
+                let shown = filters[1..]
+                    .iter()
+                    .filter(|filter| listed(**filter, row, mode))
+                    .count();
+                assert_eq!(shown, 1, "{:?} in {mode:?}", row.id);
+                assert!(listed(TweakFilter::All, row, mode));
+            }
+        }
+        // An unreadable one shows under All only.
+        let unknown = row(TweakId::GameMode, Err("denied".into()), false);
+        for filter in TweakFilter::of_mode(UiMode::Pro) {
+            assert_eq!(
+                listed(*filter, &unknown, UiMode::Pro),
+                *filter == TweakFilter::All
+            );
+        }
+    }
+
+    #[test]
+    fn apply_in_one_go_takes_the_off_ones_up_to_the_level() {
+        let levels = one_per_level();
+        let mut rows: Vec<Row> = levels.iter().map(|id| row(*id, Ok(false), false)).collect();
+        // Already on: never a candidate.
+        let on = TweakId::ALL
+            .into_iter()
+            .find(|id| !levels.contains(id))
+            .unwrap();
+        rows.push(row(on, Ok(true), false));
+        let journal = TweakJournal::default();
+        for level in 0..4 {
+            let (ids, manual) = candidates(&rows, &journal, level, false);
+            assert_eq!(ids, levels[..=level].to_vec());
+            assert_eq!(manual, 0);
+        }
+    }
+
+    #[test]
+    fn switched_off_by_hand_waits_to_be_asked() {
+        let levels = one_per_level();
+        let rows: Vec<Row> = levels.iter().map(|id| row(*id, Ok(false), false)).collect();
+        let mut journal = TweakJournal::default();
+        journal.switched_by_hand(levels[0], false);
+        let (ids, manual) = candidates(&rows, &journal, 3, false);
+        assert_eq!(ids, levels[1..].to_vec());
+        assert_eq!(manual, 1);
+        let (ids, manual) = candidates(&rows, &journal, 3, true);
+        assert_eq!(ids, levels.to_vec());
+        assert_eq!(manual, 1);
+        // Switched back on by hand: forgotten.
+        journal.switched_by_hand(levels[0], true);
+        assert_eq!(candidates(&rows, &journal, 3, false).1, 0);
+    }
 }

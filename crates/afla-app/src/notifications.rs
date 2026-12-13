@@ -208,6 +208,21 @@ pub fn report_tweak(cx: &mut App, title: String, on: bool, detail: Option<String
     });
 }
 
+/// The resident made a change with the administrator this window did not
+/// ask for (resident_link.rs): in the bell, and as a Windows notification
+/// when AFLA TWEAKS isn't the window in front.
+pub fn report_admin_elsewhere(cx: &mut App, what: String, program: String) {
+    let kind = NotificationKind::AdminElsewhere { what, program };
+    if cx.active_window().is_none() {
+        let tr = crate::i18n::tr(cx);
+        let (_, title, text) = describe(&kind, tr, false);
+        crate::schedule::windows_notice(cx, title.to_string(), text);
+    }
+    update(cx, |list| {
+        list.push(kind, now_unix());
+    });
+}
+
 /// The profile editor saved, or couldn't (`problem`).
 pub fn report_profile(cx: &mut App, problem: Option<ProfileProblem>) {
     update(cx, |list| {
@@ -320,6 +335,13 @@ pub fn describe(
             };
             (IconName::CircleAlert, tr.notif_tweak_failed, text)
         }
+        NotificationKind::AdminElsewhere { what, program } => (
+            IconName::ShieldAlert,
+            tr.admin_elsewhere,
+            tr.admin_elsewhere_text
+                .replace("{what}", what)
+                .replace("{program}", program),
+        ),
         NotificationKind::ProfileSaved { problem: None } => (
             IconName::UserCheck,
             tr.notif_profile_saved,

@@ -198,6 +198,74 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
     (finish(body, id), quit)
 }
 
+/// The program on the other side of the pipe, for the log.
+struct Requester {
+    pid: u32,
+    image: String,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// The log line for a request that changes the system, `None` for one that
+/// only reads. `from`: the code of the window that asked (its session),
+/// so a window can tell the changes it did not ask for.
+fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> Option<String> {
+    let request = serde_json::from_str::<serde_json::Value>(request).ok()?;
+    let reply = serde_json::from_str::<serde_json::Value>(reply).unwrap_or_default();
+    let kind = request.get("kind")?.as_str()?;
+    let what: serde_json::Value = match kind {
+        // Only ids of the catalog: anything else changed nothing.
+        "apply_tweak" | "restore_tweak" => {
+            let id = request.get("tweak_id")?.as_str()?;
+            admin_tweak(id)?;
+            id.into()
+        }
+        // Only the items the resident does, as in `answer`.
+        "cleanup_run" => request
+            .get("items")
+            .and_then(|items| items.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|key| CleanupItem::from_key(key.as_str()?))
+            .filter(|item| item.needs_admin())
+            .map(|item| item.key())
+            .collect::<Vec<_>>()
+            .into(),
+        "devices_remove" => request
+            .get("ids")
+            .and_then(|ids| ids.as_array())
+            .map_or(0, Vec::len)
+            .into(),
+        _ => return None,
+    };
+    let text = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect::<String>()
+    };
+    Some(
+        serde_json::json!({
+            "unix_ms": unix_ms,
+            "kind": kind,
+            "what": what,
+            "ok": reply["ok"].as_bool() == Some(true),
+            "err": reply.get("err"),
+            "from": text(request.get("from")),
+            "client_pid": client.pid,
+            "client": client.image,
+        })
+        .to_string(),
+    )
+}
+
 fn finish(mut body: serde_json::Value, id: u64) -> String {
     body["v"] = 1.into();
     body["id"] = id.into();
@@ -241,8 +309,12 @@ pub fn serve(user_sid: &str, token: &str, parent: u32, replace: Option<u32>) -> 
         return 1;
     }
     // The window that started it goes away (even while Windows' request is
-    // still open, before any connection): the resident goes too.
-    imp::exit_with(parent);
+    // still open, before any connection): the resident goes too. One the
+    // task started (0: no window behind it) serves one connection and ends
+    // with it.
+    if parent != 0 {
+        imp::exit_with(parent);
+    }
     // Only another copy of this program, never the window: the resident
     // can't be made to end anything else.
     if let Some(old) = replace
@@ -260,17 +332,22 @@ pub fn serve(user_sid: &str, token: &str, parent: u32, replace: Option<u32>) -> 
             std::process::exit(0);
         }
     });
-    let Ok(pipe) = imp::accept(&own, token) else {
+    let Ok((pipe, client_pid)) = imp::accept(&own, token) else {
         return 2;
     };
     connected.store(true, std::sync::atomic::Ordering::Relaxed);
+    let client = Requester {
+        pid: client_pid,
+        image: imp::image_of(client_pid).unwrap_or_default(),
+    };
     // The work runs on a thread of its own, so this one can write the beats.
     let (jobs, inbox) = std::sync::mpsc::channel::<(u64, String)>();
     let (done, answers) = std::sync::mpsc::channel::<(String, bool)>();
     let worker_sid = own.clone();
     std::thread::spawn(move || {
         let kit = crate::recovery::kit_dir();
-        let mut recover = imp::is_elevated();
+        let admin_rights = imp::is_elevated();
+        let mut recover = admin_rights;
         if recover {
             crate::services::keep_journal(&kit);
         }
@@ -289,7 +366,15 @@ pub fn serve(user_sid: &str, token: &str, parent: u32, replace: Option<u32>) -> 
                 let _ = crate::services::recover(crate::cleanup::stops_service);
                 working_on(None);
             }
-            if done.send(answer(id, &request, &mut admin)).is_err() {
+            let reply = answer(id, &request, &mut admin);
+            // Every change made with the administrator goes in the log only
+            // administrators write (afla_system::recovery::ADMIN_LOG).
+            if admin_rights
+                && let Some(line) = audit_line(&request, &reply.0, &client, now_ms())
+            {
+                let _ = crate::recovery::append_admin_log(&admin.kit_dir, &line);
+            }
+            if done.send(reply).is_err() {
                 break;
             }
         }
@@ -389,6 +474,15 @@ pub fn resident_args(sid: &str, token: &str, replace: Option<u32>) -> String {
 /// the user) and waits for its `hello`. Blocks: never call it on the UI thread.
 /// `replace`: a stuck resident of this window, which the new one ends.
 pub fn start(sid: &str, admin: bool, replace: Option<u32>) -> Result<Started, StartError> {
+    // The protected copy, when the user turned it on: no request from
+    // Windows. Anything wrong with it falls back on the request.
+    if admin && replace.is_none() && crate::protected::task_exists() {
+        match start_by_task(sid) {
+            Ok(started) => return Ok(started),
+            Err(StartError::Cancelled) => return Err(StartError::Cancelled),
+            Err(_) => {}
+        }
+    }
     let token = new_token();
     let process = imp::launch(&resident_args(sid, &token, replace), admin)?;
     let pid = process.pid();
@@ -420,6 +514,49 @@ pub fn start(sid: &str, admin: bool, replace: Option<u32>) -> Result<Started, St
             )));
         }
         std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Starts the resident through the protected copy's task. After an update
+/// the copy is no longer this program: it is copied again first, and that
+/// is the one time Windows asks.
+fn start_by_task(sid: &str) -> Result<Started, StartError> {
+    if !crate::protected::copy_matches() {
+        match crate::protected::run_elevated(true, sid) {
+            Ok(true) => {}
+            Ok(false) => return Err(StartError::Cancelled),
+            Err(error) => return Err(StartError::Failed(error)),
+        }
+    }
+    crate::protected::run_task().map_err(StartError::Failed)?;
+    let since = Instant::now();
+    let mut asked_again = false;
+    loop {
+        // The resident of the mode just left may still be ending: the Task
+        // Scheduler drops a start while it runs, so it is asked once more.
+        if !asked_again && since.elapsed() > Duration::from_millis(1500) {
+            asked_again = true;
+            let _ = crate::protected::run_task();
+        }
+        // `connect` hangs up on a pipe that is not served by this program.
+        if let Ok(mut client) = Client::connect(sid, crate::protected::TASK_TOKEN)
+            && let Ok(hello) = client.request("hello")
+        {
+            if hello["version"].as_str() != Some(env!("CARGO_PKG_VERSION")) {
+                let _ = client.request("quit");
+                return Err(StartError::Failed("resident of another version".into()));
+            }
+            let pid = hello["pid"].as_u64().unwrap_or(0) as u32;
+            let admin = hello["admin"].as_bool() == Some(true);
+            return Ok(Started { client, pid, admin });
+        }
+        if since.elapsed() > ANSWER_WITHIN {
+            return Err(StartError::Failed(format!(
+                "the task's resident gave no answer in {} s",
+                ANSWER_WITHIN.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -674,7 +811,7 @@ mod imp {
             .unwrap_or(false)
     }
 
-    fn image_of(pid: u32) -> Option<String> {
+    pub fn image_of(pid: u32) -> Option<String> {
         // SAFETY: the process handle is closed before returning.
         unsafe {
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -692,12 +829,40 @@ mod imp {
         }
     }
 
-    fn is_own_image(pid: u32) -> bool {
-        image_of(pid).is_some_and(|image| is_own_path(&image))
+    /// The server of a pipe the window opens: this same program file, or the
+    /// protected copy in Program Files (only administrators write there) when
+    /// its bytes are this program's. A byte-for-byte copy anywhere else could
+    /// be run by any program next to a planted DLL, so it does not count.
+    fn is_trusted_server(pid: u32) -> bool {
+        image_of(pid).is_some_and(|image| {
+            is_own_path(&image)
+                || (is_protected_copy(&image)
+                    && std::env::current_exe().is_ok_and(|own| {
+                        crate::protected::same_file(&own, std::path::Path::new(&image))
+                    }))
+        })
+    }
+
+    /// A client of a resident's pipe: this same program file; for the
+    /// protected copy's resident also the window, whose file in the user's
+    /// folder has the same bytes (the risk the setting's text describes).
+    fn is_trusted_client(pid: u32) -> bool {
+        image_of(pid).is_some_and(|image| {
+            is_own_path(&image)
+                || std::env::current_exe().is_ok_and(|own| {
+                    is_protected_copy(&own.to_string_lossy())
+                        && crate::protected::same_file(&own, std::path::Path::new(&image))
+                })
+        })
     }
 
     fn is_own_path(image: &str) -> bool {
         std::env::current_exe().is_ok_and(|own| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+    }
+
+    fn is_protected_copy(image: &str) -> bool {
+        crate::protected::copy_path()
+            .is_some_and(|copy| image.eq_ignore_ascii_case(&copy.to_string_lossy()))
     }
 
     /// The image of an open process.
@@ -773,12 +938,13 @@ mod imp {
         let mut pid = 0u32;
         // SAFETY: the handle belongs to `pipe`, alive for the call.
         let known = unsafe { GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid) };
-        known.is_ok() && is_own_image(pid)
+        known.is_ok() && is_trusted_server(pid)
     }
 
     /// Waits for the next client on the user's pipe. Hangs up on any client whose
     /// program is not this same file, and waits again.
-    pub fn accept(sid: &str, token: &str) -> Result<File, String> {
+    /// Also gives the client's process id.
+    pub fn accept(sid: &str, token: &str) -> Result<(File, u32), String> {
         use windows::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
         // Full access for the user and SYSTEM only; P: no inherited entries.
         // Medium integrity label: an elevated resident's pipe would otherwise be
@@ -824,13 +990,14 @@ mod imp {
                     continue;
                 }
                 let mut pid = 0u32;
-                let same = GetNamedPipeClientProcessId(pipe, &mut pid).is_ok() && is_own_image(pid);
+                let same =
+                    GetNamedPipeClientProcessId(pipe, &mut pid).is_ok() && is_trusted_client(pid);
                 if !same {
                     let _ = CloseHandle(pipe);
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     continue;
                 }
-                return Ok(File::from_raw_handle(pipe.0));
+                return Ok((File::from_raw_handle(pipe.0), pid));
             }
         }
     }
@@ -850,8 +1017,12 @@ mod imp {
             let Ok(process) = OpenProcess(access, false, pid) else {
                 return;
             };
-            let ours = image_of_handle(process).is_some_and(|image| is_own_path(&image))
-                && parent_of(pid) == Some(parent);
+            // The task's resident has the Task Scheduler as parent: the
+            // protected copy is recognized by its path, which only
+            // administrators can write.
+            let ours = image_of_handle(process).is_some_and(|image| {
+                (is_own_path(&image) && parent_of(pid) == Some(parent)) || is_protected_copy(&image)
+            });
             if ours && TerminateProcess(process, 1).is_ok() {
                 WaitForSingleObject(process, 5_000);
             }
@@ -1031,7 +1202,10 @@ mod imp {
     pub fn is_admin_account() -> bool {
         false
     }
-    pub fn accept(_sid: &str, _token: &str) -> Result<std::fs::File, String> {
+    pub fn image_of(_pid: u32) -> Option<String> {
+        None
+    }
+    pub fn accept(_sid: &str, _token: &str) -> Result<(std::fs::File, u32), String> {
         Err("Windows only".into())
     }
     pub fn exit_with(_parent: u32) {}
@@ -1059,6 +1233,49 @@ mod imp {
     }
     pub fn launch_unelevated(_parameters: &str) -> Result<(), String> {
         Err("Windows only".into())
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::{Requester, audit_line};
+
+    fn line(request: &str, reply: &str) -> Option<serde_json::Value> {
+        let client = Requester {
+            pid: 7,
+            image: r"C:\x\afla-tweaks.exe".into(),
+        };
+        audit_line(request, reply, &client, 1).map(|line| serde_json::from_str(&line).unwrap())
+    }
+
+    #[test]
+    fn only_changes_are_logged() {
+        assert!(line(r#"{"kind":"tweak_state","tweak_id":"long_paths"}"#, "{}").is_none());
+        assert!(line(r#"{"kind":"cleanup_scan","items":[]}"#, "{}").is_none());
+        assert!(line(r#"{"kind":"ping"}"#, "{}").is_none());
+        // An id outside the catalog changed nothing.
+        assert!(line(r#"{"kind":"apply_tweak","tweak_id":"nope"}"#, "{}").is_none());
+    }
+
+    #[test]
+    fn a_change_keeps_who_asked_and_how_it_went() {
+        let logged = line(
+            r#"{"kind":"apply_tweak","tweak_id":"long_paths","from":"abc"}"#,
+            r#"{"ok":true,"applied":true}"#,
+        )
+        .unwrap();
+        assert_eq!(logged["what"], "long_paths");
+        assert_eq!(logged["ok"], true);
+        assert_eq!(logged["from"], "abc");
+        assert_eq!(logged["client_pid"], 7);
+        let cleanup = line(
+            r#"{"kind":"cleanup_run","items":["dns_cache","bogus"]}"#,
+            r#"{"ok":false,"err":"x"}"#,
+        )
+        .unwrap();
+        assert_eq!(cleanup["ok"], false);
+        assert_eq!(cleanup["from"], "");
+        assert!(!cleanup["what"].to_string().contains("bogus"));
     }
 }
 

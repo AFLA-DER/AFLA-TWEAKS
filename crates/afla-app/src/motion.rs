@@ -76,6 +76,19 @@ pub const HINT_PULSE_MS: f32 = 900.;
 /// when Install is pressed too early.
 pub const UNLOCK_MS: (f32, f32) = (750., 250.);
 pub const ACCEPT_PULSE_MS: f32 = 1100.;
+/// The Optimization page (9/12/2026). Its optimizations rise 8 px into place
+/// when the page opens or the filter changes, 24 ms apart (fades only with
+/// Minimal); the risk levels of "apply in one go" light up 70 ms apart; after "apply in one go" a light sweeps the
+/// optimizations it turned on, 110 ms apart.
+pub const OPT_RISE_MS: (f32, f32) = (240., 150.);
+pub const OPT_RISE: f32 = 8.;
+pub const OPT_STAGGER_MS: f32 = 24.;
+/// At most this many optimizations wait for their turn to rise.
+pub const OPT_STAGGER_MAX: usize = 16;
+pub const OPT_LEVEL_MS: f32 = 200.;
+pub const OPT_LEVEL_STAGGER_MS: f32 = 70.;
+pub const OPT_SWEEP_MS: f32 = 520.;
+pub const OPT_SWEEP_STEP_MS: f32 = 110.;
 
 impl Motion {
     /// A (Full, Minimal) duration pair at the current level and speed.

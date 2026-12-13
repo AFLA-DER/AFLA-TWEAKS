@@ -224,7 +224,8 @@ fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
 fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> {
     match command {
         Command::Tweak(request) => {
-            let (kind, fields) = tweak_request(&request);
+            let (kind, mut fields) = tweak_request(&request);
+            fields["from"] = session().into();
             match client.request_watching(kind, fields, |_| {}) {
                 Ok(answer) => {
                     let _ = request.reply.send(tweak_result(&answer));
@@ -235,7 +236,9 @@ fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> 
         }
         Command::Cleanup(request) => {
             let progress = request.progress.clone();
-            let answer = client.request_watching(request.kind, request.fields.clone(), |beat| {
+            let mut fields = request.fields.clone();
+            fields["from"] = session().into();
+            let answer = client.request_watching(request.kind, fields, |beat| {
                 if let Some(item) = beat["item"].as_str() {
                     let _ = progress.unbounded_send(item.to_string());
                 }
@@ -256,6 +259,48 @@ fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> 
         }
         Command::Use(_) => Ok(()),
     }
+}
+
+/// This window's code, sent with every request that changes the system: the
+/// resident writes it in its log, and a line with another code is a change
+/// this window did not ask for.
+fn session() -> &'static str {
+    static SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SESSION.get_or_init(resident::new_token)
+}
+
+/// Lines added to the administrator's log since `seen` (bytes) that another
+/// window, or another program, asked for. Moves `seen` to the end.
+fn changes_elsewhere(seen: &mut u64) -> Vec<serde_json::Value> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = afla_system::recovery::admin_log_path();
+    let Ok(mut file) = std::fs::File::open(&path) else {
+        return Vec::new();
+    };
+    let length = file.metadata().map_or(0, |meta| meta.len());
+    if length < *seen {
+        // A new log: read it all.
+        *seen = 0;
+    }
+    if length == *seen || file.seek(SeekFrom::Start(*seen)).is_err() {
+        return Vec::new();
+    }
+    let mut added = String::new();
+    if file.read_to_string(&mut added).is_err() {
+        return Vec::new();
+    }
+    // Only whole lines: one still being written is read next time.
+    let whole = added.rfind('\n').map_or(0, |end| end + 1);
+    *seen += whole as u64;
+    foreign_lines(&added[..whole], session())
+}
+
+/// The log lines not asked for by the window with code `own`.
+fn foreign_lines(text: &str, own: &str) -> Vec<serde_json::Value> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry["from"].as_str() != Some(own))
+        .collect()
 }
 
 /// Answers a command no resident with the administrator can do.
@@ -300,9 +345,10 @@ impl Global for ResidentLink {}
 pub fn init(cx: &mut App) {
     let (commands, inbox) = mpsc::channel();
     let (report, mut reports) = async_mpsc::unbounded();
+    let (alert, mut alerts) = async_mpsc::unbounded();
     let started = std::thread::Builder::new()
         .name("resident-link".into())
-        .spawn(move || run(&inbox, &report));
+        .spawn(move || run(&inbox, &report, &alert));
     if started.is_err() {
         return;
     }
@@ -326,6 +372,52 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+    cx.spawn(async move |cx| {
+        while let Some(entry) = alerts.next().await {
+            let _ = cx.update(|cx| changed_elsewhere(cx, &entry));
+        }
+    })
+    .detach();
+}
+
+/// A change with the administrator this window did not ask for: a
+/// notification and a warning in the log, with what changed and the program
+/// that asked.
+fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
+    let tr = crate::i18n::tr(cx);
+    let language = settings(cx).language;
+    let what = match entry["kind"].as_str().unwrap_or_default() {
+        kind @ ("apply_tweak" | "restore_tweak") => {
+            let key = entry["what"].as_str().unwrap_or_default();
+            let name = afla_core::tweaks::TweakId::ALL
+                .into_iter()
+                .find(|id| id.key() == key)
+                .map_or_else(
+                    || key.to_string(),
+                    |id| crate::optimize_page::tweak_text(id, language).0.to_string(),
+                );
+            let verb = if kind == "apply_tweak" {
+                tr.notif_tweak_on
+            } else {
+                tr.notif_tweak_off
+            };
+            format!("{verb}: {name}")
+        }
+        "cleanup_run" => tr.admin_elsewhere_cleanup.to_string(),
+        "devices_remove" => tr.admin_elsewhere_devices.to_string(),
+        other => other.to_string(),
+    };
+    let program = entry["client"].as_str().unwrap_or_default().to_string();
+    crate::logs::error(
+        cx,
+        LogTag::App,
+        format!(
+            "{}: {what} ({program}, pid {})",
+            tr.admin_elsewhere,
+            entry["client_pid"].as_u64().unwrap_or(0)
+        ),
+    );
+    crate::notifications::report_admin_elsewhere(cx, what, program);
 }
 
 fn ask(cx: &mut App, mode: UiMode) {
@@ -354,7 +446,11 @@ fn show(cx: &mut App, mode: UiMode, status: Status) {
 }
 
 /// The link's thread: owns the pipe, so no request ever waits on the UI thread.
-fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(UiMode, Status)>) {
+fn run(
+    inbox: &mpsc::Receiver<Command>,
+    report: &async_mpsc::UnboundedSender<(UiMode, Status)>,
+    alerts: &async_mpsc::UnboundedSender<serde_json::Value>,
+) {
     let sid = match resident::current_sid() {
         Ok(sid) => sid,
         Err(error) => {
@@ -374,7 +470,12 @@ fn run(inbox: &mpsc::Receiver<Command>, report: &async_mpsc::UnboundedSender<(Ui
     // files already deleted, devices already gone, a tweak already applied).
     let mut pending: Option<Command> = None;
     let mut mode = UiMode::Base;
+    // The administrator's log as it is now: only later changes are told.
+    let mut seen = std::fs::metadata(afla_system::recovery::admin_log_path()).map_or(0, |m| m.len());
     loop {
+        for entry in changes_elsewhere(&mut seen) {
+            let _ = alerts.unbounded_send(entry);
+        }
         let next = match pending.take() {
             Some(command) if abandoned(&command) => continue,
             Some(command) if client.is_some() || mode == UiMode::Base => Ok(command),
@@ -741,4 +842,26 @@ pub fn dialog(
 pub fn ready(cx: &App) -> bool {
     cx.try_global::<ResidentLink>()
         .is_some_and(|link| link.status == Status::Ready)
+}
+
+#[cfg(test)]
+mod elsewhere_tests {
+    use super::foreign_lines;
+
+    #[test]
+    fn only_lines_of_other_windows_are_told() {
+        let log = concat!(
+            r#"{"kind":"apply_tweak","what":"long_paths","from":"mine"}"#,
+            "\n",
+            r#"{"kind":"restore_tweak","what":"long_paths","from":"other"}"#,
+            "\n",
+            r#"{"kind":"cleanup_run","what":[],"from":""}"#,
+            "\n",
+            "not json\n",
+        );
+        let told = foreign_lines(log, "mine");
+        assert_eq!(told.len(), 2);
+        assert_eq!(told[0]["from"], "other");
+        assert_eq!(told[1]["from"], "");
+    }
 }

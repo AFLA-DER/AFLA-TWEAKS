@@ -187,13 +187,15 @@ pub fn switch(_args: &[String]) -> i32 {
 pub const TWEAK_ARG: &str = "--tweak-probe";
 
 /// `--tweak-probe`: a resident without the administrator must fail to change the
-/// machine; one with it puts the entry back to Windows' default, then applies it again.
+/// machine; one with it applies the entry, then puts Windows' default back.
 pub fn tweak(_args: &[String]) -> i32 {
     let Ok(sid) = resident::current_sid() else {
         println!("no SID");
         return 1;
     };
-    let id = serde_json::json!({ "tweak_id": "consumer_features" });
+    // A tweak of today's catalog, off on the author's PC: the probe switches
+    // it on and back off, without a restore point.
+    let id = serde_json::json!({ "tweak_id": "index_on_battery", "without_restore_point": true });
     for admin in [false, true] {
         let (mut client, pid, _) = match start(&sid, admin) {
             Ok(started) => started,
@@ -206,9 +208,9 @@ pub fn tweak(_args: &[String]) -> i32 {
         let steps: &[(&str, serde_json::Value)] = if admin {
             &[
                 ("tweak_state", id.clone()),
-                ("restore_tweak", id.clone()),
-                ("tweak_state", id.clone()),
                 ("apply_tweak", id.clone()),
+                ("tweak_state", id.clone()),
+                ("restore_tweak", id.clone()),
                 ("tweak_state", id.clone()),
                 (
                     "apply_tweak",

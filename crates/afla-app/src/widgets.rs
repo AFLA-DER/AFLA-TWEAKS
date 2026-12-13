@@ -860,6 +860,9 @@ pub fn page_with_sticky(
                 .border_b_1()
                 .border_color(p.border)
                 .shadow(vec![glow_shadow(p.bar_shadow, 18., false)])
+                // A click on the bar never reaches the row scrolled under it;
+                // the wheel still scrolls the page.
+                .block_mouse_except_scroll()
                 .child(fit(bar)),
         );
     }
@@ -1681,15 +1684,38 @@ pub fn segmented<T: HoverHost, V: Copy + PartialEq + 'static>(
 ) -> Div {
     let options = options
         .into_iter()
-        .map(|(value, label)| (value, label, None, None))
+        .map(|(value, label)| (value, label, None, None, None))
         .collect();
     segmented_inner(id, options, selected, ui, cx, on_select)
 }
 
 /// A row of mutually exclusive choices in a sunken well; the chosen one is
-/// lifted. Each option may have its own font and an icon before its label
-/// (red when chosen).
-type SegmentOption<V> = (V, SharedString, Option<&'static str>, Option<IconName>);
+/// lifted. Each option may have its own font, an icon before its label (red
+/// when chosen) and a count after it.
+type SegmentOption<V> = (
+    V,
+    SharedString,
+    Option<&'static str>,
+    Option<IconName>,
+    Option<usize>,
+);
+
+/// Like [`segmented`], each option with an icon before its label and how many
+/// items it holds after it (the Optimization page's filter).
+pub fn segmented_with_counts<T: HoverHost, V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: Vec<(V, SharedString, IconName, usize)>,
+    selected: V,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    on_select: impl Fn(V, &mut App) + 'static,
+) -> Div {
+    let options = options
+        .into_iter()
+        .map(|(value, label, icon, count)| (value, label, None, Some(icon), Some(count)))
+        .collect();
+    segmented_inner(id, options, selected, ui, cx, on_select)
+}
 
 /// Like [`segmented`], with each option written in its own font (the font picker).
 pub fn segmented_with_fonts<T: HoverHost, V: Copy + PartialEq + 'static>(
@@ -1702,7 +1728,7 @@ pub fn segmented_with_fonts<T: HoverHost, V: Copy + PartialEq + 'static>(
 ) -> Div {
     let options = options
         .into_iter()
-        .map(|(value, label, font)| (value, label, font, None))
+        .map(|(value, label, font)| (value, label, font, None, None))
         .collect();
     segmented_inner(id, options, selected, ui, cx, on_select)
 }
@@ -1725,7 +1751,7 @@ fn segmented_inner<T: HoverHost, V: Copy + PartialEq + 'static>(
         .bg(p.background)
         .border_1()
         .border_color(p.border);
-    for (index, (value, label, font, icon)) in options.into_iter().enumerate() {
+    for (index, (value, label, font, icon, count)) in options.into_iter().enumerate() {
         let active = value == selected;
         let on_select = on_select.clone();
         let key: SharedString = format!("{id}-{index}").into();
@@ -1750,7 +1776,16 @@ fn segmented_inner<T: HoverHost, V: Copy + PartialEq + 'static>(
                     }),
                 )
             })
-            .child(label);
+            .child(label)
+            .when_some(count, |option, count| {
+                option.flex().items_center().gap(size_px(7.)).child(
+                    div()
+                        .text_size(text_px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if active { p.muted } else { p.dim })
+                        .child(count.to_string()),
+                )
+            });
         let rest = if active {
             Rest {
                 bg: if p.is_dark { p.selected } else { p.surface },

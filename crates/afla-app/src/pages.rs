@@ -168,6 +168,7 @@ impl Page {
         matches!(
             self,
             Page::Dashboard
+                | Page::Hardware
                 | Page::Cleaner
                 | Page::Processes
                 | Page::Optimize

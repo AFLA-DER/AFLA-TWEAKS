@@ -466,7 +466,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
     CatalogTweak {
         id: TweakId::ClassicContextMenu,
         risk: Risk::Medium,
-        effect: Effect::NextSignIn,
+        effect: Effect::ExplorerRestart,
         pro_only: true,
         // The key's default value set to an empty text brings the old menu back.
         ops: &[RegOp {
@@ -600,6 +600,84 @@ impl CatalogTweak {
     }
 }
 
+impl Root {
+    /// Short name, as in Regedit's address bar.
+    pub fn hive(self) -> &'static str {
+        match self {
+            Root::User => "HKCU",
+            Root::Machine => "HKLM",
+        }
+    }
+
+    /// Full name, as in a .reg file.
+    pub fn full(self) -> &'static str {
+        match self {
+            Root::User => "HKEY_CURRENT_USER",
+            Root::Machine => "HKEY_LOCAL_MACHINE",
+        }
+    }
+}
+
+impl RegKind {
+    /// The value as Regedit shows it, with its type.
+    pub fn shown(&self) -> String {
+        match self {
+            RegKind::Dword(value) => format!("{value} (DWORD)"),
+            RegKind::Str(value) => format!("\"{value}\" (REG_SZ)"),
+        }
+    }
+}
+
+/// A .reg file that writes what these tweaks set, for Regedit.
+pub fn reg_file(tweaks: &[&CatalogTweak]) -> String {
+    let mut text = String::from("Windows Registry Editor Version 5.00\r\n");
+    for op in tweaks.iter().flat_map(|tweak| tweak.ops) {
+        let name = if op.name.is_empty() {
+            "@".to_string()
+        } else {
+            format!("\"{}\"", reg_escape(op.name))
+        };
+        let value = match op.on {
+            RegKind::Dword(value) => format!("dword:{value:08x}"),
+            RegKind::Str(value) => format!("\"{}\"", reg_escape(value)),
+        };
+        text.push_str(&format!(
+            "\r\n[{}\\{}]\r\n{name}={value}\r\n",
+            op.root.full(),
+            op.path
+        ));
+    }
+    text
+}
+
+fn reg_escape(text: &str) -> String {
+    text.replace('\\', r"\\").replace('"', r#"\""#)
+}
+
+/// PowerShell lines that write what a tweak sets.
+pub fn powershell(tweak: &CatalogTweak) -> String {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+    let mut lines = Vec::new();
+    for op in tweak.ops {
+        let path = quote(&format!(r"{}:\{}", op.root.hive(), op.path));
+        lines.push(format!("New-Item -Path {path} -Force | Out-Null"));
+        let name = if op.name.is_empty() {
+            "(default)"
+        } else {
+            op.name
+        };
+        let (value, kind) = match op.on {
+            RegKind::Dword(value) => (value.to_string(), "DWord"),
+            RegKind::Str(value) => (quote(value), "String"),
+        };
+        lines.push(format!(
+            "Set-ItemProperty -Path {path} -Name {} -Value {value} -Type {kind}",
+            quote(name)
+        ));
+    }
+    lines.join("\n")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
     Now,
@@ -607,6 +685,28 @@ pub enum Effect {
     NextSignIn,
     /// After Windows restarts.
     NextRestart,
+    /// After File Explorer restarts: the app restarts it by itself.
+    ExplorerRestart,
+}
+
+impl Effect {
+    /// Applied at `applied_unix`, it still waits for a restart or a new
+    /// sign-in: Windows last started at `boot_unix`, the user signed in at
+    /// `signin_unix`. Unknown times never count as waiting.
+    pub fn waits(
+        self,
+        applied_unix: u64,
+        boot_unix: Option<u64>,
+        signin_unix: Option<u64>,
+    ) -> bool {
+        match self {
+            Effect::NextRestart => boot_unix.is_some_and(|boot| applied_unix >= boot),
+            Effect::NextSignIn => signin_unix
+                .or(boot_unix)
+                .is_some_and(|signin| applied_unix >= signin),
+            Effect::Now | Effect::NextGame | Effect::ExplorerRestart => false,
+        }
+    }
 }
 
 /// The risk level of a tweak, shown by the color in the corner of its card.
@@ -658,6 +758,16 @@ pub struct JournalEntry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TweakJournal {
     pub entries: Vec<JournalEntry>,
+    /// Optimizations the user switched off by hand: "apply in one go" skips
+    /// them unless asked. Missing in older files.
+    #[serde(default)]
+    pub turned_off: Vec<TweakId>,
+    /// Switched on by this app, then found off: another program or Windows
+    /// changed them. They no longer count as this app's, even if something
+    /// turns them on again, until this app switches them itself. Missing in
+    /// older files.
+    #[serde(default)]
+    pub changed_elsewhere: Vec<TweakId>,
 }
 
 impl TweakJournal {
@@ -685,10 +795,95 @@ impl TweakJournal {
         }
     }
 
+    /// The user switched a tweak by hand: off is remembered, on forgets it.
+    pub fn switched_by_hand(&mut self, id: TweakId, on: bool) {
+        self.turned_off.retain(|turned| *turned != id);
+        if !on {
+            self.turned_off.push(id);
+        }
+    }
+
+    /// Switched off by the user's own hand.
+    pub fn turned_off_by_hand(&self, id: TweakId) -> bool {
+        self.turned_off.contains(&id)
+    }
+
+    /// Found off after this app switched it on: changed by someone else.
+    /// Returns whether it was new.
+    pub fn changed_elsewhere(&mut self, id: TweakId) -> bool {
+        let new = !self.changed_elsewhere.contains(&id);
+        if new {
+            self.changed_elsewhere.push(id);
+        }
+        new
+    }
+
+    /// This app switched the tweak itself: whatever happened before is past.
+    pub fn switched_by_app(&mut self, id: TweakId) -> bool {
+        let before = self.changed_elsewhere.len();
+        self.changed_elsewhere.retain(|changed| *changed != id);
+        before != self.changed_elsewhere.len()
+    }
+
+    /// On because this app turned it on, and not changed by anyone since.
+    pub fn on_by_app(&self, id: TweakId) -> bool {
+        self.contains(id) && !self.changed_elsewhere.contains(&id)
+    }
+
     /// Removes and returns the original values of a tweak.
     pub fn take(&mut self, id: TweakId) -> Option<JournalEntry> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         Some(self.entries.remove(index))
+    }
+}
+
+/// Which optimizations the Optimization page lists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TweakFilter {
+    #[default]
+    All,
+    /// On (Base mode).
+    On,
+    /// On because AFLA TWEAKS turned them on (Pro mode).
+    ByAfla,
+    /// On in Windows already (Pro mode).
+    AlreadyOn,
+    /// Off, and not undone by Windows.
+    Off,
+    /// Turned on by AFLA TWEAKS, then put back by Windows (Pro mode).
+    Reverted,
+}
+
+impl TweakFilter {
+    /// The filters each mode offers, in order.
+    pub fn of_mode(mode: crate::settings::UiMode) -> &'static [TweakFilter] {
+        match mode {
+            crate::settings::UiMode::Base => &[TweakFilter::All, TweakFilter::On, TweakFilter::Off],
+            crate::settings::UiMode::Pro => &[
+                TweakFilter::All,
+                TweakFilter::ByAfla,
+                TweakFilter::AlreadyOn,
+                TweakFilter::Off,
+                TweakFilter::Reverted,
+            ],
+        }
+    }
+
+    /// Whether a tweak in this state is listed. `by_afla`: its original is in
+    /// the journal. An unreadable state shows only under All.
+    pub fn shows(self, state: &Result<bool, String>, by_afla: bool) -> bool {
+        let Ok(on) = *state else {
+            return self == TweakFilter::All;
+        };
+        match self {
+            TweakFilter::All => true,
+            TweakFilter::On => on,
+            TweakFilter::ByAfla => on && by_afla,
+            TweakFilter::AlreadyOn => on && !by_afla,
+            TweakFilter::Off => !on && !by_afla,
+            TweakFilter::Reverted => !on && by_afla,
+        }
     }
 }
 
@@ -714,7 +909,7 @@ impl TweakCount {
             match state {
                 Ok(true) => {
                     count.on += 1;
-                    if journal.contains(*id) {
+                    if journal.on_by_app(*id) {
                         count.by_app += 1;
                     }
                 }
@@ -747,6 +942,82 @@ impl TweakCount {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reg_and_powershell_write_what_the_tweak_sets() {
+        let hidden = catalog(TweakId::HiddenFiles).unwrap();
+        let reg = reg_file(&[hidden]);
+        assert!(reg.starts_with("Windows Registry Editor Version 5.00\r\n"));
+        assert!(reg.contains(concat!(
+            r"[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced]",
+            "\r\n\"Hidden\"=dword:00000001"
+        )));
+        let ps = powershell(hidden);
+        assert!(ps.contains(
+            r"New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Force"
+        ));
+        assert!(ps.contains("-Name 'Hidden' -Value 1 -Type DWord"));
+        // The classic menu writes the key's default value, an empty text.
+        let menu = catalog(TweakId::ClassicContextMenu).unwrap();
+        assert!(reg_file(&[menu]).contains("\r\n@=\"\"\r\n"));
+        assert!(powershell(menu).contains("-Name '(default)' -Value '' -Type String"));
+    }
+
+    #[test]
+    fn each_filter_lists_its_own_tweaks() {
+        let (on, off, unknown): (
+            Result<bool, String>,
+            Result<bool, String>,
+            Result<bool, String>,
+        ) = (Ok(true), Ok(false), Err("x".into()));
+        assert!(TweakFilter::ByAfla.shows(&on, true));
+        assert!(!TweakFilter::ByAfla.shows(&on, false));
+        assert!(TweakFilter::AlreadyOn.shows(&on, false));
+        assert!(TweakFilter::Reverted.shows(&off, true));
+        assert!(!TweakFilter::Off.shows(&off, true));
+        assert!(TweakFilter::Off.shows(&off, false));
+        assert!(TweakFilter::On.shows(&on, true) && TweakFilter::On.shows(&on, false));
+        assert!(TweakFilter::All.shows(&unknown, false));
+        assert!(!TweakFilter::Off.shows(&unknown, false));
+        // Every tweak falls in exactly one Pro filter besides All.
+        for state in [&on, &off] {
+            for by_afla in [true, false] {
+                let hits = TweakFilter::of_mode(crate::settings::UiMode::Pro)[1..]
+                    .iter()
+                    .filter(|filter| filter.shows(state, by_afla))
+                    .count();
+                assert_eq!(hits, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn tweaks_switched_off_by_hand_are_remembered() {
+        let mut journal = TweakJournal::from_json(r#"{ "entries": [] }"#);
+        assert!(journal.turned_off.is_empty());
+        journal.switched_by_hand(TweakId::GameDvr, false);
+        assert!(journal.turned_off_by_hand(TweakId::GameDvr));
+        let again = TweakJournal::from_json(&journal.to_json());
+        assert!(again.turned_off_by_hand(TweakId::GameDvr));
+        journal.switched_by_hand(TweakId::GameDvr, true);
+        assert!(!journal.turned_off_by_hand(TweakId::GameDvr));
+    }
+
+    #[test]
+    fn a_tweak_waits_only_until_the_next_restart_or_sign_in() {
+        let (boot, signin) = (Some(1_000), Some(1_100));
+        assert!(Effect::NextRestart.waits(1_050, boot, signin));
+        assert!(!Effect::NextRestart.waits(900, boot, signin));
+        assert!(Effect::NextSignIn.waits(1_200, boot, signin));
+        assert!(!Effect::NextSignIn.waits(1_050, boot, signin));
+        // Without the sign-in time, the start of Windows stands in for it.
+        assert!(!Effect::NextSignIn.waits(900, boot, None));
+        // Unknown times, and effects nobody waits for, never count.
+        assert!(!Effect::NextRestart.waits(1_050, None, None));
+        for effect in [Effect::Now, Effect::NextGame, Effect::ExplorerRestart] {
+            assert!(!effect.waits(5_000, boot, signin));
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -917,6 +1188,29 @@ mod tests {
             loaded.entries[0].saved[0],
             SavedValue::Dword { value: Some(1) }
         );
+    }
+
+    #[test]
+    fn a_tweak_changed_elsewhere_stops_counting_as_the_apps() {
+        let mut journal = TweakJournal::default();
+        journal.record(TweakId::GameDvr, Vec::new(), 1);
+        assert!(journal.on_by_app(TweakId::GameDvr));
+        assert!(journal.changed_elsewhere(TweakId::GameDvr));
+        assert!(!journal.changed_elsewhere(TweakId::GameDvr));
+        // Turned on again by someone else: still not the app's.
+        let states = [(TweakId::GameDvr, Ok(true))];
+        assert_eq!(TweakCount::of(&states, &journal).by_app, 0);
+        // Survives a save, and an older file without the list still loads.
+        let again = TweakJournal::from_json(&journal.to_json());
+        assert!(!again.on_by_app(TweakId::GameDvr));
+        assert!(
+            TweakJournal::from_json(r#"{"entries":[]}"#)
+                .changed_elsewhere
+                .is_empty()
+        );
+        // The app switches it itself: it counts again.
+        assert!(journal.switched_by_app(TweakId::GameDvr));
+        assert_eq!(TweakCount::of(&states, &journal).by_app, 1);
     }
 
     #[test]

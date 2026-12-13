@@ -16,6 +16,11 @@ afla-system = { path = "crates/afla-system" }
 gpui-kit = "=0.11.0"
 sysinfo = "0.40"
 
+# Development builds: full debug info only for our own crates. Dependencies
+# (gpui, windows, ...) carry none, which keeps target/debug several GB smaller.
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = "thin"
