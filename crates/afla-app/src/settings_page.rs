@@ -2053,17 +2053,69 @@ impl AflaApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.protected_busy = false;
-                let tr = crate::i18n::tr(cx);
-                let (text, ok) = match result {
-                    Ok(true) if on => (tr.perm_protected_on.to_string(), true),
-                    Ok(true) => (tr.perm_protected_off.to_string(), true),
-                    Ok(false) => (tr.perm_protected_cancelled.to_string(), false),
-                    Err(error) => (tr.perm_protected_failed.replace("{error}", &error), false),
-                };
+                let (text, ok) = protected_notice(crate::i18n::tr(cx), on, result);
                 settings_store::set_notice(cx, text, ok);
                 app.check_protected(cx);
             });
         })
         .detach();
+    }
+}
+
+/// The notice after turning the protected copy on or off, and whether it went
+/// well. The task of another account gets its own text, not the raw error
+/// (SYS-5); a Windows prompt answered by another account stays a failure.
+fn protected_notice(tr: &Tr, on: bool, result: Result<bool, String>) -> (String, bool) {
+    match result {
+        Ok(true) if on => (tr.perm_protected_on.to_string(), true),
+        Ok(true) => (tr.perm_protected_off.to_string(), true),
+        Ok(false) => (tr.perm_protected_cancelled.to_string(), false),
+        Err(error) if error == afla_system::protected::OTHER_ACCOUNT => {
+            (tr.perm_protected_other_account.to_string(), false)
+        }
+        Err(error) => (tr.perm_protected_failed.replace("{error}", &error), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::protected_notice;
+    use crate::i18n::{EN, IT};
+
+    #[test]
+    fn protected_notice_explains_the_task_of_another_account() {
+        for tr in [&IT, &EN] {
+            let error = afla_system::protected::OTHER_ACCOUNT.to_string();
+            let (text, ok) = protected_notice(tr, true, Err(error));
+            assert_eq!(text, tr.perm_protected_other_account);
+            assert!(!ok);
+            assert!(!text.contains(afla_system::protected::OTHER_ACCOUNT));
+        }
+    }
+
+    #[test]
+    fn protected_notice_keeps_the_other_results() {
+        let tr = &IT;
+        assert_eq!(
+            protected_notice(tr, true, Ok(true)),
+            (tr.perm_protected_on.to_string(), true)
+        );
+        assert_eq!(
+            protected_notice(tr, false, Ok(true)),
+            (tr.perm_protected_off.to_string(), true)
+        );
+        assert_eq!(
+            protected_notice(tr, true, Ok(false)),
+            (tr.perm_protected_cancelled.to_string(), false)
+        );
+        // A Windows prompt answered with another account's password is a
+        // failure like any other, not the task of another account.
+        assert_eq!(
+            protected_notice(tr, true, Err("another account".into())),
+            (
+                tr.perm_protected_failed.replace("{error}", "another account"),
+                false
+            )
+        );
     }
 }

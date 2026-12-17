@@ -659,6 +659,7 @@ pub fn terms_dialog(
         .child(body_text(tr.terms_text, &p))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(crate::widgets::button(
@@ -815,6 +816,7 @@ pub fn consent_dialog(
         .child(body_text(text, &p))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(crate::widgets::button(
@@ -1679,10 +1681,14 @@ pub(crate) fn order_panel(
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
-) -> Div {
+) -> Stateful<Div> {
     let p = ui.p;
     let install = kind == InstallKind::Install;
+    // A long order scrolls inside the room the popup gives it, as "Later…".
     let mut bar = card(&p)
+        .id("programs-order")
+        .max_h_full()
+        .overflow_y_scroll()
         .w(size_px(600.))
         .max_w(relative(0.92))
         .border_color(p.border_strong)

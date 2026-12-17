@@ -305,7 +305,7 @@ pub fn serve(user_sid: &str, token: &str, parent: u32, replace: Option<u32>) -> 
     if !own.eq_ignore_ascii_case(user_sid) {
         return WRONG_USER;
     }
-    if !valid_token(token) {
+    if !valid_token(token) || !may_serve(token, imp::is_elevated()) {
         return 1;
     }
     // The window that started it goes away (even while Windows' request is
@@ -457,6 +457,19 @@ fn valid_token(token: &str) -> bool {
     token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// The task's fixed pipe is served only with the administrator's rights: a
+/// copy started without them can't take it first and keep the task's
+/// resident out. Pipe names ignore case, so the token does too.
+fn may_serve(token: &str, elevated: bool) -> bool {
+    elevated || !token.eq_ignore_ascii_case(crate::protected::TASK_TOKEN)
+}
+
+/// Whether the resident that said `hello` runs as administrator. On the
+/// task's pipe anything else is sent away, and Windows asks instead.
+fn hello_is_admin(hello: &serde_json::Value) -> bool {
+    hello["admin"].as_bool() == Some(true)
+}
+
 /// The arguments that start a resident for this window; `replace`: the
 /// stuck resident it ends first.
 pub fn resident_args(sid: &str, token: &str, replace: Option<u32>) -> String {
@@ -546,9 +559,20 @@ fn start_by_task(sid: &str) -> Result<Started, StartError> {
                 let _ = client.request("quit");
                 return Err(StartError::Failed("resident of another version".into()));
             }
+            // A copy without the administrator's rights on the task's pipe:
+            // `start` falls back on Windows' request.
+            if !hello_is_admin(&hello) {
+                let _ = client.request("quit");
+                return Err(StartError::Failed(
+                    "the task's resident runs without the administrator".into(),
+                ));
+            }
             let pid = hello["pid"].as_u64().unwrap_or(0) as u32;
-            let admin = hello["admin"].as_bool() == Some(true);
-            return Ok(Started { client, pid, admin });
+            return Ok(Started {
+                client,
+                pid,
+                admin: true,
+            });
         }
         if since.elapsed() > ANSWER_WITHIN {
             return Err(StartError::Failed(format!(
@@ -1276,6 +1300,31 @@ mod audit_tests {
         assert_eq!(cleanup["ok"], false);
         assert_eq!(cleanup["from"], "");
         assert!(!cleanup["what"].to_string().contains("bogus"));
+    }
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::{hello_is_admin, may_serve, new_token};
+    use crate::protected::TASK_TOKEN;
+    use serde_json::json;
+
+    #[test]
+    fn the_task_pipe_needs_the_administrator() {
+        assert!(!may_serve(TASK_TOKEN, false));
+        assert!(!may_serve(&TASK_TOKEN.to_uppercase(), false));
+        assert!(may_serve(TASK_TOKEN, true));
+        // A window's own resident, with or without the administrator.
+        assert!(may_serve(&new_token(), false));
+        assert!(may_serve(&new_token(), true));
+    }
+
+    #[test]
+    fn only_an_elevated_hello_is_the_task() {
+        assert!(hello_is_admin(&json!({ "admin": true, "pid": 7 })));
+        assert!(!hello_is_admin(&json!({ "admin": false, "pid": 7 })));
+        assert!(!hello_is_admin(&json!({ "pid": 7 })));
+        assert!(!hello_is_admin(&json!({ "admin": "true" })));
     }
 }
 

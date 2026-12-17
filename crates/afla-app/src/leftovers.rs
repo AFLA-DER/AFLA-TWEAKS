@@ -606,6 +606,7 @@ pub fn overlay(
         })
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .items_center()
                 .pt_3()

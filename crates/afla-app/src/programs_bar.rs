@@ -150,6 +150,7 @@ pub fn floating_bar(
         .id("programs-bar")
         .w(size_px(980.))
         .max_w(relative(0.96))
+        .flex_wrap()
         .gap_2()
         .items_center()
         .pl_4()
@@ -445,6 +446,7 @@ fn uninstall_question(
         .child(find_box)
         .child(
             h_flex()
+                .flex_wrap()
                 .justify_end()
                 .gap_2()
                 .child(button(
@@ -755,6 +757,7 @@ fn later_panel(
         .child(div().text_xs().text_color(p.dim).child(tr.later_note))
         .child(
             h_flex()
+                .flex_wrap()
                 .justify_end()
                 .gap_2()
                 .child(button(

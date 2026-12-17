@@ -1714,6 +1714,9 @@ impl AflaApp {
                 let percent = (draft.crop.zoom - 1.) * 100.;
                 this.crop_zoom
                     .update(cx, |slider, cx| slider.set_value(percent, window, cx));
+                // The wheel zooms the picture only: the editor, which scrolls
+                // when it doesn't fit the window, stays where it is.
+                cx.stop_propagation();
                 cx.notify();
             }))
             .child(
@@ -1891,6 +1894,7 @@ impl AflaApp {
             .child(self.profile_fields(&look, ui, tr, cx))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .justify_end()
                     .child(button(
@@ -2158,6 +2162,7 @@ impl AflaApp {
             )
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(button(
                         "title-customizer-reset",
@@ -2400,7 +2405,7 @@ pub(crate) fn modal(
 struct Modal {
     backdrop_id: &'static str,
     panel: Stateful<Div>,
-    on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_close: ClickHandler,
 }
 
 impl RenderOnce for Modal {
@@ -2429,7 +2434,7 @@ impl RenderOnce for Modal {
 fn modal_layout(
     backdrop_id: &'static str,
     panel: Stateful<Div>,
-    on_close: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_close: ClickHandler,
 ) -> Div {
     div()
         .absolute()
@@ -2454,7 +2459,15 @@ fn modal_layout(
                 .size_full()
                 .items_center()
                 .justify_center()
-                .child(panel),
+                // Never taller or wider than the window: at a big text size in a
+                // small window the panel scrolls as a whole, so its buttons stay
+                // reachable. These come after the caller's own caps and replace them.
+                .child(
+                    panel
+                        .max_w(relative(0.92))
+                        .max_h(relative(0.9))
+                        .overflow_y_scroll(),
+                ),
         )
 }
 

@@ -61,6 +61,19 @@ pub fn tidy_after_update() {
     }
 }
 
+/// Whether this run removes the installed app, so the chosen backup is offered
+/// and restored first: an uninstall, or a clean install over an installed copy.
+fn removes_app(mode: Mode, clean: bool, installed: bool) -> bool {
+    mode == Mode::Uninstall || (clean && installed)
+}
+
+/// The backup still chosen once the list was read again (Back after a
+/// failure): `None` when it is no longer listed, since a failed clean install
+/// may have deleted it with the data.
+fn kept_restore(restore: Option<PathBuf>, backups: &[BackupFile]) -> Option<PathBuf> {
+    restore.filter(|path| backups.iter().any(|backup| &backup.path == path))
+}
+
 #[derive(Clone, PartialEq)]
 enum Step {
     /// The choices.
@@ -221,6 +234,18 @@ impl Installer {
                 return;
             }
         }
+        // Whether the chosen backup can be restored here, before any copy is
+        // asked to close and before the protected copy goes: the installer has
+        // no resident, so administrator optimizations can't be put back from
+        // here (0.2 block 7). The reason shows instead; nothing has changed.
+        if removes_app(self.mode, self.clean, self.existing.is_some())
+            && let Some(path) = &self.restore
+            && let Err(reason) = settings_store::check_restore(cx, path)
+        {
+            self.step = Step::Failed(reason);
+            cx.notify();
+            return;
+        }
         if install::other_copies().is_empty() {
             self.work(cx);
         } else {
@@ -314,7 +339,10 @@ impl Installer {
     /// the old program's files right away (it no longer runs).
     fn remove_existing(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         if let Some(path) = self.restore.clone() {
-            settings_store::restore_backup(cx, &path);
+            settings_store::restore_backup_checked(cx, &path)?;
+            // Restored: a retry after a later failure neither checks nor
+            // restores it again (the data deletion may have taken it).
+            self.restore = None;
         }
         install::unregister()?;
         if let Some(old) = &self.existing {
@@ -360,7 +388,9 @@ impl Installer {
     fn uninstall(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let folder = self.existing.clone();
         if let Some(path) = self.restore.clone() {
-            settings_store::restore_backup(cx, &path);
+            settings_store::restore_backup_checked(cx, &path)?;
+            // Restored: a retry after a later failure doesn't restore it again.
+            self.restore = None;
         }
         install::unregister()?;
         let mut leftover = match &folder {
@@ -430,9 +460,43 @@ impl Render for Installer {
                     .child(body_text(tr.inst_working, &p))
                     .into_any_element(),
             ],
+            // Back returns to the choices, to change them or try again, with
+            // the backups read again (a failed run may have deleted some);
+            // Close ends the installer. The installed copy is not looked up
+            // again: after a failed clean install it may be unregistered
+            // already, and the retry must still delete the data.
             Step::Failed(error) => vec![
                 card(&p)
                     .child(body_text(format!("{} {error}", tr.inst_failed), &p))
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .justify_end()
+                            .flex_wrap()
+                            .child(button(
+                                "inst-failed-back",
+                                tr.back,
+                                None,
+                                ButtonKind::Secondary,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.backups = settings_store::list_backups();
+                                    this.restore = kept_restore(this.restore.take(), &this.backups);
+                                    this.step = Step::Form;
+                                    cx.notify();
+                                }),
+                                &ui,
+                                cx,
+                            ))
+                            .child(button(
+                                "inst-failed-close",
+                                tr.close,
+                                None,
+                                ButtonKind::Primary,
+                                cx.listener(|_, _: &ClickEvent, _, cx| cx.quit()),
+                                &ui,
+                                cx,
+                            )),
+                    )
                     .into_any_element(),
             ],
         };
@@ -622,7 +686,7 @@ impl Installer {
             );
         }
         // Before the app or its data go: restore a backup, or keep Windows as it is.
-        let removing = self.mode == Mode::Uninstall || (self.clean && self.existing.is_some());
+        let removing = removes_app(self.mode, self.clean, self.existing.is_some());
         if removing {
             let mut choices = v_flex()
                 .gap_2()
@@ -940,4 +1004,59 @@ fn choice_row(
         .child(check_mark(selected, p))
         .child(div().text_sm().text_color(p.text).child(label))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mode, kept_restore, removes_app};
+    use crate::settings_store::BackupFile;
+    use std::path::PathBuf;
+
+    fn backup(path: &str) -> BackupFile {
+        BackupFile {
+            path: PathBuf::from(path),
+            created_unix: 0,
+            size: 0,
+            presets: 0,
+            tweaks: 0,
+            auto: false,
+            name: None,
+            first: false,
+        }
+    }
+
+    #[test]
+    fn back_keeps_the_chosen_backup_only_while_it_is_listed() {
+        let chosen = PathBuf::from(r"C:\data\backups\first.json");
+        let listed = [
+            backup(r"C:\data\backups\first.json"),
+            backup(r"C:\data\backups\b.json"),
+        ];
+        assert_eq!(
+            kept_restore(Some(chosen.clone()), &listed),
+            Some(chosen.clone())
+        );
+        // Deleted with the data by a failed clean install: "None" is chosen,
+        // so the retry doesn't check a file that is gone.
+        assert_eq!(kept_restore(Some(chosen.clone()), &[]), None);
+        let other = [backup(r"C:\data\backups\b.json")];
+        assert_eq!(kept_restore(Some(chosen), &other), None);
+        // "None" stays "None".
+        assert_eq!(kept_restore(None, &listed), None);
+    }
+
+    #[test]
+    fn the_backup_is_checked_only_when_the_app_goes() {
+        // An uninstall always offers and restores the chosen backup.
+        assert!(removes_app(Mode::Uninstall, false, false));
+        assert!(removes_app(Mode::Uninstall, false, true));
+        assert!(removes_app(Mode::Uninstall, true, true));
+        // A clean install over an installed copy removes it first.
+        assert!(removes_app(Mode::Install, true, true));
+        // Nothing to remove: the preselected backup is neither shown nor
+        // checked, so it can't stop a plain install or update.
+        assert!(!removes_app(Mode::Install, true, false));
+        assert!(!removes_app(Mode::Install, false, true));
+        assert!(!removes_app(Mode::Install, false, false));
+    }
 }

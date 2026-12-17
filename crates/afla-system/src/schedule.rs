@@ -111,14 +111,17 @@ pub fn set_startup(command: Option<&str>) -> Result<(), String> {
 /// Caps Delivery Optimization's foreground downloads at `kilobytes_per_second`
 /// (`None`: back to Windows' own adjustment), with `Set-DOMaxForegroundBandwidth`
 /// in an elevated PowerShell. Windows asks the user for administrator rights;
-/// refusing them is an error.
+/// refusing them is an error. Windows PowerShell comes from System32 and
+/// loads only Windows' own modules, as everything run with the administrator.
 pub fn set_download_cap(kilobytes_per_second: Option<u32>) -> Result<(), String> {
-    let script = match kilobytes_per_second {
+    let cap = match kilobytes_per_second {
         Some(rate) => format!("Set-DOMaxForegroundBandwidth -MaxForegroundBandwidth {rate}"),
         None => "Set-DOMaxForegroundBandwidth -Reset".to_string(),
     };
+    let (exe, modules) = crate::recovery::system_powershell().ok_or("no Windows folder")?;
+    let script = format!("{}; {cap}", crate::recovery::only_windows_modules(&modules));
     imp::run_elevated(
-        "powershell.exe",
+        &exe.to_string_lossy(),
         &format!("-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{script}\""),
     )
 }

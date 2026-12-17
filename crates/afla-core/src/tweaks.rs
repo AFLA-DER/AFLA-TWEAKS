@@ -658,9 +658,18 @@ fn reg_escape(text: &str) -> String {
 pub fn powershell(tweak: &CatalogTweak) -> String {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
     let mut lines = Vec::new();
+    let mut keys = Vec::new();
     for op in tweak.ops {
         let path = quote(&format!(r"{}:\{}", op.root.hive(), op.path));
-        lines.push(format!("New-Item -Path {path} -Force | Out-Null"));
+        // On a key that exists, New-Item -Force replaces it with an empty one:
+        // it runs only when the key is missing, once per key. -Force also
+        // creates the missing parent keys.
+        if !keys.contains(&path) {
+            lines.push(format!(
+                "if (-not (Test-Path -LiteralPath {path})) {{ New-Item -Path {path} -Force | Out-Null }}"
+            ));
+            keys.push(path.clone());
+        }
         let name = if op.name.is_empty() {
             "(default)"
         } else {
@@ -952,14 +961,52 @@ mod tests {
             "\r\n\"Hidden\"=dword:00000001"
         )));
         let ps = powershell(hidden);
-        assert!(ps.contains(
-            r"New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Force"
-        ));
+        assert!(ps.contains(concat!(
+            r"if (-not (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'))",
+            r" { New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Force | Out-Null }"
+        )));
         assert!(ps.contains("-Name 'Hidden' -Value 1 -Type DWord"));
         // The classic menu writes the key's default value, an empty text.
         let menu = catalog(TweakId::ClassicContextMenu).unwrap();
         assert!(reg_file(&[menu]).contains("\r\n@=\"\"\r\n"));
         assert!(powershell(menu).contains("-Name '(default)' -Value '' -Type String"));
+    }
+
+    #[test]
+    fn powershell_creates_a_key_only_when_it_is_missing_and_once() {
+        // New-Item -Force empties a key that exists: never without Test-Path.
+        for tweak in &CATALOG {
+            let ps = powershell(tweak);
+            let mut keys = Vec::new();
+            for line in ps.lines() {
+                if line.contains("New-Item") || line.contains("-Force") {
+                    let tested = line
+                        .strip_prefix("if (-not (Test-Path -LiteralPath ")
+                        .and_then(|rest| rest.split_once(")) { New-Item -Path "))
+                        .and_then(|(tested, rest)| {
+                            (rest == format!("{tested} -Force | Out-Null }}")).then_some(tested)
+                        });
+                    let tested = tested.unwrap_or_else(|| panic!("{:?}: {line}", tweak.id));
+                    assert!(!keys.contains(&tested), "{:?}: {line}", tweak.id);
+                    keys.push(tested);
+                } else {
+                    // Every value goes under a key checked on an earlier line.
+                    let (path, _) = line
+                        .strip_prefix("Set-ItemProperty -Path ")
+                        .and_then(|rest| rest.split_once(" -Name "))
+                        .unwrap_or_else(|| panic!("{:?}: {line}", tweak.id));
+                    assert!(keys.contains(&path), "{:?}: {line}", tweak.id);
+                }
+            }
+        }
+        // Three values under one key: one check, three values.
+        let hours = powershell(catalog(TweakId::ActiveHours).unwrap());
+        assert_eq!(hours.matches("New-Item").count(), 1);
+        assert_eq!(hours.matches("Set-ItemProperty").count(), 3);
+        // Eight values under two keys.
+        let ads = powershell(catalog(TweakId::AdsSuggestions).unwrap());
+        assert_eq!(ads.matches("New-Item").count(), 2);
+        assert_eq!(ads.matches("Set-ItemProperty").count(), 8);
     }
 
     #[test]

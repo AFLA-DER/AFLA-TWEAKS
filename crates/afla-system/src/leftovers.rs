@@ -891,6 +891,28 @@ pub(crate) fn quiet(program: &str) -> Command {
     command
 }
 
+/// Takes out of `command`'s environment the variables that make a .NET
+/// program such as Windows PowerShell load code they name: a profiler
+/// (`COR_*`), runtime settings (`COMPlus_*`, `DOTNET_*`, `CORECLR_*`), an
+/// AppDomain manager. The user's account can set them for itself, and the
+/// resident runs Windows PowerShell with the administrator.
+pub(crate) fn without_dotnet_hooks(command: &mut Command) -> &mut Command {
+    for (name, _) in std::env::vars_os() {
+        if is_dotnet_hook(&name.to_string_lossy()) {
+            command.env_remove(&name);
+        }
+    }
+    command
+}
+
+/// Whether an environment variable is one `without_dotnet_hooks` leaves out.
+fn is_dotnet_hook(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    ["COR_", "COMPLUS_", "DOTNET_", "CORECLR_", "APPDOMAIN_MANAGER_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
 fn succeeds(command: &mut Command) -> bool {
     command.output().is_ok_and(|output| output.status.success())
 }
@@ -1055,11 +1077,18 @@ pub fn admin_script(items: &[Leftover], permanent: bool) -> String {
 
 /// The same as `remove`, with administrator rights (Windows asks the user
 /// once), for what `remove` was refused. Copies were saved by `remove`. Says
-/// which are still there.
+/// which are still there. Windows PowerShell comes from System32 and loads
+/// only Windows' own modules, as everything run with the administrator.
 pub fn remove_as_admin(items: &[Leftover], permanent: bool) -> Result<Vec<Leftover>, String> {
-    let encoded = encode_command(&admin_script(items, permanent));
+    let (exe, modules) = crate::recovery::system_powershell().ok_or("no Windows folder")?;
+    let script = format!(
+        "{}\r\n{}",
+        crate::recovery::only_windows_modules(&modules),
+        admin_script(items, permanent)
+    );
+    let encoded = encode_command(&script);
     crate::schedule::run_elevated(
-        "powershell.exe",
+        &exe.to_string_lossy(),
         &format!("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {encoded}"),
     )?;
     Ok(items.iter().filter(|item| exists(item)).cloned().collect())
@@ -1147,6 +1176,24 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dotnet_hooks_are_told_apart_in_any_case() {
+        for name in [
+            "COR_ENABLE_PROFILING",
+            "cor_profiler",
+            "COR_PROFILER_PATH_64",
+            "COMPlus_ETWEnabled",
+            "DOTNET_STARTUP_HOOKS",
+            "CORECLR_PROFILER",
+            "APPDOMAIN_MANAGER_ASM",
+        ] {
+            assert!(is_dotnet_hook(name), "{name}");
+        }
+        for name in ["PATH", "SystemRoot", "TEMP", "CORPORATE", "PSModulePath"] {
+            assert!(!is_dotnet_hook(name), "{name}");
+        }
+    }
 
     #[test]
     fn paths_inside_others_are_told() {

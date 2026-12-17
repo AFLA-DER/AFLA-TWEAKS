@@ -87,6 +87,7 @@ pub fn dialog(
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .flex_shrink_0()

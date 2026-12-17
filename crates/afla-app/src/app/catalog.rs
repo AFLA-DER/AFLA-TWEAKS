@@ -1862,7 +1862,7 @@ fn components(
         );
     }
     let mut radio_list = v_flex().gap_3();
-    for index in 0..3 {
+    for (index, &choice) in tr.catalog_choices.iter().enumerate() {
         radio_list = radio_list.child(
             h_flex()
                 .id(ElementId::Name(format!("catalog-radio-{index}").into()))
@@ -1874,7 +1874,7 @@ fn components(
                     cx.notify();
                 }))
                 .child(crate::programs_bar::radio(picked == index, p))
-                .child(div().text_sm().child(tr.catalog_choices[index])),
+                .child(div().text_sm().child(choice)),
         );
     }
     let muted = v_flex()
@@ -3432,9 +3432,9 @@ fn coherence(tr: &'static Tr, p: &Palette) -> AnyElement {
             false,
         ));
     }
-    for series in 0..5 {
+    for (series, name) in tr.catalog_series.iter().enumerate() {
         rows.push((
-            tr.catalog_series[series].to_string(),
+            name.to_string(),
             Box::new(move |p: &Palette| p.series.all()[series]),
             true,
         ));

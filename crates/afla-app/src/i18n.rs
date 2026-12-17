@@ -346,6 +346,9 @@ pub struct Tr {
     /// System Protection off before an administrator tweak (PRD §6.6).
     pub protection_title: &'static str,
     pub protection_text: &'static str,
+    /// `protection_text` when one choice covers several optimizations ("Apply
+    /// in one go", UI-8): followed by their names, joined by ", ".
+    pub protection_text_many: &'static str,
     pub protection_enable: &'static str,
     pub protection_skip: &'static str,
     pub protection_cancel: &'static str,
@@ -632,6 +635,15 @@ pub struct Tr {
     pub inst_force: &'static str,
     pub inst_working: &'static str,
     pub inst_failed: &'static str,
+    /// 0.2 block 7, in the Failed card after `inst_failed`: the chosen backup
+    /// would switch optimizations that need the administrator, which the
+    /// installer can't do, so nothing was removed. `{names}`: their names,
+    /// joined by ", ".
+    pub inst_restore_needs_admin: &'static str,
+    /// 0.2 block 7, in the Failed card after `inst_failed`: the backup was not
+    /// restored, or not all of it, so nothing was removed. `{error}`: the
+    /// system's message, or "name: error" parts joined by " · ".
+    pub inst_restore_failed: &'static str,
     pub recovery_title: &'static str,
     pub recovery_intro: &'static str,
     pub recovery_steps: [&'static str; 5],
@@ -650,6 +662,10 @@ pub struct Tr {
     pub perm_protected_off: &'static str,
     pub perm_protected_cancelled: &'static str,
     pub perm_protected_failed: &'static str,
+    /// Instead of `perm_protected_failed` when Windows' setup refused because
+    /// another account of this PC already has the task
+    /// (`afla_system::protected::OTHER_ACCOUNT`, SYS-5).
+    pub perm_protected_other_account: &'static str,
     pub open_folder: &'static str,
     pub perm_data: &'static str,
     pub perm_data_desc: &'static str,
@@ -1164,6 +1180,10 @@ pub struct Tr {
     pub hw_back_timeout: &'static str,
     pub hw_set_unsupported: &'static str,
     pub hw_set_failed: &'static str,
+    /// The trial got DISP_CHANGE_RESTART (SYS-3): Windows can't switch
+    /// without a restart, and nothing was changed or saved. Not a failure.
+    /// `{name}`: the monitor; `{value}`: the mode asked for.
+    pub hw_set_restart: &'static str,
     pub hw_no_monitors: &'static str,
     pub hw_missing_title: &'static str,
     pub hw_missing_text: &'static str,
@@ -1520,6 +1540,7 @@ pub static IT: Tr = Tr {
     pro_admin_guide: "Come rendere amministratore un account (guida Microsoft)",
     protection_title: "La Protezione sistema è spenta",
     protection_text: "Senza la Protezione sistema Windows non può creare un punto di ripristino prima della modifica. Il kit d'emergenza salva comunque i valori originali. Ottimizzazione:",
+    protection_text_many: "Senza la Protezione sistema Windows non può creare un punto di ripristino prima delle modifiche. Il kit d'emergenza salva comunque i valori originali. La scelta vale per tutte queste ottimizzazioni:",
     protection_enable: "Attivala e continua",
     protection_skip: "Continua senza",
     protection_cancel: "Annulla",
@@ -1805,6 +1826,8 @@ pub static IT: Tr = Tr {
     inst_force: "Chiudi forzatamente",
     inst_working: "Un momento…",
     inst_failed: "Non è andata:",
+    inst_restore_needs_admin: "il backup scelto rimette anche ottimizzazioni che hanno bisogno dell'amministratore: {names}. Da qui non si possono rimettere, quindi AFLA TWEAKS resta installata. Aprila in modalità Pro, ripristina il backup dalla pagina Backup e poi torna qui. Oppure premi Indietro e scegli \"Nessuno\": le modifiche dell'app restano come sono.",
+    inst_restore_failed: "il ripristino del backup non è riuscito, in tutto o in parte, quindi AFLA TWEAKS resta installata. Premi Indietro per riprovare o per scegliere \"Nessuno\". Dettagli: {error}",
     recovery_title: "Se Windows non si avvia",
     recovery_intro: "Le ottimizzazioni di questa versione cambiano solo impostazioni del tuo account, non quelle di sistema. Se Windows non parte, per qualunque motivo, prova in quest'ordine:",
     recovery_steps: [
@@ -1829,6 +1852,7 @@ pub static IT: Tr = Tr {
     perm_protected_off: "Fatto: la copia in Programmi e l'attività sono state tolte.",
     perm_protected_cancelled: "Windows non ha avuto il permesso: non è cambiato niente.",
     perm_protected_failed: "Non è andata: {error}",
+    perm_protected_other_account: "Un altro account di questo PC usa già la modalità Pro senza la richiesta di Windows, e si può usare con un solo account alla volta. Non è cambiato niente. Per usarla con il tuo, prima va spenta da quell'account, in Impostazioni › Permessi.",
     open_folder: "Apri la cartella",
     perm_data: "Dati di utilizzo",
     perm_data_desc: "Nessun account, nessuna statistica, nessuna telemetria.",
@@ -2608,6 +2632,7 @@ pub static IT: Tr = Tr {
     hw_back_timeout: "{name}: nessuna conferma in 15 secondi, tornato a {value}.",
     hw_set_unsupported: "{name}: il monitor non accetta {value}.",
     hw_set_failed: "{name}: Windows non ha fatto il cambio (codice {code}).",
+    hw_set_restart: "{name}: Windows non può passare a {value} senza riavviare il PC, quindi non è cambiato niente.",
     hw_no_monitors: "Windows non ha indicato monitor accesi.",
     hw_missing_title: "Non vedi la risoluzione o la frequenza più alta del tuo monitor?",
     hw_missing_text: "Se nell'elenco manca la risoluzione più alta del monitor, aprine il menu con i suoi tasti e controlla le impostazioni dell'immagine e dell'ingresso: su alcuni modelli va attivata da lì (per esempio la versione di HDMI o DisplayPort usata dall'ingresso).
@@ -2955,6 +2980,7 @@ pub static EN: Tr = Tr {
     pro_admin_guide: "How to make an account an administrator (Microsoft guide)",
     protection_title: "System Protection is off",
     protection_text: "Without System Protection, Windows can't create a restore point before the change. The emergency kit still saves the original values. Optimization:",
+    protection_text_many: "Without System Protection, Windows can't create a restore point before the changes. The emergency kit still saves the original values. Your choice applies to all these optimizations:",
     protection_enable: "Turn it on and continue",
     protection_skip: "Continue without",
     protection_cancel: "Cancel",
@@ -3240,6 +3266,8 @@ pub static EN: Tr = Tr {
     inst_force: "End it",
     inst_working: "One moment…",
     inst_failed: "It did not work:",
+    inst_restore_needs_admin: "the chosen backup also puts back optimizations that need the administrator: {names}. They can't be put back from here, so AFLA TWEAKS stays installed. Open it in Pro mode, restore the backup from the Backup page, then come back here. Or press Back and choose \"None\": the app's changes stay as they are.",
+    inst_restore_failed: "the backup could not be restored, in full or in part, so AFLA TWEAKS stays installed. Press Back to try again or to choose \"None\". Details: {error}",
     recovery_title: "If Windows won't start",
     recovery_intro: "This version's optimizations change only settings of your account, not system ones. If Windows doesn't start, for any reason, try in this order:",
     recovery_steps: [
@@ -3264,6 +3292,7 @@ pub static EN: Tr = Tr {
     perm_protected_off: "Done: the copy in Program Files and the task are gone.",
     perm_protected_cancelled: "Windows was not given permission: nothing changed.",
     perm_protected_failed: "It did not work: {error}",
+    perm_protected_other_account: "Another account on this PC already uses Pro mode without Windows' request, and it works with one account at a time. Nothing changed. To use it with yours, turn it off first from that account, in Settings › Permissions.",
     open_folder: "Open folder",
     perm_data: "Usage data",
     perm_data_desc: "No account, no statistics, no telemetry.",
@@ -4043,6 +4072,7 @@ pub static EN: Tr = Tr {
     hw_back_timeout: "{name}: not kept within 15 seconds, back to {value}.",
     hw_set_unsupported: "{name}: the monitor does not accept {value}.",
     hw_set_failed: "{name}: Windows did not make the change (code {code}).",
+    hw_set_restart: "{name}: Windows can't switch to {value} without restarting the PC, so nothing changed.",
     hw_no_monitors: "Windows reported no monitor in use.",
     hw_missing_title: "Don't see your monitor's highest resolution or rate?",
     hw_missing_text: "If the monitor's highest resolution is missing from the list, open the monitor's menu with its buttons and check its picture and input settings: some models need it turned on there (for example the HDMI or DisplayPort version the input uses).

@@ -33,11 +33,11 @@ impl std::fmt::Display for ProcessError {
     }
 }
 
-/// The Windows folder (usually C:\Windows).
+/// The Windows folder (usually C:\Windows), as the system reports it: never
+/// from `%SystemRoot%`, which the user's account can change, and the
+/// resident runs programs from this folder with the administrator.
 pub fn windows_dir() -> PathBuf {
-    std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+    crate::recovery::windows_folder().unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
 }
 
 /// What the monitor reads of a process besides `sysinfo`, with one handle.

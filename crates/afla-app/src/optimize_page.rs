@@ -326,10 +326,15 @@ pub struct OptimizeState {
     /// "Apply in one go" waiting for the answer to the original backup offer.
     pub bulk_after_offer: Option<Vec<TweakId>>,
     /// The last "apply in one go": its number (a new one sweeps again) and
-    /// what it turned on, in order.
+    /// what it turned on, in order. The list is emptied once the light has
+    /// crossed them all, or at once without Full animations; the number stays,
+    /// so the next one is always new.
     pub sweep: Option<(u32, Vec<TweakId>)>,
     /// Which copy button of the details was just used (0 .reg, 1 PowerShell).
     pub copied: Option<u8>,
+    /// The optimization a search result goes to: the next drawing scrolls
+    /// once to its section, then forgets it.
+    pub scroll_to: Option<TweakId>,
     /// The list of the "apply in one go" confirmation.
     pub bulk_scroll: ScrollHandle,
     /// When Windows started and the user signed in, in Unix seconds.
@@ -354,6 +359,7 @@ impl Default for OptimizeState {
             bulk_after_offer: None,
             sweep: None,
             copied: None,
+            scroll_to: None,
             bulk_scroll: ScrollHandle::new(),
             boot: afla_system::session::boot_unix(),
             signin: afla_system::session::signin_unix(),
@@ -430,6 +436,17 @@ fn listed(filter: TweakFilter, row: &Row, mode: UiMode) -> bool {
     filter.shows(&row.state, mode == UiMode::Pro && row.by_afla())
 }
 
+/// The two counters of the bar: on by the app's change, and on without it,
+/// "already on in Windows" like the filter of that name.
+fn on_counts(rows: &[Row]) -> (usize, usize) {
+    let on = |by_afla: bool| {
+        rows.iter()
+            .filter(|row| row.on() && row.by_afla() == by_afla)
+            .count()
+    };
+    (on(true), on(false))
+}
+
 /// Section of the page an optimization sits in (`Tr::opt_sections`).
 fn section_of(id: TweakId) -> usize {
     match id {
@@ -456,6 +473,83 @@ fn section_of(id: TweakId) -> usize {
         TweakId::SearchLocation | TweakId::IndexOnBattery | TweakId::RemovableIndexing => 4,
         TweakId::DeferFeatureUpdates | TweakId::ActiveHours | TweakId::UpdateSharing => 5,
     }
+}
+
+/// The block of the scrolling page that holds `target`'s section: after the
+/// top (0) and the filter bar (1) come only the sections that list something.
+/// The target itself is listed whatever the filter, as a search result.
+/// `None` when the page doesn't show it at all.
+fn scroll_block(
+    rows: &[Row],
+    filter: TweakFilter,
+    mode: UiMode,
+    target: TweakId,
+) -> Option<usize> {
+    if !rows.iter().any(|row| row.id == target) {
+        return None;
+    }
+    let shown_before = (0..section_of(target))
+        .filter(|&section| {
+            rows.iter()
+                .any(|row| section_of(row.id) == section && listed(filter, row, mode))
+        })
+        .count();
+    Some(2 + shown_before)
+}
+
+/// What the filter bar pinned at the top of the page covers, as
+/// `page_with_sticky` draws it: the bar (`bar`, as tall as its place in the
+/// page), py_3 above and below it and its 1 px line, then the page's gap
+/// (gap_5), so a section's title stays clear of the bar's shadow. Nothing
+/// when the bar is taller than half the `page` (`HEAD_MAX_SHARE` there):
+/// then it scrolls with it. Keep in step with `page_with_sticky`.
+fn pinned_cover(bar: f32, page: f32, rem: f32) -> f32 {
+    if bar > page * 0.5 {
+        return 0.;
+    }
+    bar + 2. * 0.75 * rem + 1. + 1.25 * rem
+}
+
+/// How far down the page scrolls so that a section starting `top` px into
+/// it shows right under what the pinned bar covers (`cover`): never above
+/// the page's start, never past its end (`max`).
+fn jump_scroll(top: f32, cover: f32, max: f32) -> f32 {
+    (top - cover).min(max).max(0.)
+}
+
+/// Once the page is laid out, moves a search's jump to the section `block`
+/// down by what the pinned bar covers: scrolled to the top of the page, the
+/// section's title and its first row would lie under the bar. Draws nothing.
+fn below_the_bar(block: usize, scroll: ScrollHandle) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            // The page's column has just been laid out: these are its own
+            // blocks, the filter bar's place (1) among them.
+            let (Some(section), Some(slot)) =
+                (scroll.bounds_for_item(block), scroll.bounds_for_item(1))
+            else {
+                return;
+            };
+            let frame = scroll.bounds();
+            let cover = pinned_cover(
+                f32::from(slot.size.height),
+                f32::from(frame.size.height),
+                f32::from(window.rem_size()),
+            );
+            let down = jump_scroll(
+                f32::from(section.top() - frame.top()),
+                cover,
+                f32::from(scroll.max_offset().y),
+            );
+            let offset = scroll.offset();
+            if (f32::from(offset.y) + down).abs() > 0.5 {
+                scroll.set_offset(point(offset.x, px(-down)));
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
 }
 
 pub fn risk_icon(risk: Risk) -> IconName {
@@ -541,8 +635,45 @@ pub fn run_apply_in_one_go(app: &mut AflaApp, ids: Vec<TweakId>, cx: &mut Contex
         .sweep
         .as_ref()
         .map_or(0, |(number, _)| number + 1);
+    // The light shows with Full animations only. Once it has crossed the last
+    // optimization the list is emptied: a new filter or view draws the cards
+    // again, and would play it again.
+    let m = crate::motion::Motion::of(cx);
+    if !m.full() {
+        app.optimize.sweep = Some((number, Vec::new()));
+        cx.notify();
+        return;
+    }
+    let length = m.ms(sweep_ms(ids.len()));
     app.optimize.sweep = Some((number, ids));
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(length).await;
+        let _ = this.update(cx, |this, cx| {
+            if end_sweep(&mut this.optimize.sweep, number) {
+                cx.notify();
+            }
+        });
+    })
+    .detach();
     cx.notify();
+}
+
+/// How long the light of "apply in one go" takes over `count` optimizations
+/// at 1x: the last one's wait plus its own crossing.
+fn sweep_ms(count: usize) -> f32 {
+    count.saturating_sub(1) as f32 * OPT_SWEEP_STEP_MS + OPT_SWEEP_MS
+}
+
+/// Empties the list of the sweep `number` once its light is over; a newer
+/// "apply in one go" keeps its own. Whether anything changed.
+fn end_sweep(sweep: &mut Option<(u32, Vec<TweakId>)>, number: u32) -> bool {
+    match sweep {
+        Some((current, ids)) if *current == number && !ids.is_empty() => {
+            ids.clear();
+            true
+        }
+        _ => false,
+    }
 }
 
 // ---------------------------------------------------------------- Page
@@ -610,6 +741,19 @@ pub fn render(
 
     // A search that lands on an optimization shows it whatever the filter.
     let highlighted = |row: &Row| app.highlight.as_deref() == Some(highlight_key(row.id).as_str());
+    // ...and scrolls once to its section, not to the filter bar above it,
+    // with the section's title under the bar once it pins.
+    let mut jump = None;
+    if let Some(id) = app.optimize.scroll_to {
+        if let Some(block) = scroll_block(&rows, filter, mode, id) {
+            ui.scroll.scroll_to_top_of_item(block);
+            jump = Some(below_the_bar(block, ui.scroll.clone()));
+        }
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, _| this.optimize.scroll_to = None);
+        });
+    }
     let sweep = app.optimize.sweep.as_ref();
     let mut blocks = Vec::new();
     let mut order = 0;
@@ -684,7 +828,7 @@ pub fn render(
     page_with_sticky(
         "optimize",
         Some(PAGE_WIDTH),
-        top.into_any_element(),
+        top.children(jump).into_any_element(),
         bar,
         blocks,
         &ui.scroll,
@@ -1112,8 +1256,7 @@ fn sticky_bar(
         )
     });
 
-    let on = rows.iter().filter(|row| row.on()).count();
-    let by_afla = rows.iter().filter(|row| row.on() && row.by_afla()).count();
+    let (by_afla, already_on) = on_counts(rows);
     let total = rows.len().max(1);
     let counter = |id: &'static str, count: usize, color: Hsla, text: Hsla, tip: &'static str| {
         h_flex()
@@ -1159,7 +1302,7 @@ fn sticky_bar(
         ))
         .child(counter(
             "opt-count-on",
-            on,
+            already_on,
             p.green,
             p.green_text,
             tr.opt_count_windows,
@@ -1970,6 +2113,7 @@ fn reboot_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElem
         .child(body_text(tr.opt_reboot_text, &p))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(button(
@@ -2025,6 +2169,7 @@ fn restore_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyEle
         .child(body_text(tr.opt_restore_text, &p))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(button(
@@ -2136,6 +2281,7 @@ fn bulk_dialog(
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(button(
@@ -2607,12 +2753,15 @@ fn writes_block(
             &p,
         ))
         .children(ops)
-        .child(h_flex().gap(size_px(6.)).child(reg).child(ps))
+        .child(h_flex().flex_wrap().gap(size_px(6.)).child(reg).child(ps))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Row, candidates, listed};
+    use super::{
+        Row, candidates, end_sweep, jump_scroll, listed, on_counts, pinned_cover, scroll_block,
+        sweep_ms,
+    };
     use afla_core::settings::UiMode;
     use afla_core::tweaks::{TweakFilter, TweakId, TweakJournal};
 
@@ -2674,6 +2823,36 @@ mod tests {
     }
 
     #[test]
+    fn already_on_in_windows_leaves_out_the_apps_changes() {
+        let rows = [
+            row(TweakId::GameMode, Ok(true), true),
+            row(TweakId::GameDvr, Ok(true), false),
+            // Switched on by the app, then off and on again by another
+            // program: no longer the app's change.
+            Row {
+                id: TweakId::PointerPrecision,
+                state: Ok(true),
+                applied: Some(1),
+                elsewhere: true,
+            },
+            row(TweakId::CallDucking, Ok(false), true),
+            row(TweakId::GameMode, Ok(false), false),
+            row(TweakId::GameDvr, Err("denied".into()), true),
+        ];
+        assert_eq!(on_counts(&rows), (1, 2));
+        // The same as the filters of the same names.
+        let shown = |filter| {
+            rows.iter()
+                .filter(|row| listed(filter, row, UiMode::Pro))
+                .count()
+        };
+        assert_eq!(
+            on_counts(&rows),
+            (shown(TweakFilter::ByAfla), shown(TweakFilter::AlreadyOn))
+        );
+    }
+
+    #[test]
     fn apply_in_one_go_takes_the_off_ones_up_to_the_level() {
         let levels = one_per_level();
         let mut rows: Vec<Row> = levels.iter().map(|id| row(*id, Ok(false), false)).collect();
@@ -2706,5 +2885,83 @@ mod tests {
         // Switched back on by hand: forgotten.
         journal.switched_by_hand(levels[0], true);
         assert_eq!(candidates(&rows, &journal, 3, false).1, 0);
+    }
+
+    #[test]
+    fn the_sweep_lasts_until_the_last_light_has_crossed() {
+        use crate::motion::{OPT_SWEEP_MS, OPT_SWEEP_STEP_MS};
+        assert_eq!(sweep_ms(1), OPT_SWEEP_MS);
+        // The third waits two steps, then crosses.
+        assert_eq!(sweep_ms(3), 2. * OPT_SWEEP_STEP_MS + OPT_SWEEP_MS);
+        assert_eq!(sweep_ms(0), OPT_SWEEP_MS);
+    }
+
+    #[test]
+    fn a_sweep_is_ended_only_by_its_own_timer() {
+        let mut sweep = Some((1, vec![TweakId::GameMode, TweakId::GameDvr]));
+        // The timer of an older "apply in one go" leaves this one alone.
+        assert!(!end_sweep(&mut sweep, 0));
+        assert_eq!(sweep, Some((1, vec![TweakId::GameMode, TweakId::GameDvr])));
+        // Its own empties the list and keeps the number, so the next is new.
+        assert!(end_sweep(&mut sweep, 1));
+        assert_eq!(sweep, Some((1, Vec::new())));
+        assert!(!end_sweep(&mut sweep, 1));
+        // A long sweep #0 still running when #2 starts does not end #2.
+        let mut sweep = Some((2, vec![TweakId::GameMode]));
+        assert!(!end_sweep(&mut sweep, 0));
+        assert_eq!(sweep, Some((2, vec![TweakId::GameMode])));
+    }
+
+    #[test]
+    fn a_search_scrolls_to_its_section_among_the_shown_ones() {
+        // One optimization in each of the six sections, in order.
+        let rows = [
+            row(TweakId::GameMode, Ok(true), false),
+            row(TweakId::StartupDelay, Ok(false), false),
+            row(TweakId::AdsSuggestions, Ok(true), true),
+            row(TweakId::FileExtensions, Ok(false), false),
+            row(TweakId::IndexOnBattery, Ok(false), false),
+            row(TweakId::ActiveHours, Ok(true), false),
+        ];
+        let block = |rows: &[Row], filter, target| scroll_block(rows, filter, UiMode::Pro, target);
+        // After the top and the filter bar, the fifth section.
+        assert_eq!(block(&rows, TweakFilter::All, TweakId::IndexOnBattery), Some(6));
+        assert_eq!(block(&rows, TweakFilter::All, TweakId::GameMode), Some(2));
+        // The sections the filter empties are not drawn; the target's own is,
+        // even if the filter alone would hide it.
+        assert_eq!(block(&rows, TweakFilter::ByAfla, TweakId::IndexOnBattery), Some(3));
+        assert_eq!(block(&rows, TweakFilter::Reverted, TweakId::IndexOnBattery), Some(2));
+        // A section with no optimization in this mode is not drawn either.
+        let fewer: Vec<Row> = rows
+            .iter()
+            .filter(|row| row.id != TweakId::StartupDelay)
+            .cloned()
+            .collect();
+        assert_eq!(block(&fewer, TweakFilter::All, TweakId::IndexOnBattery), Some(5));
+        // Not on the page (a Pro one in Base mode): no scrolling.
+        assert_eq!(block(&rows, TweakFilter::All, TweakId::LongPaths), None);
+    }
+
+    #[test]
+    fn a_search_lands_under_the_pinned_bar() {
+        // A 60 px bar at 100%: py_3 twice (24), its line (1), the gap (20).
+        assert_eq!(pinned_cover(60., 800., 16.), 105.);
+        // Bigger text, bigger padding and gap.
+        assert_eq!(pinned_cover(60., 800., 32.), 149.);
+        // Up to half the page the bar pins; taller, it scrolls with the page
+        // and covers nothing.
+        assert_eq!(pinned_cover(400., 800., 16.), 445.);
+        assert_eq!(pinned_cover(401., 800., 16.), 0.);
+
+        // A section far down: its top goes right under the bar.
+        assert_eq!(jump_scroll(900., 105., 3000.), 795.);
+        // The first section, closer to the start than the bar is tall: the
+        // page stays at its start, never above it.
+        assert_eq!(jump_scroll(80., 105., 3000.), 0.);
+        assert_eq!(jump_scroll(105., 105., 3000.), 0.);
+        // The last one, near the end: as far as the page goes.
+        assert_eq!(jump_scroll(2900., 105., 2500.), 2500.);
+        // A page too short to scroll.
+        assert_eq!(jump_scroll(900., 105., 0.), 0.);
     }
 }

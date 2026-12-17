@@ -3,6 +3,11 @@
 //! it uses, and a way to switch. No administrator rights: Windows keeps the
 //! choice for this user, as the Settings app does.
 
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
+
 /// One monitor in use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Monitor {
@@ -93,9 +98,121 @@ pub enum RateError {
     Failed(i32),
 }
 
+/// What Windows did with a mode it did not refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switched {
+    /// Done at once.
+    Now,
+    /// Windows needs the PC restarted for it (DISP_CHANGE_RESTART). A mode
+    /// tried or a way back then changed nothing; "Keep" saved the mode for
+    /// the next start (it is already in use).
+    AtRestart,
+}
+
+/// What an answer of `ChangeDisplaySettingsExW` means: DISP_CHANGE_SUCCESSFUL
+/// (0), DISP_CHANGE_RESTART (1), DISP_CHANGE_BADMODE (-2) or another refusal
+/// (below 0).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn outcome(code: i32) -> Result<Switched, RateError> {
+    match code {
+        0 => Ok(Switched::Now),
+        1 => Ok(Switched::AtRestart),
+        -2 => Err(RateError::NotSupported),
+        code => Err(RateError::Failed(code)),
+    }
+}
+
+/// What was asked of Windows for a monitor, for the record of the modes
+/// tried and not kept.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// A mode tried: in use at once, saved nowhere.
+    Try,
+    /// "Keep": the mode in use saved as the one Windows starts with.
+    Keep,
+    /// Back to the mode Windows has saved.
+    PutBack,
+}
+
+/// The monitors a trial switched and nothing kept or put back yet, by their
+/// Windows name: what `revert_untried` puts back.
+static TRIED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Held by a trial from its first question to Windows until it is noted in
+/// `TRIED`, so `revert_untried` waits for a trial under way and then puts it
+/// back: the switch never lands after the app has put the modes back.
+static SWITCHING: Mutex<()> = Mutex::new(());
+
+/// Set by `revert_untried`: the app is ending, so no trial switches any more,
+/// not even one asked for just before and not started yet.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// How long `revert_untried` waits for a trial under way. Windows takes a
+/// second or two to switch; the bound only keeps a switch that never ends
+/// from holding the window as it closes.
+const SWITCH_WAIT: Duration = Duration::from_secs(4);
+
+/// `lock` once it is free, waiting at most `bound` and calling `idle` between
+/// tries; a lock poisoned by a panic counts as free.
+fn wait_for(
+    lock: &Mutex<()>,
+    bound: Duration,
+    mut idle: impl FnMut(),
+) -> Option<MutexGuard<'_, ()>> {
+    let deadline = Instant::now() + bound;
+    loop {
+        match lock.try_lock() {
+            Ok(guard) => return Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => idle(),
+            Err(TryLockError::WouldBlock) => return None,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_a_moment() {
+    std::thread::sleep(Duration::from_millis(10));
+}
+
+/// Updates `tried` after `step` on `device` ended with `result`.
+fn record(
+    tried: &mut BTreeSet<String>,
+    device: &str,
+    step: Step,
+    result: Result<Switched, RateError>,
+) {
+    match (step, result) {
+        // In use now, while Windows still has the mode before it saved.
+        (Step::Try, Ok(Switched::Now)) => {
+            tried.insert(device.to_string());
+        }
+        // Saved, so Windows starts with the mode in use; or the monitor is
+        // back to the mode saved.
+        (Step::Keep, Ok(_)) | (Step::PutBack, Ok(Switched::Now)) => {
+            tried.remove(device);
+        }
+        // Nothing changed on the screen or in what Windows saved: a mode
+        // tried before still waits to be kept or put back.
+        _ => {}
+    }
+}
+
+/// `record` on the process-wide record. Never called with Windows at work, so
+/// the record is never locked while Windows answers.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn note(device: &str, step: Step, result: Result<Switched, RateError>) {
+    if let Ok(mut tried) = TRIED.lock() {
+        record(&mut tried, device, step, result);
+    }
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::{Monitor, RateError};
+    use super::{CLOSING, Monitor, RateError, SWITCHING, Step, Switched};
+    use std::sync::PoisonError;
+    use std::sync::atomic::Ordering;
     use windows::Win32::Devices::Display::{
         DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
         DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
@@ -103,11 +220,10 @@ mod imp {
         QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
     };
     use windows::Win32::Graphics::Gdi::{
-        CDS_TEST, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW, DISP_CHANGE_BADMODE,
-        DISP_CHANGE_SUCCESSFUL, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE,
-        DISPLAY_DEVICEW, DM_DISPLAYFREQUENCY, DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH,
-        ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW,
-        EnumDisplaySettingsW,
+        CDS_NORESET, CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW,
+        DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW,
+        DM_DISPLAYFREQUENCY, DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
+        ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW, EnumDisplaySettingsW,
     };
     use windows::core::PCWSTR;
 
@@ -300,29 +416,98 @@ mod imp {
         }
     }
 
-    pub fn set_mode(device: &str, width: u32, height: u32, hz: u32) -> Result<(), RateError> {
-        let name = wide(device);
-        let Some(mut mode) = mode(&name, ENUM_CURRENT_SETTINGS) else {
-            return Err(RateError::NotSupported);
-        };
+    /// The mode in use on the monitor `name`, with another size and rate.
+    fn mode_with(name: &[u16], width: u32, height: u32, hz: u32) -> Option<DEVMODEW> {
+        let mut mode = mode(name, ENUM_CURRENT_SETTINGS)?;
         mode.dmPelsWidth = width;
         mode.dmPelsHeight = height;
         mode.dmDisplayFrequency = hz;
         mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-        // Asked first without changing anything, so a refused rate never
-        // touches the screen.
-        for flags in [CDS_TEST, CDS_UPDATEREGISTRY] {
-            let result = unsafe {
-                ChangeDisplaySettingsExW(PCWSTR(name.as_ptr()), Some(&mode), None, flags, None)
-            };
-            if result == DISP_CHANGE_BADMODE {
-                return Err(RateError::NotSupported);
-            }
-            if result != DISP_CHANGE_SUCCESSFUL {
-                return Err(RateError::Failed(result.0));
-            }
+        Some(mode)
+    }
+
+    /// Asks Windows for `mode` on the monitor `name`; with no mode, for the
+    /// one it has saved.
+    fn change(
+        name: &[u16],
+        mode: Option<&DEVMODEW>,
+        flags: CDS_TYPE,
+    ) -> Result<Switched, RateError> {
+        let result = unsafe {
+            ChangeDisplaySettingsExW(
+                PCWSTR(name.as_ptr()),
+                mode.map(|mode| mode as *const DEVMODEW),
+                None,
+                flags,
+                None,
+            )
+        };
+        super::outcome(result.0)
+    }
+
+    /// Tries a mode: in use at once and saved nowhere (flags 0), so a
+    /// restart, a sign-out or `put_back` brings back the one Windows has
+    /// saved. Only `keep_mode` saves it (SYS-3).
+    pub fn set_mode(device: &str, width: u32, height: u32, hz: u32) -> Result<Switched, RateError> {
+        // Held until the trial is noted, so `revert_untried` waits for it.
+        let _switching = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        if CLOSING.load(Ordering::SeqCst) {
+            // The app is ending and has put back the modes tried: nothing
+            // switches now. Never shown, as the window is gone
+            // (DISP_CHANGE_FAILED).
+            return Err(RateError::Failed(-1));
         }
-        Ok(())
+        let name = wide(device);
+        let result = match mode_with(&name, width, height, hz) {
+            // Asked first without changing anything, so a refused rate never
+            // touches the screen.
+            Some(mode) => match change(&name, Some(&mode), CDS_TEST) {
+                Ok(Switched::Now) => change(&name, Some(&mode), CDS_TYPE(0)),
+                other => other,
+            },
+            None => Err(RateError::NotSupported),
+        };
+        super::note(device, Step::Try, result);
+        result
+    }
+
+    /// "Keep": saves the mode tried as the one Windows starts with. It is
+    /// already in use, so it is not set again (CDS_NORESET).
+    pub fn keep_mode(
+        device: &str,
+        width: u32,
+        height: u32,
+        hz: u32,
+    ) -> Result<Switched, RateError> {
+        let name = wide(device);
+        let result = match mode_with(&name, width, height, hz) {
+            Some(mode) => change(&name, Some(&mode), CDS_UPDATEREGISTRY | CDS_NORESET),
+            None => Err(RateError::NotSupported),
+        };
+        super::note(device, Step::Keep, result);
+        result
+    }
+
+    /// Back to the mode Windows has saved for the monitor: the one kept last.
+    pub fn put_back(device: &str) -> Result<Switched, RateError> {
+        let result = change(&wide(device), None, CDS_TYPE(0));
+        super::note(device, Step::PutBack, result);
+        result
+    }
+
+    /// While the window's thread waits for a switch under way: first it takes
+    /// the messages other threads send it (Windows tells every window of the
+    /// new mode), so a switch that waits for its answer is not held up, then
+    /// it rests a moment. Messages posted to it stay in the queue.
+    pub(super) fn wait_a_moment() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE, PeekMessageW,
+        };
+        let mut message = MSG::default();
+        unsafe {
+            let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 
     /// Moves and, if needed, shrinks this program's windows so each one lies
@@ -388,7 +573,9 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{adapters, fit_own_windows, monitors, rate_at, set_mode};
+pub use imp::{adapters, fit_own_windows, keep_mode, monitors, put_back, rate_at, set_mode};
+#[cfg(windows)]
+use imp::wait_a_moment;
 
 /// A window (x, y, width, height) moved and, if it is bigger, shrunk to lie
 /// whole in `area`: after a smaller resolution no part of the app is left
@@ -425,8 +612,53 @@ pub fn rate_at(_device: &str, _width: u32, _height: u32, _now_hz: u32) -> Option
 }
 
 #[cfg(not(windows))]
-pub fn set_mode(_device: &str, _width: u32, _height: u32, _hz: u32) -> Result<(), RateError> {
+pub fn set_mode(_device: &str, _width: u32, _height: u32, _hz: u32) -> Result<Switched, RateError> {
     Err(RateError::NotSupported)
+}
+
+#[cfg(not(windows))]
+pub fn keep_mode(
+    _device: &str,
+    _width: u32,
+    _height: u32,
+    _hz: u32,
+) -> Result<Switched, RateError> {
+    Err(RateError::NotSupported)
+}
+
+#[cfg(not(windows))]
+pub fn put_back(_device: &str) -> Result<Switched, RateError> {
+    Err(RateError::NotSupported)
+}
+
+/// Puts back every monitor whose mode was tried and not kept yet: each goes
+/// to the mode Windows has saved for it (`ChangeDisplaySettingsExW` with no
+/// mode and flags 0). With nothing tried it does nothing, and no screen
+/// flickers. Synchronous: it returns once Windows has answered, so the window
+/// can call it while it closes (app.rs, `on_window_should_close`) and the PC
+/// never keeps a mode the user did not confirm. Called there on the window's
+/// thread, Windows may resize the app's windows while GPUI is busy (as in
+/// UI-1); at close that is accepted, and a thread joined there would gain
+/// nothing. A trial still switching when it is called is waited for, at most
+/// `SWITCH_WAIT`, and put back too; with none it returns at once. After it, no
+/// trial switches any more in this process: both callers end the app.
+pub fn revert_untried() {
+    // First, so a trial asked for and not started yet never switches.
+    CLOSING.store(true, Ordering::SeqCst);
+    // A trial under way ends and is noted first. Past the bound, what the
+    // record holds is put back all the same.
+    let _switching = wait_for(&SWITCHING, SWITCH_WAIT, wait_a_moment);
+    // Taken out first: `put_back` notes its answer in the record, and the
+    // record is never locked while Windows answers. A poisoned lock still
+    // holds the monitors to put back.
+    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
+    let devices = std::mem::take(&mut *tried);
+    drop(tried);
+    for device in devices {
+        // Best effort: a monitor Windows does not put back keeps its mode
+        // until the next restart or sign-out, which brings back the saved one.
+        let _ = put_back(&device);
+    }
 }
 
 #[cfg(test)]
@@ -505,5 +737,85 @@ mod tests {
             &screen("Intel(R) UHD Graphics 770", 60, &[60]),
             &only_intel
         ));
+    }
+
+    #[test]
+    fn windows_answers_mean_done_at_restart_or_refused() {
+        assert_eq!(outcome(0), Ok(Switched::Now));
+        // DISP_CHANGE_RESTART is not a refusal.
+        assert_eq!(outcome(1), Ok(Switched::AtRestart));
+        assert_eq!(outcome(-2), Err(RateError::NotSupported));
+        assert_eq!(outcome(-1), Err(RateError::Failed(-1)));
+        assert_eq!(outcome(-5), Err(RateError::Failed(-5)));
+    }
+
+    #[test]
+    fn only_a_mode_tried_and_not_kept_or_put_back_waits_to_be_put_back() {
+        // A local record: the process-wide one is left alone.
+        let mut tried = BTreeSet::new();
+        let (one, two) = (r"\\.\DISPLAY1", r"\\.\DISPLAY2");
+        // Refused or waiting for a restart: nothing changed on the screen.
+        record(&mut tried, one, Step::Try, Ok(Switched::AtRestart));
+        record(&mut tried, one, Step::Try, Err(RateError::NotSupported));
+        record(&mut tried, one, Step::Try, Err(RateError::Failed(-1)));
+        assert!(tried.is_empty());
+        record(&mut tried, one, Step::Try, Ok(Switched::Now));
+        record(&mut tried, two, Step::Try, Ok(Switched::Now));
+        assert_eq!(tried.len(), 2);
+        // A Keep that failed or a way back that changed nothing leaves it.
+        record(&mut tried, one, Step::Keep, Err(RateError::Failed(-1)));
+        record(&mut tried, one, Step::PutBack, Ok(Switched::AtRestart));
+        record(&mut tried, one, Step::PutBack, Err(RateError::Failed(-1)));
+        assert!(tried.contains(one));
+        // Back to the mode saved: forgotten, and the other monitor stays.
+        record(&mut tried, one, Step::PutBack, Ok(Switched::Now));
+        assert!(!tried.contains(one));
+        assert!(tried.contains(two));
+        // Kept, at once or for the next start: forgotten.
+        record(&mut tried, two, Step::Keep, Ok(Switched::AtRestart));
+        assert!(tried.is_empty());
+        record(&mut tried, one, Step::Try, Ok(Switched::Now));
+        record(&mut tried, one, Step::Keep, Ok(Switched::Now));
+        assert!(tried.is_empty());
+    }
+
+    /// A thread that holds `lock` for `hold`, started once it holds it.
+    fn hold_for(lock: &std::sync::Arc<Mutex<()>>, hold: Duration) -> std::thread::JoinHandle<()> {
+        let lock = std::sync::Arc::clone(lock);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = lock.lock().unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(hold);
+        });
+        is_held.recv().unwrap();
+        holder
+    }
+
+    #[test]
+    fn a_switch_under_way_is_waited_for_up_to_the_bound() {
+        // A local lock: the process-wide one is left alone, and no test asks
+        // Windows to switch anything.
+        let lock = std::sync::Arc::new(Mutex::new(()));
+        let idle = || std::thread::sleep(Duration::from_millis(1));
+        // Free: taken at once.
+        assert!(wait_for(&lock, Duration::ZERO, idle).is_some());
+        // A switch that ends in time is waited for.
+        let holder = hold_for(&lock, Duration::from_millis(50));
+        assert!(wait_for(&lock, Duration::from_secs(5), idle).is_some());
+        holder.join().unwrap();
+        // One that does not end in time: given up at the bound.
+        let holder = hold_for(&lock, Duration::from_secs(1));
+        assert!(wait_for(&lock, Duration::from_millis(100), idle).is_none());
+        holder.join().unwrap();
+        // A switch that panicked leaves the lock free.
+        let poisoner = std::sync::Arc::clone(&lock);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("a switch that panicked");
+        })
+        .join();
+        assert!(lock.is_poisoned());
+        assert!(wait_for(&lock, Duration::ZERO, idle).is_some());
     }
 }

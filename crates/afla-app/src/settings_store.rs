@@ -18,7 +18,7 @@ use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
 use gpui_kit::{App, Global, PathPromptOptions, SharedString};
 
-use crate::i18n::tr;
+use crate::i18n::{Tr, tr};
 use crate::resident_link::{Protection, TweakAction, TweakError};
 
 pub struct AppSettings(pub Settings);
@@ -771,6 +771,7 @@ pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
             on,
             was_on: Some(was_on),
             remember: true,
+            batch: None,
         };
         switch_admin(cx, switch, Protection::Ask);
         return true;
@@ -810,7 +811,8 @@ pub fn remember_hand_switch(cx: &mut App, id: TweakId, on: bool) {
 
 /// "Apply in one go": one backup first (Settings › Backup › "Before every
 /// change"), then each tweak, reported one by one. The administrator ones
-/// answer later, through the resident.
+/// answer later, through the resident, and get their Ctrl+Z entry only when
+/// it says they worked, as with their own switch.
 pub fn apply_in_one_go(cx: &mut App, ids: &[TweakId]) {
     if ids.is_empty() {
         return;
@@ -818,8 +820,19 @@ pub fn apply_in_one_go(cx: &mut App, ids: &[TweakId]) {
     if settings(cx).backups.before_changes {
         auto_backup(cx);
     }
+    // With System Protection off, one question for all of them.
+    let batch = Some(crate::resident_link::new_batch());
     for &id in ids {
-        if apply_tweak(cx, id, true, Some(false)) {
+        if needs_admin(id) {
+            let switch = AdminSwitch {
+                id,
+                on: true,
+                was_on: Some(false),
+                remember: true,
+                batch,
+            };
+            switch_admin(cx, switch, Protection::Ask);
+        } else if apply_tweak(cx, id, true, Some(false)) {
             remember(cx, Undo::Tweak(id, false));
         }
     }
@@ -840,7 +853,7 @@ fn restart_explorer_soon(cx: &mut App) {
         .spawn(async { afla_system::processes::restart_explorer() });
     cx.spawn(async move |cx| {
         let result = restart.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if let Err(error) = result {
                 cx.set_global(ExplorerWaiting(true));
                 let tr = tr(cx);
@@ -895,6 +908,10 @@ pub struct AdminSwitch {
     pub was_on: Option<bool>,
     /// Ctrl+Z gets an entry when it worked (not when Ctrl+Z itself asked).
     pub remember: bool,
+    /// The switches of one "Apply in one go" (`resident_link::new_batch`):
+    /// with System Protection off, one choice covers them all. `None`: asked
+    /// about alone, like each tweak of a backup restore.
+    pub batch: Option<u32>,
 }
 
 /// The administrator tweaks waiting for the resident's answer: a second
@@ -913,6 +930,7 @@ pub fn switch_admin(cx: &mut App, switch: AdminSwitch, protection: Protection) {
     if !cx.global_mut::<AdminPending>().0.insert(switch.id) {
         return;
     }
+    crate::resident_link::batch_sent(cx, switch);
     let action = if switch.on {
         TweakAction::Apply(protection)
     } else {
@@ -925,19 +943,21 @@ pub fn switch_admin(cx: &mut App, switch: AdminSwitch, protection: Protection) {
         let result = answer
             .await
             .unwrap_or_else(|_| Err(TweakError::Failed("no answer".into())));
-        let _ = cx.update(|cx| admin_answered(cx, switch, result));
+        cx.update(|cx| admin_answered(cx, switch, result));
     })
     .detach();
 }
 
 fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakError>) {
     cx.global_mut::<AdminPending>().0.remove(&switch.id);
+    crate::resident_link::batch_answered(cx, switch);
     let tr = tr(cx);
     let AdminSwitch {
         id,
         on,
         was_on,
         remember: keep,
+        ..
     } = switch;
     let result = match result {
         Ok(true) if on => Ok(tr.opt_applied),
@@ -945,8 +965,9 @@ fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakE
         Ok(_) if !on => Ok(tr.opt_restored),
         Ok(_) => Err("the values did not change".to_string()),
         Err(TweakError::ProtectionOff) => {
-            crate::resident_link::ask_protection(cx, switch);
+            // First, so a switch sent again at once keeps its "In corso".
             cx.set_global(AppNotice(None));
+            crate::resident_link::ask_protection(cx, switch);
             cx.refresh_windows();
             return;
         }
@@ -973,32 +994,64 @@ fn apply_tweak(cx: &mut App, id: TweakId, on: bool, was_on: Option<bool>) -> boo
             on,
             was_on,
             remember: false,
+            batch: None,
         };
         switch_admin(cx, switch, Protection::Ask);
         return true;
     }
+    let result = switch_here(cx, id, on);
+    let done = report_tweak(cx, id, on, was_on, result);
+    if done && id.takes_effect() == afla_core::tweaks::Effect::ExplorerRestart {
+        restart_explorer_soon(cx);
+    }
+    done
+}
+
+/// Switches a tweak the window writes itself (not an administrator one): on,
+/// with its original saved to disk first, or off, back to that original. Not
+/// reported yet (`report_tweak`), and File Explorer is not restarted.
+fn switch_here(cx: &mut App, id: TweakId, on: bool) -> Result<&'static str, String> {
     let tr = tr(cx);
     let mut journal = tweak_journal(cx);
-    let result = if on {
+    if on {
         // The original is saved to disk before anything changes.
         afla_system::tweaks::snapshot(id)
             .and_then(|saved| {
-                journal.record(id, saved, now_unix());
-                save_journal(cx, journal).map_err(|error| error.to_string())
+                let added = !journal.contains(id);
+                journal.record(id, saved.clone(), now_unix());
+                save_journal(cx, journal).map_err(|error| error.to_string())?;
+                afla_system::tweaks::apply(id).inspect_err(|_| {
+                    // It may have written part of the values: they go back first.
+                    let restored = afla_system::tweaks::restore(id, Some(&saved)).is_ok();
+                    let mut journal = tweak_journal(cx);
+                    if forget_failed_apply(&mut journal, id, added, restored)
+                        && let Err(error) = save_journal(cx, journal)
+                    {
+                        eprintln!("Could not save the tweak journal: {error}");
+                    }
+                })
             })
-            .and_then(|()| afla_system::tweaks::apply(id))
             .map(|()| tr.opt_applied)
     } else {
         let entry = journal.take(id);
         afla_system::tweaks::restore(id, entry.as_ref().map(|entry| entry.saved.as_slice()))
             .and_then(|()| save_journal(cx, journal).map_err(|error| error.to_string()))
             .map(|()| tr.opt_restored)
-    };
-    let done = report_tweak(cx, id, on, was_on, result);
-    if done && id.takes_effect() == afla_core::tweaks::Effect::ExplorerRestart {
-        restart_explorer_soon(cx);
     }
-    done
+}
+
+/// After an apply that failed, once its values were put back (`restored`):
+/// the journal entry this attempt added goes, since nothing changed. An entry
+/// from before stays (it holds the first original), and so does this one when
+/// the values could not go back: it is then the only copy of the original.
+/// Returns whether the journal changed.
+fn forget_failed_apply(
+    journal: &mut TweakJournal,
+    id: TweakId,
+    added: bool,
+    restored: bool,
+) -> bool {
+    added && restored && journal.take(id).is_some()
 }
 
 /// The notification, log entry and Windows notification for a switched tweak.
@@ -1100,6 +1153,7 @@ pub fn restore_all_tweaks(cx: &mut App) {
             on: false,
             was_on: None,
             remember: false,
+            batch: None,
         };
         switch_admin(cx, switch, Protection::Ask);
     }
@@ -1171,5 +1225,272 @@ pub fn finish_welcome() {
         && let Err(error) = write(&path, "{\"done\": true}\n")
     {
         eprintln!("Could not save the first-run state: {error}");
+    }
+}
+
+// ---------------------------------------------------------------- Installer restore
+
+/// 0.2 block 7, before the installer closes or removes anything (an uninstall,
+/// or a clean install over an installed copy): whether the chosen backup can
+/// be restored there, where no resident runs and nothing has the
+/// administrator. Changes nothing. `Err` is the whole reason, ready for the
+/// installer's Failed card, after `inst_failed`:
+/// - `inst_restore_needs_admin` when an administrator optimization of the
+///   backup is on this PC and its state differs from the backup's or can't be
+///   read (`{names}`: their names in the app's language, joined by ", ");
+/// - `inst_restore_failed` when the file can't be read, is not a backup or is
+///   too new (`{error}`: the system's message, the `not_a_backup` text or the
+///   `backup_too_new` text; never one of those texts alone).
+pub fn check_restore(cx: &App, path: &Path) -> Result<(), String> {
+    checked_bundle(cx, path).map(|_| ())
+}
+
+/// 0.2 block 7: restores the chosen backup for the installer, as
+/// `restore_backup` does, and says how it went. It never sends an
+/// administrator optimization to a resident: when one would switch, it
+/// returns `check_restore`'s reason before changing anything. Everything is
+/// done when it returns, since the installer exits right after `Ok`: no
+/// spawned task is relied on, so a File Explorer restart a restored
+/// optimization needs runs before it returns, or its failure is in `Err`.
+/// `Ok` only when every optimization and startup entry it had to switch went
+/// back. `Err` is the reason for the Failed card: `check_restore`'s, or
+/// `inst_restore_failed` with what did not go back, an optimization whose
+/// state can't be read included (`{error}`: "name: error" parts joined by
+/// " · ").
+pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
+    let bundle = checked_bundle(cx, path)?;
+    let mut list = cx.global::<AppPresets>().0.clone();
+    let added = list.merge(bundle.presets);
+    let _ = save_presets(cx, list);
+    // A restore never gives back an Internet permission the user took away (PRD §6.8).
+    update(cx, |settings| {
+        let internet = settings.internet;
+        *settings = bundle.settings;
+        settings.internet = internet;
+    });
+    let mut errors = Vec::new();
+    let mut switched = 0;
+    let mut explorer = false;
+    for state in &bundle.tweaks {
+        // The administrator ones already match (`checked_bundle`): none is sent.
+        if needs_admin(state.id) || !afla_system::tweaks::on_this_pc(state.id) {
+            continue;
+        }
+        match afla_system::tweaks::is_applied(state.id) {
+            Ok(on) if on == state.on => {}
+            Ok(_) => {
+                let result = switch_here(cx, state.id, state.on);
+                if let Err(error) = &result {
+                    errors.push(format!("{}: {error}", tweak_title(cx, state.id)));
+                }
+                if report_tweak(cx, state.id, state.on, None, result) {
+                    switched += 1;
+                    explorer |=
+                        state.id.takes_effect() == afla_core::tweaks::Effect::ExplorerRestart;
+                }
+            }
+            Err(error) => errors.push(format!("{}: {error}", tweak_title(cx, state.id))),
+        }
+    }
+    // Now, not in the background: the installer exits once this returns.
+    if explorer && let Err(error) = afla_system::processes::restart_explorer() {
+        errors.push(format!("{} {error}", tr(cx).opt_explorer_failed));
+    }
+    // Startup entries back as they were; those that are gone stay gone.
+    let now = afla_system::startup::list();
+    let mut startup = 0;
+    for saved in &bundle.startup {
+        let differs = now.iter().any(|entry| {
+            entry.source == saved.source
+                && entry.name == saved.name
+                && entry.enabled != saved.enabled
+        });
+        if differs {
+            match afla_system::startup::set_enabled(saved.source, &saved.name, saved.enabled) {
+                Ok(()) => startup += 1,
+                Err(error) => errors.push(format!("{}: {error}", saved.name)),
+            }
+        }
+    }
+    // In the restored language, as the installer's window now shows it.
+    let tr = tr(cx);
+    if !errors.is_empty() {
+        set_failure_in(cx, LogTag::Backup, errors.join(" · "));
+        return Err(restore_failed_reason(tr.inst_restore_failed, &errors));
+    }
+    let mut message = if added > 0 {
+        format!("{} · +{added} {}", tr.backup_restored, tr.presets_short)
+    } else {
+        tr.backup_restored.to_string()
+    };
+    if switched > 0 {
+        message.push_str(&format!(" · {switched} {}", tr.tweaks_put_back));
+    }
+    if startup > 0 {
+        message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
+    }
+    set_notice_in(cx, LogTag::Backup, message, true);
+    Ok(())
+}
+
+/// Reads the backup the installer restores and checks it can be restored
+/// there. `Err` is `check_restore`'s reason.
+fn checked_bundle(cx: &App, path: &Path) -> Result<BackupBundle, String> {
+    let tr = tr(cx);
+    let bundle = parsed_backup(tr, std::fs::read_to_string(path))?;
+    let blocked = admin_to_switch(&bundle.tweaks, |id| {
+        afla_system::tweaks::on_this_pc(id)
+            .then(|| afla_system::tweaks::is_applied(id))
+    });
+    if blocked.is_empty() {
+        return Ok(bundle);
+    }
+    let names: Vec<&str> = blocked.into_iter().map(|id| tweak_title(cx, id)).collect();
+    Err(needs_admin_reason(tr.inst_restore_needs_admin, &names))
+}
+
+/// The backup file's text as a bundle. `Err` is the Failed-card reason, with
+/// the system's message or the text for a file that is not a backup or is
+/// too new.
+fn parsed_backup(tr: &Tr, text: std::io::Result<String>) -> Result<BackupBundle, String> {
+    let detail = match text.map(|text| BackupBundle::from_json(&text)) {
+        Ok(Ok(bundle)) => return Ok(bundle),
+        Err(error) => error.to_string(),
+        Ok(Err(BackupError::NotABackup)) => tr.not_a_backup.to_string(),
+        Ok(Err(BackupError::TooNew)) => tr.backup_too_new.to_string(),
+    };
+    Err(restore_failed_reason(tr.inst_restore_failed, &[detail]))
+}
+
+/// The administrator optimizations of a backup that a restore would switch,
+/// which the installer can't do: those on this PC whose state differs from
+/// the backup's or can't be read. `now` gives the state here, `None` for one
+/// this PC doesn't have.
+fn admin_to_switch(
+    tweaks: &[TweakState],
+    now: impl Fn(TweakId) -> Option<Result<bool, String>>,
+) -> Vec<TweakId> {
+    tweaks
+        .iter()
+        .filter(|state| needs_admin(state.id))
+        .filter(|state| now(state.id).is_some_and(|here| here != Ok(state.on)))
+        .map(|state| state.id)
+        .collect()
+}
+
+/// `inst_restore_needs_admin` with the names, joined by ", ".
+fn needs_admin_reason(template: &str, names: &[&str]) -> String {
+    template.replace("{names}", &names.join(", "))
+}
+
+/// `inst_restore_failed` with what did not go back, joined by " · ".
+fn restore_failed_reason(template: &str, parts: &[String]) -> String {
+    template.replace("{error}", &parts.join(" · "))
+}
+
+#[cfg(test)]
+mod tests {
+    use afla_core::backup::{BackupBundle, TweakState};
+    use afla_core::settings::Settings;
+    use afla_core::tweaks::{SavedValue, TweakId, TweakJournal};
+
+    use super::{
+        admin_to_switch, forget_failed_apply, needs_admin, needs_admin_reason, parsed_backup,
+        restore_failed_reason,
+    };
+    use crate::i18n::{EN, IT};
+
+    fn journal_with(id: TweakId) -> TweakJournal {
+        let mut journal = TweakJournal::default();
+        journal.record(id, vec![SavedValue::Number { value: 1 }], 1);
+        journal
+    }
+
+    #[test]
+    fn failed_apply_put_back_forgets_its_entry() {
+        let id = TweakId::ALL[0];
+        let mut journal = journal_with(id);
+        assert!(forget_failed_apply(&mut journal, id, true, true));
+        assert!(!journal.contains(id));
+    }
+
+    #[test]
+    fn failed_apply_not_put_back_keeps_the_original() {
+        let id = TweakId::ALL[0];
+        let mut journal = journal_with(id);
+        assert!(!forget_failed_apply(&mut journal, id, true, false));
+        assert!(journal.contains(id));
+    }
+
+    #[test]
+    fn failed_apply_keeps_an_entry_from_before() {
+        let id = TweakId::ALL[0];
+        let mut journal = journal_with(id);
+        assert!(!forget_failed_apply(&mut journal, id, false, true));
+        assert!(journal.contains(id));
+    }
+
+    #[test]
+    fn installer_restore_stops_for_admin_tweaks_that_would_switch() {
+        let admin = TweakId::ALL
+            .into_iter()
+            .find(|id| needs_admin(*id))
+            .expect("an administrator tweak");
+        let other = TweakId::ALL
+            .into_iter()
+            .find(|id| !needs_admin(*id))
+            .expect("a tweak without the administrator");
+        let on = |id| TweakState { id, on: true };
+        let backup = [on(admin), on(other)];
+        // Off here, on in the backup: it would switch. The other one is
+        // switched by the installer itself.
+        assert_eq!(admin_to_switch(&backup, |_| Some(Ok(false))), vec![admin]);
+        // Already as in the backup.
+        assert!(admin_to_switch(&backup, |_| Some(Ok(true))).is_empty());
+        // Its state can't be read: it stops the restore too.
+        let unreadable = admin_to_switch(&backup, |_| Some(Err("access denied".into())));
+        assert_eq!(unreadable, vec![admin]);
+        // Not on this PC: nothing to put back.
+        assert!(admin_to_switch(&backup, |_| None).is_empty());
+    }
+
+    #[test]
+    fn installer_restore_reasons_fill_their_texts() {
+        for tr in [&IT, &EN] {
+            assert_eq!(
+                needs_admin_reason(tr.inst_restore_needs_admin, &["Uno", "Due"]),
+                tr.inst_restore_needs_admin.replace("{names}", "Uno, Due")
+            );
+            assert!(tr.inst_restore_needs_admin.contains("{names}"));
+            let parts = ["Uno: negato".to_string(), "Due: negato".to_string()];
+            assert_eq!(
+                restore_failed_reason(tr.inst_restore_failed, &parts),
+                tr.inst_restore_failed.replace("{error}", "Uno: negato · Due: negato")
+            );
+            assert!(tr.inst_restore_failed.contains("{error}"));
+        }
+    }
+
+    #[test]
+    fn installer_restore_explains_an_unusable_file() {
+        for tr in [&IT, &EN] {
+            let failed = |detail: &str| -> Result<(), String> {
+                Err(tr.inst_restore_failed.replace("{error}", detail))
+            };
+            let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "file missing");
+            assert_eq!(parsed_backup(tr, Err(missing)).map(|_| ()), failed("file missing"));
+            assert_eq!(
+                parsed_backup(tr, Ok("not a backup".into())).map(|_| ()),
+                failed(tr.not_a_backup)
+            );
+            let mut newer = BackupBundle::new("9.0", 1, Settings::default(), vec![]);
+            newer.version = 99;
+            assert_eq!(
+                parsed_backup(tr, Ok(newer.to_json())).map(|_| ()),
+                failed(tr.backup_too_new)
+            );
+            let backup = BackupBundle::new("0.2.0", 1, Settings::default(), vec![]);
+            assert!(parsed_backup(tr, Ok(backup.to_json())).is_ok());
+        }
     }
 }

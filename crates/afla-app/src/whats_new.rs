@@ -296,6 +296,7 @@ pub fn overlay(
     let last = index + 1 == total;
     let footer = h_flex()
         .flex_shrink_0()
+        .flex_wrap()
         .gap_3()
         .items_center()
         .pt_3()

@@ -247,7 +247,7 @@ impl SettingAnchor {
             Self::Presets => "preset profili profiles salva save esporta export importa import",
             Self::Refresh => "aggiornamento refresh frequenza interval monitor dati data",
             Self::Permissions => {
-                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected"
+                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected windows senza without modalita mode request"
             }
             Self::About => {
                 "informazioni about info versione version licenza license autore author community discord dona donate"
@@ -466,4 +466,33 @@ pub fn results(query: &str, s: Settings) -> Vec<Entry> {
         .collect();
     scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     scored.into_iter().take(8).map(|(_, entry)| entry).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use afla_core::settings::Language;
+
+    #[test]
+    fn permissions_are_found_by_the_words_of_the_pro_setting() {
+        // The setting's own label and the words around it, in both languages,
+        // list Permissions among the results shown.
+        for language in [Language::It, Language::En] {
+            // Base hides the Office item, the only one whose check reads the registry.
+            let s = Settings {
+                language,
+                mode: UiMode::Base,
+                ..Settings::default()
+            };
+            let label = for_language(language).perm_protected;
+            for query in [label, "richiesta di windows", "without windows request"] {
+                assert!(
+                    results(query, s)
+                        .iter()
+                        .any(|entry| entry.target == Target::Setting(SettingAnchor::Permissions)),
+                    "{language:?}: {query}"
+                );
+            }
+        }
+    }
 }

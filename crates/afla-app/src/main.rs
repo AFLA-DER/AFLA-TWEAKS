@@ -96,8 +96,6 @@ fn window_bounds(state: WindowState) -> WindowBounds {
     }
 }
 
-/// Where the window opens: where the user left it last time, if that place is
-/// still on a connected screen (made to fit inside it); on the first launch,
 /// After a screen changes (a new resolution from the app or from Windows'
 /// settings, a screen unplugged), moves and if needed shrinks the window so no
 /// part of it is left off its screen (the author's request of 11/12/2026).
@@ -108,16 +106,22 @@ fn keep_windows_on_screen(cx: &mut App) {
         if matches!(event, DisplayEvent::Added(_)) {
             return;
         }
-        afla_system::display::fit_own_windows();
+        // Never while the App is borrowed (here, or inside cx.update): the
+        // resize the fit sends to the windows could not reach GPUI, and the
+        // window would keep drawing at its old size. A task's own body runs
+        // from the message loop, with the App free.
         cx.spawn(async move |cx| {
+            afla_system::display::fit_own_windows();
             cx.background_executor().timer(FIT_AGAIN).await;
-            cx.update(|_| afla_system::display::fit_own_windows());
+            afla_system::display::fit_own_windows();
         })
         .detach();
     })
     .detach();
 }
 
+/// Where the window opens: where the user left it last time, if that place is
+/// still on a connected screen (made to fit inside it); on the first launch,
 /// maximized, over a centered window that fits the screen when made smaller.
 fn initial_bounds(cx: &App) -> WindowBounds {
     let displays = cx.displays();

@@ -8,10 +8,28 @@ use std::path::{Path, PathBuf};
 /// Folder name of the kit, at the root of the Windows drive.
 pub const KIT_FOLDER: &str = "AFLA TWEAKS Ripristino";
 
-/// `C:\AFLA TWEAKS Ripristino` (the drive Windows runs from).
+/// `C:\AFLA TWEAKS Ripristino` (the drive Windows runs from). The drive comes
+/// from Windows' own folder as the system reports it, never from the
+/// environment, which the user can change.
 pub fn kit_dir() -> PathBuf {
-    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let drive = imp::windows_dir()
+        .as_deref()
+        .and_then(drive_of)
+        .unwrap_or_else(|| "C:".into());
     PathBuf::from(format!(r"{drive}\{KIT_FOLDER}"))
+}
+
+/// `C:\Windows` → `C:`; nothing for a path that is not on a drive.
+fn drive_of(windows_dir: &str) -> Option<String> {
+    let bytes = windows_dir.as_bytes();
+    (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        .then(|| windows_dir[..2].to_string())
+}
+
+/// A folder only administrators can change (see `imp::secure_folder`); the
+/// protected copy's folder in Program Files uses it too.
+pub(crate) fn secure_folder(dir: &Path) -> Result<(), String> {
+    imp::secure_folder(dir)
 }
 
 /// The newest restore point on the PC, whoever made it.
@@ -71,8 +89,47 @@ fn point_name(before: &str) -> String {
         .collect()
 }
 
+/// Windows PowerShell in System32 and its own modules folder, inside
+/// `windows_dir` (`C:\Windows`).
+fn powershell_paths(windows_dir: &str) -> (PathBuf, PathBuf) {
+    let folder = Path::new(windows_dir).join(r"System32\WindowsPowerShell\v1.0");
+    (folder.join("powershell.exe"), folder.join("Modules"))
+}
+
+/// Windows' folder (`C:\Windows`) as the system reports it, never from the
+/// environment, which the user can change.
+pub(crate) fn windows_folder() -> Option<PathBuf> {
+    imp::windows_dir().map(PathBuf::from)
+}
+
+/// Windows PowerShell in System32 and its own modules folder, for code that
+/// runs it with the administrator (see `powershell`).
+pub(crate) fn system_powershell() -> Option<(PathBuf, PathBuf)> {
+    imp::windows_dir().map(|windows_dir| powershell_paths(&windows_dir))
+}
+
+/// The first line of a script for a Windows PowerShell that Windows' prompt
+/// starts as administrator, where the environment can't be set: from there
+/// on, only the modules in `modules` load.
+pub(crate) fn only_windows_modules(modules: &Path) -> String {
+    format!(
+        "$env:PSModulePath = '{}'",
+        modules.to_string_lossy().replace('\'', "''")
+    )
+}
+
+/// Runs `script` in Windows PowerShell, the copy in System32. The resident
+/// runs it with the administrator, so the program comes from Windows' folder
+/// as the system reports it, never from the environment or the search path,
+/// and only Windows' own modules load: one the user's account could plant
+/// (in Documents, or through a PSModulePath of its own) would run its
+/// commands with the administrator. For the same reason the variables that
+/// make .NET load a profiler or other code are left out.
 fn powershell(script: &str) -> Result<String, String> {
-    let output = crate::leftovers::quiet("powershell.exe")
+    let (exe, modules) = system_powershell().ok_or("no Windows folder")?;
+    let mut command = crate::leftovers::quiet(&exe.to_string_lossy());
+    let output = crate::leftovers::without_dotnet_hooks(&mut command)
+        .env("PSModulePath", &modules)
         .args(["-NoProfile", "-NonInteractive", "-EncodedCommand"])
         .arg(crate::leftovers::encode_command(script))
         .output()
@@ -97,7 +154,17 @@ pub fn last_restore_point() -> Result<Option<RestorePoint>, String> {
 
 /// Turns System Protection on for the Windows drive (only after the user chose it).
 pub fn enable_system_protection() -> Result<(), String> {
-    powershell("Enable-ComputerRestore -Drive \"$env:SystemDrive\\\" -ErrorAction Stop").map(|_| ())
+    let drive = imp::windows_dir()
+        .as_deref()
+        .and_then(drive_of)
+        .ok_or("no Windows drive")?;
+    powershell(&protection_script(&drive)).map(|_| ())
+}
+
+/// The line that turns System Protection on for `drive` (`C:`), written out:
+/// not `$env:SystemDrive`, which the user can change.
+fn protection_script(drive: &str) -> String {
+    format!(r"Enable-ComputerRestore -Drive '{drive}\' -ErrorAction Stop")
 }
 
 /// Creates the restore point "AFLA TWEAKS - `before`", then checks
@@ -172,6 +239,9 @@ mod imp {
     pub fn secure_folder(_: &Path) -> Result<(), String> {
         Err("Windows only".into())
     }
+    pub fn windows_dir() -> Option<String> {
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -193,12 +263,32 @@ mod imp {
         BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE, MODIFY_SETTINGS, RESTOREPOINTINFOW,
         SRSetRestorePointW, STATEMGRSTATUS,
     };
+    use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
     use windows::core::{BOOL, HSTRING, PCWSTR};
 
     /// Owner Administrators; SYSTEM and Administrators full control, users
     /// read and run; nothing inherited from `C:\` (which lets users write).
-    const KIT_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+    pub(super) const KIT_SDDL: &str =
+        "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
     const REPARSE_POINT: u32 = 0x400;
+
+    /// Windows' folder (`C:\Windows`) as the system knows it, not as
+    /// `%SystemRoot%` says.
+    pub fn windows_dir() -> Option<String> {
+        let mut buffer = [0u16; 260];
+        // SAFETY: Windows writes at most the buffer's length.
+        let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
+        (length > 0 && length < buffer.len())
+            .then(|| String::from_utf16_lossy(&buffer[..length]))
+    }
+
+    /// An owner the folder can be trusted with: Administrators or SYSTEM.
+    pub(super) fn trusted_owner(owner: PSID) -> bool {
+        unsafe {
+            IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
+                || IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+        }
+    }
 
     /// `false` when System Protection is off.
     pub fn set_restore_point(name: &str) -> Result<bool, String> {
@@ -303,10 +393,7 @@ mod imp {
             ));
         }
         let found = Descriptor(found);
-        let trusted = unsafe {
-            IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
-                || IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
-        };
+        let trusted = trusted_owner(owner);
         drop(found);
         if !trusted {
             return Err(format!(
@@ -372,5 +459,92 @@ mod tests {
         let dir = kit_dir();
         assert!(dir.ends_with(KIT_FOLDER));
         assert_eq!(dir.components().count(), 3); // C:, \, folder
+    }
+
+    #[test]
+    fn the_drive_is_the_one_of_the_windows_folder() {
+        assert_eq!(drive_of(r"C:\Windows").as_deref(), Some("C:"));
+        assert_eq!(drive_of(r"D:\WINDOWS").as_deref(), Some("D:"));
+        assert_eq!(drive_of(r"\\server\share\Windows"), None);
+        assert_eq!(drive_of(r"\Windows"), None);
+        assert_eq!(drive_of(""), None);
+    }
+
+    #[test]
+    fn powershell_and_its_modules_come_from_the_windows_folder() {
+        let (exe, modules) = powershell_paths(r"C:\Windows");
+        assert_eq!(
+            exe,
+            PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+        );
+        assert_eq!(
+            modules,
+            PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules")
+        );
+        let (exe, _) = powershell_paths(r"D:\WINDOWS");
+        assert!(exe.starts_with(r"D:\WINDOWS"));
+    }
+
+    #[test]
+    fn an_elevated_script_starts_with_only_windows_modules() {
+        assert_eq!(
+            only_windows_modules(Path::new(
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules"
+            )),
+            r"$env:PSModulePath = 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'"
+        );
+        // A quote in the path can't end the string early.
+        assert_eq!(
+            only_windows_modules(Path::new(r"C:\a'b")),
+            r"$env:PSModulePath = 'C:\a''b'"
+        );
+    }
+
+    #[test]
+    fn system_protection_names_the_drive_itself() {
+        assert_eq!(
+            protection_script("C:"),
+            r"Enable-ComputerRestore -Drive 'C:\' -ErrorAction Stop"
+        );
+        assert!(!protection_script("D:").contains('$'));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn users_only_read_and_run_in_the_folder() {
+        let sddl = imp::KIT_SDDL;
+        // Owner Administrators, and nothing inherited from the folder above.
+        let aces = sddl.strip_prefix("O:BAD:P").unwrap();
+        let aces: Vec<&str> = aces.trim_matches(['(', ')']).split(")(").collect();
+        assert_eq!(aces, ["A;OICI;FA;;;SY", "A;OICI;FA;;;BA", "A;OICI;0x1200a9;;;BU"]);
+        // Users: no right to write, delete, or change permissions or owner.
+        let users = aces[2].strip_prefix("A;OICI;0x").unwrap();
+        let users = u32::from_str_radix(users.strip_suffix(";;;BU").unwrap(), 16).unwrap();
+        let writes = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000;
+        assert_eq!(users & writes, 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_administrators_or_system_may_own_the_folder() {
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows::Win32::Security::PSID;
+        let trusted = |text: &str| {
+            let mut sid = PSID::default();
+            unsafe { ConvertStringSidToSidW(&windows::core::HSTRING::from(text), &mut sid) }
+                .unwrap();
+            let trusted = imp::trusted_owner(sid);
+            unsafe {
+                let _ = LocalFree(Some(HLOCAL(sid.0)));
+            }
+            trusted
+        };
+        assert!(trusted("S-1-5-32-544")); // Administrators
+        assert!(trusted("S-1-5-18")); // SYSTEM
+        assert!(!trusted("S-1-5-32-545")); // Users
+        assert!(!trusted("S-1-5-21-1-2-3-1001")); // an account
+        // TrustedInstaller
+        assert!(!trusted("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"));
     }
 }

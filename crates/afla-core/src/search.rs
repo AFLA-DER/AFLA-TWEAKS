@@ -21,7 +21,8 @@ pub fn normalize(text: &str) -> String {
 
 /// How well `query` matches an entry, or `None` when some word of the query
 /// is missing. Every word of the query must appear in the title or keywords.
-/// An empty query matches everything with score 0.
+/// A word of one or two characters ("di", "of") may be missing, as long as
+/// another word matches. An empty query matches everything with score 0.
 pub fn score(query: &str, title: &str, keywords: &str) -> Option<u32> {
     let query = normalize(query);
     let title = normalize(title);
@@ -30,6 +31,7 @@ pub fn score(query: &str, title: &str, keywords: &str) -> Option<u32> {
     let keyword_words: Vec<&str> = keywords.split_whitespace().collect();
 
     let mut total = 0;
+    let mut matched = false;
     for word in query.split_whitespace() {
         total += if title_words.contains(&word) {
             100
@@ -44,11 +46,18 @@ pub fn score(query: &str, title: &str, keywords: &str) -> Option<u32> {
             25
         } else if keywords.contains(word) {
             10
+        } else if word.chars().count() <= 2 {
+            continue;
         } else {
             return None;
         };
+        matched = true;
     }
     let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Only short words, and none of them matched.
+    if !query.is_empty() && !matched {
+        return None;
+    }
     if !query.is_empty() && title.starts_with(&query) {
         total += 50;
     }
@@ -69,6 +78,17 @@ mod tests {
     fn every_word_must_match() {
         assert!(score("tema scuro", "Tema", "scuro chiaro oled").is_some());
         assert!(score("tema blu", "Tema", "scuro chiaro oled").is_none());
+    }
+
+    #[test]
+    fn short_words_may_be_missing_when_another_word_matches() {
+        let keywords = "richiesta prompt windows senza without";
+        assert!(score("richiesta di windows", "Permessi", keywords).is_some());
+        // Short words alone still have to match something.
+        assert!(score("di", "Permessi", keywords).is_none());
+        assert!(score("di of", "Tema", "scuro chiaro oled").is_none());
+        // A missing word of three letters or more still fails the query.
+        assert!(score("tema blu di", "Tema", "scuro chiaro oled").is_none());
     }
 
     #[test]

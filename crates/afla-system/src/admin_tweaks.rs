@@ -140,6 +140,19 @@ pub fn saved_from_kit(
         .collect()
 }
 
+/// After an apply that failed, once its values were put back (`restored`):
+/// the kit entries this attempt added go, since nothing changed. Entries from
+/// before stay (they hold the first original), and so do this attempt's when
+/// the values could not go back: they are then the only copy of the
+/// originals. Returns whether the kit changed.
+fn forget_failed_apply(kit: &mut EmergencyKit, key: &str, added: bool, restored: bool) -> bool {
+    if !(added && restored) {
+        return false;
+    }
+    kit.forget(key);
+    true
+}
+
 pub use imp::{AdminTweaks, kit_file};
 
 mod imp {
@@ -228,6 +241,7 @@ mod imp {
             let saved =
                 crate::tweaks::snapshot_for(tweak.id, &self.sid).map_err(AdminError::Failed)?;
             let mut kit = self.read_kit();
+            let added = !kit.entries.iter().any(|entry| entry.tweak == key);
             let entries =
                 kit_entries(tweak, &self.sid, &saved, now_unix()).map_err(AdminError::Failed)?;
             kit.record(entries)
@@ -235,7 +249,14 @@ mod imp {
             // No kit, no change.
             recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
             if let Err(error) = crate::tweaks::apply_for(tweak.id, &self.sid) {
-                let _ = crate::tweaks::restore_for(tweak.id, &self.sid, Some(&saved));
+                // It may have written part of the values: they go back first.
+                let restored =
+                    crate::tweaks::restore_for(tweak.id, &self.sid, Some(&saved)).is_ok();
+                // The change's error is the one to report: a kit that could
+                // not be written again only keeps originals already back.
+                if forget_failed_apply(&mut kit, key, added, restored) {
+                    let _ = recovery::write_kit_to(&self.kit_dir, &kit);
+                }
                 return Err(AdminError::Failed(error));
             }
             Ok(())
@@ -297,5 +318,47 @@ mod tests {
             );
             kit.script().unwrap();
         }
+    }
+
+    #[test]
+    fn a_failed_apply_takes_back_only_its_own_entries() {
+        // The originals of the administrator tweaks, all in one kit.
+        let mut full = EmergencyKit::default();
+        for tweak in afla_core::tweaks::CATALOG
+            .iter()
+            .filter(|t| t.needs_admin() && t.undo_deletes_key.is_none())
+        {
+            let saved: Vec<SavedValue> = tweak
+                .ops
+                .iter()
+                .map(|op| match op.on {
+                    afla_core::tweaks::RegKind::Dword(_) => SavedValue::Dword { value: Some(1) },
+                    afla_core::tweaks::RegKind::Str(_) => SavedValue::Str { value: None },
+                })
+                .collect();
+            full.record(kit_entries(tweak, SID, &saved, 1).unwrap())
+                .unwrap();
+        }
+        let key = full.entries[0].tweak.clone();
+        assert!(full.entries.iter().any(|entry| entry.tweak != key));
+
+        // Added by this attempt and put back: only its entries go.
+        let mut kit = full.clone();
+        assert!(forget_failed_apply(&mut kit, &key, true, true));
+        assert!(kit.entries.iter().all(|entry| entry.tweak != key));
+        assert_eq!(
+            kit.entries.len(),
+            full.entries.iter().filter(|e| e.tweak != key).count()
+        );
+
+        // Not put back: the kit keeps the only copy of the originals.
+        let mut kit = full.clone();
+        assert!(!forget_failed_apply(&mut kit, &key, true, false));
+        assert_eq!(kit, full);
+
+        // Entries from an earlier change hold the first original: they stay.
+        let mut kit = full.clone();
+        assert!(!forget_failed_apply(&mut kit, &key, false, true));
+        assert_eq!(kit, full);
     }
 }

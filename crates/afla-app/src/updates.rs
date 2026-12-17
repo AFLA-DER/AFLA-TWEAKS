@@ -42,10 +42,10 @@ pub fn offered(cx: &App) -> Option<Offer> {
 
 /// "Later": the title bar stops offering it until the next launch.
 pub fn postpone(cx: &mut App) {
-    if let Some(update) = cx.try_global::<AvailableUpdate>() {
-        if update.offer.is_some() {
-            cx.global_mut::<AvailableUpdate>().postponed = true;
-        }
+    if let Some(update) = cx.try_global::<AvailableUpdate>()
+        && update.offer.is_some()
+    {
+        cx.global_mut::<AvailableUpdate>().postponed = true;
     }
 }
 
@@ -154,8 +154,12 @@ pub fn dialog(
                         )),
                 ),
         )
+        // The notes take what the panel has left and scroll; the buttons stay
+        // in view at any text size.
         .child(
             v_flex()
+                .flex_1()
+                .min_h_0()
                 .gap_2()
                 .child(
                     div()
@@ -166,7 +170,8 @@ pub fn dialog(
                 .child(
                     div()
                         .id("update-notes")
-                        .max_h(size_px(260.))
+                        .flex_1()
+                        .min_h_0()
                         .overflow_y_scroll()
                         .child(notes),
                 ),
@@ -174,6 +179,7 @@ pub fn dialog(
         .child(div().text_sm().text_color(p.muted).child(tr.update_how))
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .child(button(

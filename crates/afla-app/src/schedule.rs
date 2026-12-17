@@ -1203,6 +1203,7 @@ pub fn panel(
             }),
     );
     let footer = h_flex()
+        .flex_wrap()
         .justify_end()
         .gap_2()
         .pt_3()

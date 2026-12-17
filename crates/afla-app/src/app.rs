@@ -656,6 +656,10 @@ impl AflaApp {
                 this.window_changed(window, cx)
             });
         window.on_window_should_close(cx, |window, _| {
+            // A monitor mode on trial and not kept goes back before the app
+            // ends, here on the window's thread: a task could die at quit.
+            // First, so the window's place is saved for the mode that stays.
+            afla_system::display::revert_untried();
             if let Some(state) = window_state_of(window)
                 && remembers_window()
             {
@@ -663,6 +667,14 @@ impl AflaApp {
             }
             true
         });
+        // The app can also end without the window closing first (a button
+        // that quits, a relaunch, Windows signing out): the mode on trial goes
+        // back then too. After a close it finds nothing left to put back.
+        cx.on_app_quit(|_, _| {
+            afla_system::display::revert_untried();
+            async {}
+        })
+        .detach();
         let search_subscription = cx.subscribe_in(
             &search_input,
             window,
@@ -1698,7 +1710,9 @@ impl AflaApp {
             }
             Target::Tweak(id) => {
                 self.navigate(Page::Optimize, cx);
-                self.page_scroll.scroll_to_top_of_item(1);
+                // The page scrolls to the optimization's section as it draws
+                // it: only then is it known which sections the filter shows.
+                self.optimize.scroll_to = Some(id);
                 self.highlight = Some(optimize_page::highlight_key(id));
             }
         }

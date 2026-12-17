@@ -31,16 +31,76 @@ pub const REMOVE_ARG: &str = "--protected-remove";
 /// the window gets a random one).
 pub const TASK_TOKEN: &str = "7a5c0000000000000000000000000001";
 
-/// Where the copy goes: %ProgramFiles%\AFLA TWEAKS\afla-tweaks.exe (the author's
+/// Where the copy goes: <Program Files>\AFLA TWEAKS\afla-tweaks.exe (the author's
 /// choice, 10/12/2026). The old C# AFLA Tweaks used the same folder: the copy
 /// only ever adds and removes its own file, and the folder goes only if empty.
+/// Program Files comes from HKLM (64-bit view), never from the environment:
+/// a variable the user set could point the elevated setup, and the checks of
+/// the resident, at a folder the user writes.
 pub fn copy_path() -> Option<PathBuf> {
-    let base = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
-    Some(
-        PathBuf::from(base)
-            .join("AFLA TWEAKS")
-            .join("afla-tweaks.exe"),
-    )
+    #[cfg(windows)]
+    {
+        program_files_from(&imp::program_files_dir()?)
+            .map(|base| copy_in(&base))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Program Files as HKLM stores it, only when it is a plain absolute path
+/// on a drive (`C:\Program Files`): nothing to expand, no network share.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn program_files_from(value: &str) -> Option<PathBuf> {
+    let value = value.trim_end_matches('\0');
+    let bytes = value.as_bytes();
+    let on_a_drive = bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes[2] == b'\\'
+        && bytes[3] != b'\\';
+    (on_a_drive && !value.contains('%')).then(|| PathBuf::from(value))
+}
+
+/// The copy's file inside Program Files.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn copy_in(base: &Path) -> PathBuf {
+    base.join("AFLA TWEAKS").join("afla-tweaks.exe")
+}
+
+#[cfg(windows)]
+mod imp {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+
+    /// `ProgramFilesDir` of HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion,
+    /// 64-bit view, a REG_SZ only (a REG_EXPAND_SZ would be expanded from
+    /// the environment).
+    pub fn program_files_dir() -> Option<String> {
+        let key = HSTRING::from(r"SOFTWARE\Microsoft\Windows\CurrentVersion");
+        let name = HSTRING::from("ProgramFilesDir");
+        let mut buffer = vec![0u16; 1024];
+        let mut size = (buffer.len() * 2) as u32;
+        // SAFETY: the buffer and its size in bytes are given; Windows writes at most that.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                RRF_RT_REG_SZ | RRF_NOEXPAND | RRF_SUBKEY_WOW6464KEY,
+                None,
+                Some(buffer.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let units = (size as usize / 2).min(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..units]))
+    }
 }
 
 /// Whether this PC and this copy of the app can use it: an account that can
@@ -160,16 +220,83 @@ fn task_xml(sid: &str, copy: &Path) -> String {
     )
 }
 
+/// The exit code of `install` when the task belongs to another account: not
+/// 0 (done), not 1 (every other error), not the resident's `WRONG_USER`.
+const OTHER_ACCOUNT_EXIT: i32 = 4;
+
 /// The elevated part of turning it on: copies this program into Program Files
-/// and registers the task for `sid`. Exit code 0 when done.
+/// and registers the task for `sid`. Exit code 0 when done,
+/// `OTHER_ACCOUNT_EXIT` when the task is another account's, 1 otherwise.
 pub fn install(sid: &str) -> i32 {
     match try_install(sid) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("Protected copy: {error}");
-            1
+            if error == OTHER_ACCOUNT {
+                OTHER_ACCOUNT_EXIT
+            } else {
+                1
+            }
         }
     }
+}
+
+/// The registered task's XML, as `schtasks` prints it. None when it can't
+/// be read (whether there is a task at all is `task_exists`).
+fn registered_task() -> Option<String> {
+    let mut command = std::process::Command::new("schtasks.exe");
+    command.args(["/Query", "/TN", TASK_NAME, "/XML"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window.
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The account a task runs as: the `<UserId>` of its `<Principals>` (a
+/// trigger may carry a `<UserId>` of its own, before or after them). None
+/// when there is none.
+fn task_user(xml: &str) -> Option<&str> {
+    let principals = principals(xml)?;
+    let start = principals.find("<UserId>")? + "<UserId>".len();
+    let end = principals[start..].find("</UserId>")? + start;
+    Some(principals[start..end].trim()).filter(|user| !user.is_empty())
+}
+
+/// The `<Principals>` part of a task's XML, when it is all there.
+fn principals(xml: &str) -> Option<&str> {
+    let from = xml.find("<Principals>")?;
+    Some(&xml[from..xml[from..].find("</Principals>")? + from])
+}
+
+/// Whether the task in `xml` runs as an account other than `sid` (SIDs
+/// compare without case). A task without a `<UserId>` is replaced as before.
+fn of_another_account(xml: &str, sid: &str) -> bool {
+    task_user(xml).is_some_and(|user| !user.eq_ignore_ascii_case(sid))
+}
+
+/// Whether the setup may register the task for `sid`: Ok when there is no
+/// task (`exists` false), or it is `sid`'s, or it has no `<UserId>`;
+/// `OTHER_ACCOUNT` when it is another account's. A task whose XML (`xml`
+/// None) or `<Principals>` can't be read is refused too, with an error of
+/// its own: whose it is can't be told, so it is not taken over.
+fn may_take_over(exists: bool, xml: Option<&str>, sid: &str) -> Result<(), String> {
+    if !exists {
+        return Ok(());
+    }
+    let xml = xml
+        .filter(|xml| principals(xml).is_some())
+        .ok_or("the registered task can't be read")?;
+    if of_another_account(xml, sid) {
+        return Err(OTHER_ACCOUNT.into());
+    }
+    Ok(())
 }
 
 /// A SID only: S-1-, then digits and dashes (it goes into the task's XML).
@@ -186,34 +313,57 @@ fn try_install(sid: &str) -> Result<(), String> {
     if !valid_sid(sid) {
         return Err("bad SID".into());
     }
+    // One copy and one task per PC: another account's task is not taken
+    // over, nor one whose account can't be read. Checked before anything is
+    // written, the folder included. schtasks fails the same way for "not
+    // found" and for its other errors: only the plain query says whether
+    // there is a task, and once it found one, a failed XML query refuses.
+    let exists = task_exists();
+    let xml = exists.then(registered_task).flatten();
+    may_take_over(exists, xml.as_deref(), sid)?;
     let own = std::env::current_exe().map_err(|error| error.to_string())?;
     let copy = copy_path().ok_or("no Program Files")?;
     let folder = copy.parent().ok_or("no folder")?;
-    std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    // Before anything is written: a plain folder of Administrators or SYSTEM,
+    // with only their permissions, or nothing is installed. A folder left by
+    // an older setup could let users write, and swap the file the task starts.
+    crate::recovery::secure_folder(folder)?;
+    // A file from before keeps its own permissions, which may let users write
+    // it: task.xml and the copy are always made new, with the folder's.
+    let present = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let xml_path = folder.join("task.xml");
+    if present(&xml_path) {
+        std::fs::remove_file(&xml_path).map_err(|error| error.to_string())?;
+    }
     // Left by an earlier update or removal: gone when nothing runs it.
     let old = folder.join("afla-tweaks.old.exe");
     let _ = std::fs::remove_file(&old);
-    // A resident of the old copy may still run: the file can't be replaced
-    // while it does, so it is renamed away first.
-    if copy.exists() && !same_file(&own, &copy) {
+    // A resident of the old copy may still run: the file can't be deleted
+    // while it does, so it is renamed away.
+    if present(&copy) && std::fs::remove_file(&copy).is_err() {
         let _ = std::fs::rename(&copy, &old);
         // Gone at once when no resident of it runs.
         let _ = std::fs::remove_file(&old);
     }
-    if !copy.exists() {
-        std::fs::copy(&own, &copy).map_err(|error| error.to_string())?;
+    if present(&copy) {
+        return Err("the old copy can't be replaced".into());
     }
+    std::fs::copy(&own, &copy).map_err(|error| error.to_string())?;
     if !same_file(&own, &copy) {
         return Err("the copy differs".into());
     }
     // The task's text is written where only administrators write, so nothing
     // can change it between here and the Task Scheduler reading it.
-    let xml_path = folder.join("task.xml");
     let xml: Vec<u8> = std::iter::once(0xFEFFu16)
         .chain(task_xml(sid, &copy).encode_utf16())
         .flat_map(u16::to_le_bytes)
         .collect();
-    std::fs::write(&xml_path, xml).map_err(|error| error.to_string())?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&xml_path)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &xml))
+        .map_err(|error| error.to_string())?;
     let result = crate::schedule::run(&[
         "/Create",
         "/TN",
@@ -274,6 +424,18 @@ fn delete_at_restart(path: &Path) {
     let _ = path;
 }
 
+/// The error `run_elevated(true, ..)` gives when the task is already
+/// registered for another account of this PC. The copy and its task are one
+/// per PC, so the setup refuses instead of taking them over (SYS-5), and the
+/// window shows `perm_protected_other_account`. It is not the "another
+/// account" of a Windows prompt answered with someone else's password
+/// (`StartError::WrongUser`).
+///
+/// `try_install` reads the registered task's `<UserId>` before writing
+/// anything; for another SID, `install` exits with `OTHER_ACCOUNT_EXIT` and
+/// `run_elevated` turns that code back into this error.
+pub const OTHER_ACCOUNT: &str = "protected task of another account";
+
 /// Runs the elevated setup or removal (Windows asks the user) and waits for
 /// it. Ok(true): done; Ok(false): the user said no. Blocks: never call it on
 /// the window's thread.
@@ -294,6 +456,8 @@ pub fn run_elevated(install: bool, sid: &str) -> Result<bool, String> {
         if let Some(code) = process.exit_code() {
             return if code == 0 {
                 Ok(true)
+            } else if install && code == OTHER_ACCOUNT_EXIT as u32 {
+                Err(OTHER_ACCOUNT.into())
             } else {
                 Err(format!("exit code {code}"))
             };
@@ -324,12 +488,136 @@ mod tests {
     }
 
     #[test]
+    fn program_files_is_a_plain_folder_on_a_drive() {
+        assert_eq!(
+            program_files_from("C:\\Program Files\0"),
+            Some(PathBuf::from(r"C:\Program Files"))
+        );
+        assert_eq!(program_files_from(r"D:\Programmi"), Some(PathBuf::from(r"D:\Programmi")));
+        assert_eq!(program_files_from(r"%SystemDrive%\Program Files"), None);
+        assert_eq!(program_files_from(r"C:\%USERPROFILE%"), None);
+        assert_eq!(program_files_from(r"\\server\share\Program Files"), None);
+        assert_eq!(program_files_from(r"\\?\C:\Program Files"), None);
+        assert_eq!(program_files_from(r"C:\\server\share"), None);
+        assert_eq!(program_files_from(r"C:Program Files"), None);
+        assert_eq!(program_files_from("Program Files"), None);
+        assert_eq!(program_files_from(r"C:\"), None);
+        assert_eq!(program_files_from(""), None);
+    }
+
+    #[test]
+    fn the_copy_has_its_own_folder_in_program_files() {
+        assert_eq!(
+            copy_in(Path::new(r"C:\Program Files")),
+            PathBuf::from(r"C:\Program Files\AFLA TWEAKS\afla-tweaks.exe")
+        );
+    }
+
+    #[test]
     fn only_a_sid_goes_into_the_task() {
         assert!(valid_sid("S-1-5-21-1-2-3-1001"));
         assert!(!valid_sid("S-1-5-21\" & calc"));
         assert!(!valid_sid("S-1-5-21<x>"));
         assert!(!valid_sid("S-1-"));
         assert!(!valid_sid(""));
+    }
+
+    /// The principal as `schtasks /Query /XML` printed it on this PC.
+    fn queried(principal: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\r\n\
+             <Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\r\n\
+             \x20 <Principals>\r\r\n\
+             \x20   <Principal id=\"Author\">\r\r\n\
+             {principal}\
+             \x20     <LogonType>InteractiveToken</LogonType>\r\r\n\
+             \x20   </Principal>\r\r\n\
+             \x20 </Principals>\r\r\n\
+             </Task>\r\r\n"
+        )
+    }
+
+    #[test]
+    fn the_task_user_is_the_sid_the_task_was_made_for() {
+        let xml = task_xml(
+            "S-1-5-21-1-2-3-1001",
+            Path::new(r"C:\Program Files\AFLA TWEAKS\afla-tweaks.exe"),
+        );
+        assert_eq!(task_user(&xml), Some("S-1-5-21-1-2-3-1001"));
+        let xml = queried("      <UserId>S-1-5-21-1-2-3-1001</UserId>\r\r\n");
+        assert_eq!(task_user(&xml), Some("S-1-5-21-1-2-3-1001"));
+    }
+
+    #[test]
+    fn only_a_task_of_another_sid_is_refused() {
+        let mine = "S-1-5-21-1-2-3-1001";
+        let xml = queried("      <UserId>S-1-5-21-1-2-3-1001</UserId>\r\r\n");
+        assert!(!of_another_account(&xml, mine));
+        // SIDs compare without case.
+        assert!(!of_another_account(&xml, "s-1-5-21-1-2-3-1001"));
+        let lower = queried("      <UserId>s-1-5-21-1-2-3-1001</UserId>\r\r\n");
+        assert!(!of_another_account(&lower, mine));
+        let other = queried("      <UserId>S-1-5-21-1-2-3-1002</UserId>\r\r\n");
+        assert!(of_another_account(&other, mine));
+        // No UserId (a group, or an empty one): replaced as before.
+        let group = queried("      <GroupId>S-1-5-32-544</GroupId>\r\r\n");
+        assert_eq!(task_user(&group), None);
+        assert!(!of_another_account(&group, mine));
+        let empty = queried("      <UserId> </UserId>\r\r\n");
+        assert_eq!(task_user(&empty), None);
+        assert!(!of_another_account(&empty, mine));
+        assert!(!of_another_account("", mine));
+    }
+
+    #[test]
+    fn a_trigger_user_is_not_the_task_user() {
+        let xml = format!(
+            "<Task><Triggers><LogonTrigger><UserId>S-1-5-21-1-2-3-1001</UserId>\
+             </LogonTrigger></Triggers>{}",
+            queried("      <UserId>S-1-5-21-1-2-3-1002</UserId>\r\r\n")
+        );
+        assert_eq!(task_user(&xml), Some("S-1-5-21-1-2-3-1002"));
+        assert!(of_another_account(&xml, "S-1-5-21-1-2-3-1001"));
+        // A group principal, then a trigger's UserId: no task user.
+        let xml = format!(
+            "{}<Triggers><LogonTrigger><UserId>S-1-5-21-1-2-3-1002</UserId>\
+             </LogonTrigger></Triggers>",
+            queried("      <GroupId>S-1-5-32-544</GroupId>\r\r\n")
+        );
+        assert_eq!(task_user(&xml), None);
+        assert!(!of_another_account(&xml, "S-1-5-21-1-2-3-1001"));
+    }
+
+    #[test]
+    fn a_task_whose_account_cant_be_read_is_not_taken_over() {
+        let mine = "S-1-5-21-1-2-3-1001";
+        // No task: set up.
+        assert_eq!(may_take_over(false, None, mine), Ok(()));
+        // A task whose XML failed, or came without its Principals: refused,
+        // but not as another account's.
+        let cut = "<Task><Principals><Principal id=\"Author\"><UserId>S-1-5-21-1-2-3-1002";
+        for xml in [None, Some(""), Some(cut)] {
+            let refused = may_take_over(true, xml, mine);
+            assert!(refused.is_err());
+            assert_ne!(refused, Err(OTHER_ACCOUNT.to_string()));
+        }
+        // Read: mine, or without a UserId, goes on; another SID's is refused.
+        let own = queried("      <UserId>S-1-5-21-1-2-3-1001</UserId>\r\r\n");
+        assert_eq!(may_take_over(true, Some(&own), mine), Ok(()));
+        let group = queried("      <GroupId>S-1-5-32-544</GroupId>\r\r\n");
+        assert_eq!(may_take_over(true, Some(&group), mine), Ok(()));
+        let other = queried("      <UserId>S-1-5-21-1-2-3-1002</UserId>\r\r\n");
+        assert_eq!(
+            may_take_over(true, Some(&other), mine),
+            Err(OTHER_ACCOUNT.to_string())
+        );
+    }
+
+    #[test]
+    fn another_account_has_an_exit_code_of_its_own() {
+        assert_ne!(OTHER_ACCOUNT_EXIT, 0);
+        assert_ne!(OTHER_ACCOUNT_EXIT, 1);
+        assert_ne!(OTHER_ACCOUNT_EXIT, crate::resident::WRONG_USER);
     }
 
     #[test]

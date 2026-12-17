@@ -61,7 +61,6 @@ enum Command {
 /// What to do with a tweak that needs the administrator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TweakAction {
-    State,
     Apply(Protection),
     Restore,
 }
@@ -96,7 +95,7 @@ struct TweakRequest {
     reply: futures::channel::oneshot::Sender<Result<bool, TweakError>>,
 }
 
-/// Asks the resident to read, apply or undo an administrator tweak.
+/// Asks the resident to apply or undo an administrator tweak.
 pub fn tweak(
     cx: &App,
     id: afla_core::tweaks::TweakId,
@@ -128,10 +127,6 @@ pub fn tweak(
 /// The resident's request for a tweak.
 fn tweak_request(request: &TweakRequest) -> (&'static str, serde_json::Value) {
     match request.action {
-        TweakAction::State => (
-            "tweak_state",
-            serde_json::json!({ "tweak_id": request.key }),
-        ),
         TweakAction::Apply(protection) => (
             "apply_tweak",
             serde_json::json!({
@@ -221,7 +216,7 @@ fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
 /// Sends a tweak or a long request to the resident and waits while it shows
 /// it works. `Err`: the resident is stuck or gone, and the command is given
 /// back unanswered, so a new resident can do it.
-fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> {
+fn send(client: &mut Client, command: Command) -> Result<(), Box<(Command, String)>> {
     match command {
         Command::Tweak(request) => {
             let (kind, mut fields) = tweak_request(&request);
@@ -231,7 +226,7 @@ fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> 
                     let _ = request.reply.send(tweak_result(&answer));
                     Ok(())
                 }
-                Err(error) => Err((Command::Tweak(request), error.to_string())),
+                Err(error) => Err(Box::new((Command::Tweak(request), error.to_string()))),
             }
         }
         Command::Cleanup(request) => {
@@ -254,7 +249,7 @@ fn send(client: &mut Client, command: Command) -> Result<(), (Command, String)> 
                     let _ = request.reply.send(result);
                     Ok(())
                 }
-                Err(error) => Err((Command::Cleanup(request), error.to_string())),
+                Err(error) => Err(Box::new((Command::Cleanup(request), error.to_string()))),
             }
         }
         Command::Use(_) => Ok(()),
@@ -295,11 +290,14 @@ fn changes_elsewhere(seen: &mut u64) -> Vec<serde_json::Value> {
     foreign_lines(&added[..whole], session())
 }
 
-/// The log lines not asked for by the window with code `own`.
+/// The log lines not asked for by the window with code `own`. Only the
+/// requests that went through: the resident logs the failed ones too, with
+/// "ok" false, and those must not be told as done.
 fn foreign_lines(text: &str, own: &str) -> Vec<serde_json::Value> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|entry| entry["from"].as_str() != Some(own))
+        .filter(|entry| entry["ok"].as_bool() == Some(true))
         .collect()
 }
 
@@ -368,13 +366,13 @@ pub fn init(cx: &mut App) {
     .detach();
     cx.spawn(async move |cx| {
         while let Some((mode, status)) = reports.next().await {
-            let _ = cx.update(|cx| show(cx, mode, status));
+            cx.update(|cx| show(cx, mode, status));
         }
     })
     .detach();
     cx.spawn(async move |cx| {
         while let Some(entry) = alerts.next().await {
-            let _ = cx.update(|cx| changed_elsewhere(cx, &entry));
+            cx.update(|cx| changed_elsewhere(cx, &entry));
         }
     })
     .detach();
@@ -502,9 +500,10 @@ fn run(
                     refuse(command);
                     continue;
                 };
-                let Err((command, error)) = send(admin, command) else {
+                let Err(lost) = send(admin, command) else {
                     continue;
                 };
+                let (command, error) = *lost;
                 // Stuck or gone mid-request: a late answer would be read as
                 // the next one's, so the resident is treated as lost.
                 pending = Some(command);
@@ -601,21 +600,156 @@ pub fn notice_open(cx: &App) -> bool {
 }
 
 /// The tweaks stopped because System Protection is off, oldest first: the
-/// notice asks about one at a time (a backup restore can stop several).
+/// notice asks about one at a time (a backup restore can stop several), but
+/// once for all the tweaks of one batch ("Apply in one go").
 #[derive(Default)]
-struct ProtectionAsk(Vec<AdminSwitch>);
+struct ProtectionAsk {
+    queue: Vec<AdminSwitch>,
+    /// The choice made for each batch, for its tweaks the resident answers
+    /// only after it (each answer takes a while): sent again with this
+    /// protection in this batch, or not at all (Cancel).
+    chosen: std::collections::HashMap<u32, Option<(Protection, u32)>>,
+    /// The tweaks of each batch sent to the resident and not answered yet, in
+    /// the order sent: the choice covers them too, so the notice names them.
+    waiting: std::collections::HashMap<u32, Vec<afla_core::tweaks::TweakId>>,
+}
 impl Global for ProtectionAsk {}
 
-/// Queues a tweak for the System Protection notice.
+impl ProtectionAsk {
+    /// The queued tweaks the next choice covers: the first and, when it is
+    /// part of a batch, every other one of that batch.
+    fn covered(&self) -> Vec<AdminSwitch> {
+        match self.queue.first() {
+            Some(first) if first.batch.is_some() => self
+                .queue
+                .iter()
+                .filter(|switch| switch.batch == first.batch)
+                .copied()
+                .collect(),
+            first => first.copied().into_iter().collect(),
+        }
+    }
+
+    /// The tweaks the next choice covers, for the notice: those `covered`
+    /// gives and the others of their batch the resident has not answered yet.
+    fn named(&self) -> Vec<afla_core::tweaks::TweakId> {
+        let mut named: Vec<_> = self.covered().iter().map(|switch| switch.id).collect();
+        let first = self.queue.first().and_then(|switch| switch.batch);
+        for &id in first.and_then(|batch| self.waiting.get(&batch)).into_iter().flatten() {
+            if !named.contains(&id) {
+                named.push(id);
+            }
+        }
+        named
+    }
+
+    /// A tweak of a batch sent to the resident: until it answers, the batch's
+    /// choice covers it.
+    fn sent(&mut self, switch: AdminSwitch) {
+        if let Some(batch) = switch.batch {
+            self.waiting.entry(batch).or_default().push(switch.id);
+        }
+    }
+
+    /// The resident answered a tweak of a batch, whatever the answer.
+    fn answered(&mut self, switch: AdminSwitch) {
+        let Some(batch) = switch.batch else {
+            return;
+        };
+        if let Some(waiting) = self.waiting.get_mut(&batch) {
+            waiting.retain(|&id| id != switch.id);
+            if waiting.is_empty() {
+                self.waiting.remove(&batch);
+            }
+        }
+    }
+
+    /// The user's choice (`None`: Cancel) for the tweaks `covered` gives,
+    /// which leave the queue: what to send, in order. "Turn it on and
+    /// continue" goes with the first only: the resident works in order, so
+    /// the others, sent with `Ask`, find the day's restore point made. They
+    /// move to the batch `next`: if turning it on fails, they are asked about
+    /// once more, together, instead of being sent again and again.
+    fn choose(
+        &mut self,
+        protection: Option<Protection>,
+        next: u32,
+    ) -> Vec<(AdminSwitch, Protection)> {
+        let Some(first) = self.queue.first().copied() else {
+            return Vec::new();
+        };
+        let mut sent: Vec<_> = protection
+            .map(|protection| (first, protection))
+            .into_iter()
+            .collect();
+        let Some(batch) = first.batch else {
+            self.queue.remove(0);
+            return sent;
+        };
+        let others = protection.map(|protection| match protection {
+            Protection::Enable => (Protection::Ask, next),
+            other => (other, batch),
+        });
+        self.chosen.insert(batch, others);
+        let (covered, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|switch| switch.batch == first.batch);
+        self.queue = rest;
+        sent.extend(covered.into_iter().skip(1).filter_map(|switch| self.stop(switch)));
+        sent
+    }
+
+    /// A tweak stopped because System Protection is off. When the user
+    /// already chose for its batch, it goes on as the others did: returned to
+    /// be sent (nothing after Cancel). Otherwise it waits in the queue.
+    fn stop(&mut self, switch: AdminSwitch) -> Option<(AdminSwitch, Protection)> {
+        match switch.batch.and_then(|batch| self.chosen.get(&batch)) {
+            Some(chosen) => chosen.map(|(protection, batch)| {
+                let switch = AdminSwitch {
+                    batch: Some(batch),
+                    ..switch
+                };
+                (switch, protection)
+            }),
+            None => {
+                self.queue.push(switch);
+                None
+            }
+        }
+    }
+}
+
+/// A new batch for `AdminSwitch::batch`.
+pub fn new_batch() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A tweak sent to the resident (`settings_store::switch_admin`): one of a
+/// batch is named by the notice until it answers.
+pub fn batch_sent(cx: &mut App, switch: AdminSwitch) {
+    cx.default_global::<ProtectionAsk>().sent(switch);
+}
+
+/// The resident answered a tweak, whatever the answer: called first, so one
+/// stopped by System Protection is named once it waits in the queue.
+pub fn batch_answered(cx: &mut App, switch: AdminSwitch) {
+    cx.default_global::<ProtectionAsk>().answered(switch);
+}
+
+/// Queues a tweak for the System Protection notice, or sends it again as
+/// already chosen for its batch.
 pub fn ask_protection(cx: &mut App, switch: AdminSwitch) {
     if cx.try_global::<ProtectionAsk>().is_none() {
         cx.set_global(ProtectionAsk::default());
     }
-    cx.global_mut::<ProtectionAsk>().0.push(switch);
+    if let Some((switch, protection)) = cx.global_mut::<ProtectionAsk>().stop(switch) {
+        settings_store::switch_admin(cx, switch, protection);
+    }
 }
 
 fn protection_asked(cx: &App) -> Option<AdminSwitch> {
-    cx.try_global::<ProtectionAsk>()?.0.first().copied()
+    cx.try_global::<ProtectionAsk>()?.queue.first().copied()
 }
 
 /// System Protection is off: "Turn it on and continue", "Continue without" or
@@ -632,11 +766,24 @@ pub fn protection_dialog(
     }
     let switch = protection_asked(cx)?;
     let p = ui.p;
-    let title = crate::optimize_page::tweak_text(switch.id, settings(cx).language).0;
+    let language = settings(cx).language;
+    // Every tweak the choice covers, those the resident still has included.
+    let named = cx.global::<ProtectionAsk>().named();
+    let text = if named.len() > 1 {
+        let names: Vec<_> = named
+            .iter()
+            .map(|&id| crate::optimize_page::tweak_text(id, language).0)
+            .collect();
+        format!("{} {}", tr.protection_text_many, names.join(", "))
+    } else {
+        let title = crate::optimize_page::tweak_text(switch.id, language).0;
+        format!("{} {}", tr.protection_text, title)
+    };
     let choose = move |protection: Option<Protection>| {
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            cx.global_mut::<ProtectionAsk>().0.remove(0);
-            if let Some(protection) = protection {
+            let next = new_batch();
+            let sent = cx.global_mut::<ProtectionAsk>().choose(protection, next);
+            for (switch, protection) in sent {
                 settings_store::switch_admin(cx, switch, protection);
             }
             cx.refresh_windows();
@@ -667,12 +814,11 @@ pub fn protection_dialog(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(
-                    body_text(format!("{} {}", tr.protection_text, title), &p).text_color(p.text),
-                ),
+                .child(body_text(text, &p).text_color(p.text)),
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .flex_shrink_0()
@@ -810,6 +956,7 @@ pub fn dialog(
         })
         .child(
             h_flex()
+                .flex_wrap()
                 .gap_2()
                 .justify_end()
                 .flex_shrink_0()
@@ -851,11 +998,11 @@ mod elsewhere_tests {
     #[test]
     fn only_lines_of_other_windows_are_told() {
         let log = concat!(
-            r#"{"kind":"apply_tweak","what":"long_paths","from":"mine"}"#,
+            r#"{"kind":"apply_tweak","what":"long_paths","ok":true,"from":"mine"}"#,
             "\n",
-            r#"{"kind":"restore_tweak","what":"long_paths","from":"other"}"#,
+            r#"{"kind":"restore_tweak","what":"long_paths","ok":true,"from":"other"}"#,
             "\n",
-            r#"{"kind":"cleanup_run","what":[],"from":""}"#,
+            r#"{"kind":"cleanup_run","what":[],"ok":true,"from":""}"#,
             "\n",
             "not json\n",
         );
@@ -863,5 +1010,204 @@ mod elsewhere_tests {
         assert_eq!(told.len(), 2);
         assert_eq!(told[0]["from"], "other");
         assert_eq!(told[1]["from"], "");
+    }
+
+    #[test]
+    fn failed_requests_of_other_windows_are_not_told() {
+        let log = concat!(
+            r#"{"kind":"apply_tweak","what":"long_paths","ok":false,"err":"protection_off","from":"other"}"#,
+            "\n",
+            r#"{"kind":"devices_remove","what":2,"ok":false,"from":""}"#,
+            "\n",
+            r#"{"kind":"restore_tweak","what":"long_paths","from":"other"}"#,
+            "\n",
+            r#"{"kind":"cleanup_run","what":[],"ok":"true","from":"other"}"#,
+            "\n",
+            r#"{"kind":"apply_tweak","what":"long_paths","ok":true,"from":"other"}"#,
+            "\n",
+        );
+        let told = foreign_lines(log, "mine");
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["kind"], "apply_tweak");
+        assert_eq!(told[0]["ok"], true);
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::{Protection, TweakAction, TweakRequest, tweak_request};
+
+    fn request(action: TweakAction) -> TweakRequest {
+        TweakRequest {
+            key: "long_paths",
+            action,
+            point: "before".into(),
+            reply: futures::channel::oneshot::channel().0,
+        }
+    }
+
+    #[test]
+    fn the_window_only_applies_or_restores() {
+        let (kind, fields) = tweak_request(&request(TweakAction::Apply(Protection::Skip)));
+        assert_eq!(kind, "apply_tweak");
+        assert_eq!(fields["tweak_id"], "long_paths");
+        assert_eq!(fields["without_restore_point"], true);
+        assert_eq!(fields["enable_protection"], false);
+        assert_eq!(fields["restore_point"], "before");
+        let (kind, fields) = tweak_request(&request(TweakAction::Restore));
+        assert_eq!(kind, "restore_tweak");
+        assert_eq!(fields["tweak_id"], "long_paths");
+    }
+}
+
+#[cfg(test)]
+mod protection_tests {
+    use super::{AdminSwitch, Protection, ProtectionAsk};
+    use afla_core::tweaks::TweakId;
+
+    fn switch(index: usize, batch: Option<u32>) -> AdminSwitch {
+        AdminSwitch {
+            id: TweakId::ALL[index],
+            on: true,
+            was_on: Some(false),
+            remember: true,
+            batch,
+        }
+    }
+
+    fn ids(switches: &[AdminSwitch]) -> Vec<(TweakId, Option<u32>)> {
+        switches.iter().map(|switch| (switch.id, switch.batch)).collect()
+    }
+
+    fn sent(list: &[(AdminSwitch, Protection)]) -> Vec<(TweakId, Option<u32>, Protection)> {
+        list.iter()
+            .map(|(switch, protection)| (switch.id, switch.batch, *protection))
+            .collect()
+    }
+
+    fn queued(switches: &[AdminSwitch]) -> ProtectionAsk {
+        let mut ask = ProtectionAsk::default();
+        for &switch in switches {
+            assert!(ask.stop(switch).is_none());
+        }
+        ask
+    }
+
+    #[test]
+    fn one_choice_covers_the_whole_batch() {
+        let (a, alone, b) = (switch(0, Some(1)), switch(1, None), switch(2, Some(1)));
+        let mut ask = queued(&[a, alone, b]);
+        assert_eq!(ids(&ask.covered()), ids(&[a, b]));
+        let list = ask.choose(Some(Protection::Skip), 9);
+        assert_eq!(
+            sent(&list),
+            vec![
+                (a.id, Some(1), Protection::Skip),
+                (b.id, Some(1), Protection::Skip),
+            ]
+        );
+        assert_eq!(ids(&ask.queue), ids(&[alone]));
+        // A tweak of the batch the resident answers later goes on the same way.
+        let late = ask.stop(switch(3, Some(1)));
+        assert_eq!(
+            sent(late.as_slice()),
+            vec![(TweakId::ALL[3], Some(1), Protection::Skip)]
+        );
+        assert_eq!(ids(&ask.queue), ids(&[alone]));
+    }
+
+    #[test]
+    fn turning_protection_on_goes_with_the_first_only() {
+        let (a, b) = (switch(0, Some(1)), switch(1, Some(1)));
+        let mut ask = queued(&[a, b]);
+        let list = ask.choose(Some(Protection::Enable), 7);
+        assert_eq!(
+            sent(&list),
+            vec![
+                (a.id, Some(1), Protection::Enable),
+                (b.id, Some(7), Protection::Ask),
+            ]
+        );
+        assert!(ask.queue.is_empty());
+        let late = ask.stop(switch(2, Some(1)));
+        assert_eq!(
+            sent(late.as_slice()),
+            vec![(TweakId::ALL[2], Some(7), Protection::Ask)]
+        );
+        // Turning it on failed: those sent with Ask are asked about again,
+        // once for all, never sent again on their own.
+        assert!(ask.stop(switch(1, Some(7))).is_none());
+        assert!(ask.stop(switch(2, Some(7))).is_none());
+        assert_eq!(ids(&ask.covered()), ids(&[switch(1, Some(7)), switch(2, Some(7))]));
+    }
+
+    #[test]
+    fn cancel_drops_the_whole_batch() {
+        let (a, b, alone) = (switch(0, Some(1)), switch(1, Some(1)), switch(2, None));
+        let mut ask = queued(&[a, b, alone]);
+        assert!(ask.choose(None, 5).is_empty());
+        assert_eq!(ids(&ask.queue), ids(&[alone]));
+        assert!(ask.stop(switch(3, Some(1))).is_none());
+        assert_eq!(ids(&ask.queue), ids(&[alone]));
+    }
+
+    #[test]
+    fn tweaks_outside_a_batch_are_asked_about_one_at_a_time() {
+        let (one, two, batched) = (switch(0, None), switch(1, None), switch(2, Some(4)));
+        let mut ask = queued(&[one, two, batched]);
+        assert_eq!(ids(&ask.covered()), ids(&[one]));
+        let list = ask.choose(Some(Protection::Enable), 5);
+        assert_eq!(sent(&list), vec![(one.id, None, Protection::Enable)]);
+        assert_eq!(ids(&ask.queue), ids(&[two, batched]));
+        assert!(ask.chosen.is_empty());
+        assert!(ask.stop(switch(3, None)).is_none());
+        assert_eq!(ask.queue.len(), 3);
+        // A batch behind them keeps its own question.
+        assert!(ask.choose(None, 6).is_empty());
+        assert_eq!(ids(&ask.covered()), ids(&[batched]));
+    }
+
+    #[test]
+    fn the_notice_names_the_tweaks_the_resident_still_has() {
+        let (a, b, c) = (switch(0, Some(1)), switch(1, Some(1)), switch(2, Some(1)));
+        let other = switch(3, Some(2));
+        let mut ask = ProtectionAsk::default();
+        for switch in [a, b, c, other] {
+            ask.sent(switch);
+        }
+        // The first answer stops; the others are still at the resident, and
+        // the choice will cover them too.
+        ask.answered(a);
+        assert!(ask.stop(a).is_none());
+        assert_eq!(ask.named(), vec![a.id, b.id, c.id]);
+        // One that answered otherwise (done or failed) is no longer covered.
+        ask.answered(b);
+        assert_eq!(ask.named(), vec![a.id, c.id]);
+        // One that stopped too is named once.
+        ask.answered(c);
+        assert!(ask.stop(c).is_none());
+        assert_eq!(ask.named(), vec![a.id, c.id]);
+        let list = ask.choose(Some(Protection::Skip), 9);
+        assert_eq!(
+            sent(&list),
+            vec![(a.id, Some(1), Protection::Skip), (c.id, Some(1), Protection::Skip)]
+        );
+        // Another batch keeps its own question, with only its own tweaks.
+        ask.answered(other);
+        assert!(ask.stop(other).is_none());
+        assert_eq!(ask.named(), vec![other.id]);
+        assert!(ask.waiting.is_empty());
+    }
+
+    #[test]
+    fn a_tweak_outside_a_batch_is_named_alone() {
+        let (alone, batched) = (switch(0, None), switch(1, Some(3)));
+        let mut ask = ProtectionAsk::default();
+        ask.sent(alone);
+        ask.sent(batched);
+        ask.answered(alone);
+        assert!(ask.stop(alone).is_none());
+        assert_eq!(ask.named(), vec![alone.id]);
+        assert_eq!(ask.waiting.get(&3), Some(&vec![batched.id]));
     }
 }

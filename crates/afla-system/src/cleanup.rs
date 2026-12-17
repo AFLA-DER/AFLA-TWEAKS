@@ -435,7 +435,9 @@ fn quiet_run(exe: &Path, modules: Option<&Path>, args: &[&str]) -> Result<String
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(modules) = modules {
-        command.env("PSModulePath", modules);
+        // Windows PowerShell with the administrator: nothing the user's
+        // account set may make .NET load code into it.
+        crate::leftovers::without_dotnet_hooks(&mut command).env("PSModulePath", modules);
     }
     #[cfg(windows)]
     {

@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use afla_core::log::LogTag;
-use afla_system::display::{self, Monitor, RateError};
+use afla_system::display::{self, Monitor, RateError, Switched};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -156,17 +156,66 @@ impl AflaApp {
         self.apply_change(monitor.device.clone(), monitor.name.clone(), Mode::of(monitor), target, cx);
     }
 
-    /// "Keep": the pending change stays.
+    /// "Keep": the pending change stays, saved as the mode Windows starts
+    /// with. Saved off the window thread, as `apply_change` switches; if
+    /// Windows does not save it, the change still waits for "Keep".
     fn keep_change(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.hardware.pending.take() else {
+        if self.hardware.busy {
+            return;
+        }
+        let Some(pending) = &self.hardware.pending else {
             return;
         };
-        let text = crate::i18n::tr(cx)
-            .hw_kept
-            .replace("{name}", &pending.name)
-            .replace("{value}", &pending.label());
-        settings_store::set_notice_in(cx, LogTag::Windows, text, true);
+        let (device, name, mode, value) = (
+            pending.device.clone(),
+            pending.name.clone(),
+            pending.mode,
+            pending.label(),
+        );
+        self.hardware.busy = true;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    display::keep_mode(&device, mode.width, mode.height, mode.hz)
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.hardware.busy = false;
+                let tr = crate::i18n::tr(cx);
+                let (text, ok) = match result {
+                    // Saved, for the next start too when Windows asks for a restart:
+                    // the mode is already in use.
+                    Ok(_) => {
+                        app.hardware.pending = None;
+                        (
+                            tr.hw_kept
+                                .replace("{name}", &name)
+                                .replace("{value}", &value),
+                            true,
+                        )
+                    }
+                    // Not "the monitor does not accept it": the mode is in use.
+                    Err(error) => {
+                        let code = match error {
+                            RateError::Failed(code) => code,
+                            // DISP_CHANGE_BADMODE.
+                            RateError::NotSupported => -2,
+                        };
+                        (
+                            tr.hw_set_failed
+                                .replace("{name}", &name)
+                                .replace("{code}", &code.to_string()),
+                            false,
+                        )
+                    }
+                };
+                settings_store::set_notice_in(cx, LogTag::Windows, text, ok);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// "Go back", or no "Keep" in time: the mode kept before comes back.
@@ -217,9 +266,14 @@ impl AflaApp {
                         }
                         Target::Back { mode, .. } => Some(mode),
                     };
-                    let result = match mode {
-                        Some(mode) => display::set_mode(&at, mode.width, mode.height, mode.hz),
-                        None => Err(RateError::NotSupported),
+                    let result = match (target, mode) {
+                        // The mode Windows has saved: the one kept last.
+                        (Target::Back { .. }, _) => display::put_back(&at),
+                        // Tried only: saved by "Keep" alone.
+                        (_, Some(mode)) => {
+                            display::set_mode(&at, mode.width, mode.height, mode.hz)
+                        }
+                        (_, None) => Err(RateError::NotSupported),
                     };
                     (mode, result)
                 })
@@ -244,7 +298,7 @@ impl AflaApp {
                 };
                 let value = value_label(what, asked, now);
                 let (text, ok) = match (&result, target) {
-                    (Ok(()), Target::Back { timeout, .. }) => {
+                    (Ok(Switched::Now), Target::Back { timeout, .. }) => {
                         app.hardware.pending = None;
                         let text = if timeout {
                             tr.hw_back_timeout
@@ -256,7 +310,7 @@ impl AflaApp {
                             true,
                         )
                     }
-                    (Ok(()), _) => {
+                    (Ok(Switched::Now), _) => {
                         // Going back returns to the mode kept last, not to one
                         // tried and not kept.
                         let kept = app
@@ -283,6 +337,15 @@ impl AflaApp {
                             true,
                         )
                     }
+                    // Windows would switch only after a restart: nothing
+                    // changed or was saved, so nothing waits for "Keep". Not
+                    // a failure.
+                    (Ok(Switched::AtRestart), _) => (
+                        tr.hw_set_restart
+                            .replace("{name}", &name)
+                            .replace("{value}", &value),
+                        true,
+                    ),
                     (Err(RateError::NotSupported), _) => (
                         tr.hw_set_unsupported
                             .replace("{name}", &name)
@@ -296,8 +359,10 @@ impl AflaApp {
                         false,
                     ),
                 };
-                // A way back that failed leaves nothing to wait for.
-                if result.is_err() && matches!(target, Target::Back { .. }) {
+                // A way back that failed, or that waits for a restart, leaves
+                // nothing to wait for (the window puts it back again when it
+                // closes, see `display::revert_untried`).
+                if result != Ok(Switched::Now) && matches!(target, Target::Back { .. }) {
                     app.hardware.pending = None;
                 }
                 settings_store::set_notice_in(cx, LogTag::Windows, text, ok);
@@ -704,9 +769,12 @@ fn keep_box(
     let fill = if ui.m.off() || left.is_zero() {
         fill.into_any_element()
     } else {
+        // GPUI times the animation from its first frame and ends it when this
+        // duration has passed, so the duration is the whole `KEEP_FOR`, never
+        // the time left at this render, which would end it halfway.
         fill.with_animation(
             ElementId::Name(format!("hw-keep-{}", pending.seq).into()),
-            Animation::new(left),
+            Animation::new(KEEP_FOR),
             move |fill, _| fill.w(relative(share())),
         )
         .into_any_element()
