@@ -95,6 +95,14 @@ pub fn bring_forward(pid: u32) -> bool {
     imp::bring_forward(pid)
 }
 
+/// The window in front of the user belongs to the calling thread. A window
+/// that is its thread's active one (what GPUI calls active) is in front only
+/// when this holds too: Windows can keep a new window from the front while
+/// still making it its thread's active window.
+pub fn foreground_is_this_thread() -> bool {
+    imp::foreground_is_this_thread()
+}
+
 /// How long adding the icon is tried again after it first failed.
 const RETRY_FOR: Duration = Duration::from_secs(60);
 /// WS_EX_TOOLWINDOW: GPUI's popups, the tray menu among them, and the icon's
@@ -151,7 +159,8 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE,
-        GWLP_USERDATA, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowLongW,
+        GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW,
+        GetWindowLongW,
         GetWindowThreadProcessId, HICON, IMAGE_ICON, IsIconic, IsWindowVisible, KillTimer,
         LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
         RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SetForegroundWindow,
@@ -580,6 +589,16 @@ mod imp {
         unsafe { AllowSetForegroundWindow(pid) }.is_ok()
     }
 
+    pub fn foreground_is_this_thread() -> bool {
+        unsafe {
+            let front = GetForegroundWindow();
+            // No window in front (a locked or switched desktop) belongs to no one.
+            !front.is_invalid()
+                && GetWindowThreadProcessId(front, None)
+                    == windows::Win32::System::Threading::GetCurrentThreadId()
+        }
+    }
+
     pub fn bring_forward(pid: u32) -> bool {
         struct Search {
             pid: u32,
@@ -651,6 +670,10 @@ mod imp {
     }
 
     pub fn allow_foreground(_: u32) -> bool {
+        false
+    }
+
+    pub fn foreground_is_this_thread() -> bool {
         false
     }
 
@@ -743,6 +766,11 @@ mod tests {
     #[test]
     fn passing_the_foreground_to_no_process_does_not_panic() {
         let _ = allow_foreground(0);
+    }
+
+    #[test]
+    fn a_thread_without_windows_is_never_in_front() {
+        assert!(!std::thread::spawn(foreground_is_this_thread).join().unwrap());
     }
 
     #[cfg(windows)]

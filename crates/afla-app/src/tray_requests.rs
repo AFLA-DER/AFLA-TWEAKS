@@ -2,6 +2,8 @@
 //! page) or end the app. The request waits in a global until app.rs, which
 //! observes it, takes it.
 
+use std::cell::Cell;
+
 use afla_core::tray::OpenPage;
 use gpui_kit::*;
 
@@ -15,9 +17,11 @@ pub enum Ask {
     Exit,
 }
 
-/// The request the main window has not taken yet.
+/// The request the main window has not taken yet. In a cell, taken through
+/// `take`: `global_mut` would tell the observers again, and the window's
+/// observer would be called back for ever.
 #[derive(Default)]
-pub struct WindowAsk(pub Option<Ask>);
+pub struct WindowAsk(Cell<Option<Ask>>);
 impl Global for WindowAsk {}
 
 /// The main window is closing: an exit that arrives now is ignored.
@@ -27,7 +31,13 @@ impl Global for Closing {}
 
 /// Hands `ask` to the main window.
 pub fn ask(cx: &mut App, ask: Ask) {
-    cx.set_global(WindowAsk(Some(ask)));
+    cx.set_global(WindowAsk(Cell::new(Some(ask))));
+}
+
+/// The request waiting for the main window, once. Tells no observer.
+pub fn take(cx: &App) -> Option<Ask> {
+    cx.try_global::<WindowAsk>()
+        .and_then(|waiting| waiting.0.take())
 }
 
 /// The page as the resident names it: only Settings has a name there.

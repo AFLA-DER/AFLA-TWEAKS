@@ -734,7 +734,7 @@ impl AflaApp {
         let ask_subscription = cx.observe_global_in::<crate::tray_requests::WindowAsk>(
             window,
             |this: &mut Self, window, cx| {
-                let Some(ask) = cx.global_mut::<crate::tray_requests::WindowAsk>().0.take() else {
+                let Some(ask) = crate::tray_requests::take(cx) else {
                     return;
                 };
                 let closing = cx

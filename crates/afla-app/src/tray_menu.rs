@@ -138,7 +138,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             let activation = cx.observe_window_activation(window, |menu, window, _| {
-                if window.is_window_active() {
+                if in_front(window) {
                     menu.activated = true;
                 } else if menu.activated {
                     window.remove_window();
@@ -180,6 +180,13 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         })
         .detach();
     }
+}
+
+/// The menu is the window in front of the user. GPUI's "active" alone is not
+/// enough: a menu Windows kept from the front is still its thread's active
+/// window, and would never close.
+fn in_front(window: &Window) -> bool {
+    window.is_window_active() && afla_system::tray::foreground_is_this_thread()
 }
 
 /// Closes a menu; one already closed is left alone.
@@ -339,7 +346,7 @@ impl Render for TrayMenu {
                 cx.spawn_in(window, async move |menu, cx| {
                     cx.background_executor().timer(ACTIVATION_WAIT).await;
                     menu.update_in(cx, |menu, window, _| {
-                        if !menu.activated && !window.is_window_active() {
+                        if !menu.activated && !in_front(window) {
                             eprintln!("tray-menu: never active, closed");
                             window.remove_window();
                         }
