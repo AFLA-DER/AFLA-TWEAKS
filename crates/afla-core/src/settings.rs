@@ -47,6 +47,16 @@ pub enum UiMode {
     Pro,
 }
 
+/// What the window's X does: keep AFLA TWEAKS in the notification area, or
+/// end it, icon included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseAction {
+    #[default]
+    Background,
+    Exit,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnimationLevel {
@@ -294,6 +304,16 @@ fn glow_from_json<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u
     })
 }
 
+/// Reads what the window's X does. An unknown value, of any shape, gives
+/// Background and keeps the other settings: the whole value is read first,
+/// so the rest of the file still parses.
+fn close_action_from_json<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CloseAction, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// A key combination such as Ctrl+B. Written in settings as "ctrl-b".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortcut {
@@ -536,6 +556,13 @@ pub struct Settings {
     pub start_with_windows: bool,
     /// ...and then opens minimized in the taskbar, without the focus.
     pub start_in_background: bool,
+    /// What the window's X does: AFLA TWEAKS stays in the notification area
+    /// (the default), or ends, icon included.
+    #[serde(deserialize_with = "close_action_from_json")]
+    pub close_action: CloseAction,
+    /// The notice "AFLA TWEAKS is still running" was shown: the first time
+    /// the X kept the app running. Missing in older files, so it reads false.
+    pub tray_hint_shown: bool,
     pub refresh_ms: u32,
     pub sidebar: SidebarMode,
     /// Width of the full side menu in pixels, set by dragging its edge.
@@ -608,6 +635,8 @@ impl Default for Settings {
             smooth_scroll: false,
             start_with_windows: false,
             start_in_background: true,
+            close_action: CloseAction::Background,
+            tray_hint_shown: false,
             refresh_ms: 1000,
             sidebar: SidebarMode::default(),
             sidebar_width: SIDEBAR_WIDTH_DEFAULT,
@@ -802,6 +831,8 @@ mod tests {
             smooth_scroll: true,
             start_with_windows: true,
             start_in_background: false,
+            close_action: CloseAction::Exit,
+            tray_hint_shown: true,
             refresh_ms: 2000,
             sidebar: SidebarMode::Floating,
             sidebar_width: 300,
@@ -929,6 +960,43 @@ mod tests {
         assert_eq!(wide.sidebar_width, SIDEBAR_WIDTH_MAX);
         let narrow = Settings::from_json(r#"{ "sidebar_width": 40 }"#);
         assert_eq!(narrow.sidebar_width, SIDEBAR_WIDTH_MIN);
+    }
+
+    #[test]
+    fn the_x_keeps_the_app_running_and_the_hint_is_not_shown_yet() {
+        let settings = Settings::default();
+        assert_eq!(settings.close_action, CloseAction::Background);
+        assert!(!settings.tray_hint_shown);
+        let json = settings.to_json();
+        assert!(json.contains(r#""close_action": "background""#));
+        assert!(json.contains(r#""tray_hint_shown": false"#));
+    }
+
+    #[test]
+    fn older_files_get_the_close_action_defaults() {
+        let old = Settings::from_json(r#"{ "language": "en", "start_with_windows": true }"#);
+        assert_eq!(old.close_action, CloseAction::Background);
+        assert!(!old.tray_hint_shown);
+        assert_eq!(old.language, Language::En);
+        assert!(old.start_with_windows);
+        let exit = Settings::from_json(r#"{ "close_action": "exit", "tray_hint_shown": true }"#);
+        assert_eq!(exit.close_action, CloseAction::Exit);
+        assert!(exit.tray_hint_shown);
+        let background = Settings::from_json(r#"{ "close_action": "background" }"#);
+        assert_eq!(background.close_action, CloseAction::Background);
+    }
+
+    #[test]
+    fn an_unknown_close_action_resets_only_itself() {
+        for value in [r#""banana""#, "42", "-1", "null", "true", "[1, 2]", r#"{ "x": 1 }"#] {
+            let settings = Settings::from_json(&format!(
+                r#"{{ "mode": "pro", "close_action": {value}, "language": "en", "tray_hint_shown": true }}"#
+            ));
+            assert_eq!(settings.close_action, CloseAction::Background, "{value}");
+            assert_eq!(settings.mode, UiMode::Pro, "{value}");
+            assert_eq!(settings.language, Language::En, "{value}");
+            assert!(settings.tray_hint_shown, "{value}");
+        }
     }
 }
 

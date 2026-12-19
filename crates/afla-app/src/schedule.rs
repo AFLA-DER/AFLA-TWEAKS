@@ -43,7 +43,8 @@ pub struct AppSchedule(pub ScheduleFile);
 impl Global for AppSchedule {}
 
 /// The app was started by Windows: a scheduled task (`--scheduled`) or at
-/// sign-in ("Start with Windows", `--startup`).
+/// sign-in ("Start with Windows": the window its launcher opens, with
+/// `--signed-in`; `--startup` in older versions).
 pub struct ScheduledStart(pub bool);
 impl Global for ScheduledStart {}
 
@@ -241,17 +242,33 @@ pub fn windows_notice(cx: &mut App, title: String, text: String) {
     );
     let icon = data_dir().map(|dir| dir.join("notification-icon.png"));
     cx.background_executor()
-        .spawn(async move {
-            if let Some(icon) = &icon
-                && !icon.exists()
-            {
-                let _ = std::fs::write(icon, include_bytes!("../../../assets/icon-256.png"));
-            }
-            if let Err(error) = afla_system::toast::show(&title, &text, icon.as_deref()) {
-                eprintln!("Windows notification not shown: {error}");
-            }
-        })
+        .spawn(async move { show_notice(icon.as_deref(), &title, &text) })
         .detach();
+}
+
+/// Like `windows_notice`, but shown before it returns, on the calling thread:
+/// for a process about to end, where a detached task would die with it.
+pub fn windows_notice_now(cx: &mut App, title: String, text: String) {
+    crate::logs::info(
+        cx,
+        afla_core::log::LogTag::Notifications,
+        format!("{title}: {text}"),
+    );
+    let icon = data_dir().map(|dir| dir.join("notification-icon.png"));
+    show_notice(icon.as_deref(), &title, &text);
+}
+
+/// Writes the app's icon for Windows when it is missing, then shows the
+/// notification.
+fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str) {
+    if let Some(icon) = icon
+        && !icon.exists()
+    {
+        let _ = std::fs::write(icon, include_bytes!("../../../assets/icon-256.png"));
+    }
+    if let Err(error) = afla_system::toast::show(title, text, icon) {
+        eprintln!("Windows notification not shown: {error}");
+    }
 }
 
 /// Starts what is due: notices before put-off jobs, the jobs, then the
@@ -404,7 +421,8 @@ pub fn sync_tasks(cx: &mut App) {
     let exe = exe.to_string_lossy().to_string();
     let auto = file(cx).auto;
     let jobs = file(cx).later.clone();
-    let starts_with_windows = settings(cx).start_with_windows;
+    let s = settings(cx);
+    let logon_check = keeps_logon_check(s.start_with_windows, s.start_in_background);
     let tr = crate::i18n::tr(cx);
     let (now, offset) = (now(), local_offset());
     let work = cx.background_executor().spawn(async move {
@@ -426,10 +444,11 @@ pub fn sync_tasks(cx: &mut App) {
                 minutes: auto.minutes,
             })
             .and_then(|()| set_logon_start(None)),
-            // With "Start with Windows" on, that start does the check.
+            // When "Start with Windows" opens the window at sign-in, that
+            // window does the check; otherwise this value starts one for it.
             (true, Every::Logon) => {
                 delete_task(CHECK_TASK);
-                set_logon_start((!starts_with_windows).then_some(logon.as_str()))
+                set_logon_start(logon_check.then_some(logon.as_str()))
             }
             // "When the app starts" needs nothing from Windows.
             (false, _) | (true, Every::AppStart) => {
@@ -493,9 +512,23 @@ pub fn sync_tasks(cx: &mut App) {
     .detach();
 }
 
-/// Makes the user's Run key match "Start with Windows" (and "in background").
-/// Called when those settings change, from anywhere (Ctrl + Z and backups
-/// too), and once at startup, which also follows the app if it moved.
+/// Whether "at sign-in" checks need their own Run value. Not when "Start with
+/// Windows" opens the window at sign-in (background off): that window checks.
+/// In the background only the icon starts, so the value stays.
+fn keeps_logon_check(start_with_windows: bool, start_in_background: bool) -> bool {
+    !start_with_windows || start_in_background
+}
+
+/// The Run value of "Start with Windows", or none when it is off: the
+/// launcher, which reads "Start in background" from the settings itself.
+fn startup_command(s: &Settings, exe: &str) -> Option<String> {
+    s.start_with_windows.then(|| afla_core::tray::autostart_command(exe))
+}
+
+/// Makes the user's Run key match "Start with Windows". Called when it or "in
+/// background" changes (the "at sign-in" check depends on both), from
+/// anywhere (Ctrl + Z and backups too), and once at startup, which also
+/// follows the app if it moved and rewrites the value of older versions.
 pub fn sync_startup(cx: &mut App) {
     if !touches_windows() {
         return;
@@ -503,19 +536,7 @@ pub fn sync_startup(cx: &mut App) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let s = settings(cx);
-    let command = s.start_with_windows.then(|| {
-        let mut command = format!(
-            "\"{}\" {}",
-            exe.display(),
-            afla_system::schedule::STARTUP_ARG
-        );
-        if s.start_in_background {
-            command.push(' ');
-            command.push_str(afla_system::schedule::BACKGROUND_ARG);
-        }
-        command
-    });
+    let command = startup_command(&settings(cx), &exe.display().to_string());
     let tr = crate::i18n::tr(cx);
     let work = cx
         .background_executor()
@@ -528,7 +549,7 @@ pub fn sync_startup(cx: &mut App) {
         }
     })
     .detach();
-    // "At sign-in" checks ride on this start while it is on.
+    // "At sign-in" checks ride on this start while it opens the window.
     let auto = file(cx).auto;
     if auto.enabled && auto.every == Every::Logon {
         sync_tasks(cx);
@@ -1362,5 +1383,44 @@ impl AflaApp {
             };
         });
         self.navigate(crate::pages::Page::Programs, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keeps_logon_check, startup_command};
+    use afla_core::settings::Settings;
+    use afla_core::tray::autostart_command;
+
+    #[test]
+    fn the_sign_in_check_keeps_its_value_unless_the_window_opens_at_sign_in() {
+        assert!(keeps_logon_check(false, false));
+        assert!(keeps_logon_check(false, true));
+        // Only the icon starts: the value opens the window for the check.
+        assert!(keeps_logon_check(true, true));
+        // The launcher opens the window, and that window checks.
+        assert!(!keeps_logon_check(true, false));
+    }
+
+    #[test]
+    fn start_with_windows_writes_the_launcher_whatever_the_background() {
+        let exe = r"D:\App\AFLA TWEAKS\afla-tweaks.exe";
+        for start_in_background in [false, true] {
+            let off = Settings {
+                start_with_windows: false,
+                start_in_background,
+                ..Settings::default()
+            };
+            assert_eq!(startup_command(&off, exe), None);
+            let on = Settings {
+                start_with_windows: true,
+                ..off
+            };
+            assert_eq!(startup_command(&on, exe), Some(autostart_command(exe)));
+            assert_eq!(
+                startup_command(&on, exe).as_deref(),
+                Some(r#""D:\App\AFLA TWEAKS\afla-tweaks.exe" --resident"#)
+            );
+        }
     }
 }

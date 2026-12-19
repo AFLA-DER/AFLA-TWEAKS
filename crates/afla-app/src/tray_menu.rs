@@ -1,0 +1,507 @@
+//! The menu of the icon by the clock: a small window of its own, with three
+//! rows (open the app, Settings, exit) in a floating panel, opened beside the
+//! click on that click's monitor.
+//!
+//! It closes when it stops being the active window (a click elsewhere), on Esc,
+//! on a click around the panel, and after a row's action. A menu that never
+//! became active (Windows refused it the foreground) closes by itself after a
+//! second, since a click elsewhere could not reach it.
+//!
+//! It logs on standard error how long it took to show from the click
+//! (`tray-menu visible <ms> ms <cold|warm>`), read by `tools\measure.ps1`.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use afla_core::tray::{Monitor, now_us, popup_bounds};
+use gpui_kit::assets::IconName;
+use gpui_kit::*;
+
+use crate::motion::Motion;
+use crate::theme::{Palette, REM_PX, TEXT_PX};
+use crate::widgets::{Hover, HoverHost, Ui, floating_panel, menu_row, text_px};
+
+/// Width of the panel at 100% text size, as in the design catalog.
+const PANEL_WIDTH: f32 = 260.;
+/// Height of a row at 100% text size (`widgets::menu_row`).
+const ROW_HEIGHT: f32 = 36.;
+/// The panel's padding and the gap between its rows at 100% text size
+/// (`widgets::floating_panel`: `p_1`, `gap_0p5`).
+const PANEL_PADDING: f32 = 4.;
+const ROW_GAP: f32 = 2.;
+/// The panel's border, which does not grow with the text.
+const PANEL_BORDER: f32 = 1.;
+/// How many rows the menu has: `render` builds exactly this many, and the
+/// window is sized for them.
+const MENU_ROWS: usize = 3;
+/// Room around the panel for its glow and shadow, in logical pixels: a window
+/// draws nothing outside itself. The glow (48 px blur) is cut where it has
+/// faded to about a tenth; a wider margin would cover more of the taskbar.
+const GLOW_MARGIN: f32 = 32.;
+/// How long, after its first frame, a menu may stay without having been the
+/// active window before it closes by itself.
+const ACTIVATION_WAIT: Duration = Duration::from_secs(1);
+
+/// What the rows do. A click closes the menu and runs its row's action before
+/// the menu's window is gone, so a process that started only for the menu can
+/// open the main window without first running out of windows (and quitting).
+pub struct MenuActions {
+    pub open: Rc<dyn Fn(&mut App)>,
+    pub settings: Rc<dyn Fn(&mut App)>,
+    pub exit: Rc<dyn Fn(&mut App)>,
+}
+
+/// The menu on screen, if any: a new one closes it.
+#[derive(Default)]
+struct OpenMenu(Option<AnyWindowHandle>);
+impl Global for OpenMenu {}
+
+struct TrayMenu {
+    actions: Rc<MenuActions>,
+    /// When the click happened, in microseconds since the Unix epoch.
+    at_us: u64,
+    /// This process started for the menu, so GPUI started with it.
+    cold: bool,
+    drawn: bool,
+    /// The menu has been the active window: losing that closes it.
+    activated: bool,
+    /// Holds the keyboard, for Esc.
+    focus: FocusHandle,
+    hover: Hover,
+    scroll: ScrollHandle,
+    _activation: Subscription,
+}
+
+impl HoverHost for TrayMenu {
+    fn hover_mut(&mut self) -> &mut Hover {
+        &mut self.hover
+    }
+}
+
+/// Opens the menu for a click at `anchor` (physical pixels): beside it, inside
+/// the work area of its monitor, at that monitor's scale. A menu already open
+/// closes. `at_us` is when the click happened (now when not given).
+pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuActions) {
+    let at_us = at_us.unwrap_or_else(now_us);
+    let old = cx.try_global::<OpenMenu>().and_then(|menu| menu.0);
+    // Cold: no window but an old menu, so this process started for the menu.
+    let cold = cx.windows().iter().all(|window| Some(*window) == old);
+    let text_factor = crate::settings_store::settings(cx).text_factor();
+    let placed = afla_system::tray::monitor_at(anchor.0, anchor.1).and_then(|monitor| {
+        // GPUI names each display by its HMONITOR, as monitor_at names the
+        // monitor (gpui-pre-windows display.rs: display_id_for_monitor).
+        let id = DisplayId::new(monitor.id as u64);
+        let display = cx
+            .displays()
+            .into_iter()
+            .find(|display| display.id() == id)?;
+        let bounds = menu_bounds(
+            anchor,
+            &monitor,
+            f32::from(display.bounds().size.width),
+            text_factor,
+        );
+        Some((id, bounds))
+    });
+    let placed = placed.or_else(|| {
+        // Only if the click's monitor is unknown to Windows or to GPUI: the
+        // corner of a screen's work area, where the clock usually is.
+        eprintln!("tray-menu: no monitor for {anchor:?}, opening in a corner");
+        let display = fallback_display(cx)?;
+        Some((
+            display.id(),
+            corner_bounds(display.visible_bounds(), panel_size(text_factor)),
+        ))
+    });
+    let Some((display_id, bounds)) = placed else {
+        eprintln!("tray-menu: no screen to open on");
+        close_old(old, cx);
+        return;
+    };
+    // Its own window, not gpui_kit::open_window: gpui-kit's root paints an
+    // opaque background, which would cut the panel's glow.
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        display_id: Some(display_id),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    let actions = Rc::new(actions);
+    let opened = cx.open_window(options, |window, cx| {
+        cx.new(|cx: &mut Context<TrayMenu>| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            let activation = cx.observe_window_activation(window, |menu, window, _| {
+                if window.is_window_active() {
+                    menu.activated = true;
+                } else if menu.activated {
+                    window.remove_window();
+                }
+            });
+            TrayMenu {
+                actions,
+                at_us,
+                cold,
+                drawn: false,
+                activated: false,
+                focus,
+                hover: Hover::default(),
+                scroll: ScrollHandle::new(),
+                _activation: activation,
+            }
+        })
+    });
+    // The old menu goes only now: closed first, it could be the process's
+    // last window, and the process would quit.
+    close_old(old, cx);
+    let handle: AnyWindowHandle = match opened {
+        Ok(handle) => handle.into(),
+        Err(error) => {
+            eprintln!("tray-menu: could not open: {error}");
+            return;
+        }
+    };
+    log_phase("opened", at_us, now_us());
+    cx.set_global(OpenMenu(Some(handle)));
+    // AFLA_DEV_MENU_AUTOCLOSE_MS=500 closes it by itself, so measured runs
+    // follow each other without a click.
+    if let Some(ms) =
+        crate::app::dev_env("AFLA_DEV_MENU_AUTOCLOSE_MS").and_then(|text| text.parse().ok())
+    {
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(ms)).await;
+            cx.update(|cx| close(handle, cx));
+        })
+        .detach();
+    }
+}
+
+/// Closes a menu; one already closed is left alone.
+fn close(handle: AnyWindowHandle, cx: &mut App) {
+    handle.update(cx, |_, window, _| window.remove_window()).ok();
+}
+
+fn close_old(old: Option<AnyWindowHandle>, cx: &mut App) {
+    if let Some(old) = old {
+        close(old, cx);
+    }
+}
+
+/// The screen for a menu whose monitor is unknown: the one AFLA_DEV_DISPLAY
+/// names, else the main one.
+fn fallback_display(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+    crate::dev_display(cx)
+        .and_then(|id| {
+            cx.displays()
+                .into_iter()
+                .find(|display| display.id() == id)
+        })
+        .or_else(|| cx.primary_display())
+}
+
+/// The panel's height at 100% text size for `rows` rows, without its border:
+/// the rows, the gaps between them and the padding above and below.
+fn rows_height(rows: usize) -> f32 {
+    rows as f32 * ROW_HEIGHT + rows.saturating_sub(1) as f32 * ROW_GAP + 2. * PANEL_PADDING
+}
+
+/// The panel's logical size at `text_factor` (the text size setting, 1 at
+/// 100%): the rows, padding and gaps grow with the text, the border does not.
+fn panel_size(text_factor: f32) -> (f32, f32) {
+    (
+        PANEL_WIDTH * text_factor,
+        rows_height(MENU_ROWS) * text_factor + 2. * PANEL_BORDER,
+    )
+}
+
+/// A monitor's scale from its width in physical pixels and in GPUI's logical
+/// pixels, rounded to a whole DPI as GPUI computes it (dpi / 96). An unusable
+/// width gives 1.
+fn display_scale(physical_width: i32, logical_width: f32) -> f32 {
+    let dpi = (physical_width as f32 / logical_width * 96.).round();
+    if dpi.is_finite() && dpi > 0. {
+        dpi / 96.
+    } else {
+        1.
+    }
+}
+
+/// The menu's window, in GPUI's logical pixels, for a click at `anchor` on
+/// `monitor`, which GPUI shows `logical_width` wide: the panel beside the click
+/// inside the work area, GLOW_MARGIN around it.
+fn menu_bounds(
+    anchor: (i32, i32),
+    monitor: &Monitor,
+    logical_width: f32,
+    text_factor: f32,
+) -> Bounds<Pixels> {
+    let scale = display_scale(monitor.rect.right - monitor.rect.left, logical_width);
+    let ((x, y), (width, height)) = popup_bounds(
+        anchor,
+        monitor,
+        panel_size(text_factor),
+        GLOW_MARGIN,
+        scale,
+    );
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+/// The menu's window in the bottom-right corner of `work` (a screen without
+/// its taskbar, in logical pixels): the panel touches the corner, the window
+/// reaches GLOW_MARGIN past the panel on every side.
+fn corner_bounds(work: Bounds<Pixels>, panel: (f32, f32)) -> Bounds<Pixels> {
+    let right = f32::from(work.origin.x + work.size.width);
+    let bottom = f32::from(work.origin.y + work.size.height);
+    Bounds::new(
+        point(
+            px(right - panel.0 - GLOW_MARGIN),
+            px(bottom - panel.1 - GLOW_MARGIN),
+        ),
+        size(
+            px(panel.0 + 2. * GLOW_MARGIN),
+            px(panel.1 + 2. * GLOW_MARGIN),
+        ),
+    )
+}
+
+/// Milliseconds from `at_us` to `now_us`; negative if the clock went back.
+fn elapsed_ms(at_us: u64, now_us: u64) -> f64 {
+    (i128::from(now_us) - i128::from(at_us)) as f64 / 1000.
+}
+
+/// One timing line on standard error, `tray-menu phase <name> <ms> ms`, with
+/// the time from the click (`at_us`) to `now_us`.
+pub(crate) fn log_phase(phase: &str, at_us: u64, now_us: u64) {
+    timing_line(&format!("tray-menu phase {phase} {:.1} ms", elapsed_ms(at_us, now_us)));
+}
+
+/// A timing line on standard error and, in development builds with
+/// AFLA_DEV_MENU_LOG=<file>, at the end of that file: a menu the resident
+/// starts has no standard error the measuring script can read.
+fn timing_line(line: &str) {
+    eprintln!("{line}");
+    if let Some(path) = crate::app::dev_env("AFLA_DEV_MENU_LOG") {
+        use std::io::Write as _;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path);
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+/// One row: the menu closes, then the row's action runs.
+fn row(
+    key: &'static str,
+    icon: IconName,
+    label: &'static str,
+    action: &Rc<dyn Fn(&mut App)>,
+    ui: &Ui,
+    cx: &mut Context<TrayMenu>,
+) -> AnyElement {
+    let action = action.clone();
+    menu_row(
+        key,
+        icon,
+        label,
+        move |_, window, cx| {
+            // The window goes once this click is handled, after the action.
+            window.remove_window();
+            action(cx);
+        },
+        ui,
+        cx,
+    )
+}
+
+impl Render for TrayMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.drawn {
+            self.drawn = true;
+            log_phase("first-render", self.at_us, now_us());
+            // Runs as the first frame is about to reach the screen.
+            cx.on_next_frame(window, |menu, window, cx| {
+                let kind = if menu.cold { "cold" } else { "warm" };
+                timing_line(&format!(
+                    "tray-menu visible {:.1} ms {kind}",
+                    elapsed_ms(menu.at_us, now_us())
+                ));
+                // A menu Windows kept from the front never becomes active, so
+                // no click elsewhere could close it: it goes by itself.
+                cx.spawn_in(window, async move |menu, cx| {
+                    cx.background_executor().timer(ACTIVATION_WAIT).await;
+                    menu.update_in(cx, |menu, window, _| {
+                        if !menu.activated && !window.is_window_active() {
+                            eprintln!("tray-menu: never active, closed");
+                            window.remove_window();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            });
+        }
+        let settings = crate::settings_store::settings(cx);
+        // What gpui-kit's root would set: the rem follows the text size.
+        window.set_rem_size(px(REM_PX * settings.text_factor()));
+        let p = *cx.global::<Palette>();
+        let tr = crate::i18n::tr(cx);
+        let m = Motion::of(cx);
+        self.hover.set_motion(m);
+        if self.hover.animating() {
+            window.request_animation_frame();
+        }
+        let ui = Ui {
+            p,
+            m,
+            hover: self.hover.clone(),
+            scroll: self.scroll.clone(),
+        };
+        let actions = self.actions.clone();
+        // Exactly MENU_ROWS rows, the number the window is sized for.
+        let rows: [_; MENU_ROWS] = [
+            ("tray-open", IconName::AppWindow, tr.tray_open, &actions.open),
+            (
+                "tray-settings",
+                IconName::Settings,
+                tr.settings_tooltip,
+                &actions.settings,
+            ),
+            ("tray-exit", IconName::Power, tr.tray_exit, &actions.exit),
+        ];
+        let rows = rows.map(|(key, icon, label, action)| row(key, icon, label, action, &ui, cx));
+        // The window is the panel plus GLOW_MARGIN on every side.
+        div()
+            .size_full()
+            .p(px(GLOW_MARGIN))
+            .track_focus(&self.focus)
+            .on_key_down(|event: &KeyDownEvent, window, _| {
+                if event.keystroke.key == "escape" {
+                    window.remove_window();
+                }
+            })
+            .text_color(p.text)
+            .font_family(settings.font.family())
+            .text_size(text_px(TEXT_PX))
+            .child(
+                floating_panel(&p)
+                    .size_full()
+                    // A click on the glow around the panel is a click
+                    // elsewhere, though it lands in this window.
+                    .on_mouse_down_out(|_, window, _| window.remove_window())
+                    .children(rows),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        GLOW_MARGIN, MENU_ROWS, corner_bounds, display_scale, elapsed_ms, menu_bounds,
+        panel_size, rows_height,
+    };
+    use afla_core::tray::{Monitor, RectPx};
+    use gpui_kit::{Bounds, point, px, size};
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RectPx {
+        RectPx {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn the_window_fits_the_panel_at_every_text_size() {
+        assert_eq!(panel_size(1.), (260., 122.));
+        assert_eq!(panel_size(2.), (520., 242.));
+        assert_eq!(panel_size(0.5), (130., 62.));
+    }
+
+    #[test]
+    fn the_window_is_as_tall_as_its_rows() {
+        // Three rows of 36 px, two 2 px gaps, 4 px padding above and below.
+        assert_eq!(MENU_ROWS, 3);
+        assert_eq!(rows_height(3), 120.);
+        // The window placed on a 100% monitor: the rows, the 1 px border on
+        // each side, and the glow margin.
+        let monitor = Monitor {
+            id: 1,
+            rect: rect(0, 0, 1920, 1080),
+            work: rect(0, 0, 1920, 1032),
+        };
+        let bounds = menu_bounds((1800, 1060), &monitor, 1920., 1.);
+        let height = rows_height(3) + 2. + 2. * GLOW_MARGIN;
+        assert_eq!(f32::from(bounds.size.height), height);
+        assert_eq!(f32::from(bounds.size.width), 260. + 2. * GLOW_MARGIN);
+    }
+
+    #[test]
+    fn the_scale_is_a_whole_dpi() {
+        assert_eq!(display_scale(1920, 1920.), 1.);
+        assert_eq!(display_scale(2400, 1920.), 1.25);
+        assert_eq!(display_scale(2880, 1920.), 1.5);
+        // 175%: GPUI's logical width is not a whole number.
+        assert_eq!(display_scale(3840, 3840. / 1.75), 1.75);
+        // An unusable width counts as 100%.
+        assert_eq!(display_scale(1920, 0.), 1.);
+        assert_eq!(display_scale(0, 1920.), 1.);
+    }
+
+    #[test]
+    fn the_menu_opens_beside_the_click_flush_with_the_taskbar() {
+        // 1920x1080 logical at 150%, taskbar at the bottom, a right click on
+        // an icon near the clock.
+        let monitor = Monitor {
+            id: 7,
+            rect: rect(0, 0, 2880, 1620),
+            work: rect(0, 0, 2880, 1548),
+        };
+        let bounds = menu_bounds((2700, 1590), &monitor, 1920., 1.);
+        let (panel_x, panel_y) = (
+            f32::from(bounds.origin.x) + GLOW_MARGIN,
+            f32::from(bounds.origin.y) + GLOW_MARGIN,
+        );
+        // The panel (390x183 physical) is pushed left from the screen's edge
+        // and sits on the taskbar.
+        assert_eq!((panel_x * 1.5, panel_y * 1.5), (2490., 1365.));
+        assert_eq!((panel_y + 122.) * 1.5, 1548.);
+        // GPUI keeps the bounds only when their centre is on the given screen.
+        let centre = bounds.center();
+        let centre = (
+            (f32::from(centre.x) * 1.5) as i32,
+            (f32::from(centre.y) * 1.5) as i32,
+        );
+        assert!(centre.0 >= 0 && centre.0 < 2880 && centre.1 >= 0 && centre.1 < 1548);
+    }
+
+    #[test]
+    fn without_a_monitor_the_menu_sits_in_the_corner_of_the_work_area() {
+        // A second screen left of the main one, with its taskbar at the bottom.
+        let work = Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1032.)));
+        let bounds = corner_bounds(work, (260., 122.));
+        assert_eq!(f32::from(bounds.origin.x), -260. - GLOW_MARGIN);
+        assert_eq!(f32::from(bounds.origin.y), 1032. - 122. - GLOW_MARGIN);
+        assert_eq!(f32::from(bounds.size.width), 260. + 2. * GLOW_MARGIN);
+        assert_eq!(f32::from(bounds.size.height), 122. + 2. * GLOW_MARGIN);
+        // GPUI keeps the bounds only when their centre is on the given screen.
+        assert!(work.contains(&bounds.center()));
+    }
+
+    #[test]
+    fn times_count_from_the_click() {
+        assert_eq!(elapsed_ms(1_000_000, 1_250_500), 250.5);
+        assert_eq!(elapsed_ms(5_000, 5_000), 0.);
+        // A clock that went back shows as a negative time, not as zero.
+        assert_eq!(elapsed_ms(2_000, 1_000), -1.);
+    }
+}

@@ -750,6 +750,11 @@ pub struct Tr {
     pub startup_background: &'static str,
     pub startup_background_desc: &'static str,
     pub startup_failed: &'static str,
+    /// The row under "Start with Windows": what the window's X does.
+    pub close_action_title: &'static str,
+    pub close_action_desc: &'static str,
+    pub close_action_background: &'static str,
+    pub close_action_exit: &'static str,
     pub download_uninstalling: &'static str,
     pub log_uninstalled: &'static str,
     pub log_uninstall_checked: &'static str,
@@ -1153,6 +1158,14 @@ pub struct Tr {
     // Menu of the icon by the clock
     pub tray_open: &'static str,
     pub tray_exit: &'static str,
+    /// The icon's tooltip, by the resident's actual elevation: Base without
+    /// the administrator, Pro with it. At most 127 UTF-16 units.
+    pub tray_tooltip_base: &'static str,
+    pub tray_tooltip_pro: &'static str,
+    /// The notice, in the bell and from Windows, the first time the X keeps
+    /// AFLA TWEAKS running by the clock.
+    pub tray_hint_title: &'static str,
+    pub tray_hint_text: &'static str,
 
     // The Hardware page: monitors' refresh rate
     pub hw_subtitle: &'static str,
@@ -1914,10 +1927,14 @@ pub static IT: Tr = Tr {
     download_of: "{done} di {total}",
     startup_title: "Avvio con Windows",
     startup_on: "Avvia all'accesso a Windows",
-    startup_on_desc: "AFLA TWEAKS si apre da solo quando entri in Windows.",
+    startup_on_desc: "Quando entri in Windows, AFLA TWEAKS parte nell'area di notifica.",
     startup_background: "Avvia in background",
-    startup_background_desc: "Si apre ridotta a icona nella barra delle applicazioni, senza coprire quello che stai facendo.",
+    startup_background_desc: "Acceso: parte solo l'icona. Spento: si apre anche la finestra.",
     startup_failed: "Avvio con Windows non impostato: {error}",
+    close_action_title: "Chiudendo la finestra",
+    close_action_desc: "In background, AFLA TWEAKS resta nell'area di notifica, vicino all'orologio: un clic sull'icona riapre la finestra.",
+    close_action_background: "Resta in background",
+    close_action_exit: "Esci",
     download_uninstalling: "Disinstallazione",
     log_uninstalled: "Disinstallato: {name}",
     log_uninstall_checked: "Disinstallato: {name} (il disinstallatore ha risposto {code}, ma il programma non c'è più)",
@@ -2606,6 +2623,10 @@ pub static IT: Tr = Tr {
 
     tray_open: "Apri AFLA TWEAKS",
     tray_exit: "Esci",
+    tray_tooltip_base: "AFLA TWEAKS · Base",
+    tray_tooltip_pro: "AFLA TWEAKS · Pro (amministratore)",
+    tray_hint_title: "AFLA TWEAKS è ancora attivo",
+    tray_hint_text: "Lo trovi nell'area di notifica, vicino all'orologio. Per chiuderlo del tutto: clic destro sull'icona, poi Esci.",
 
     hw_subtitle: "Risoluzione e frequenza dei monitor. Il resto della pagina (processore, scheda video, dischi) arriva nella 0.3.",
     hw_refresh_title: "Risoluzione e frequenza",
@@ -3354,10 +3375,14 @@ pub static EN: Tr = Tr {
     download_of: "{done} of {total}",
     startup_title: "Start with Windows",
     startup_on: "Start when you sign in to Windows",
-    startup_on_desc: "AFLA TWEAKS opens by itself when you sign in.",
+    startup_on_desc: "When you sign in to Windows, AFLA TWEAKS starts in the notification area.",
     startup_background: "Start in the background",
-    startup_background_desc: "Opens minimized in the taskbar, without covering what you are doing.",
+    startup_background_desc: "On: only the icon starts. Off: the window opens too.",
     startup_failed: "Start with Windows not set: {error}",
+    close_action_title: "When you close the window",
+    close_action_desc: "In the background, AFLA TWEAKS stays in the notification area, next to the clock: click its icon to open the window again.",
+    close_action_background: "Keep running in the background",
+    close_action_exit: "Exit",
     download_uninstalling: "Uninstalling",
     log_uninstalled: "Uninstalled: {name}",
     log_uninstall_checked: "Uninstalled: {name} (the uninstaller answered {code}, but the program is gone)",
@@ -4046,6 +4071,10 @@ pub static EN: Tr = Tr {
 
     tray_open: "Open AFLA TWEAKS",
     tray_exit: "Exit",
+    tray_tooltip_base: "AFLA TWEAKS · Base",
+    tray_tooltip_pro: "AFLA TWEAKS · Pro (administrator)",
+    tray_hint_title: "AFLA TWEAKS is still running",
+    tray_hint_text: "You'll find it in the notification area, next to the clock. To close it completely, right-click its icon and choose Exit.",
 
     hw_subtitle: "The monitors' resolution and refresh rate. The rest of the page (processor, graphics card, drives) comes in 0.3.",
     hw_refresh_title: "Resolution and refresh rate",
@@ -4082,3 +4111,30 @@ Check the cable too: 144 Hz and above, or high resolutions, need DisplayPort or 
     hw_cable_text: "On a desktop PC, plug the HDMI or DisplayPort cable into the graphics card's outputs, low on the back, not into the motherboard's, near the USB ports: from there the monitor uses the processor's graphics, with lower rates and performance.",
     hw_cable_warning: "{name} runs on {adapter}, the processor's graphics, but the PC also has {other}. If it is a desktop PC, move the cable to the graphics card.",
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{EN, IT, for_language};
+    use afla_core::settings::Language;
+    use afla_core::tray::{TIP_MAX_UNITS, tooltip_units};
+
+    #[test]
+    fn tray_tooltips_reach_the_shell_whole() {
+        for tr in [&IT, &EN] {
+            for tip in [tr.tray_tooltip_base, tr.tray_tooltip_pro] {
+                let units: Vec<u16> = tip.encode_utf16().collect();
+                assert!(!tip.is_empty());
+                assert!(units.len() <= TIP_MAX_UNITS, "{tip}");
+                assert_eq!(tooltip_units(tip), units, "{tip}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_close_action_is_described_in_each_language() {
+        assert_ne!(
+            for_language(Language::It).close_action_desc,
+            for_language(Language::En).close_action_desc
+        );
+    }
+}

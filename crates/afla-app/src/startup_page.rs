@@ -26,22 +26,35 @@ pub fn reload(app: &mut AflaApp) {
 /// (off too when Task Manager turned it off), its command the one
 /// `schedule::sync_startup` writes.
 fn own_entry(app: &AflaApp, s: &Settings) -> StartupEntry {
-    use afla_system::schedule::{BACKGROUND_ARG, STARTUP_ARG, STARTUP_VALUE};
+    use afla_system::schedule::STARTUP_VALUE;
     let exe = std::env::current_exe()
         .map(|exe| exe.display().to_string())
         .unwrap_or_default();
-    let mut command = format!("\"{exe}\" {STARTUP_ARG}");
-    if s.start_in_background {
-        command.push(' ');
-        command.push_str(BACKGROUND_ARG);
-    }
     StartupEntry {
         source: StartupSource::UserRun,
         name: STARTUP_VALUE.to_string(),
-        command,
+        command: afla_core::tray::autostart_command(&exe),
         enabled: s.start_with_windows && app.programs.own_approved,
         windows: false,
     }
+}
+
+/// Whether `entry` is our own "Start with Windows" value: its name, with the
+/// launcher's command (`--resident`, or the `--startup [--background]` of
+/// older versions).
+fn is_own(entry: &StartupEntry) -> bool {
+    use afla_core::tray::Role;
+    use afla_system::schedule::STARTUP_VALUE;
+    let command = entry.command.trim();
+    // What follows the program, whose path may hold spaces.
+    let arguments = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map_or("", |(_, rest)| rest),
+        None => command
+            .get(afla_core::startup::program_path(command).len()..)
+            .unwrap_or(""),
+    };
+    let arguments: Vec<String> = arguments.split_whitespace().map(str::to_string).collect();
+    entry.name == STARTUP_VALUE && afla_core::tray::role(&arguments) == Some(Role::Resident)
 }
 
 /// Our own switch changes "Start with Windows" (the Run key follows it). On
@@ -193,7 +206,7 @@ pub fn render(
         };
         let on = entry.enabled;
         // `list` never holds our own name, so only our entry has it.
-        let own = entry.name == afla_system::schedule::STARTUP_VALUE;
+        let own = is_own(&entry);
         let key = format!("startup-{index}-{}", entry.name);
         rows = rows.child(
             h_flex()
@@ -238,4 +251,53 @@ pub fn render(
         cx,
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_own;
+    use afla_core::startup::{StartupEntry, StartupSource};
+    use afla_core::tray::autostart_command;
+    use afla_system::schedule::STARTUP_VALUE;
+
+    fn entry(name: &str, command: &str) -> StartupEntry {
+        StartupEntry {
+            source: StartupSource::UserRun,
+            name: name.to_string(),
+            command: command.to_string(),
+            enabled: true,
+            windows: false,
+        }
+    }
+
+    #[test]
+    fn the_launcher_and_the_older_values_are_our_own() {
+        let exe = r"D:\App\AFLA TWEAKS\afla-tweaks.exe";
+        for command in [
+            autostart_command(exe),
+            autostart_command(""),
+            format!("\"{exe}\" --startup --background"),
+            format!("\"{exe}\" --startup"),
+            r"D:\App\afla-tweaks.exe --resident".to_string(),
+        ] {
+            assert!(is_own(&entry(STARTUP_VALUE, &command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn other_values_are_not_our_own() {
+        let exe = r"D:\App\AFLA TWEAKS\afla-tweaks.exe";
+        for (name, command) in [
+            // The "at sign-in" check's value starts a window, not the launcher.
+            (STARTUP_VALUE, format!("\"{exe}\" --scheduled")),
+            (STARTUP_VALUE, format!("\"{exe}\" --resident-serve")),
+            (STARTUP_VALUE, format!("\"{exe}\"")),
+            // Only the arguments count, not a folder named like one.
+            (STARTUP_VALUE, r#""D:\a --resident b\other.exe" /tray"#.to_string()),
+            ("Other", autostart_command(exe)),
+            ("AFLA TWEAKS (aggiornamenti)", autostart_command(exe)),
+        ] {
+            assert!(!is_own(&entry(name, &command)), "{name}: {command}");
+        }
+    }
 }

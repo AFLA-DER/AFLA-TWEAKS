@@ -5,14 +5,17 @@
 //! mode changes, without closing the window. Every 5 seconds it checks that
 //! the resident still answers; a lost one is started again in Base, while in
 //! Pro the user is asked, since starting it means a new request from Windows.
-//! The resident exits by itself when the window's connection closes.
+//! The resident outlives the window, with its icon by the clock: the window
+//! never ends it, except with "Esci", and follows the clicks it pushes.
 //! When Pro can't start, a notice over the app says why (PRD §6.1).
 
+use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use afla_core::log::LogTag;
-use afla_core::settings::UiMode;
+use afla_core::settings::{Language, UiMode};
+use afla_core::tray::Push;
 use afla_system::resident::{self, Client, StartError, serde_json};
 use futures::StreamExt;
 use futures::channel::mpsc as async_mpsc;
@@ -23,11 +26,15 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
+use crate::pages::Page;
+use crate::tray_requests::{self, Ask};
 use crate::settings_store::{self, AdminSwitch, AppSettings, settings};
 use crate::widgets::*;
 
 /// How often the thread checks that the resident still answers.
 const PING_EVERY: Duration = Duration::from_secs(5);
+/// How long "Esci" waits for the resident on the window's thread.
+const EXIT_WITHIN: Duration = Duration::from_secs(1);
 
 /// Why Pro can't run (PRD §6.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +63,21 @@ enum Command {
     Use(UiMode),
     Tweak(TweakRequest),
     Cleanup(CleanupRequest),
+    /// The app's language changed: the icon's tooltip follows it.
+    Language(Language),
+    /// The events connection `generation` ended; `exit`: after the
+    /// resident's exit, which ends the window too.
+    EventsEnded { generation: u64, exit: bool },
+}
+
+/// What the link's threads tell the window.
+enum Report {
+    /// What the thread found for a mode.
+    Status(UiMode, Status),
+    /// Whether the window holds a connection to a resident, of any mode.
+    Connected(bool),
+    /// A push from the resident: the menu, the window, the end.
+    Push(Push),
 }
 
 /// What to do with a tweak that needs the administrator.
@@ -252,7 +274,7 @@ fn send(client: &mut Client, command: Command) -> Result<(), Box<(Command, Strin
                 Err(error) => Err(Box::new((Command::Cleanup(request), error.to_string()))),
             }
         }
-        Command::Use(_) => Ok(()),
+        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => Ok(()),
     }
 }
 
@@ -315,7 +337,7 @@ fn abandoned(command: &Command) -> bool {
     match command {
         Command::Tweak(request) => request.reply.is_canceled(),
         Command::Cleanup(request) => request.reply.is_canceled(),
-        Command::Use(_) => false,
+        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => false,
     }
 }
 
@@ -327,7 +349,7 @@ fn refuse(command: Command) {
         Command::Cleanup(request) => {
             let _ = request.reply.send(Err(TweakError::NoResident));
         }
-        Command::Use(_) => {}
+        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => {}
     }
 }
 
@@ -335,38 +357,58 @@ pub struct ResidentLink {
     pub status: Status,
     /// The mode the thread was last asked for.
     mode: UiMode,
+    /// The language the thread was last told.
+    language: Language,
+    /// The window holds a connection to a resident, of any mode.
+    connected: bool,
     commands: mpsc::Sender<Command>,
 }
 impl Global for ResidentLink {}
 
-/// Starts the link in the saved mode and follows every later change of mode.
+/// Starts the link in the saved mode and follows every later change of mode
+/// and language.
 pub fn init(cx: &mut App) {
     let (commands, inbox) = mpsc::channel();
     let (report, mut reports) = async_mpsc::unbounded();
     let (alert, mut alerts) = async_mpsc::unbounded();
+    let saved = settings(cx);
+    let (mode, language) = (saved.mode, saved.language);
+    let own = commands.clone();
     let started = std::thread::Builder::new()
         .name("resident-link".into())
-        .spawn(move || run(&inbox, &report, &alert));
+        .spawn(move || run(&inbox, &own, &report, &alert, language));
     if started.is_err() {
         return;
     }
-    let mode = settings(cx).mode;
     let _ = commands.send(Command::Use(mode));
     cx.set_global(ResidentLink {
         status: Status::Starting,
         mode,
+        language,
+        connected: false,
         commands,
     });
     cx.observe_global::<AppSettings>(|cx| {
-        let mode = settings(cx).mode;
-        if mode != cx.global::<ResidentLink>().mode {
-            ask(cx, mode);
+        let now = settings(cx);
+        if now.mode != cx.global::<ResidentLink>().mode {
+            ask(cx, now.mode);
+        }
+        let link = cx.global_mut::<ResidentLink>();
+        if now.language != link.language {
+            link.language = now.language;
+            let _ = link.commands.send(Command::Language(now.language));
         }
     })
     .detach();
     cx.spawn(async move |cx| {
-        while let Some((mode, status)) = reports.next().await {
-            cx.update(|cx| show(cx, mode, status));
+        while let Some(report) = reports.next().await {
+            cx.update(|cx| match report {
+                Report::Status(mode, status) => show(cx, mode, status),
+                Report::Connected(connected) => {
+                    cx.global_mut::<ResidentLink>().connected = connected;
+                }
+                Report::Push(push) => on_push(cx, push),
+            });
         }
     })
     .detach();
@@ -376,6 +418,40 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// A push from the resident, on the window's thread.
+fn on_push(cx: &mut App, push: Push) {
+    match push {
+        Push::ShowMenu { x, y, at_us } => {
+            crate::tray_menu::open(cx, (x, y), Some(at_us), menu_actions());
+        }
+        Push::ShowWindow { page } => tray_requests::ask(
+            cx,
+            Ask::Show {
+                page: tray_requests::page_of(page),
+            },
+        ),
+        Push::Exit => tray_requests::ask(cx, Ask::Exit),
+    }
+}
+
+/// The rows of the menu opened in the window's own process.
+fn menu_actions() -> crate::tray_menu::MenuActions {
+    let show = |page: Option<Page>| -> Rc<dyn Fn(&mut App)> {
+        Rc::new(move |cx: &mut App| tray_requests::ask(cx, Ask::Show { page }))
+    };
+    crate::tray_menu::MenuActions {
+        open: show(None),
+        settings: show(Some(Page::Settings)),
+        // The resident's exit ends the window too; without a resident the
+        // window ends alone.
+        exit: Rc::new(|cx: &mut App| {
+            if !exit_everything() {
+                tray_requests::ask(cx, Ask::Exit);
+            }
+        }),
+    }
 }
 
 /// A change with the administrator this window did not ask for: a
@@ -443,22 +519,72 @@ fn show(cx: &mut App, mode: UiMode, status: Status) {
     cx.refresh_windows();
 }
 
+/// The fields of `settings_changed`.
+fn language_fields(language: Language) -> serde_json::Value {
+    serde_json::json!({ "language": language })
+}
+
+/// Closes every handle this window holds to its resident, the events
+/// connection included, so its pipe name is free once it ends.
+fn let_go(client: &mut Option<Client>, events: &mut Option<resident::Events>) {
+    *client = None;
+    if let Some(events) = events.take() {
+        events.stop();
+    }
+}
+
+/// Subscribes to the resident's pushes. A thread of its own hands them to
+/// the window and, once the connection ends, tells the link.
+fn follow_events(
+    sid: &str,
+    generation: u64,
+    commands: &mpsc::Sender<Command>,
+    report: &async_mpsc::UnboundedSender<Report>,
+) -> Option<resident::Events> {
+    let events = match resident::subscribe(sid) {
+        Ok(events) => events,
+        Err(error) => {
+            eprintln!("Resident: no events connection: {error:?}");
+            return None;
+        }
+    };
+    let (pushes, commands, report) = (events.clone(), commands.clone(), report.clone());
+    let started = std::thread::Builder::new()
+        .name("resident-events".into())
+        .spawn(move || {
+            let mut exit = false;
+            for push in pushes {
+                exit |= push == Push::Exit;
+                let _ = report.unbounded_send(Report::Push(push));
+            }
+            let _ = commands.send(Command::EventsEnded { generation, exit });
+        });
+    started.is_ok().then_some(events)
+}
+
 /// The link's thread: owns the pipe, so no request ever waits on the UI thread.
 fn run(
     inbox: &mpsc::Receiver<Command>,
-    report: &async_mpsc::UnboundedSender<(UiMode, Status)>,
+    commands: &mpsc::Sender<Command>,
+    report: &async_mpsc::UnboundedSender<Report>,
     alerts: &async_mpsc::UnboundedSender<serde_json::Value>,
+    mut language: Language,
 ) {
     let sid = match resident::current_sid() {
         Ok(sid) => sid,
         Err(error) => {
             let lost = Status::ProBlocked(Blocked::Lost(error.clone()));
-            let _ = report.unbounded_send((UiMode::Base, Status::Failed(error)));
-            let _ = report.unbounded_send((UiMode::Pro, lost));
+            let _ = report.unbounded_send(Report::Status(UiMode::Base, Status::Failed(error)));
+            let _ = report.unbounded_send(Report::Status(UiMode::Pro, lost));
             return;
         }
     };
     let mut client: Option<Client> = None;
+    // The pushes of the resident behind `client`, read by a thread of their own.
+    let mut events: Option<resident::Events> = None;
+    // The current events connection: an older one that ends says nothing.
+    let mut generation = 0_u64;
+    let mut connected = false;
     // The process behind `client`, and one found stuck: the next resident
     // ends it before taking over. Each with whether it has the administrator.
     let mut current: Option<(u32, bool)> = None;
@@ -471,6 +597,10 @@ fn run(
     // The administrator's log as it is now: only later changes are told.
     let mut seen = std::fs::metadata(afla_system::recovery::admin_log_path()).map_or(0, |m| m.len());
     loop {
+        if client.is_some() != connected {
+            connected = client.is_some();
+            let _ = report.unbounded_send(Report::Connected(connected));
+        }
         for entry in changes_elsewhere(&mut seen) {
             let _ = alerts.unbounded_send(entry);
         }
@@ -490,17 +620,48 @@ fn run(
                 for command in inbox.try_iter() {
                     match command {
                         Command::Use(latest) => mode = latest,
+                        Command::Language(latest) => language = latest,
                         other => refuse(other),
                     }
                 }
             }
+            Ok(Command::Language(wanted)) => {
+                language = wanted;
+                if let Some(resident) = client.as_mut() {
+                    // Only the tooltip: a resident that fails it shows at the ping.
+                    let _ = resident.request_with("settings_changed", language_fields(language));
+                }
+                continue;
+            }
+            Ok(Command::EventsEnded {
+                generation: ended,
+                exit,
+            }) => {
+                if ended != generation || client.is_none() {
+                    continue;
+                }
+                // The resident ended, or was ended: every handle goes at
+                // once, so its name is free for the next one.
+                let_go(&mut client, &mut events);
+                current = None;
+                if exit {
+                    // Its exit ends this window too.
+                    break;
+                }
+                if mode == UiMode::Pro {
+                    let lost = Blocked::Lost("the resident ended".into());
+                    let _ = report.unbounded_send(Report::Status(mode, Status::ProBlocked(lost)));
+                    continue;
+                }
+            }
             Ok(command) => {
                 // Only a resident with the administrator changes the system.
-                let Some(admin) = client.as_mut().filter(|_| mode == UiMode::Pro) else {
+                let admin = mode == UiMode::Pro && current.is_some_and(|(_, admin)| admin);
+                let Some(resident) = client.as_mut().filter(|_| admin) else {
                     refuse(command);
                     continue;
                 };
-                let Err(lost) = send(admin, command) else {
+                let Err(lost) = send(resident, command) else {
                     continue;
                 };
                 let (command, error) = *lost;
@@ -508,10 +669,10 @@ fn run(
                 // the next one's, so the resident is treated as lost.
                 pending = Some(command);
                 note_stuck(&mut stuck, current.take());
-                client = None;
+                let_go(&mut client, &mut events);
                 if mode == UiMode::Pro {
                     let lost = Blocked::Lost(error);
-                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
+                    let _ = report.unbounded_send(Report::Status(mode, Status::ProBlocked(lost)));
                     continue;
                 }
             }
@@ -524,21 +685,26 @@ fn run(
                     Err(error) => error.to_string(),
                 };
                 note_stuck(&mut stuck, current.take());
-                client = None;
+                let_go(&mut client, &mut events);
                 if mode == UiMode::Pro {
                     let lost = Blocked::Lost(error);
-                    let _ = report.unbounded_send((mode, Status::ProBlocked(lost)));
+                    let _ = report.unbounded_send(Report::Status(mode, Status::ProBlocked(lost)));
                     continue;
                 }
             }
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if let Some(mut old) = client.take() {
-            let _ = old.request("quit");
-        }
-        let _ = report.unbounded_send((mode, Status::Starting));
+        // Every handle to the old resident goes before the new one is asked
+        // for: in a switch of mode the new one takes the old one's name.
+        let_go(&mut client, &mut events);
+        let _ = report.unbounded_send(Report::Status(mode, Status::Starting));
         let replace = stuck.map(|(pid, _)| pid);
-        let status = connect(&sid, mode, &mut client, &mut current, replace);
+        let status = connect(&sid, mode, language, &mut client, &mut current, replace);
+        if let Some(resident) = client.as_mut() {
+            let _ = resident.request_with("settings_changed", language_fields(language));
+            generation += 1;
+            events = follow_events(&sid, generation, commands, report);
+        }
         // Ended only by a resident with at least its rights: one with the
         // administrator stays known until a Pro resident ends it, so two
         // never work at once.
@@ -547,22 +713,21 @@ fn run(
         {
             stuck = None;
         }
-        let _ = report.unbounded_send((mode, status));
+        let _ = report.unbounded_send(Report::Status(mode, status));
     }
     if let Some(command) = pending {
         refuse(command);
     }
-    if let Some(mut last) = client {
-        let _ = last.request("quit");
-    }
 }
 
-/// Starts a resident for `mode` and keeps its pipe in `client`, its process
-/// in `current`. `replace`: a stuck resident, which the new one ends first
-/// (from Base it can't end one with the administrator).
+/// Gives the window the resident for `mode`, starting it if needed, and
+/// keeps its pipe in `client`, its process in `current`. `replace`: a stuck
+/// resident, which the new one ends first (from Base it can't end one with
+/// the administrator).
 fn connect(
     sid: &str,
     mode: UiMode,
+    language: Language,
     client: &mut Option<Client>,
     current: &mut Option<(u32, bool)>,
     replace: Option<u32>,
@@ -578,17 +743,25 @@ fn connect(
             Status::Failed(detail)
         }
     };
-    match resident::start(sid, pro, replace) {
-        Ok(started) if started.admin == pro => {
+    match resident::attach(sid, pro, replace, language) {
+        Ok(started) => {
+            let admin = started.admin;
             *client = Some(started.client);
-            *current = Some((started.pid, started.admin));
-            Status::Ready
+            *current = Some((started.pid, admin));
+            if admin == pro {
+                Status::Ready
+            } else {
+                failed(format!("resident started with admin = {admin}"))
+            }
         }
-        Ok(mut started) => {
-            let _ = started.client.request("quit");
-            failed(format!("resident started with admin = {}", started.admin))
+        Err(StartError::Cancelled) => {
+            // "No" to Windows: the resident already running, and its icon, stay.
+            if let Ok(Some((old, hello))) = resident::find(sid) {
+                *client = Some(old);
+                *current = Some((hello.pid, hello.admin));
+            }
+            Status::ProBlocked(Blocked::Cancelled)
         }
-        Err(StartError::Cancelled) => Status::ProBlocked(Blocked::Cancelled),
         Err(StartError::WrongUser) => Status::ProBlocked(Blocked::OtherAccount),
         Err(StartError::Failed(detail)) => failed(detail),
     }
@@ -989,6 +1162,34 @@ pub fn dialog(
 pub fn ready(cx: &App) -> bool {
     cx.try_global::<ResidentLink>()
         .is_some_and(|link| link.status == Status::Ready)
+}
+
+/// Whether the window holds a connection to its resident, of any mode: the
+/// resident and its icon stay when the window closes.
+pub fn resident_ready(cx: &App) -> bool {
+    cx.try_global::<ResidentLink>()
+        .is_some_and(|link| link.connected)
+}
+
+/// "Esci": the resident ends, with its icon and every window of the app,
+/// this one included. False when no resident took it.
+pub fn exit_everything() -> bool {
+    resident::current_sid().is_ok_and(|sid| {
+        resident::control(&sid, "exit", serde_json::json!({}), EXIT_WITHIN).is_ok()
+    })
+}
+
+#[cfg(test)]
+mod language_tests {
+    use super::language_fields;
+    use afla_core::settings::Language;
+    use afla_system::resident::serde_json;
+
+    #[test]
+    fn the_tooltip_follows_the_apps_language() {
+        assert_eq!(language_fields(Language::It), serde_json::json!({ "language": "it" }));
+        assert_eq!(language_fields(Language::En), serde_json::json!({ "language": "en" }));
+    }
 }
 
 #[cfg(test)]

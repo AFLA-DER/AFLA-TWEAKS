@@ -22,11 +22,15 @@ pub const CHECK_NOTICE_TASK: &str = r"AFLA TWEAKS\Controllo aggiornamenti avviso
 pub const SCHEDULED_ARG: &str = "--scheduled";
 /// The Run value for "at sign-in".
 pub(crate) const RUN_VALUE: &str = "AFLA TWEAKS (aggiornamenti)";
-/// The Run value of "Start with Windows".
+/// The Run value of "Start with Windows": `"<exe>" --resident`, the launcher
+/// (`afla_core::tray::autostart_command`).
 pub const STARTUP_VALUE: &str = "AFLA TWEAKS";
-/// The argument the app gets at sign-in ("Start with Windows").
+/// Legacy: the argument older versions wrote in the "Start with Windows"
+/// value. `afla_core::tray::role` maps it to the launcher, and the app
+/// rewrites the value on its first sync.
 pub const STARTUP_ARG: &str = "--startup";
-/// ...and to open minimized.
+/// Legacy: ...and, after it, to open minimized. The launcher now reads "Start
+/// in background" from the settings.
 pub const BACKGROUND_ARG: &str = "--background";
 
 /// The task of a put-off job.

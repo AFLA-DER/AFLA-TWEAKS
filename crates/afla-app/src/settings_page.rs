@@ -3,9 +3,9 @@
 
 use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB};
 use afla_core::settings::{
-    ANIMATION_SPEEDS, AnimationLevel, Consent, FontChoice, InternetUse, Language, MenuHandle,
-    MenuPosition, REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut, ShortcutAction,
-    Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
+    ANIMATION_SPEEDS, AnimationLevel, CloseAction, Consent, FontChoice, InternetUse, Language,
+    MenuHandle, MenuPosition, REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut,
+    ShortcutAction, Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
 };
 use afla_core::title_bar::TitleItem;
 use afla_core::updates::UpdateMode;
@@ -963,6 +963,7 @@ fn permissions_section(
 /// Automatic or manual update check (also chosen in the first-run setup).
 /// "Start with Windows", and under it "in background" (the user's request,
 /// 28/11/2026). The Run key follows these settings (schedule::sync_startup).
+/// Then what the window's X does, always shown.
 fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let on = segmented(
@@ -992,7 +993,19 @@ fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
             &p,
         )));
     }
-    part
+    // Not set in: the X matters whether or not the app starts with Windows.
+    let close = segmented(
+        "close-action",
+        vec![
+            (CloseAction::Background, tr.close_action_background.into()),
+            (CloseAction::Exit, tr.close_action_exit.into()),
+        ],
+        s.close_action,
+        ui,
+        cx,
+        |action, cx| settings_store::update(cx, |s| s.close_action = action),
+    );
+    part.child(row(tr.close_action_title, tr.close_action_desc, close, &p))
 }
 
 fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
@@ -1082,7 +1095,7 @@ fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp
         tr.reset,
         Some(IconName::RotateCcw),
         ButtonKind::Secondary,
-        |_, _, cx| settings_store::update(cx, |s| *s = Settings::default()),
+        |_, _, cx| settings_store::update(cx, |s| *s = settings_store::reset_settings(s)),
         ui,
         cx,
     );
@@ -1268,7 +1281,8 @@ fn presets_section(
     for (index, preset) in list.into_iter().enumerate() {
         let key: SharedString = format!("preset:{}", preset.name).into();
         let confirming = app.confirm.as_ref() == Some(&key);
-        let in_use = preset.settings == s;
+        // In use when applying it would change nothing (`keep_personal`).
+        let in_use = settings_store::keep_personal(&s, preset.settings) == s;
         let summary = preset_summary(&preset.settings, tr);
         let apply_name = preset.name.clone();
         let delete_name = preset.name.clone();

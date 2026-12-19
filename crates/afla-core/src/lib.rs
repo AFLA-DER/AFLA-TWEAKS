@@ -24,6 +24,7 @@ pub mod settings;
 pub mod slider;
 pub mod startup;
 pub mod title_bar;
+pub mod tray;
 pub mod tweaks;
 pub mod updates;
 pub mod web_search;

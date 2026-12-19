@@ -36,19 +36,32 @@ mod smooth_scroll;
 mod startup_page;
 mod switch;
 mod theme;
+mod tray_menu;
+mod tray_requests;
 mod updates;
 mod whats_new;
 mod widgets;
 mod zoom_bar;
 
 use std::borrow::Cow;
-use std::time::Duration;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use afla_system::protected;
+use afla_system::resident::{self, ServeConfig, serde_json};
 
+use afla_core::settings::{Language, Settings};
+use afla_core::tray::{
+    LauncherPlan, Role, SIGNED_IN_ARG, TooltipPair, TrayTexts, launcher_plan, now_us,
+};
 use afla_core::window_state::{MIN_HEIGHT, MIN_WIDTH, WindowState};
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
+
+use crate::pages::Page;
+use crate::tray_requests::Ask;
 
 /// Brand fonts, embedded so the app looks the same on every PC (SIL Open Font License).
 fn load_fonts(cx: &mut App) {
@@ -177,48 +190,478 @@ fn display_for(bounds: &WindowBounds, cx: &App) -> Option<DisplayId> {
         .map(|display| display.id())
 }
 
+/// SPIKE (tray plan S0): the menu's rows only say which one was picked.
+fn spike_actions() -> tray_menu::MenuActions {
+    let picked = |name: &'static str| -> Rc<dyn Fn(&mut App)> {
+        Rc::new(move |_: &mut App| eprintln!("tray-menu picked {name}"))
+    };
+    tray_menu::MenuActions {
+        open: picked("open"),
+        settings: picked("settings"),
+        exit: picked("exit"),
+    }
+}
+
+/// SPIKE (tray plan S0): opens the menu in this window's process 10 times,
+/// 2 seconds apart, each timed from the moment it is asked for.
+fn warm_menu_spike(cx: &mut App) {
+    const OPENS: usize = 10;
+    const APART: Duration = Duration::from_secs(2);
+    cx.spawn(async move |cx| {
+        for _ in 0..OPENS {
+            cx.background_executor().timer(APART).await;
+            cx.update(|cx| tray_menu::open(cx, (0, 0), Some(now_us()), spike_actions()));
+        }
+    })
+    .detach();
+}
+
+/// How long a process without a window waits for the resident's answer to
+/// a control request; the resident answers those at once.
+const CONTROL_WITHIN: Duration = Duration::from_secs(3);
+/// How long "Esci" in the menu's own process waits for the resident.
+const EXIT_WITHIN: Duration = Duration::from_secs(1);
+/// How long the launcher at sign-in waits for the protected task's resident.
+const TASK_ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// The largest settings file the launcher reads.
+const SETTINGS_MAX: u64 = 1024 * 1024;
+
+/// Development builds only: the AFLA_DEV_* variables of the process that
+/// started this one through Explorer or Windows' request (`--dev-env`),
+/// which would not pass them on.
+fn apply_dev_env(args: &[String]) {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let Some(at) = args
+        .iter()
+        .position(|arg| arg == afla_core::tray::DEV_ENV_ARG)
+    else {
+        return;
+    };
+    let value = args.get(at + 1).map_or("", String::as_str);
+    for (name, text) in afla_core::tray::parse_dev_env(value) {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe { std::env::set_var(name, text) };
+    }
+}
+
+/// The icon's tooltips in both languages, for the resident.
+fn tray_texts() -> TrayTexts {
+    let pair = |language| {
+        let tr = i18n::for_language(language);
+        TooltipPair {
+            base: tr.tray_tooltip_base.to_string(),
+            pro: tr.tray_tooltip_pro.to_string(),
+        }
+    };
+    TrayTexts {
+        it: pair(Language::It),
+        en: pair(Language::En),
+    }
+}
+
+/// This process becomes the resident with the icon.
+fn serve(
+    user_sid: Option<String>,
+    replace: Option<u32>,
+    language: Language,
+    open_window: bool,
+) -> i32 {
+    resident::serve_tray(ServeConfig {
+        user_sid,
+        replace,
+        texts: tray_texts(),
+        language,
+        open_window,
+        // Development builds only: AFLA_DEV_FORCE_SHELL_LAUNCH=1 starts the
+        // windows through Explorer even without the administrator.
+        force_shell_launch: app::dev_env("AFLA_DEV_FORCE_SHELL_LAUNCH").is_some(),
+    })
+}
+
+/// The saved settings, read without GPUI by the launcher: the defaults when
+/// the file is missing, unreadable or larger than SETTINGS_MAX.
+fn read_settings_capped(path: &Path) -> Settings {
+    use std::io::Read as _;
+    let mut text = String::new();
+    let read = std::fs::File::open(path)
+        .and_then(|file| file.take(SETTINGS_MAX + 1).read_to_string(&mut text));
+    match read {
+        Ok(length) if length as u64 <= SETTINGS_MAX => Settings::from_json(&text),
+        _ => Settings::default(),
+    }
+}
+
+/// Asks the resident to bring the window forward on `page`, or to start one.
+fn send_open_window(sid: &str, page: Option<Page>) -> bool {
+    let fields = serde_json::json!({ "page": tray_requests::open_page(page) });
+    resident::control(sid, "open_window", fields, CONTROL_WITHIN)
+        .is_ok_and(|answer| answer["ok"].as_bool() == Some(true))
+}
+
+/// The Run value at sign-in (`--resident`, or `--startup` of older
+/// versions): it becomes the resident, or in Pro starts the protected
+/// task's and exits; then the window, unless it starts in the background.
+fn run_launcher() -> i32 {
+    let Ok(sid) = resident::current_sid() else {
+        return 1;
+    };
+    let settings = settings_store::data_dir()
+        .map(|dir| read_settings_capped(&dir.join("settings.json")))
+        .unwrap_or_default();
+    // Started twice, or the app already runs: its resident stays.
+    if let Ok(Some((_, hello))) = resident::find(&sid) {
+        if !settings.start_in_background && hello.window_pid == 0 {
+            send_open_window(&sid, None);
+        }
+        return 0;
+    }
+    // Release builds only: a development build never runs as the task.
+    let task_ready = !cfg!(debug_assertions)
+        && protected::possible(false)
+        && protected::task_exists()
+        && protected::copy_matches();
+    let plan = launcher_plan(settings.mode, task_ready, settings.start_in_background);
+    let open_window = matches!(
+        plan,
+        LauncherPlan::ServeThenOpenWindow | LauncherPlan::RunTaskThenOpenWindow
+    );
+    if matches!(
+        plan,
+        LauncherPlan::RunTask | LauncherPlan::RunTaskThenOpenWindow
+    ) {
+        match protected::run_task() {
+            Ok(()) => return after_task(&sid, settings.language, open_window),
+            // Pro starts without the administrator: the window asks Windows.
+            Err(error) => eprintln!("Launcher: the protected task did not start: {error}"),
+        }
+    }
+    serve(None, None, settings.language, open_window)
+}
+
+/// The protected task's resident is starting: once it answers it gets the
+/// app's language, then the window opens if asked.
+fn after_task(sid: &str, language: Language, open_window: bool) -> i32 {
+    let build = resident::build_id();
+    let since = Instant::now();
+    while since.elapsed() < TASK_ANSWER_WITHIN {
+        if let Ok(Some((_, hello))) = resident::find(sid)
+            && hello.admin
+            && hello.build == build
+        {
+            let fields = serde_json::json!({ "language": language });
+            if let Err(error) = resident::control(sid, "settings_changed", fields, CONTROL_WITHIN)
+            {
+                eprintln!("Launcher: the resident did not take the language: {error:?}");
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if open_window && let Err(error) = resident::launch_window(SIGNED_IN_ARG) {
+        eprintln!("Launcher: the window did not start: {error}");
+    }
+    0
+}
+
+/// `--resident-exit` (the installer): the resident, its icon and its
+/// windows end. 0 once none is left.
+fn exit_resident() -> i32 {
+    let gone = resident::current_sid()
+        .is_ok_and(|sid| resident::exit_running(&sid, Duration::from_secs(10)));
+    if gone { 0 } else { 1 }
+}
+
+/// Development builds only: a click on the icon, sent to the resident.
+fn dev_tray_click(input: afla_core::tray::TrayInput) -> i32 {
+    use afla_core::tray::TrayInput;
+    let fields = match input {
+        TrayInput::Menu { x, y } => serde_json::json!({ "input": "menu", "x": x, "y": y }),
+        _ => serde_json::json!({ "input": "open" }),
+    };
+    let answer = resident::current_sid()
+        .map_err(resident::OpenError::Failed)
+        .and_then(|sid| resident::control(&sid, "dev_tray_click", fields, CONTROL_WITHIN));
+    println!("{answer:?}");
+    if answer.is_ok_and(|answer| answer["ok"].as_bool() == Some(true)) {
+        0
+    } else {
+        1
+    }
+}
+
+/// Development builds only: the resident's hello and stats.
+fn dev_resident_stats() -> i32 {
+    let Ok(sid) = resident::current_sid() else {
+        return 1;
+    };
+    // One line each, for tools\measure.ps1 -Resident.
+    match resident::find(&sid) {
+        Ok(Some((_, hello))) => println!(
+            "hello pid {} admin {} window_pid {}",
+            hello.pid, hello.admin, hello.window_pid
+        ),
+        other => {
+            println!("no resident: {:?}", other.map(|found| found.map(|(_, hello)| hello)));
+            return 1;
+        }
+    }
+    match resident::control(&sid, "stats", serde_json::json!({}), CONTROL_WITHIN) {
+        Ok(stats) => {
+            println!("stats {stats}");
+            0
+        }
+        Err(error) => {
+            println!("stats failed: {error:?}");
+            1
+        }
+    }
+}
+
+/// What a process with a tray role does; None once the menu's own process
+/// has run (it returns from main).
+fn run_role(role: Role, entered_us: u64) -> Option<i32> {
+    let debug = cfg!(debug_assertions);
+    Some(match role {
+        Role::Invalid => 2,
+        Role::Resident => run_launcher(),
+        // Started by a window, by Windows' request or by "Riprova": it
+        // serves at once, and never reads the profile of an account that
+        // may not be the window's.
+        Role::ResidentServe {
+            user_sid,
+            replace,
+            language,
+        } => serve(user_sid, replace, language.unwrap_or_default(), false),
+        // The protected task's: it never reads %APPDATA% (TRD §4.2); the
+        // language comes with `settings_changed`.
+        Role::ResidentTask => {
+            protected::detach_console();
+            serve(None, None, Language::default(), false)
+        }
+        Role::ResidentExit => exit_resident(),
+        Role::Menu { x, y, at_us } => {
+            run_menu((x, y), at_us.unwrap_or(entered_us), entered_us);
+            return None;
+        }
+        Role::DevTrayClick { input } if debug => dev_tray_click(input),
+        Role::DevResidentStats if debug => dev_resident_stats(),
+        Role::DevTrayClick { .. } | Role::DevResidentStats => 2,
+    })
+}
+
+/// Whether this is the only copy of the app with a window. Asked once: the
+/// answer holds while the process lives.
+fn only_copy() -> bool {
+    static ONLY: OnceLock<bool> = OnceLock::new();
+    *ONLY.get_or_init(afla_system::schedule::only_copy)
+}
+
+/// The main window of this process, once it has one.
+struct MainWindow(WindowId);
+impl Global for MainWindow {}
+
+/// How the main window starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct WindowStart {
+    /// Started by Windows: a scheduled task or the launcher at sign-in.
+    by_windows: bool,
+    /// Opens minimized, without taking the focus.
+    minimized: bool,
+}
+
+fn window_start(args: &[String]) -> WindowStart {
+    let given = |name: &str| args.iter().any(|arg| arg == name);
+    let scheduled = given(afla_system::schedule::SCHEDULED_ARG);
+    WindowStart {
+        by_windows: scheduled || given(SIGNED_IN_ARG),
+        minimized: scheduled || given(afla_system::schedule::BACKGROUND_ARG),
+    }
+}
+
+/// What every process with GPUI needs to draw.
+fn base_init(cx: &mut App) {
+    gpui_kit::init(cx);
+    load_fonts(cx);
+    settings_store::init(cx);
+}
+
+/// A window process ends once its main window has closed (the resident
+/// stays), and one that never had one (the menu's) with its last window.
+fn quit_with_main_window(cx: &mut App) {
+    cx.on_window_closed(|cx, closed| {
+        let main = cx.try_global::<MainWindow>().map(|main| main.0);
+        if afla_core::tray::should_quit(main == Some(closed), cx.windows().len()) {
+            cx.quit();
+        }
+    })
+    .detach();
+}
+
+/// The menu's own process (`--menu x y [at_us]`): only what it needs to
+/// draw, until a row asks for more (tools\measure.ps1 -TrayMenu times it).
+fn run_menu(anchor: (i32, i32), at_us: u64, entered_us: u64) {
+    tray_menu::log_phase("main", at_us, entered_us);
+    gpui_kit::application()
+        .with_assets(assets::AppAssets)
+        .run(move |cx| {
+            tray_menu::log_phase("platform", at_us, now_us());
+            base_init(cx);
+            quit_with_main_window(cx);
+            tray_menu::open(cx, anchor, Some(at_us), cold_menu_actions());
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        });
+}
+
+/// The rows of the menu in its own process.
+fn cold_menu_actions() -> tray_menu::MenuActions {
+    tray_menu::MenuActions {
+        open: Rc::new(|cx: &mut App| open_main_window(cx, None)),
+        settings: Rc::new(|cx: &mut App| open_main_window(cx, Some(Page::Settings))),
+        exit: Rc::new(|_: &mut App| {
+            // The resident ends the window, if any, and then itself.
+            let sent = resident::current_sid().is_ok_and(|sid| {
+                resident::control(&sid, "exit", serde_json::json!({}), EXIT_WITHIN).is_ok()
+            });
+            if !sent {
+                eprintln!("tray-menu: the resident did not take the exit");
+            }
+        }),
+    }
+}
+
+/// "Apri" and "Impostazioni" in the menu's own process: the main window
+/// here, or, when another process has one, that one brought forward.
+pub(crate) fn open_main_window(cx: &mut App, page: Option<Page>) {
+    if !cx.has_global::<MainWindow>() {
+        if !only_copy() {
+            let sent = resident::current_sid().is_ok_and(|sid| send_open_window(&sid, page));
+            if !sent {
+                eprintln!("tray-menu: the open window was not reached");
+            }
+            return;
+        }
+        logs::init(cx);
+        logs::record_crashes(i18n::tr(cx).log_crash);
+        show_main_window(cx, WindowStart::default());
+    }
+    if page.is_some() {
+        tray_requests::ask(cx, Ask::Show { page });
+    }
+}
+
+/// The main window and the work that comes with it, once per process.
+fn show_main_window(cx: &mut App, start: WindowStart) {
+    installer::tidy_after_update();
+    // The resident starts first, so its start overlaps the window's.
+    // Screenshot runs of a page go without it (Pro would ask Windows).
+    if app::dev_start_page().is_none() {
+        resident_link::init(cx);
+    }
+    // Development builds only: AFLA_DEV_CRASH=1 crashes at once, to check that.
+    if app::dev_env("AFLA_DEV_CRASH").is_some() {
+        panic!("test crash (AFLA_DEV_CRASH)");
+    }
+    profile::init(cx);
+    notifications::init(cx);
+    // With automatic updates (the default) asks GitHub once, if the address is set.
+    updates::check(cx);
+    downloads::init(cx);
+    schedule::init(cx, start.by_windows, start.minimized);
+    keep_windows_on_screen(cx);
+
+    // Development builds only: AFLA_DEV_LIST_DISPLAYS=1 prints the screens as
+    // GPUI sees them and the bounds the window would get, then quits.
+    if app::dev_env("AFLA_DEV_LIST_DISPLAYS").is_some() {
+        let primary = cx.primary_display().map(|display| display.id());
+        for (index, display) in cx.displays().iter().enumerate() {
+            eprintln!(
+                "display {} id={:?} primary={} bounds={:?}",
+                index + 1,
+                display.id(),
+                Some(display.id()) == primary,
+                display.bounds()
+            );
+        }
+        eprintln!("window bounds: {:?}", initial_bounds(cx));
+        cx.quit();
+        return;
+    }
+
+    let bounds = initial_bounds(cx);
+    let mut titlebar = TitleBar::title_bar_options();
+    titlebar.title = Some("AFLA TWEAKS".into());
+
+    let options = WindowOptions {
+        window_bounds: Some(bounds),
+        display_id: display_for(&bounds, cx),
+        titlebar: Some(titlebar),
+        window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
+        ..Default::default()
+    };
+
+    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| app::AflaApp::new(window, cx))
+    })
+    .expect("failed to open the main window");
+    cx.set_global(MainWindow(window.window_id()));
+
+    // SPIKE (tray plan S0), development builds only: AFLA_DEV_MENU_WARM=1
+    // times the menu opened by a process that is already running.
+    if app::dev_env("AFLA_DEV_MENU_WARM").is_some() {
+        warm_menu_spike(cx);
+    }
+
+    // Screenshot runs (development only) must not steal focus from other apps.
+    // A scheduled or background start opens minimized and doesn't take the focus.
+    if app::dev_start_page().is_none() && !start.minimized {
+        cx.activate(true);
+    }
+}
+
+/// A second start by hand while the window is open: that window comes
+/// forward. False when no resident knows of a window.
+fn bring_open_window_forward() -> bool {
+    let Ok(sid) = resident::current_sid() else {
+        return false;
+    };
+    let Ok(Some((_, hello))) = resident::find(&sid) else {
+        return false;
+    };
+    if hello.window_pid == 0 {
+        return false;
+    }
+    afla_system::tray::allow_foreground(hello.window_pid);
+    send_open_window(&sid, None)
+}
+
 fn main() {
     protected::harden_dll_search();
+    // When the process started, for the menu's timing.
+    let entered_us = now_us();
+    let all_args: Vec<String> = std::env::args().collect();
+    apply_dev_env(&all_args);
     // No window: checks every registry tweak and exits (see selftest.rs).
-    if std::env::args().any(|arg| arg == "--selftest-tweaks") {
+    if all_args.iter().any(|arg| arg == "--selftest-tweaks") {
         std::process::exit(selftest::run());
     }
     // No window: writes a test emergency kit (see selftest.rs).
-    let all_args: Vec<String> = std::env::args().collect();
     if let Some(at) = all_args.iter().position(|arg| arg == "--selftest-kit") {
         let dir = all_args.get(at + 1).map_or("", String::as_str);
         std::process::exit(selftest::write_test_kit(dir));
     }
-    // PROTOTYPE (0.2 block 3): the resident, without GPUI, and the probe that measures it.
-    if let Some(at) = all_args.iter().position(|arg| arg == "--resident") {
-        let value = |name: &str| {
-            all_args
-                .iter()
-                .skip(at)
-                .position(|arg| arg == name)
-                .and_then(|offset| all_args.get(at + offset + 1))
-                .map_or("", String::as_str)
-        };
-        let parent = value("--parent-pid").parse().unwrap_or(0);
-        std::process::exit(afla_system::resident::serve(
-            value("--user-sid"),
-            value("--pipe"),
-            parent,
-            value("--replace").parse().ok(),
-        ));
+    // The icon by the clock: the launcher at sign-in, the resident, the
+    // menu's own process (afla_core::tray::Role).
+    if let Some(role) = afla_core::tray::role(&all_args) {
+        if let Some(code) = run_role(role, entered_us) {
+            std::process::exit(code);
+        }
+        return;
     }
-    // The protected copy (afla_system::protected): the resident its task
-    // starts, for the user it runs as, and the elevated setup and removal.
-    if all_args.iter().any(|arg| arg == protected::TASK_ARG) {
-        protected::detach_console();
-        let own = afla_system::resident::current_sid().unwrap_or_default();
-        std::process::exit(afla_system::resident::serve(
-            &own,
-            protected::TASK_TOKEN,
-            0,
-            None,
-        ));
-    }
+    // The protected copy's elevated setup and removal (afla_system::protected).
     if let Some(at) = all_args
         .iter()
         .position(|arg| arg == protected::INSTALL_ARG)
@@ -256,29 +699,27 @@ fn main() {
     {
         std::process::exit(cleanup_page::run_after_exit(&all_args[at + 1..]));
     }
-    // A copy Windows starts (a scheduled task, or at sign-in with "Start with
-    // Windows"; afla_system::schedule) goes away if the app is already open:
-    // that one does the work. Every copy claims its place, so a later one can tell.
-    let args: Vec<String> = std::env::args().collect();
-    let given = |name: &str| args.iter().any(|arg| arg == name);
-    let scheduled = given(afla_system::schedule::SCHEDULED_ARG);
-    let startup = given(afla_system::schedule::STARTUP_ARG);
-    let minimized = scheduled || given(afla_system::schedule::BACKGROUND_ARG);
-    let only_copy = afla_system::schedule::only_copy();
-    if (scheduled || startup) && !only_copy {
+    // A copy Windows starts (a scheduled task, or the launcher at sign-in)
+    // goes away if the app is already open: that one does the work. Every
+    // copy claims its place, so a later one can tell.
+    let start = window_start(&all_args);
+    if start.by_windows && !only_copy() {
         return;
     }
     // Started from outside its install folder, or with --uninstall: the
     // installer's own window, and none of the app's work (installer.rs).
-    let installer = installer::mode(&args, scheduled || startup);
+    let installer = installer::mode(&all_args, start.by_windows);
+    // A second start by hand: the open window comes forward. With no
+    // resident to ask, a second window opens, as before the icon.
+    if installer.is_none() && !only_copy() && bring_open_window_forward() {
+        return;
+    }
     // The full Lucide icon set used by the sidebar and pages, plus the brand icons.
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
-            gpui_kit::init(cx);
-            load_fonts(cx);
+            base_init(cx);
             logs::init(cx);
-            settings_store::init(cx);
             // A crash leaves its line in the log (Logs page, Pro mode).
             logs::record_crashes(i18n::tr(cx).log_crash);
             if let Some(mode) = installer {
@@ -287,71 +728,70 @@ fn main() {
                 installer::open(mode, dev_display(cx), cx);
                 return;
             }
-            installer::tidy_after_update();
-            // The resident starts first, so its start overlaps the window's.
-            // Screenshot runs of a page go without it (Pro would ask Windows).
-            if app::dev_start_page().is_none() {
-                resident_link::init(cx);
-            }
-            // Development builds only: AFLA_DEV_CRASH=1 crashes at once, to check that.
-            if app::dev_env("AFLA_DEV_CRASH").is_some() {
-                panic!("test crash (AFLA_DEV_CRASH)");
-            }
-            profile::init(cx);
-            notifications::init(cx);
-            // With automatic updates (the default) asks GitHub once, if the address is set.
-            updates::check(cx);
-            downloads::init(cx);
-            schedule::init(cx, scheduled || startup, minimized);
-            keep_windows_on_screen(cx);
-
-            // Development builds only: AFLA_DEV_LIST_DISPLAYS=1 prints the screens as
-            // GPUI sees them and the bounds the window would get, then quits.
-            if app::dev_env("AFLA_DEV_LIST_DISPLAYS").is_some() {
-                let primary = cx.primary_display().map(|display| display.id());
-                for (index, display) in cx.displays().iter().enumerate() {
-                    eprintln!(
-                        "display {} id={:?} primary={} bounds={:?}",
-                        index + 1,
-                        display.id(),
-                        Some(display.id()) == primary,
-                        display.bounds()
-                    );
-                }
-                eprintln!("window bounds: {:?}", initial_bounds(cx));
-                cx.quit();
-                return;
-            }
-
-            let bounds = initial_bounds(cx);
-            let mut titlebar = TitleBar::title_bar_options();
-            titlebar.title = Some("AFLA TWEAKS".into());
-
-            let options = WindowOptions {
-                window_bounds: Some(bounds),
-                display_id: display_for(&bounds, cx),
-                titlebar: Some(titlebar),
-                window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
-                ..Default::default()
-            };
-
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| app::AflaApp::new(window, cx))
-            })
-            .expect("failed to open the main window");
-
-            // Closing the main window quits the app.
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-
-            // Screenshot runs (development only) must not steal focus from other apps.
-            // A scheduled or background start opens minimized and doesn't take the focus.
-            if app::dev_start_page().is_none() && !minimized {
-                cx.activate(true);
-            }
+            show_main_window(cx, start);
+            quit_with_main_window(cx);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SETTINGS_MAX, WindowStart, read_settings_capped, tray_texts, window_start};
+    use afla_core::settings::{Settings, UiMode};
+
+    fn args(list: &[&str]) -> Vec<String> {
+        std::iter::once("afla-tweaks.exe")
+            .chain(list.iter().copied())
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn the_launchers_window_starts_like_one_from_windows_but_not_minimized() {
+        let signed_in = window_start(&args(&["--signed-in"]));
+        assert_eq!(
+            signed_in,
+            WindowStart {
+                by_windows: true,
+                minimized: false,
+            }
+        );
+        let scheduled = window_start(&args(&["--scheduled"]));
+        assert!(scheduled.by_windows && scheduled.minimized);
+        // By hand: neither.
+        assert_eq!(window_start(&args(&[])), WindowStart::default());
+        // --background alone, as before the icon: minimized, not by Windows.
+        let background = window_start(&args(&["--background"]));
+        assert!(background.minimized && !background.by_windows);
+    }
+
+    #[test]
+    fn the_launcher_reads_only_a_settings_file_of_sane_size() {
+        let dir = std::env::temp_dir().join(format!("afla-launcher-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let pro = Settings {
+            mode: UiMode::Pro,
+            start_in_background: false,
+            ..Settings::default()
+        };
+        std::fs::write(&path, pro.to_json()).unwrap();
+        assert_eq!(read_settings_capped(&path), Settings::from_json(&pro.to_json()));
+        assert_eq!(read_settings_capped(&path).mode, UiMode::Pro);
+        std::fs::write(&path, "{ not json").unwrap();
+        assert_eq!(read_settings_capped(&path), Settings::default());
+        // Too large: not even read whole.
+        let mut big = pro.to_json();
+        big.push_str(&" ".repeat(SETTINGS_MAX as usize));
+        std::fs::write(&path, big).unwrap();
+        assert_eq!(read_settings_capped(&path), Settings::default());
+        assert_eq!(read_settings_capped(&dir.join("missing.json")), Settings::default());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_tooltips_change_with_the_language_only_where_they_must() {
+        let texts = tray_texts();
+        assert_ne!(texts.it.pro, texts.en.pro);
+        assert_eq!(texts.it.base, texts.en.base);
+    }
 }

@@ -104,6 +104,11 @@ pub fn installed_folder() -> Option<PathBuf> {
     None
 }
 
+/// The installed program, from the "Installed apps" entry.
+pub fn installed_exe() -> Option<PathBuf> {
+    installed_folder().map(|folder| folder.join(EXE_NAME))
+}
+
 /// Whether `exe` is the installed program itself.
 pub fn is_installed_copy(exe: &Path) -> bool {
     let Some(folder) = installed_folder() else {
@@ -443,6 +448,17 @@ mod tests {
         }
         assert!(!is_forbidden(&default_folder().unwrap()));
         assert!(!is_forbidden(Path::new(r"D:\Giochi\AFLA TWEAKS")));
+    }
+
+    /// Reads the "Installed apps" entry only; with no installed copy both
+    /// are None.
+    #[test]
+    fn the_installed_program_is_the_exe_in_the_installed_folder() {
+        let exe = installed_exe();
+        assert_eq!(exe, installed_folder().map(|folder| folder.join(EXE_NAME)));
+        if let Some(exe) = exe {
+            assert_eq!(exe.file_name().unwrap(), EXE_NAME);
+        }
     }
 
     #[test]

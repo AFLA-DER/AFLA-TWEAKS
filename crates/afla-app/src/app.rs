@@ -431,6 +431,54 @@ pub fn window_state_of(window: &Window) -> Option<WindowState> {
     .sanitized()
 }
 
+/// What the main window does before it goes, on its own thread: a monitor
+/// mode on trial and not kept goes back (a task could die at quit), then the
+/// window's place is saved, for the mode that stays.
+fn before_close(window: &Window) {
+    afla_system::display::revert_untried();
+    if let Some(state) = window_state_of(window)
+        && remembers_window()
+    {
+        settings_store::save_window_state(&state);
+    }
+}
+
+/// What the main window does with a request from the icon.
+#[derive(Debug, PartialEq)]
+enum AskStep {
+    /// Comes forward, on the page when one is given.
+    Show(Option<Page>),
+    /// The app ends.
+    Quit,
+    /// Nothing: the window is closing already.
+    Ignore,
+}
+
+fn on_ask(ask: crate::tray_requests::Ask, closing: bool) -> AskStep {
+    use crate::tray_requests::Ask;
+    match ask {
+        Ask::Show { page } => AskStep::Show(page),
+        Ask::Exit if closing => AskStep::Ignore,
+        Ask::Exit => AskStep::Quit,
+    }
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::{AskStep, on_ask};
+    use crate::pages::Page;
+    use crate::tray_requests::Ask;
+
+    #[test]
+    fn an_exit_while_the_window_closes_changes_nothing() {
+        assert_eq!(on_ask(Ask::Exit, false), AskStep::Quit);
+        assert_eq!(on_ask(Ask::Exit, true), AskStep::Ignore);
+        let settings = Some(Page::Settings);
+        assert_eq!(on_ask(Ask::Show { page: settings }, true), AskStep::Show(settings));
+        assert_eq!(on_ask(Ask::Show { page: None }, false), AskStep::Show(None));
+    }
+}
+
 impl AflaApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(crate::switch::Switches::from_dev());
@@ -655,18 +703,65 @@ impl AflaApp {
             .observe_window_bounds(window, |this: &mut Self, window, cx| {
                 this.window_changed(window, cx)
             });
-        window.on_window_should_close(cx, |window, _| {
-            // A monitor mode on trial and not kept goes back before the app
-            // ends, here on the window's thread: a task could die at quit.
-            // First, so the window's place is saved for the mode that stays.
-            afla_system::display::revert_untried();
-            if let Some(state) = window_state_of(window)
-                && remembers_window()
-            {
-                settings_store::save_window_state(&state);
+        // The window's X: the window always closes, and its process ends with
+        // it; the resident with the icon stays behind or ends too, as the
+        // "When you close the window" setting says.
+        window.on_window_should_close(cx, |window, cx| {
+            let now = settings(cx);
+            let decision = afla_core::tray::close_decision(
+                now.close_action,
+                crate::resident_link::resident_ready(cx),
+                now.tray_hint_shown,
+            );
+            before_close(window);
+            match decision {
+                afla_core::tray::CloseDecision::KeepResident { show_hint } => {
+                    if show_hint {
+                        settings_store::save_view(cx, |s| s.tray_hint_shown = true);
+                        crate::notifications::report_tray_hint(cx);
+                    }
+                }
+                afla_core::tray::CloseDecision::ExitAll => {
+                    // The resident's exit comes back to this window as an
+                    // exit request: closing already, it is ignored.
+                    cx.set_global(crate::tray_requests::Closing(true));
+                    crate::resident_link::exit_everything();
+                }
             }
             true
         });
+        // What the icon asks of this window: come forward, or end the app.
+        let ask_subscription = cx.observe_global_in::<crate::tray_requests::WindowAsk>(
+            window,
+            |this: &mut Self, window, cx| {
+                let Some(ask) = cx.global_mut::<crate::tray_requests::WindowAsk>().0.take() else {
+                    return;
+                };
+                let closing = cx
+                    .try_global::<crate::tray_requests::Closing>()
+                    .is_some_and(|closing| closing.0);
+                match on_ask(ask, closing) {
+                    AskStep::Show(page) => {
+                        // Never activate_window: GPUI's call can't restore a
+                        // minimized window nor pass Windows' focus rules.
+                        if !afla_system::tray::bring_forward(std::process::id()) {
+                            window.request_attention();
+                        }
+                        if let Some(page) = page
+                            && this.welcome.is_none()
+                            && !this.legal_pending
+                        {
+                            this.navigate(page, cx);
+                        }
+                    }
+                    AskStep::Quit => {
+                        before_close(window);
+                        cx.quit();
+                    }
+                    AskStep::Ignore => {}
+                }
+            },
+        );
         // The app can also end without the window closing first (a button
         // that quits, a relaunch, Windows signing out): the mode on trial goes
         // back then too. After a close it finds nothing left to put back.
@@ -940,6 +1035,7 @@ impl AflaApp {
             backups: list_backups(),
             catalog,
             _subscriptions: vec![
+                ask_subscription,
                 monitor_subscription,
                 search_subscription,
                 bounds_subscription,

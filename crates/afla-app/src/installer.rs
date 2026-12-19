@@ -23,6 +23,52 @@ use crate::motion::{ACCEPT_PULSE_MS, Motion, UNLOCK_MS, ease_out};
 use crate::settings_store::{self, BackupFile};
 use crate::widgets::*;
 
+/// How long a copy started with `--resident-exit` may take: the resident
+/// gives its windows 3 seconds, and the copy waits for it 10.
+const RESIDENT_EXIT_WITHIN: Duration = Duration::from_secs(15);
+
+/// Ends the user's resident in this session, with its icon and any window
+/// left, through `--resident-exit` of a running copy: the resident answers
+/// only its own program. Only while its name is held, which only a version
+/// with the icon does, so no older version gets an argument it doesn't know.
+/// Blocks: never call it on the window's thread.
+fn end_resident() {
+    use afla_system::resident;
+    let Ok(sid) = resident::current_sid() else {
+        return;
+    };
+    let mut exes: Vec<PathBuf> = Vec::new();
+    for (_, exe) in install::other_copies() {
+        if !exes.contains(&exe) {
+            exes.push(exe);
+        }
+    }
+    for exe in exes {
+        if !resident::name_in_use(&sid) {
+            return;
+        }
+        let mut command = std::process::Command::new(&exe);
+        command.arg(afla_core::tray::RESIDENT_EXIT_ARG);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            // CREATE_NO_WINDOW: a development build has a console.
+            command.creation_flags(0x0800_0000);
+        }
+        let Ok(mut child) = command.spawn() else {
+            continue;
+        };
+        let since = Instant::now();
+        while matches!(child.try_wait(), Ok(None)) {
+            if since.elapsed() > RESIDENT_EXIT_WITHIN {
+                let _ = child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
 /// The version of the legal notice (PRD §6.10); a new text gets a new number.
 pub const LEGAL_VERSION: u32 = 1;
 
@@ -274,6 +320,9 @@ impl Installer {
                     break;
                 }
             }
+            // The windows are gone; the resident with the icon outlives them.
+            // Off the window's thread: it waits for the resident to end.
+            cx.background_executor().spawn(async { end_resident() }).await;
             let _ = this.update(cx, |this, cx| {
                 if install::other_copies().is_empty() {
                     this.work(cx);

@@ -223,6 +223,18 @@ pub fn report_admin_elsewhere(cx: &mut App, what: String, program: String) {
     });
 }
 
+/// The first time the window's X keeps AFLA TWEAKS running: in the bell, and
+/// as a Windows notification shown before this returns, because the window's
+/// process ends right after.
+pub fn report_tray_hint(cx: &mut App) {
+    update(cx, |list| {
+        list.push(NotificationKind::TrayHint, now_unix());
+    });
+    let tr = crate::i18n::tr(cx);
+    let (_, title, text) = describe(&NotificationKind::TrayHint, tr, false);
+    crate::schedule::windows_notice_now(cx, title.to_string(), text);
+}
+
 /// The profile editor saved, or couldn't (`problem`).
 pub fn report_profile(cx: &mut App, problem: Option<ProfileProblem>) {
     update(cx, |list| {
@@ -341,6 +353,11 @@ pub fn describe(
             tr.admin_elsewhere_text
                 .replace("{what}", what)
                 .replace("{program}", program),
+        ),
+        NotificationKind::TrayHint => (
+            IconName::Info,
+            tr.tray_hint_title,
+            tr.tray_hint_text.to_string(),
         ),
         NotificationKind::ProfileSaved { problem: None } => (
             IconName::UserCheck,
@@ -462,4 +479,27 @@ pub fn report_update_available(cx: &mut App, version: String) {
             u64::MAX,
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NotificationKind, describe};
+    use afla_core::settings::Language;
+
+    #[test]
+    fn the_tray_hint_says_where_the_app_went_in_each_language() {
+        for language in [Language::It, Language::En] {
+            let tr = crate::i18n::for_language(language);
+            for pro in [false, true] {
+                let (_, title, text) = describe(&NotificationKind::TrayHint, tr, pro);
+                assert_eq!(title, tr.tray_hint_title);
+                assert_eq!(text, tr.tray_hint_text);
+                assert!(!title.is_empty() && !text.is_empty());
+            }
+        }
+        assert_ne!(
+            crate::i18n::for_language(Language::It).tray_hint_text,
+            crate::i18n::for_language(Language::En).tray_hint_text
+        );
+    }
 }

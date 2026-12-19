@@ -7,6 +7,8 @@
 
 use std::time::{Duration, Instant};
 
+use afla_core::settings::Language;
+
 use afla_system::resident::{self, Client, serde_json};
 
 pub const ARG: &str = "--resident-probe";
@@ -23,32 +25,17 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
     let started = Instant::now();
-    let token = resident::new_token();
-    let process = match resident::launch(&resident::resident_args(&sid, &token, None), admin) {
-        Ok(process) => process,
-        Err(error) => {
-            println!("launch failed: {error:?}");
-            return 1;
-        }
-    };
-    let pid = process.pid();
-    let launched = started.elapsed();
-    let mut client = loop {
-        match Client::connect(&sid, &token) {
-            Ok(client) => break client,
-            Err(_) if started.elapsed() < Duration::from_secs(30) => {
-                std::thread::sleep(Duration::from_millis(2))
-            }
+    let resident::Started { mut client, pid, .. } =
+        match resident::attach(&sid, admin, None, Language::It) {
+            Ok(started) => started,
             Err(error) => {
-                println!("no pipe after 30 s: {error}");
+                println!("start failed: {error:?}");
                 return 1;
             }
-        }
-    };
+        };
     let hello = client.request("hello");
     println!(
-        "resident pid {pid}; launch call {} ms; first answer at {} ms",
-        launched.as_millis(),
+        "resident pid {pid}; first answer at {} ms",
         started.elapsed().as_millis()
     );
     println!(
@@ -70,33 +57,6 @@ pub fn run(args: &[String]) -> i32 {
         "{rounds} round trips: {:.1} us each",
         timer.elapsed().as_secs_f64() * 1e6 / rounds as f64
     );
-
-    // The resident starts a copy of the app without the administrator (TRD §3.3).
-    let report = resident::report_path();
-    let _ = std::fs::remove_file(&report);
-    let timer = Instant::now();
-    match client.request("open_window_test") {
-        Ok(reply) => println!("open_window_test: {reply}"),
-        Err(error) => println!("open_window_test failed: {error}"),
-    }
-    let mut seen = None;
-    while timer.elapsed() < Duration::from_secs(10) {
-        if let Ok(text) = std::fs::read_to_string(&report)
-            && !text.is_empty()
-        {
-            seen = Some(text);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    match seen {
-        Some(text) => println!(
-            "started copy reports \"{text}\" after {} ms",
-            timer.elapsed().as_millis()
-        ),
-        None => println!("no report from the started copy in 10 s"),
-    }
-
     let mut last_cpu = None;
     for second in (0..=hold).step_by(5) {
         if let Ok(stats) = client.request("stats") {
@@ -126,7 +86,7 @@ pub const SWITCH_ARG: &str = "--switch-probe";
 fn start(sid: &str, admin: bool) -> Result<(Client, u32, u128), String> {
     let started = Instant::now();
     let resident::Started { client, pid, .. } =
-        resident::start(sid, admin, None).map_err(|error| format!("{error:?}"))?;
+        resident::attach(sid, admin, None, Language::It).map_err(|error| format!("{error:?}"))?;
     Ok((client, pid, started.elapsed().as_millis()))
 }
 
@@ -142,9 +102,8 @@ pub fn switch(_args: &[String]) -> i32 {
     let mut pid = 0;
     for (step, admin) in [("Base", false), ("Pro", true), ("Base", false)] {
         let timer = Instant::now();
-        if let Some(mut old) = client.take() {
-            let _ = old.request("quit");
-        }
+        // `attach` quits the old resident once the new one has started.
+        drop(client.take());
         match start(&sid, admin) {
             Ok((mut new, new_pid, start_ms)) => {
                 let hello = new.request("hello").map(|v| v["admin"].clone());

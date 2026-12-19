@@ -307,19 +307,59 @@ pub fn undo(cx: &mut App) {
     match last {
         None => show_notice(cx, tr.undo_nothing.into(), true),
         Some(Undo::Settings(before)) => {
-            // How a page is arranged (saved quietly, `save_view`) is not a
-            // change Ctrl+Z takes back.
-            let now = settings(cx);
-            let mut before = *before;
-            before.processes.sort = now.processes.sort;
-            before.processes.widths = now.processes.widths;
-            before.logs = now.logs;
+            let before = undone_settings(&settings(cx), *before);
             put_settings(cx, before);
             set_notice(cx, tr.undo_settings, true);
         }
         Some(Undo::Tweak(id, was_on)) => {
             apply_tweak(cx, id, was_on, Some(!was_on));
         }
+    }
+}
+
+/// The settings Ctrl+Z brings back: those from before the change.
+fn undone_settings(now: &Settings, mut before: Settings) -> Settings {
+    // How a page is arranged (saved quietly, `save_view`) is not a
+    // change Ctrl+Z takes back.
+    before.processes.sort = now.processes.sort;
+    before.processes.widths = now.processes.widths;
+    before.logs = now.logs;
+    // Nor is the notice about the icon by the clock (also `save_view`): once
+    // shown, it is not shown again.
+    before.tray_hint_shown = now.tray_hint_shown;
+    before
+}
+
+/// The settings a preset gives: its look, with what is personal kept as it is
+/// now: the Internet permissions, what the window's X does and whether the
+/// notice about the icon by the clock was shown. A preset changes the look,
+/// not the behaviour.
+pub(crate) fn keep_personal(current: &Settings, incoming: Settings) -> Settings {
+    Settings {
+        internet: current.internet,
+        close_action: current.close_action,
+        tray_hint_shown: current.tray_hint_shown,
+        ..incoming
+    }
+}
+
+/// The settings a backup gives back: all of its own, what the window's X does
+/// included, but never an Internet permission the user took away, and the
+/// notice about the icon by the clock is not shown again.
+fn restored_settings(current: &Settings, backup: Settings) -> Settings {
+    Settings {
+        internet: current.internet,
+        tray_hint_shown: current.tray_hint_shown,
+        ..backup
+    }
+}
+
+/// The settings "Reset" gives: the defaults, but the notice about the icon by
+/// the clock, once shown, is not shown again.
+pub(crate) fn reset_settings(current: &Settings) -> Settings {
+    Settings {
+        tray_hint_shown: current.tray_hint_shown,
+        ..Settings::default()
     }
 }
 
@@ -357,11 +397,7 @@ pub fn apply_preset(cx: &mut App, name: &str) {
         return;
     };
     // A preset changes the look, never the Internet permissions (PRD §6.8).
-    update(cx, |settings| {
-        let internet = settings.internet;
-        *settings = preset.settings;
-        settings.internet = internet;
-    });
+    update(cx, |settings| *settings = keep_personal(settings, preset.settings));
     let tr = tr(cx);
     set_notice(cx, format!("{}: {}", tr.preset_applied, preset.name), true);
 }
@@ -609,11 +645,7 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
             let added = list.merge(bundle.presets);
             let _ = save_presets(cx, list);
             // A restore never gives back an Internet permission the user took away (PRD §6.8).
-            update(cx, |settings| {
-                let internet = settings.internet;
-                *settings = bundle.settings;
-                settings.internet = internet;
-            });
+            update(cx, |settings| *settings = restored_settings(settings, bundle.settings));
             let mut switched = 0;
             for state in &bundle.tweaks {
                 if afla_system::tweaks::on_this_pc(state.id)
@@ -1263,11 +1295,7 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
     let added = list.merge(bundle.presets);
     let _ = save_presets(cx, list);
     // A restore never gives back an Internet permission the user took away (PRD §6.8).
-    update(cx, |settings| {
-        let internet = settings.internet;
-        *settings = bundle.settings;
-        settings.internet = internet;
-    });
+    update(cx, |settings| *settings = restored_settings(settings, bundle.settings));
     let mut errors = Vec::new();
     let mut switched = 0;
     let mut explorer = false;
@@ -1391,14 +1419,111 @@ fn restore_failed_reason(template: &str, parts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use afla_core::backup::{BackupBundle, TweakState};
-    use afla_core::settings::Settings;
+    use afla_core::settings::{
+        CloseAction, Consent, InternetPermissions, Language, Settings, ThemeChoice,
+    };
     use afla_core::tweaks::{SavedValue, TweakId, TweakJournal};
 
     use super::{
-        admin_to_switch, forget_failed_apply, needs_admin, needs_admin_reason, parsed_backup,
-        restore_failed_reason,
+        admin_to_switch, forget_failed_apply, keep_personal, needs_admin, needs_admin_reason,
+        parsed_backup, reset_settings, restore_failed_reason, restored_settings, undone_settings,
     };
     use crate::i18n::{EN, IT};
+
+    /// Settings as they are now: the X exits, the notice about the icon was
+    /// shown, WinGet may not use the Internet and the theme is light.
+    fn now() -> Settings {
+        Settings {
+            close_action: CloseAction::Exit,
+            tray_hint_shown: true,
+            theme: ThemeChoice::Light,
+            language: Language::En,
+            internet: InternetPermissions {
+                programs: Consent::NotNow,
+                icons: Consent::Unasked,
+            },
+            ..Settings::default()
+        }
+    }
+
+    /// Settings that differ from `now()` in every field the tests look at.
+    fn other() -> Settings {
+        Settings {
+            close_action: CloseAction::Background,
+            tray_hint_shown: false,
+            theme: ThemeChoice::Oled,
+            language: Language::It,
+            internet: InternetPermissions {
+                programs: Consent::Allowed,
+                icons: Consent::Allowed,
+            },
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn a_preset_changes_the_look_not_the_behaviour() {
+        let now = now();
+        let preset = other();
+        let applied = keep_personal(&now, preset);
+        assert_eq!(applied.theme, preset.theme);
+        assert_eq!(applied.language, preset.language);
+        assert_eq!(applied.internet, now.internet);
+        assert_eq!(applied.close_action, CloseAction::Exit);
+        assert!(applied.tray_hint_shown);
+        // A preset that differs only in those changes nothing.
+        let same_look = Settings {
+            internet: preset.internet,
+            close_action: CloseAction::Background,
+            tray_hint_shown: false,
+            ..now
+        };
+        assert_eq!(keep_personal(&now, same_look), now);
+    }
+
+    #[test]
+    fn a_backup_gives_back_the_x_but_not_the_notice() {
+        let now = now();
+        let backup = other();
+        let restored = restored_settings(&now, backup);
+        assert_eq!(restored.theme, backup.theme);
+        assert_eq!(restored.language, backup.language);
+        assert_eq!(restored.close_action, CloseAction::Background);
+        assert_eq!(restored.internet, now.internet);
+        assert!(restored.tray_hint_shown);
+        // The other way round too: what the X does comes from the backup.
+        let restored = restored_settings(&backup, now);
+        assert_eq!(restored.close_action, CloseAction::Exit);
+        assert!(!restored.tray_hint_shown);
+    }
+
+    #[test]
+    fn a_reset_keeps_the_notice_shown() {
+        let reset = reset_settings(&now());
+        assert!(reset.tray_hint_shown);
+        assert_eq!(reset.close_action, CloseAction::Background);
+        assert_eq!(reset.theme, Settings::default().theme);
+        assert_eq!(
+            Settings {
+                tray_hint_shown: false,
+                ..reset
+            },
+            Settings::default()
+        );
+        assert!(!reset_settings(&other()).tray_hint_shown);
+    }
+
+    #[test]
+    fn ctrl_z_leaves_the_notice_as_it_is() {
+        let now = now();
+        let before = other();
+        let undone = undone_settings(&now, before);
+        assert!(undone.tray_hint_shown);
+        assert_eq!(undone.close_action, CloseAction::Background);
+        assert_eq!(undone.theme, before.theme);
+        assert_eq!(undone.internet, before.internet);
+        assert!(!undone_settings(&before, now).tray_hint_shown);
+    }
 
     fn journal_with(id: TweakId) -> TweakJournal {
         let mut journal = TweakJournal::default();

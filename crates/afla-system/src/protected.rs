@@ -21,15 +21,11 @@ use std::path::{Path, PathBuf};
 pub const TASK_NAME: &str = "AFLA TWEAKS Admin";
 /// The argument the task starts the copy with: the resident, for the user
 /// the task runs as.
-pub const TASK_ARG: &str = "--resident-task";
+pub const TASK_ARG: &str = afla_core::tray::RESIDENT_TASK_ARG;
 /// The arguments of the elevated copy that sets the protected copy up or
 /// removes it.
 pub const INSTALL_ARG: &str = "--protected-install";
 pub const REMOVE_ARG: &str = "--protected-remove";
-
-/// The fixed part of the task resident's pipe name (a resident started by
-/// the window gets a random one).
-pub const TASK_TOKEN: &str = "7a5c0000000000000000000000000001";
 
 /// Where the copy goes: <Program Files>\AFLA TWEAKS\afla-tweaks.exe (the author's
 /// choice, 10/12/2026). The old C# AFLA Tweaks used the same folder: the copy
@@ -337,6 +333,7 @@ fn try_install(sid: &str) -> Result<(), String> {
     }
     // Left by an earlier update or removal: gone when nothing runs it.
     let old = folder.join("afla-tweaks.old.exe");
+    end_copy_processes(&copy, &old);
     let _ = std::fs::remove_file(&old);
     // A resident of the old copy may still run: the file can't be deleted
     // while it does, so it is renamed away.
@@ -389,8 +386,8 @@ pub fn remove() -> i32 {
         let old = folder.join("afla-tweaks.old.exe");
         let _ = std::fs::remove_file(&old);
         // A resident of the copy still running (it serves the open window
-        // until it closes) holds the file: renamed away, and Windows deletes
-        // it, then the folder, at the next restart.
+        // and the icon until it ends) holds the file: renamed away, and
+        // Windows deletes it, then the folder, at the next restart.
         if std::fs::remove_file(&copy).is_err() {
             let _ = std::fs::rename(&copy, &old);
         }
@@ -402,6 +399,75 @@ pub fn remove() -> i32 {
     }
     let copy_gone = copy_path().is_none_or(|copy| !copy.exists());
     i32::from(task_exists() || !copy_gone)
+}
+
+/// Ends what runs the protected copy, so its file can be replaced or deleted
+/// at once: the task's instance, then any process of the copy or of an
+/// earlier one renamed to `old`, this process never.
+fn end_copy_processes(copy: &Path, old: &Path) {
+    // Fails when no instance runs.
+    let _ = crate::schedule::run(&["/End", "/TN", TASK_NAME]);
+    let names: Vec<&str> = [copy, old]
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str())
+        .collect();
+    for pid in pids_named(&names) {
+        if pid == std::process::id() {
+            continue;
+        }
+        // Ended only when its file is known to be one of the two (`end_pid`
+        // alone ends a process whose file can't be read).
+        let Some(image) = crate::resident::image_of(pid) else {
+            continue;
+        };
+        if let Some(path) = [copy, old]
+            .into_iter()
+            .find(|path| image.eq_ignore_ascii_case(&path.to_string_lossy()))
+            && crate::processes::end_pid(pid, path).is_ok()
+        {
+            crate::resident::wait_gone(pid, std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+/// The processes whose program file, in any folder, has one of `names`.
+fn pids_named(names: &[&str]) -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        };
+        let mut pids = Vec::new();
+        // SAFETY: the snapshot is closed before returning; the entry lives
+        // for the calls.
+        unsafe {
+            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return pids;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+            while more {
+                let file = &entry.szExeFile;
+                let name = String::from_utf16_lossy(&file[..file.iter().position(|&c| c == 0).unwrap_or(file.len())]);
+                if names.iter().any(|wanted| wanted.eq_ignore_ascii_case(&name)) {
+                    pids.push(entry.th32ProcessID);
+                }
+                more = Process32NextW(snapshot, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snapshot);
+        }
+        pids
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = names;
+        Vec::new()
+    }
 }
 
 /// Asks Windows to delete a file, or an empty folder, at the next restart
@@ -638,11 +704,5 @@ mod tests {
         assert!(!same_file(&a, &c));
         assert!(!same_file(&a, &dir.join("missing")));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_task_token_is_a_valid_pipe_token() {
-        assert_eq!(TASK_TOKEN.len(), 32);
-        assert!(TASK_TOKEN.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 }

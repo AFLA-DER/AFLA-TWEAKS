@@ -46,6 +46,9 @@ pub enum NotificationKind {
     /// The resident made a change with the administrator that this window
     /// did not ask for (11/12/2026): what changed and the program that asked.
     AdminElsewhere { what: String, program: String },
+    /// The first time the window's X kept AFLA TWEAKS running: where to find
+    /// it, and how to close it completely.
+    TrayHint,
 }
 
 /// What was done to programs.
@@ -299,5 +302,44 @@ mod tests {
             NotificationList::from_json("not json"),
             NotificationList::default()
         );
+    }
+
+    #[test]
+    fn the_tray_hint_is_just_its_kind() {
+        let json = serde_json::to_value(&NotificationKind::TrayHint).unwrap();
+        assert_eq!(json, serde_json::json!({"kind": "tray_hint"}));
+        assert_eq!(
+            serde_json::from_value::<NotificationKind>(json).unwrap(),
+            NotificationKind::TrayHint
+        );
+        let mut list = NotificationList::default();
+        list.push(disk(1), 1);
+        let id = list.push(NotificationKind::TrayHint, 2);
+        let text = list.to_json();
+        assert!(text.contains(r#""kind": "tray_hint""#));
+        let read = NotificationList::from_json(&text);
+        assert_eq!(read, list);
+        assert_eq!(read.items[0].id, id);
+        assert_eq!(read.items[0].kind, NotificationKind::TrayHint);
+    }
+
+    #[test]
+    fn a_file_from_before_the_tray_hint_still_loads() {
+        let old = r#"{
+          "items": [
+            { "id": 3, "created_unix": 30, "read": false, "kind": "admin_elsewhere",
+              "what": "Telemetria", "program": "AFLA TWEAKS" },
+            { "id": 2, "created_unix": 20, "read": true, "kind": "backup_due", "days": null },
+            { "id": 1, "created_unix": 10, "read": false, "kind": "low_disk_space",
+              "drive": "C:", "free_bytes": 1024 }
+          ],
+          "last_version": "0.1.0",
+          "next_id": 4
+        }"#;
+        let mut list = NotificationList::from_json(old);
+        assert_eq!(list.items.len(), 3);
+        assert_eq!(list.last_version.as_deref(), Some("0.1.0"));
+        assert_eq!(list.unread_count(), 2);
+        assert_eq!(list.push(NotificationKind::TrayHint, 40), 4);
     }
 }

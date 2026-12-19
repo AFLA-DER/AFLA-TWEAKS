@@ -519,8 +519,8 @@ mod imp {
         };
         use windows::Win32::System::Threading::GetCurrentProcessId;
         use windows::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-            IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+            EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+            IsIconic, IsWindowVisible, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
         };
         use windows::core::BOOL;
 
@@ -528,11 +528,13 @@ mod imp {
             let mut pid = 0;
             unsafe {
                 GetWindowThreadProcessId(window, Some(&mut pid));
-                // A maximized window already fills its screen, Windows sees to it.
                 if pid != GetCurrentProcessId()
-                    || !IsWindowVisible(window).as_bool()
-                    || IsIconic(window).as_bool()
-                    || IsZoomed(window).as_bool()
+                    || !super::is_fit_candidate(
+                        GetWindowLongW(window, GWL_EXSTYLE) as u32,
+                        IsWindowVisible(window).as_bool(),
+                        IsIconic(window).as_bool(),
+                        IsZoomed(window).as_bool(),
+                    )
                 {
                     return BOOL(1);
                 }
@@ -591,6 +593,18 @@ pub fn fit_rect(window: (i32, i32, i32, i32), area: (i32, i32, i32, i32)) -> (i3
         width,
         height,
     )
+}
+
+/// WS_EX_TOOLWINDOW: every GPUI popup has it, the tray menu among them.
+const TOOL_WINDOW: u32 = 0x0000_0080;
+
+/// A window of this program that `fit_own_windows` may move: shown, neither
+/// minimized nor maximized (a maximized window already fills its screen,
+/// Windows sees to it), and not a tool window, so a display change never
+/// moves or resizes an open menu.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_fit_candidate(ex_style: u32, visible: bool, iconic: bool, zoomed: bool) -> bool {
+    ex_style & TOOL_WINDOW == 0 && visible && !iconic && !zoomed
 }
 
 #[cfg(not(windows))]
@@ -698,6 +712,22 @@ mod tests {
         assert_eq!(fit_rect((2900, 500, 600, 400), screen), (2600, 280, 600, 400));
         // Already inside: unchanged.
         assert_eq!(fit_rect((2000, 50, 800, 500), screen), (2000, 50, 800, 500));
+    }
+
+    #[test]
+    fn a_tool_window_such_as_the_tray_menu_is_never_moved() {
+        assert!(is_fit_candidate(0, true, false, false));
+        // WS_EX_APPWINDOW and the like do not matter.
+        assert!(is_fit_candidate(0x0004_0000, true, false, false));
+        assert!(!is_fit_candidate(TOOL_WINDOW, true, false, false));
+        assert!(!is_fit_candidate(0, false, false, false));
+        assert!(!is_fit_candidate(0, true, true, false));
+        assert!(!is_fit_candidate(0, true, false, true));
+        #[cfg(windows)]
+        assert_eq!(
+            TOOL_WINDOW,
+            windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0
+        );
     }
 
     #[test]
