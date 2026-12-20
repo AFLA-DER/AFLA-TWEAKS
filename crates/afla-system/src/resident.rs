@@ -20,7 +20,7 @@ use afla_core::cleanup::{CleanupItem, CleanupReport};
 use afla_core::settings::Language;
 use afla_core::tray::{
     Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OpenPage, Push, REPLACE_ARG,
-    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, StartCtx, StartStep, TrayAction, TrayInput, TrayTexts, USER_SID_ARG,
+    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput, TrayTexts, USER_SID_ARG,
     decode_hello, decode_push, dev_env_value, encode_push, hello_matches, is_control_kind, now_us,
     start_plan, tooltip,
 };
@@ -806,13 +806,23 @@ pub fn subscribe(sid: &str) -> Result<Events, OpenError> {
 }
 
 fn subscribe_at(name: &str) -> Result<Events, OpenError> {
+    subscribe_as(name, "subscribe")
+}
+
+/// Waits as the spare of the user's resident in this session: the first
+/// push is the click that wakes it, or Exit.
+pub fn wait_as_spare(sid: &str) -> Result<Events, OpenError> {
+    subscribe_as(&pipe_for(sid), "spare")
+}
+
+fn subscribe_as(name: &str, kind: &str) -> Result<Events, OpenError> {
     let mut client = Client::open_at(name)?;
     let line = client
-        .ask("subscribe", CONTROL_WITHIN)
+        .ask(kind, CONTROL_WITHIN)
         .map_err(|error| OpenError::Failed(error.to_string()))?;
     let reply = serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default();
     if reply["ok"].as_bool() != Some(true) {
-        return Err(OpenError::Failed(format!("subscribe refused: {line}")));
+        return Err(OpenError::Failed(format!("{kind} refused: {line}")));
     }
     Ok(Events::reading(client.pending, client.pipe))
 }
@@ -1281,6 +1291,7 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
                 && signed_in.swap(false, Ordering::SeqCst);
             launch_for_click(action, at_us, admin, via_shell, first);
         }),
+        spare_every: Some(SPARE_TICK),
     };
     let worker = move |work: Arc<Work>, inbox| admin_work(&work, inbox, &own, admin);
     let Some(core) = start_core(setup, worker) else {
@@ -1330,9 +1341,12 @@ fn may_end(image_trusted: bool, server: Option<u32>, pid: u32) -> bool {
     image_trusted && server.is_none_or(|server| server == pid)
 }
 
-/// Starts a window, or the menu's own process for a right click at `at_us`
-/// (see `start_window_exe`). `signed_in`: the window the launcher opens at
-/// sign-in.
+/// How often the resident asks whether a spare is due.
+const SPARE_TICK: Duration = Duration::from_secs(1);
+
+/// Starts a window, the menu's own process for a right click at `at_us`, or
+/// the spare (see `start_window_exe`). `signed_in`: the window the launcher
+/// opens at sign-in.
 fn launch_for_click(
     action: TrayAction,
     at_us: u64,
@@ -1354,6 +1368,7 @@ fn click_parameters(action: TrayAction, at_us: u64, signed_in: bool) -> Option<S
         TrayAction::LaunchWindow if signed_in => Some(SIGNED_IN_ARG.to_string()),
         TrayAction::LaunchWindow => Some(String::new()),
         TrayAction::LaunchMenu { x, y } => Some(format!("{MENU_ARG} {x} {y} {at_us}")),
+        TrayAction::LaunchSpare => Some(SPARE_ARG.to_string()),
         _ => None,
     }
 }
@@ -1440,7 +1455,7 @@ impl Icon for crate::tray::TrayControl {
     }
 }
 
-/// Starts a window or the menu's process for a click, with the click's time.
+/// Starts a window, the menu's process or the spare, with the click's time.
 type Launch = Arc<dyn Fn(TrayAction, u64) + Send + Sync>;
 
 /// What a resident's core starts with; a test gives its own.
@@ -1458,6 +1473,8 @@ struct Setup {
     texts: TrayTexts,
     language: Language,
     launch: Launch,
+    /// How often a spare is looked after; None: never one.
+    spare_every: Option<Duration>,
 }
 
 /// What the worker shares with the shutdown.
@@ -1649,6 +1666,10 @@ fn start_core(
         ended: Condvar::new(),
         closing: AtomicBool::new(false),
     });
+    if let Some(every) = setup.spare_every {
+        let (keeping, launch) = (core.clone(), setup.launch.clone());
+        std::thread::spawn(move || keeping.keep_spare(every, &launch));
+    }
     let (dispatching, launch) = (core.clone(), setup.launch);
     std::thread::spawn(move || dispatching.dispatch_all(orders, launch));
     let (serving, clients) = (core.clone(), core.clients.clone());
@@ -1720,12 +1741,15 @@ impl Core {
             // Sent under the clients lock: once a connection has left, nothing
             // more reaches its inbox, so whatever is in it can be sent back.
             let mut clients = lock(&self.clients);
-            let (pid, push) = match clients.on_input(order.input, order.at_us / 1000) {
-                TrayAction::Nothing => continue,
-                TrayAction::ShowWindow { pid } => (pid, Push::ShowWindow { page: order.page }),
-                TrayAction::ShowMenu { pid, x, y } => {
-                    (pid, Push::ShowMenu { x, y, at_us: order.at_us })
-                }
+            let window = clients.window_conns().last().copied();
+            let show = Push::ShowWindow { page: order.page };
+            let menu = |x, y| Push::ShowMenu { x, y, at_us: order.at_us };
+            let (pid, conn, push) = match clients.on_input(order.input, order.at_us / 1000) {
+                TrayAction::Nothing | TrayAction::LaunchSpare => continue,
+                TrayAction::ShowWindow { pid } => (pid, window, show),
+                TrayAction::ShowMenu { pid, x, y } => (pid, window, menu(x, y)),
+                TrayAction::SpareWindow { conn, pid } => (pid, Some(conn), show),
+                TrayAction::SpareMenu { conn, pid, x, y } => (pid, Some(conn), menu(x, y)),
                 action @ (TrayAction::LaunchWindow | TrayAction::LaunchMenu { .. }) => {
                     let launch = launch.clone();
                     std::thread::spawn(move || launch(action, order.at_us));
@@ -1733,9 +1757,20 @@ impl Core {
                 }
             };
             crate::tray::allow_foreground(pid);
-            let conn = clients.window_conns().last().copied();
             let inbox = conn.and_then(|conn| lock(&self.events).get(&conn).cloned());
             self.push(inbox, &push, order);
+        }
+    }
+
+    /// Starts the spare whenever `Clients::spare_due` says so, asked `every`
+    /// so often, until the resident ends.
+    fn keep_spare(&self, every: Duration, launch: &Launch) {
+        while !self.closing.load(Ordering::SeqCst) {
+            std::thread::sleep(every);
+            let due = lock(&self.clients).spare_due(now_us() / 1000);
+            if due && !self.closing.load(Ordering::SeqCst) {
+                launch(TrayAction::LaunchSpare, now_us());
+            }
         }
     }
 
@@ -1764,7 +1799,7 @@ impl Core {
 
     /// One connection, on its own thread: control requests are answered at
     /// once, administrator requests wait for the worker with beats. After
-    /// `subscribe` the connection only gets pushes.
+    /// `subscribe` or `spare` the connection only gets pushes.
     fn serve(self: &Arc<Self>, connection: Connection) {
         let mut reader = BufReader::new(&connection.pipe);
         let mut line = String::new();
@@ -1775,8 +1810,8 @@ impl Core {
             line.clear();
             let value = serde_json::from_str::<serde_json::Value>(&request).unwrap_or_default();
             let kind = value["kind"].as_str().unwrap_or_default();
-            if kind == "subscribe" {
-                self.subscribe(&connection, id);
+            if kind == "subscribe" || kind == "spare" {
+                self.subscribe(&connection, id, kind == "spare");
                 break;
             }
             let served = if is_control_kind(kind) {
@@ -1818,15 +1853,19 @@ impl Core {
         let ok = || serde_json::json!({ "ok": true });
         let bad = || serde_json::json!({ "ok": false, "err": "bad_request" });
         let body = match kind {
-            "hello" => serde_json::json!({
-                "ok": true,
-                "version": env!("CARGO_PKG_VERSION"),
-                "build": self.build,
-                "sid": self.sid,
-                "admin": self.admin,
-                "pid": std::process::id(),
-                "window_pid": lock(&self.clients).window_pid().unwrap_or(0),
-            }),
+            "hello" => {
+                let clients = lock(&self.clients);
+                serde_json::json!({
+                    "ok": true,
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "build": self.build,
+                    "sid": self.sid,
+                    "admin": self.admin,
+                    "pid": std::process::id(),
+                    "window_pid": clients.window_pid().unwrap_or(0),
+                    "spare_pid": clients.spare_pid().unwrap_or(0),
+                })
+            }
             "ping" => ok(),
             "stats" => imp::stats(),
             // The same path as a click on the icon.
@@ -1893,19 +1932,35 @@ impl Core {
         }
     }
 
-    /// Makes `connection` the events connection of its window and writes its
-    /// pushes. After the answer this thread never reads it again: a push
-    /// written behind a pending read would wait for it. It ends when the
-    /// window's process ends or a push can't be written; the inputs whose
-    /// pushes did not arrive go back to the dispatcher once.
-    fn subscribe(&self, connection: &Connection, id: u64) {
+    /// Makes `connection` the events connection of its window, or of the
+    /// `spare`, and writes its pushes. After the answer this thread never
+    /// reads it again: a push written behind a pending read would wait for
+    /// it. It ends when the client's process ends or a push can't be written;
+    /// the inputs whose pushes did not arrive go back to the dispatcher once.
+    /// A second spare is refused.
+    fn subscribe(&self, connection: &Connection, id: u64, spare: bool) {
         let (sender, inbox) = std::sync::mpsc::channel();
         lock(&self.events).insert(connection.id, sender.clone());
         // The pid Windows gives for the pipe's client, never one it claims.
-        lock(&self.clients).subscribed(connection.id, connection.client.pid);
+        let pid = connection.client.pid;
+        let taken = {
+            let mut clients = lock(&self.clients);
+            if spare {
+                // An ending resident has told its spare already.
+                !self.closing.load(Ordering::SeqCst) && clients.spare_ready(connection.id, pid)
+            } else {
+                clients.subscribed(connection.id, pid);
+                true
+            }
+        };
+        let answer = if taken {
+            serde_json::json!({ "ok": true })
+        } else {
+            serde_json::json!({ "ok": false, "err": "spare_waiting" })
+        };
         let mut writer = &connection.pipe;
         let mut failed = None;
-        if writeln!(writer, "{}", finish(serde_json::json!({ "ok": true }), id)).is_ok() {
+        if writeln!(writer, "{}", finish(answer, id)).is_ok() && taken {
             let watch = imp::watch_process(connection.client.pid).map(Arc::new);
             if let Some(watch) = watch.clone() {
                 std::thread::spawn(move || {
@@ -1942,7 +1997,9 @@ impl Core {
     /// Ends the resident, once whoever asks; nothing relies on Drop, which
     /// process::exit would skip.
     /// 1. No new job is taken.
-    /// 2. On `exit` the windows are told, and given WINDOWS_WITHIN to go.
+    /// 2. On `exit` the windows are told, and given WINDOWS_WITHIN to go;
+    ///    on `exit` and `quit` the spare too: it holds the program's file,
+    ///    which an update or the uninstaller removes once the resident ends.
     /// 3. The running job may finish: WORK_WITHIN, or SESSION_END_WITHIN at
     ///    the end of the Windows session.
     /// 4. The icon goes, and with it `tray::run`.
@@ -1951,12 +2008,14 @@ impl Core {
             return;
         }
         self.work.refuse();
-        if reason == Ending::Exit {
+        if reason != Ending::SessionEnd {
+            let windows = reason == Ending::Exit;
             let line = encode_push(&Push::Exit);
             {
                 let clients = lock(&self.clients);
                 let events = lock(&self.events);
-                for conn in clients.window_conns() {
+                let told = if windows { clients.window_conns() } else { Vec::new() };
+                for conn in told.into_iter().chain(clients.spare_conn()) {
                     if let Some(inbox) = events.get(&conn) {
                         let line = line.clone();
                         let _ = inbox.send(Event::Push { line, origin: None });
@@ -1964,8 +2023,11 @@ impl Core {
                 }
             }
             let since = Instant::now();
-            let windows_left = || !lock(&self.clients).window_conns().is_empty();
-            while windows_left() && since.elapsed() < WINDOWS_WITHIN {
+            let left = || {
+                let clients = lock(&self.clients);
+                clients.spare_conn().is_some() || windows && !clients.window_conns().is_empty()
+            };
+            while left() && since.elapsed() < WINDOWS_WITHIN {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
@@ -3462,7 +3524,7 @@ mod serve_tests {
     use super::{
         CONTROL_WITHIN, Client, Core, Ending, Icon, Job, Push, Setup, TrayAction, TrayInput, Work,
         acquire_name, build_id, current_session, current_sid, finish, imp, lock, new_token,
-        pipe_name_for, start_core, subscribe_at, take_name, work_loop,
+        pipe_name_for, start_core, subscribe_as, subscribe_at, take_name, work_loop,
     };
     use afla_core::settings::Language;
     use afla_core::tray::{TooltipPair, TrayTexts, now_us};
@@ -3507,6 +3569,7 @@ mod serve_tests {
             texts: texts(),
             language: Language::It,
             launch: Arc::new(move |action, _| lock(&log).push(action)),
+            spare_every: None,
         }
     }
 
@@ -3678,6 +3741,46 @@ mod serve_tests {
         let mut other = connect(&served.name);
         let hello = ask(&mut other, json!({ "v": 1, "kind": "hello" }));
         assert_eq!(hello["window_pid"], own);
+    }
+
+    #[test]
+    fn a_click_without_a_window_wakes_the_one_spare() {
+        let served = serve(false, false, answer_ok);
+        let spare = pushes(subscribe_as(&served.name, "spare").unwrap());
+        assert!(subscribe_as(&served.name, "spare").is_err());
+        let mut other = connect(&served.name);
+        let hello = ask(&mut other, json!({ "v": 1, "kind": "hello" }));
+        assert_eq!(hello["window_pid"], 0);
+        assert_eq!(hello["spare_pid"], std::process::id());
+        let at_us = now_us();
+        served.core.click(TrayInput::Menu { x: 3, y: 4 }, at_us);
+        let push = spare.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(push, Push::ShowMenu { x: 3, y: 4, at_us });
+        assert!(lock(&served.launches).is_empty());
+        assert_eq!(lock(&served.core.clients).spare_pid(), None);
+    }
+
+    #[test]
+    fn a_push_to_a_spare_that_hung_up_starts_the_window() {
+        let served = serve(false, false, answer_ok);
+        let spare = subscribe_as(&served.name, "spare").unwrap();
+        spare.stop();
+        served.core.click(TrayInput::Open, now_us());
+        let launches = served.launches.clone();
+        assert!(soon(Duration::from_secs(2), || !lock(&launches).is_empty()));
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(*lock(&served.launches), [TrayAction::LaunchWindow]);
+    }
+
+    #[test]
+    fn quit_ends_the_spare_but_leaves_the_windows() {
+        let served = serve(false, false, answer_ok);
+        let spare = pushes(subscribe_as(&served.name, "spare").unwrap());
+        let window = pushes(subscribe_at(&served.name).unwrap());
+        let mut client = connect(&served.name);
+        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "quit" }))["ok"], true);
+        assert_eq!(spare.recv_timeout(Duration::from_secs(1)).unwrap(), Push::Exit);
+        assert!(window.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
     #[test]
@@ -4137,6 +4240,8 @@ mod attach_tests {
         assert_eq!(click_parameters(window, 7, false).as_deref(), Some(""));
         let menu = TrayAction::LaunchMenu { x: -5, y: 9 };
         assert_eq!(click_parameters(menu, 7, true).as_deref(), Some("--menu -5 9 7"));
+        let spare = TrayAction::LaunchSpare;
+        assert_eq!(click_parameters(spare, 7, true).as_deref(), Some("--spare"));
         assert_eq!(click_parameters(TrayAction::Nothing, 7, true), None);
     }
 }

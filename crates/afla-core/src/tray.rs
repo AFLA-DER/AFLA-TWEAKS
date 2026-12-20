@@ -17,6 +17,8 @@ pub const RESIDENT_TASK_ARG: &str = "--resident-task";
 pub const RESIDENT_EXIT_ARG: &str = "--resident-exit";
 /// The menu in a process of its own: `--menu <x> <y> [<at_us>]`.
 pub const MENU_ARG: &str = "--menu";
+/// The spare process: GPUI started, no window, until a click wakes it.
+pub const SPARE_ARG: &str = "--spare";
 pub const USER_SID_ARG: &str = "--user-sid";
 pub const REPLACE_ARG: &str = "--replace";
 pub const LANG_ARG: &str = "--lang";
@@ -44,17 +46,26 @@ pub const WINDOW_GRACE_MS: u64 = 15_000;
 pub const MENU_GRACE_MS: u64 = 700;
 /// Clicks closer than this to the last one that acted count once.
 pub const OPEN_DEBOUNCE_MS: u64 = 500;
+/// A spare starts this long after its reason (the resident's start, the last
+/// spare woken or gone, the window closed), doubled for every spare that
+/// ended unused since a click last woke one.
+pub const SPARE_DELAY_MS: u64 = 3_000;
+/// A spare started and not yet waiting is given this long.
+pub const SPARE_GRACE_MS: u64 = 20_000;
+/// After this many spares in a row end unused, no more start.
+pub const SPARE_FAILURES_MAX: u32 = 3;
 
 /// The Run value's argument before the icon existed: the launcher too.
 const LEGACY_STARTUP_ARG: &str = "--startup";
 /// Every argument that names a role; a command line may carry one.
-const ROLE_ARGS: [&str; 8] = [
+const ROLE_ARGS: [&str; 9] = [
     RESIDENT_ARG,
     LEGACY_STARTUP_ARG,
     RESIDENT_SERVE_ARG,
     RESIDENT_TASK_ARG,
     RESIDENT_EXIT_ARG,
     MENU_ARG,
+    SPARE_ARG,
     DEV_TRAY_CLICK_ARG,
     DEV_RESIDENT_STATS_ARG,
 ];
@@ -83,6 +94,8 @@ pub enum Role {
     /// The menu at a point in physical pixels; `at_us`: when the click
     /// happened, in microseconds since the Unix epoch.
     Menu { x: i32, y: i32, at_us: Option<u64> },
+    /// Waits, with GPUI started, until the resident hands it a click.
+    Spare,
     DevTrayClick { input: TrayInput },
     DevResidentStats,
     /// Tray arguments that make no sense: the process exits with code 2.
@@ -153,6 +166,7 @@ fn parse_role(words: &[&str], at: usize) -> Option<Role> {
             };
             Some(Role::Menu { x, y, at_us })
         }
+        SPARE_ARG => Some(Role::Spare),
         DEV_TRAY_CLICK_ARG => {
             let (x, y) = (coordinate(after(2)?)?, coordinate(after(3)?)?);
             let input = match after(1)? {
@@ -353,6 +367,33 @@ pub fn popup_bounds(
         (x as f32 / scale - margin, y as f32 / scale - margin),
         (panel.0 + 2. * margin, panel.1 + 2. * margin),
     )
+}
+
+/// How much of a shadow GPUI still paints `distance` logical pixels outside
+/// the straight edge of the shape it falls from, as a share of its color's
+/// strength: 1 deep inside, 0.5 on the edge, near 0 far out. GPUI blurs with
+/// a Gaussian whose sigma is the shadow's blur radius (gpui-pre-windows
+/// shaders.hlsl, prepare_blurred_rounded_rect), so the edge fades as
+/// 0.5 · erfc(distance / (blur · √2)). A popup window cuts its shadow at its
+/// own edge: what is left there shows as the window's outline.
+pub fn shadow_left(distance: f32, blur: f32) -> f32 {
+    if blur <= 0. {
+        return if distance < 0. { 1. } else { 0. };
+    }
+    0.5 * erfc(distance / (blur * std::f32::consts::SQRT_2))
+}
+
+/// The complementary error function, to about 1e-7 (Abramowitz and Stegun
+/// 7.1.26).
+fn erfc(x: f32) -> f32 {
+    if x < 0. {
+        return 2. - erfc(-x);
+    }
+    let t = 1. / (1. + 0.327_591_1 * x);
+    let poly = t
+        * (0.254_829_6
+            + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
+    poly * (-x * x).exp()
 }
 
 /// The tooltip of one language: Base, and Pro with the administrator.
@@ -559,6 +600,7 @@ pub fn is_control_kind(kind: &str) -> bool {
             | "ping"
             | "stats"
             | "subscribe"
+            | "spare"
             | "open_window"
             | "settings_changed"
             | "exit"
@@ -649,6 +691,18 @@ pub enum TrayAction {
     ShowMenu { pid: u32, x: i32, y: i32 },
     /// Start the menu's own process.
     LaunchMenu { x: i32, y: i32 },
+    /// Push show_window to the spare of `pid` on `conn`: it becomes the window.
+    SpareWindow { conn: u64, pid: u32 },
+    /// Push show_menu to the spare of `pid` on `conn`: it becomes the menu.
+    SpareMenu { conn: u64, pid: u32, x: i32, y: i32 },
+    /// Start a spare (`Clients::spare_due`); never the answer to a click.
+    LaunchSpare,
+}
+
+/// Whether `now_ms` is less than `span` after `since`. A clock that went
+/// back ends the wait rather than stretching it.
+fn within(since: Option<u64>, now_ms: u64, span: u64) -> bool {
+    since.is_some_and(|at| now_ms >= at && now_ms - at < span)
 }
 
 /// The resident's connections and the windows that get its clicks. A push
@@ -666,6 +720,19 @@ pub struct Clients {
     opened_at: Option<u64>,
     window_launched_at: Option<u64>,
     menu_launched_at: Option<u64>,
+    /// The spare waiting for a click (connection, pid). Never a window: it
+    /// gets no push but the one that wakes it, and Exit.
+    spare: Option<(u64, u32)>,
+    /// When the spare on its way was started.
+    spare_started_at: Option<u64>,
+    /// Since when the next spare waits; None: from the next `spare_due`.
+    spare_waits_from: Option<u64>,
+    /// Spares that ended unused, or never came, since a click last woke one.
+    spare_failures: u32,
+    /// Spares a click woke (connection, when). One whose process ends takes
+    /// back the waits it set: a spare that died before its push arrived
+    /// leaves nothing on its way.
+    woken: Vec<(u64, u64)>,
 }
 
 impl Clients {
@@ -691,7 +758,85 @@ impl Clients {
         if self.windows.len() != windows {
             // What was shown on that window may never have arrived.
             self.opened_at = None;
+            // A window closed: the next spare waits a little.
+            self.spare_waits_from = None;
         }
+        if self.spare.is_some_and(|(live, _)| live == conn) {
+            self.spare = None;
+            self.spare_failures += 1;
+            self.spare_waits_from = None;
+        }
+        if let Some(at) = self.woken.iter().position(|(live, _)| *live == conn) {
+            let (_, woke) = self.woken.remove(at);
+            for wait in [
+                &mut self.opened_at,
+                &mut self.window_launched_at,
+                &mut self.menu_launched_at,
+            ] {
+                if *wait == Some(woke) {
+                    *wait = None;
+                }
+            }
+        }
+    }
+
+    /// `conn` is the connection of the spare of `pid`. False when a spare
+    /// already waits: the newcomer is refused, and ends.
+    pub fn spare_ready(&mut self, conn: u64, pid: u32) -> bool {
+        if !self.connected.contains(&conn) || self.spare.is_some() {
+            return false;
+        }
+        self.spare = Some((conn, pid));
+        self.spare_started_at = None;
+        true
+    }
+
+    /// The waiting spare's connection.
+    pub fn spare_conn(&self) -> Option<u64> {
+        self.spare.map(|(conn, _)| conn)
+    }
+
+    /// The waiting spare's process.
+    pub fn spare_pid(&self) -> Option<u32> {
+        self.spare.map(|(_, pid)| pid)
+    }
+
+    /// Whether to start a spare now; true counts it as on its way. Asked
+    /// every second or so. False while one waits or is on its way, while a
+    /// window is open or on its way, before the delay since its reason, or
+    /// once SPARE_FAILURES_MAX spares in a row ended unused.
+    pub fn spare_due(&mut self, now_ms: u64) -> bool {
+        if self.spare.is_some() || self.spare_failures >= SPARE_FAILURES_MAX {
+            return false;
+        }
+        if self.spare_started_at.is_some() {
+            if within(self.spare_started_at, now_ms, SPARE_GRACE_MS) {
+                return false;
+            }
+            // It never came.
+            self.spare_started_at = None;
+            self.spare_failures += 1;
+            self.spare_waits_from = None;
+            return false;
+        }
+        if self.window_pid().is_some() || within(self.window_launched_at, now_ms, WINDOW_GRACE_MS) {
+            return false;
+        }
+        let from = *self.spare_waits_from.get_or_insert(now_ms);
+        if within(Some(from), now_ms, SPARE_DELAY_MS << self.spare_failures) {
+            return false;
+        }
+        self.spare_started_at = Some(now_ms);
+        true
+    }
+
+    /// Takes the waiting spare for a click at `now_ms`.
+    fn wake_spare(&mut self, now_ms: u64) -> Option<(u64, u32)> {
+        let (conn, pid) = self.spare.take()?;
+        self.woken.push((conn, now_ms));
+        self.spare_failures = 0;
+        self.spare_waits_from = Some(now_ms);
+        Some((conn, pid))
     }
 
     /// `conn` is the events connection of the window of `pid`.
@@ -716,25 +861,27 @@ impl Clients {
 
     /// `now_ms`: milliseconds since the Unix epoch. A clock that went back
     /// ends every wait rather than stretching it.
+    /// A click without a window wakes the waiting spare, if any, and starts
+    /// a process only without one.
     pub fn on_input(&mut self, input: TrayInput, now_ms: u64) -> TrayAction {
-        let within = |since: Option<u64>, span: u64| {
-            since.is_some_and(|at| now_ms >= at && now_ms - at < span)
-        };
         match input {
             TrayInput::Hover { .. } => TrayAction::Nothing,
             TrayInput::Open => {
-                if within(self.opened_at, OPEN_DEBOUNCE_MS) {
+                if within(self.opened_at, now_ms, OPEN_DEBOUNCE_MS) {
                     return TrayAction::Nothing;
                 }
                 let action = match self.window_pid() {
                     Some(pid) => TrayAction::ShowWindow { pid },
                     // The window started by the last click is on its way.
-                    None if within(self.window_launched_at, WINDOW_GRACE_MS) => {
+                    None if within(self.window_launched_at, now_ms, WINDOW_GRACE_MS) => {
                         return TrayAction::Nothing;
                     }
                     None => {
                         self.window_launched_at = Some(now_ms);
-                        TrayAction::LaunchWindow
+                        match self.wake_spare(now_ms) {
+                            Some((conn, pid)) => TrayAction::SpareWindow { conn, pid },
+                            None => TrayAction::LaunchWindow,
+                        }
                     }
                 };
                 self.opened_at = Some(now_ms);
@@ -742,10 +889,15 @@ impl Clients {
             }
             TrayInput::Menu { x, y } => match self.window_pid() {
                 Some(pid) => TrayAction::ShowMenu { pid, x, y },
-                None if within(self.menu_launched_at, MENU_GRACE_MS) => TrayAction::Nothing,
+                None if within(self.menu_launched_at, now_ms, MENU_GRACE_MS) => {
+                    TrayAction::Nothing
+                }
                 None => {
                     self.menu_launched_at = Some(now_ms);
-                    TrayAction::LaunchMenu { x, y }
+                    match self.wake_spare(now_ms) {
+                        Some((conn, pid)) => TrayAction::SpareMenu { conn, pid, x, y },
+                        None => TrayAction::LaunchMenu { x, y },
+                    }
                 }
             },
         }
@@ -762,6 +914,25 @@ pub fn should_quit(main_window_closed: bool, windows_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadows_fade_as_gpui_paints_them() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // Half on the edge, nearly all deep inside, nearly none far out.
+        assert!(close(shadow_left(0., 12.), 0.5));
+        assert!(shadow_left(-100., 12.) > 0.9999);
+        assert!(shadow_left(100., 12.) < 1e-4);
+        // One sigma·√2 out: 0.5 · erfc(1).
+        assert!(close(
+            shadow_left(12. * std::f32::consts::SQRT_2, 12.),
+            0.5 * 0.157_299_2
+        ));
+        // A wider blur reaches further.
+        assert!(shadow_left(32., 48.) > shadow_left(32., 12.));
+        // No blur: a hard edge.
+        assert_eq!(shadow_left(1., 0.), 0.);
+        assert_eq!(shadow_left(-1., 0.), 1.);
+    }
 
     const SID: &str = "S-1-5-21-1-2-3-1001";
 
@@ -881,6 +1052,9 @@ mod tests {
         assert_eq!(role_of("--menu 200000 0"), Some(Role::Invalid));
         assert_eq!(role_of("--menu 0 -100001"), Some(Role::Invalid));
         assert_eq!(role_of("--menu 10 20 soon"), Some(Role::Invalid));
+        assert_eq!(role_of("--spare"), Some(Role::Spare));
+        assert_eq!(role_of("--spare --dev-env AFLA_DEV_X=1"), Some(Role::Spare));
+        assert_eq!(role_of("--spare --menu 1 2"), Some(Role::Invalid));
         assert_eq!(
             role_of("--dev-tray-click menu 1 2"),
             Some(Role::DevTrayClick {
@@ -1523,6 +1697,191 @@ mod tests {
         let mut clients = Clients::new();
         assert_eq!(clients.on_input(TrayInput::Open, 10_000), TrayAction::LaunchWindow);
         assert_eq!(clients.on_input(TrayInput::Open, 9_000), TrayAction::LaunchWindow);
+    }
+
+    /// A Clients with a spare of pid 77 waiting; its connection.
+    fn with_spare(clients: &mut Clients) -> u64 {
+        let conn = clients.try_connect().unwrap();
+        assert!(clients.spare_ready(conn, 77));
+        conn
+    }
+
+    #[test]
+    fn a_click_without_a_window_wakes_the_spare_once() {
+        let mut clients = Clients::new();
+        let spare = with_spare(&mut clients);
+        // Never a window: it gets no clicks as one, nor a place in hello.
+        assert_eq!(clients.window_pid(), None);
+        assert_eq!(clients.spare_pid(), Some(77));
+        let menu = TrayInput::Menu { x: 5, y: 6 };
+        assert_eq!(
+            clients.on_input(menu, 1000),
+            TrayAction::SpareMenu {
+                conn: spare,
+                pid: 77,
+                x: 5,
+                y: 6,
+            }
+        );
+        assert_eq!(clients.spare_pid(), None);
+        // The next one, after the menu's wait, has no spare left.
+        assert_eq!(
+            clients.on_input(menu, 1000 + MENU_GRACE_MS),
+            TrayAction::LaunchMenu { x: 5, y: 6 }
+        );
+
+        let spare = with_spare(&mut clients);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 5000),
+            TrayAction::SpareWindow { conn: spare, pid: 77 }
+        );
+        // A double click acts once, then the window is on its way.
+        assert_eq!(clients.on_input(TrayInput::Open, 5100), TrayAction::Nothing);
+        assert_eq!(clients.on_input(TrayInput::Open, 6000), TrayAction::Nothing);
+    }
+
+    #[test]
+    fn a_window_gets_the_clicks_before_the_spare() {
+        let mut clients = Clients::new();
+        with_spare(&mut clients);
+        let window = clients.try_connect().unwrap();
+        clients.subscribed(window, 300);
+        assert_eq!(clients.on_input(TrayInput::Open, 0), TrayAction::ShowWindow { pid: 300 });
+        let menu = TrayInput::Menu { x: 1, y: 2 };
+        assert_eq!(clients.on_input(menu, 0), TrayAction::ShowMenu { pid: 300, x: 1, y: 2 });
+        assert_eq!(clients.spare_pid(), Some(77));
+    }
+
+    #[test]
+    fn one_spare_waits_at_a_time_and_only_while_connected() {
+        let mut clients = Clients::new();
+        let first = with_spare(&mut clients);
+        let second = clients.try_connect().unwrap();
+        assert!(!clients.spare_ready(second, 88));
+        assert_eq!(clients.spare_conn(), Some(first));
+        clients.disconnected(first);
+        assert_eq!(clients.spare_pid(), None);
+        assert!(!clients.spare_ready(first, 77));
+        assert!(clients.spare_ready(second, 88));
+    }
+
+    #[test]
+    fn a_spare_that_died_before_its_push_leaves_no_wait() {
+        let mut clients = Clients::new();
+        let spare = with_spare(&mut clients);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 5000),
+            TrayAction::SpareWindow { conn: spare, pid: 77 }
+        );
+        // The push did not arrive: the same click again starts a window.
+        clients.disconnected(spare);
+        assert_eq!(clients.on_input(TrayInput::Open, 5000), TrayAction::LaunchWindow);
+
+        let spare = with_spare(&mut clients);
+        let menu = TrayInput::Menu { x: 1, y: 2 };
+        let t = 5000 + WINDOW_GRACE_MS;
+        assert!(matches!(clients.on_input(menu, t), TrayAction::SpareMenu { .. }));
+        clients.disconnected(spare);
+        assert_eq!(clients.on_input(menu, t), TrayAction::LaunchMenu { x: 1, y: 2 });
+    }
+
+    #[test]
+    fn a_woken_spare_that_ends_later_leaves_newer_waits_alone() {
+        let mut clients = Clients::new();
+        let spare = with_spare(&mut clients);
+        let menu = TrayInput::Menu { x: 1, y: 2 };
+        assert!(matches!(clients.on_input(menu, 1000), TrayAction::SpareMenu { .. }));
+        // Its menu closed unused; a later right click starts a menu.
+        let t = 1000 + MENU_GRACE_MS;
+        assert_eq!(clients.on_input(menu, t), TrayAction::LaunchMenu { x: 1, y: 2 });
+        // The spare's process ends: the new menu is still waited for.
+        clients.disconnected(spare);
+        assert_eq!(clients.on_input(menu, t + 1), TrayAction::Nothing);
+    }
+
+    #[test]
+    fn a_spare_starts_a_while_after_its_reason_and_once() {
+        let mut clients = Clients::new();
+        let t = 1_000_000;
+        // The resident's start is the first reason.
+        assert!(!clients.spare_due(t));
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS - 1));
+        assert!(clients.spare_due(t + SPARE_DELAY_MS));
+        // On its way.
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS + 1000));
+        let spare = with_spare(&mut clients);
+        assert!(!clients.spare_due(t + SPARE_GRACE_MS * 2));
+        // Woken by a menu click: the next one waits the delay again.
+        let t = t + SPARE_GRACE_MS * 2;
+        assert!(matches!(
+            clients.on_input(TrayInput::Menu { x: 0, y: 0 }, t),
+            TrayAction::SpareMenu { .. }
+        ));
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS - 1));
+        assert!(clients.spare_due(t + SPARE_DELAY_MS));
+        clients.disconnected(spare);
+    }
+
+    #[test]
+    fn no_spare_starts_while_a_window_is_open_or_on_its_way() {
+        let mut clients = Clients::new();
+        let t = 1_000_000;
+        assert_eq!(clients.on_input(TrayInput::Open, t), TrayAction::LaunchWindow);
+        assert!(!clients.spare_due(t));
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS));
+        let window = clients.try_connect().unwrap();
+        clients.subscribed(window, 300);
+        let t = t + WINDOW_GRACE_MS;
+        assert!(!clients.spare_due(t));
+        // It closed: the spare waits the delay from then.
+        clients.disconnected(window);
+        assert!(!clients.spare_due(t + 1));
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS));
+        assert!(clients.spare_due(t + 1 + SPARE_DELAY_MS));
+    }
+
+    #[test]
+    fn spares_that_end_unused_back_off_then_stop() {
+        let mut clients = Clients::new();
+        let mut t = 0;
+        assert!(!clients.spare_due(t));
+        t += SPARE_DELAY_MS;
+        assert!(clients.spare_due(t));
+        // The first one never comes.
+        t += SPARE_GRACE_MS;
+        assert!(!clients.spare_due(t));
+        assert!(!clients.spare_due(t));
+        assert!(!clients.spare_due(t + SPARE_DELAY_MS * 2 - 1));
+        t += SPARE_DELAY_MS * 2;
+        assert!(clients.spare_due(t));
+        // The second one comes, then dies unused.
+        let spare = with_spare(&mut clients);
+        clients.disconnected(spare);
+        assert!(!clients.spare_due(t));
+        t += SPARE_DELAY_MS * 4;
+        assert!(clients.spare_due(t));
+        let spare = with_spare(&mut clients);
+        clients.disconnected(spare);
+        // Three in a row: no more.
+        assert!(!clients.spare_due(t));
+        assert!(!clients.spare_due(t + SPARE_GRACE_MS * 100));
+    }
+
+    #[test]
+    fn a_click_on_a_spare_forgives_the_ones_before() {
+        let mut clients = Clients::new();
+        let first = with_spare(&mut clients);
+        clients.disconnected(first);
+        let second = with_spare(&mut clients);
+        clients.disconnected(second);
+        let third = with_spare(&mut clients);
+        assert!(matches!(
+            clients.on_input(TrayInput::Menu { x: 0, y: 0 }, 0),
+            TrayAction::SpareMenu { .. }
+        ));
+        clients.disconnected(third);
+        assert!(!clients.spare_due(10));
+        assert!(clients.spare_due(10 + SPARE_DELAY_MS));
     }
 
     #[test]

@@ -19,6 +19,8 @@ futures = "0.3"
 # Already built for gpui: only cuts and shrinks the profile picture.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
 gpui-kit.workspace = true
+# Already built for gpui: the tray menu's window handle, for its frame.
+raw-window-handle = "0.6"
 
 [build-dependencies]
 winresource = "0.1"

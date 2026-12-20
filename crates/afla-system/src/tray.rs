@@ -103,6 +103,22 @@ pub fn foreground_is_this_thread() -> bool {
     imp::foreground_is_this_thread()
 }
 
+/// Takes away the frame Windows 11 draws by itself around a window without a
+/// title bar (a thin gray border, rounded corners, a shadow), so only what the
+/// window paints is seen. The tray menu's window is larger than its panel, to
+/// leave room for the shadow, and its edges must not show. `window` is the
+/// window's handle (HWND) as a number.
+pub fn frameless(window: isize) {
+    imp::frameless(window)
+}
+
+/// Gives this process's memory back to Windows as far as it can (its working
+/// set), for the spare, which waits long without drawing: the pages come back
+/// one by one as it touches them. What it has reserved stays reserved.
+pub fn trim_memory() {
+    imp::trim_memory()
+}
+
 /// How long adding the icon is tried again after it first failed.
 const RETRY_FOR: Duration = Duration::from_secs(60);
 /// WS_EX_TOOLWINDOW: GPUI's popups, the tray menu among them, and the icon's
@@ -144,6 +160,11 @@ mod imp {
     use windows::Win32::Foundation::{
         ERROR_CLASS_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
         WPARAM,
+    };
+    use windows::Win32::Graphics::Dwm::{
+        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
+        DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
@@ -599,6 +620,34 @@ mod imp {
         }
     }
 
+    pub fn frameless(window: isize) {
+        let window = HWND(window as *mut _);
+        let set = |attribute: DWMWINDOWATTRIBUTE, value: u32| {
+            // Each one on its own: a Windows that does not know one of them
+            // refuses only that one.
+            let _ = unsafe {
+                DwmSetWindowAttribute(
+                    window,
+                    attribute,
+                    &value as *const u32 as *const _,
+                    size_of::<u32>() as u32,
+                )
+            };
+        };
+        // No frame and no shadow drawn around the window...
+        set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
+        // ...and, on Windows 11, no rounded corners and no border either.
+        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
+        set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    }
+
+    pub fn trim_memory() {
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        // SAFETY: the pseudo handle of this process needs no closing; both
+        // sizes at usize::MAX ask Windows to trim the working set.
+        let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+    }
+
     pub fn bring_forward(pid: u32) -> bool {
         struct Search {
             pid: u32,
@@ -676,6 +725,10 @@ mod imp {
     pub fn foreground_is_this_thread() -> bool {
         false
     }
+
+    pub fn frameless(_: isize) {}
+
+    pub fn trim_memory() {}
 
     pub fn bring_forward(_: u32) -> bool {
         false

@@ -44,6 +44,7 @@ mod widgets;
 mod zoom_bar;
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -54,7 +55,7 @@ use afla_system::resident::{self, ServeConfig, serde_json};
 
 use afla_core::settings::{Language, Settings};
 use afla_core::tray::{
-    LauncherPlan, Role, SIGNED_IN_ARG, TooltipPair, TrayTexts, launcher_plan, now_us,
+    LauncherPlan, Push, Role, SIGNED_IN_ARG, TooltipPair, TrayTexts, launcher_plan, now_us,
 };
 use afla_core::window_state::{MIN_HEIGHT, MIN_WIDTH, WindowState};
 use gpui_kit::component::TitleBar;
@@ -398,10 +399,17 @@ fn dev_resident_stats() -> i32 {
     };
     // One line each, for tools\measure.ps1 -Resident.
     match resident::find(&sid) {
-        Ok(Some((_, hello))) => println!(
-            "hello pid {} admin {} window_pid {}",
-            hello.pid, hello.admin, hello.window_pid
-        ),
+        Ok(Some((_, hello))) => {
+            // The spare is not in the decoded hello: only this tool needs it.
+            let spare = resident::control(&sid, "hello", serde_json::json!({}), CONTROL_WITHIN)
+                .ok()
+                .and_then(|reply| reply["spare_pid"].as_u64())
+                .unwrap_or(0);
+            println!(
+                "hello pid {} admin {} window_pid {} spare_pid {spare}",
+                hello.pid, hello.admin, hello.window_pid
+            )
+        }
         other => {
             println!("no resident: {:?}", other.map(|found| found.map(|(_, hello)| hello)));
             return 1;
@@ -443,6 +451,10 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
         Role::ResidentExit => exit_resident(),
         Role::Menu { x, y, at_us } => {
             run_menu((x, y), at_us.unwrap_or(entered_us), entered_us);
+            return None;
+        }
+        Role::Spare => {
+            run_spare();
             return None;
         }
         Role::DevTrayClick { input } if debug => dev_tray_click(input),
@@ -514,6 +526,79 @@ fn run_menu(anchor: (i32, i32), at_us: u64, entered_us: u64) {
                 cx.quit();
             }
         });
+}
+
+/// How long after its start the spare gives its memory back: GPUI's start
+/// has settled by then.
+const SPARE_TRIM_AFTER: Duration = Duration::from_secs(2);
+
+/// The spare (`--spare`, started by the resident): GPUI and the fonts
+/// started, no window, its memory given back, until the resident hands it a
+/// click. It then becomes the menu's process or the window's, as a process
+/// started for that click would. Exit, or the resident gone, ends it.
+fn run_spare() {
+    gpui_kit::application()
+        .with_assets(assets::AppAssets)
+        .run(|cx| {
+            base_init(cx);
+            quit_with_main_window(cx);
+            cx.set_global(tray_menu::SpareProcess);
+            let (woken, wake) = futures::channel::oneshot::channel();
+            let waiting = std::thread::Builder::new()
+                .name("spare".into())
+                .spawn(move || {
+                    let events = resident::current_sid()
+                        .ok()
+                        .and_then(|sid| resident::wait_as_spare(&sid).ok());
+                    // No resident, or one that has its spare: `wake` ends.
+                    let Some(mut events) = events else {
+                        return;
+                    };
+                    let _ = woken.send(events.next());
+                    // Connected while this process lives: the resident keeps
+                    // the click's wait (no second window for a double click)
+                    // until this process ends, and drops it if that is early.
+                    while events.next().is_some() {}
+                });
+            if waiting.is_err() {
+                cx.quit();
+                return;
+            }
+            let asleep = Rc::new(Cell::new(true));
+            let trim = asleep.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(SPARE_TRIM_AFTER).await;
+                if trim.get() {
+                    afla_system::tray::trim_memory();
+                }
+            })
+            .detach();
+            cx.spawn(async move |cx| {
+                let push = wake.await.ok().flatten();
+                asleep.set(false);
+                cx.update(|cx| wake_spare(cx, push));
+            })
+            .detach();
+        });
+}
+
+/// The spare's one push: the menu or the window, with the settings read
+/// again (it may have waited for hours); anything else ends it.
+fn wake_spare(cx: &mut App, push: Option<Push>) {
+    match push {
+        Some(Push::ShowMenu { x, y, at_us }) => {
+            settings_store::init(cx);
+            tray_menu::open(cx, (x, y), Some(at_us), cold_menu_actions());
+        }
+        Some(Push::ShowWindow { page }) => {
+            settings_store::init(cx);
+            open_main_window(cx, tray_requests::page_of(page));
+        }
+        Some(Push::Exit) | None => {}
+    }
+    if cx.windows().is_empty() {
+        cx.quit();
+    }
 }
 
 /// The rows of the menu in its own process.
