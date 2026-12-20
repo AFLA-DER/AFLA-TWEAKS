@@ -1,7 +1,7 @@
 //! The design system: sizes, the red hover glow and every reusable piece
 //! (panels, headers, rows, buttons, badges, choices, gauges).
 //!
-//! The full rules live in `docs/DESIGN.md`. In short:
+//! The full rules live in `DESIGN.md`, in the private docs vault. In short:
 //! - corners: panels 16 px, tiles 12 px, controls 10 px, options in a group 8 px;
 //! - spacing uses GPUI steps (1 step = 1/4 rem = 4 px at 100%), so it follows the
 //!   text size setting: pages `p_7` with `gap_5`, cards `p_5` with `gap_4`;
@@ -1291,7 +1291,7 @@ pub fn usage_bar(percent: f32, color: Hsla, height: f32, p: &Palette) -> Div {
 
 // ---------------------------------------------------------------- Controls
 
-/// What a button is for; see the button rules in docs/DESIGN.md (point 8.1).
+/// What a button is for; see the button rules in the archived DESIGN-2026-11.md (point 8.1).
 /// Labels are never red: red is for the main button's fill, borders and icons.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -1827,9 +1827,9 @@ pub fn choice_card<T: HoverHost>(
 // ---------------------------------------------------------------- Proposals
 //
 // The pieces below wait for the author's OK in the design catalog
-// (docs/DESIGN-SYSTEM.md §1, law 1, and §8 "Da creare"): until then only the
+// (archived DESIGN-SYSTEM.md §1, law 1, and §8 "Da creare"): until then only the
 // catalog draws them. Once approved, the copies written in the pages move onto
-// them (step 9 of docs/PIANO.md).
+// them (step 9 of the archived PIANO-0.1.md).
 
 /// Height of the search box in lists and panels, and on the home page (px at 100%).
 pub const SEARCH_SMALL: f32 = 36.;

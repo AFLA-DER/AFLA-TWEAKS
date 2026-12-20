@@ -266,8 +266,8 @@ const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
 
 /// The tweaks that need the administrator come first. Every value of those is
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
-/// `docs/ottimizzazioni-da-importare.md`. Policies switch off by deleting the
-/// value: an absent policy is Windows' own choice.
+/// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
+/// off by deleting the value: an absent policy is Windows' own choice.
 pub const CATALOG: [CatalogTweak; 26] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,

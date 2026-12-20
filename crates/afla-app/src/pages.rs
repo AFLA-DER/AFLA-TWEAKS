@@ -8,7 +8,6 @@ pub enum Page {
     Dashboard,
     Monitor,
     Processes,
-    Startup,
     Services,
     Tasks,
     Cleaner,
@@ -48,11 +47,10 @@ pub struct PageInfo {
 }
 
 impl Page {
-    pub const ALL: [Page; 19] = [
+    pub const ALL: [Page; 18] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
-        Page::Startup,
         Page::Services,
         Page::Tasks,
         Page::Cleaner,
@@ -75,7 +73,6 @@ impl Page {
             Page::Dashboard => "dashboard",
             Page::Monitor => "monitor",
             Page::Processes => "processes",
-            Page::Startup => "startup",
             Page::Services => "services",
             Page::Tasks => "tasks",
             Page::Cleaner => "cleaner",
@@ -97,7 +94,7 @@ impl Page {
     pub fn section(self) -> Section {
         match self {
             Page::Dashboard | Page::Monitor | Page::Hardware => Section::Overview,
-            Page::Processes | Page::Startup | Page::Services | Page::Tasks => Section::System,
+            Page::Processes | Page::Services | Page::Tasks => Section::System,
             Page::Cleaner | Page::Storage | Page::Debloat => Section::Cleanup,
             Page::Optimize | Page::Power | Page::Personalize => Section::Optimize,
             Page::Network | Page::Programs => Section::Connect,
@@ -111,7 +108,6 @@ impl Page {
             Page::Dashboard => IconName::House,
             Page::Monitor => IconName::Activity,
             Page::Processes => IconName::AppWindow,
-            Page::Startup => IconName::Rocket,
             Page::Services => IconName::Cog,
             Page::Tasks => IconName::CalendarClock,
             Page::Cleaner => IconName::BrushCleaning,
@@ -181,7 +177,6 @@ impl Page {
 
     pub fn planned_version(self) -> &'static str {
         match self {
-            Page::Startup => "0.2",
             Page::Monitor | Page::Storage | Page::Hardware => "0.3",
             Page::Services | Page::Tasks => "0.4",
             Page::Power => "0.5",
@@ -256,17 +251,6 @@ impl Page {
                     "Temperature di CPU, GPU e SSD (con driver opzionale)",
                     "Attività dei dischi e velocità di rete",
                     "Storico delle sessioni esportabile",
-                ],
-            ),
-            Page::Startup => p(
-                "App all'avvio",
-                "Avvio di Windows più veloce",
-                "Scopri cosa parte insieme a Windows e disattiva quello che non ti serve, con un clic e sempre reversibile.",
-                [
-                    "Programmi dal Registro e dalla cartella Esecuzione automatica",
-                    "Impatto stimato sui tempi di avvio",
-                    "Disattivazione reversibile con un clic",
-                    "Spiegazione chiara di ogni voce",
                 ],
             ),
             Page::Services => p(
@@ -445,17 +429,6 @@ impl Page {
                     "CPU, GPU and SSD temperatures (optional driver)",
                     "Disk activity and network speed",
                     "Exportable session history",
-                ],
-            ),
-            Page::Startup => p(
-                "Startup apps",
-                "Faster Windows startup",
-                "See what starts with Windows and turn off what you don't need, in one click and always reversible.",
-                [
-                    "Programs from the Registry and the Startup folder",
-                    "Estimated impact on boot time",
-                    "One-click, reversible disabling",
-                    "A clear explanation of every entry",
                 ],
             ),
             Page::Services => p(

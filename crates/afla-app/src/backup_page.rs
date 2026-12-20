@@ -222,7 +222,7 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
                 .items_center()
                 .child(section_title(tr.system_backup_title))
                 .child(badge(tr.coming_soon, Tone::Accent, &p))
-                .child(badge(format!("{} 0.2", tr.planned_for), Tone::Neutral, &p)),
+                .child(badge(format!("{} 0.3", tr.planned_for), Tone::Neutral, &p)),
         )
         .child(body_text(tr.system_backup_desc, &p))
         .child(eyebrow(tr.what_it_will_do, &p))

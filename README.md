@@ -19,7 +19,7 @@
 AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, frees space and applies tweaks you can undo with one click. It works offline and needs no account; it sends no usage data, and it goes online only after you say yes.
 
 > [!NOTE]
-> **Alpha.** 0.1.0 is the first version you can install. Everything in it runs without administrator rights and changes only the settings of your own Windows account. Tweaks that need administrator rights come in 0.2. The [0.1.0 release notes](docs/release-notes/0.1.0.md) list the known issues, such as CPU peaks on the Processes page.
+> **Alpha.** In Base mode AFLA TWEAKS changes only the settings of your own Windows account. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window, and before each one the app creates a restore point and keeps the original values in an emergency kit. The [0.2.0 release notes](docs/release-notes/0.2.0.md) list what's new and the known issues.
 
 <p align="center">
   <img src="assets/readme/en-home.png" width="100%" alt="The Home page in Pro mode: active optimizations (15 of 16), downloads, a notification about low disk space, the greeting and the search box.">
@@ -50,11 +50,11 @@ You pick a mode the first time you open the app, and you can switch whenever you
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. Download `AFLA-TWEAKS-0.1.0-setup.exe` from [Releases](../../releases/latest).
+1. Download `AFLA-TWEAKS-0.2.0-setup.exe` from [Releases](../../releases/latest).
 2. Check that its SHA-256 hash matches the one written in the release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.1.0-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.2.0-setup.exe -Algorithm SHA256
    ```
 
 3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.
@@ -64,12 +64,13 @@ To update, open the newer file and install over the old one; settings, profile a
 
 ## If Windows doesn't start
 
-The 0.1 optimizations change only settings of your account, never system ones. If Windows doesn't start for any reason, try these in order:
+In Base the optimizations change only settings of your account. The ones with administrator rights, in Pro, change system settings, and their original values stay in `C:\AFLA TWEAKS Ripristino`. If Windows doesn't start for any reason, try these in order:
 
 1. After two failed starts Windows opens the Windows Recovery Environment on its own. You can also get there by holding Shift while you choose Restart.
-2. There, choose Troubleshoot › Advanced options › System Restore and pick a restore point from before the problem.
-3. If the PC asks for the BitLocker recovery key, look it up from another device at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) with your Microsoft account.
-4. As a last resort: Troubleshoot › Reset this PC › Keep my files. You'll have to reinstall your programs.
+2. If you used Pro optimizations, choose Troubleshoot › Advanced options › Command Prompt and run `ripristina.cmd` from the `AFLA TWEAKS Ripristino` folder (the drive letter there may not be C:). The folder's LEGGIMI.txt explains each step.
+3. Otherwise, or if that wasn't enough, choose Troubleshoot › Advanced options › System Restore and pick a restore point from before the problem; the ones AFLA TWEAKS creates are called "AFLA TWEAKS - before …".
+4. If the PC asks for the BitLocker recovery key, look it up from another device at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) with your Microsoft account.
+5. As a last resort: Troubleshoot › Reset this PC › Keep my files. You'll have to reinstall your programs.
 
 ## Help and support
 

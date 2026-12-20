@@ -8,7 +8,7 @@
 //!
 //! The name "AFLA TWEAKS" is always drawn in brand red #FF0033.
 //! Every text color keeps at least 4.5:1 contrast on every background it can sit
-//! on, hover states included; the tests at the bottom check it. Full rules: `docs/DESIGN.md`.
+//! on, hover states included; the tests at the bottom check it. Full rules: `DESIGN.md` in the private docs vault.
 
 use afla_core::settings::{AnimationLevel, Settings, ThemeChoice};
 use gpui_kit::component::scroll::ScrollbarMode;

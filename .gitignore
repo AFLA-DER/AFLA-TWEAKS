@@ -26,6 +26,11 @@ graphify-out/
 # README banner rendered locally (the published one lives on the "stats" branch)
 /assets/banner.png
 
+# Editor settings (Zed) and brand sources kept only on the author's PC
+.zed/
+/assets/brand/kofi/
+/assets/brand/logo-v4/
+
 # Private project notes and AI instructions: never public (only the release notes are)
 /CLAUDE.md
 /docs/*

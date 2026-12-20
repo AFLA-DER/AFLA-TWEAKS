@@ -38,7 +38,7 @@ impl Motion {
 
 // Durations at 1x (ms) and distances (px at 100%) of the animations written
 // inside the pages. They live here so the design catalog plays them with the
-// very same numbers (docs/DESIGN-SYSTEM.md §10). Pairs are (Full, Minimal).
+// very same numbers (archived DESIGN-SYSTEM.md §10). Pairs are (Full, Minimal).
 //
 // Since 1/12/2026 they follow the design skills the author chose (Emil
 // Kowalski's emil-design-eng and choreograph, Apple's guidelines): interface

@@ -41,6 +41,32 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.0",
+        date: None,
+        title: text(
+            "Le ottimizzazioni con amministratore",
+            "Optimizations with administrator rights",
+        ),
+        changes: &[
+            text(
+                "Dieci ottimizzazioni con amministratore, solo in Pro, con punto di ripristino e kit d'emergenza prima di ognuna.",
+                "Ten optimizations with administrator rights, Pro only, with a restore point and the emergency kit before each one.",
+            ),
+            text(
+                "Pulizia con dodici voci, e in Pro i dispositivi fantasma.",
+                "Cleanup with twelve items, and phantom devices in Pro.",
+            ),
+            text(
+                "Icona nell'area di notifica con il menu del clic destro.",
+                "An icon in the notification area with a right-click menu.",
+            ),
+            text(
+                "Pagina Hardware con frequenza e risoluzione degli schermi, e la pagina Ottimizzazione rifatta.",
+                "Hardware page with the screens' refresh rate and resolution, and the Optimization page redone.",
+            ),
+        ],
+    },
+    Release {
         version: "0.1.0",
         date: Some("2026-12-07"),
         title: text(
@@ -198,8 +224,8 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "The first version to install"
+            "Optimizations with administrator rights"
         );
-        assert_eq!(older().len(), 1);
+        assert_eq!(older().len(), 2);
     }
 }

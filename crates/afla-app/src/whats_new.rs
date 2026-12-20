@@ -76,6 +76,84 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.2.0",
+        changes: &[
+            new(
+                IconName::ShieldCheck,
+                0,
+                t(
+                    "Ottimizzazioni con amministratore",
+                    "Optimizations with administrator rights",
+                ),
+                t(
+                    "Dieci nuove, solo in Pro. Le fa un processo a parte, mai la finestra, e prima di ognuna l'app crea un punto di ripristino e salva i valori originali nel kit d'emergenza.",
+                    "Ten new ones, Pro only. A separate process makes them, never the window, and before each one the app creates a restore point and keeps the original values in the emergency kit.",
+                ),
+            ),
+            new(
+                IconName::BrushCleaning,
+                3,
+                t("Pulizia con dodici voci", "Cleanup with twelve items"),
+                t(
+                    "Cestino, file recenti, rapporti errori e cache degli shader per tutti; in Pro anche i file di Windows Update, i temporanei di Windows, la cache DNS e i dispositivi fantasma.",
+                    "Recycle Bin, recent files, error reports and the shader cache for everyone; in Pro also Windows Update files, Windows temporary files, the DNS cache and phantom devices.",
+                ),
+            ),
+            new(
+                IconName::Bell,
+                1,
+                t("Icona nell'area di notifica", "Icon in the notification area"),
+                t(
+                    "Il clic destro apre il menu. Se tieni l'app in sottofondo, la X chiude solo la finestra e riaprirla è quasi immediato.",
+                    "Right-click opens the menu. If you keep the app in the background, the X closes only the window and opening it again is almost instant.",
+                ),
+            ),
+            new(
+                IconName::Monitor,
+                2,
+                t("Pagina Hardware", "Hardware page"),
+                t(
+                    "Frequenza e risoluzione di ogni schermo. Un cambio resta solo se lo confermi entro 15 secondi.",
+                    "Refresh rate and resolution of each screen. A change stays only if you confirm it within 15 seconds.",
+                ),
+            ),
+            new(
+                IconName::SlidersHorizontal,
+                0,
+                t("Ottimizzazione rifatta", "Optimization redone"),
+                t(
+                    "Filtri, sezioni per argomento, viste Schede e Compatta, e un pulsante che applica tutto fino al livello di rischio che scegli.",
+                    "Filters, sections by topic, Cards and Compact views, and a button that applies everything up to the risk level you pick.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::Check,
+                color: 0,
+                title: t("Migliorie", "Improvements"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "Pro può partire senza la richiesta di Windows, se lo attivi in Impostazioni › Permessi.",
+                        "Pro can start without the Windows prompt, if you turn it on in Settings › Permissions.",
+                    ),
+                    t(
+                        "La disinstallazione può cancellare anche il file scaricato e il kit d'emergenza.",
+                        "Uninstall can also delete the downloaded file and the emergency kit.",
+                    ),
+                    t(
+                        "Un'immagine trascinata sul pulsante del profilo apre l'editor.",
+                        "A picture dragged onto the profile button opens the editor.",
+                    ),
+                    t(
+                        "La voce di AFLA TWEAKS compare in Programmi › Avvio, e le Licenze hanno i testi completi.",
+                        "AFLA TWEAKS's own entry shows up in Programs › Startup, and Licenses has the full texts.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Release {
         version: "0.1.0",
         changes: &[
             new(

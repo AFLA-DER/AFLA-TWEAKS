@@ -16,12 +16,12 @@ pub const WEBSITE: Option<&str> = None;
 /// TikTok profile.
 pub const TIKTOK: Option<&str> = None;
 /// The project on GitHub, for "Star it on GitHub" (proposal in the design
-/// catalog). Set once the repository is public (step 20 of docs/PIANO.md).
-pub const GITHUB: Option<&str> = None;
+/// catalog).
+pub const GITHUB: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS");
 /// GitHub's "latest release" address for the project, read by the update check
-/// (only with automatic updates on). e.g.
-/// "https://api.github.com/repos/<owner>/<repo>/releases/latest".
-pub const RELEASES_API: Option<&str> = None;
+/// (only with automatic updates on).
+pub const RELEASES_API: Option<&str> =
+    Some("https://api.github.com/repos/AFLA-DER/AFLA-TWEAKS/releases/latest");
 /// The GPL-3.0 text of the project (the LICENSE file), opened from the installer.
 pub const LICENSE: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/LICENSE");
 /// Microsoft's guide to making an account an administrator, from the notice

@@ -1,4 +1,4 @@
-//! The design catalog (docs/DESIGN-SYSTEM.md §12): a hidden page that draws
+//! The design catalog (DESIGN-SYSTEM.md §12, archived in the private docs vault): a hidden page that draws
 //! every color, text size, shape, icon, component and animation of the app with
 //! the app's own code, so it can never differ from the real pages.
 //!

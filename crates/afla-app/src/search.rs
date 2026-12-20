@@ -293,7 +293,6 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
         }
-        Page::Startup => "avvio startup boot app esecuzione automatica",
         Page::Services => "servizi services windows",
         Page::Tasks => "attivita pianificate scheduled tasks",
         Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
@@ -306,7 +305,7 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Debloat => "debloat app preinstallate bloatware rimuovi remove",
         Page::Network => "rete network internet wifi dns velocita speed",
         Page::Programs => {
-            "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system"
+            "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
         }
         Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
         Page::Hardware => {

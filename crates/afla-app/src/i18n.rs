@@ -1042,7 +1042,7 @@ pub struct Tr {
     /// One line per recommended app, in the order of `afla_core::winget::RECOMMENDED`.
     pub programs_descs: [&'static str; afla_core::winget::RECOMMENDED_COUNT],
 
-    // Design catalog (hidden page, catalog.rs; docs/DESIGN-SYSTEM.md §12)
+    // Design catalog (hidden page, catalog.rs; archived DESIGN-SYSTEM.md §12)
     pub catalog_title: &'static str,
     pub catalog_intro: &'static str,
     pub catalog_theme: &'static str,
@@ -1395,10 +1395,10 @@ pub static IT: Tr = Tr {
     opt_state_unknown: "Non è stato possibile leggere lo stato di questa impostazione.",
     presets_short: "preset",
     system_backup_title: "Backup del sistema",
-    system_backup_desc: "Prima di ogni ottimizzazione AFLA TWEAKS salverà lo stato di Windows, così potrai tornare indietro in qualsiasi momento.",
+    system_backup_desc: "In Pro, prima di ogni ottimizzazione con amministratore, AFLA TWEAKS crea già un punto di ripristino e salva i valori originali nel kit d'emergenza. Nella 0.3 lo stato di Windows si salverà prima di ogni ottimizzazione.",
     system_backup_features: [
-        "Punto di ripristino di Windows prima delle modifiche",
-        "Copia delle chiavi di registro modificate",
+        "Punto di ripristino anche per le ottimizzazioni senza amministratore",
+        "Copia di tutte le chiavi di registro modificate",
         "Backup dei driver installati",
         "Ripristino guidato, una modifica alla volta",
     ],
@@ -2852,9 +2852,9 @@ pub static EN: Tr = Tr {
     opt_state_unknown: "Couldn't read the current state of this setting.",
     presets_short: "presets",
     system_backup_title: "System backup",
-    system_backup_desc: "Before every optimization AFLA TWEAKS will save the state of Windows, so you can go back at any time.",
+    system_backup_desc: "In Pro, before every optimization that needs administrator rights, AFLA TWEAKS already creates a restore point and keeps the original values in the emergency kit. In 0.3 the state of Windows will be saved before every optimization.",
     system_backup_features: [
-        "Windows restore point before changes",
+        "Restore point for the optimizations without administrator rights too",
         "Copy of every changed registry key",
         "Backup of installed drivers",
         "Guided restore, one change at a time",

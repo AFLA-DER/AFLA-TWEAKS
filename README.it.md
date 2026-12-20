@@ -19,7 +19,7 @@
 AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, libera spazio e applica ottimizzazioni che annulli con un clic. Funziona offline e non chiede account; non manda dati d'uso e va su internet solo dopo che hai detto sì.
 
 > [!NOTE]
-> **Alpha.** La 0.1.0 è la prima versione da installare. Tutto quello che contiene funziona senza amministratore e cambia solo le impostazioni del tuo account di Windows. Le ottimizzazioni che chiedono l'amministratore arrivano nella 0.2. Le [note della 0.1.0](docs/release-notes/0.1.0.md) elencano i problemi noti, come i picchi di CPU nella pagina Processi.
+> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra, e prima di ognuna l'app crea un punto di ripristino e salva i valori originali in un kit d'emergenza. Le [note della 0.2.0](docs/release-notes/0.2.0.md) elencano le novità e i problemi noti.
 
 <p align="center">
   <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: ottimizzazioni attive (15 su 16), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">
@@ -50,11 +50,11 @@ Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Imp
 
 Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
-1. Scarica `AFLA-TWEAKS-0.1.0-setup.exe` dalla pagina [Releases](../../releases/latest).
+1. Scarica `AFLA-TWEAKS-0.2.0-setup.exe` dalla pagina [Releases](../../releases/latest).
 2. Controlla che la sua impronta SHA-256 coincida con quella scritta nella release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.1.0-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.2.0-setup.exe -Algorithm SHA256
    ```
 
 3. Apri il file. Non è ancora firmato, quindi Windows SmartScreen può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se l'impronta coincideva.
@@ -64,12 +64,13 @@ Per aggiornare apri il file nuovo e installa sopra: impostazioni, profilo e back
 
 ## Se Windows non si avvia
 
-Le ottimizzazioni della 0.1 cambiano solo impostazioni del tuo account, mai quelle di sistema. Se Windows non parte, per qualunque motivo, prova in quest'ordine:
+In Base le ottimizzazioni cambiano solo impostazioni del tuo account. Quelle con amministratore, in Pro, cambiano impostazioni di sistema, e i loro valori originali restano in `C:\AFLA TWEAKS Ripristino`. Se Windows non parte, per qualunque motivo, prova in quest'ordine:
 
 1. Dopo due avvii falliti Windows apre da solo l'Ambiente ripristino Windows. Ci arrivi anche tenendo premuto Maiusc mentre scegli Riavvia.
-2. Lì scegli Risoluzione dei problemi › Opzioni avanzate › Ripristino configurazione di sistema, e un punto di ripristino di prima del problema.
-3. Se il PC chiede la chiave di ripristino di BitLocker, la trovi da un altro dispositivo su [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey), con il tuo account Microsoft.
-4. Come ultima strada: Risoluzione dei problemi › Reimposta il PC › Mantieni i miei file. I programmi andranno reinstallati.
+2. Se hai usato ottimizzazioni di Pro, scegli Risoluzione dei problemi › Opzioni avanzate › Prompt dei comandi e lancia `ripristina.cmd` dalla cartella `AFLA TWEAKS Ripristino` (lì la lettera del disco può non essere C:). Il file LEGGIMI.txt della cartella spiega ogni passo.
+3. Altrimenti, o se non è bastato, scegli Risoluzione dei problemi › Opzioni avanzate › Ripristino configurazione di sistema, e un punto di ripristino di prima del problema; quelli di AFLA TWEAKS si chiamano "AFLA TWEAKS - prima di …".
+4. Se il PC chiede la chiave di ripristino di BitLocker, la trovi da un altro dispositivo su [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey), con il tuo account Microsoft.
+5. Come ultima strada: Risoluzione dei problemi › Reimposta il PC › Mantieni i miei file. I programmi andranno reinstallati.
 
 ## Aiuto e sostegno
 

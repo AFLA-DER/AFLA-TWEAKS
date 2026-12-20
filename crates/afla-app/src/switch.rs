@@ -1,4 +1,4 @@
-//! The on/off switch of the whole app ("Scia rossa", docs/DESIGN.md 9.10): a pill
+//! The on/off switch of the whole app ("Scia rossa", archived DESIGN-2026-11.md 9.10): a pill
 //! track with a round knob that pulls a red trail behind it, and ON/OFF written
 //! on the free side.
 //!
