@@ -192,6 +192,22 @@ pub fn check_picture(path: &Path) -> Result<(), ProfileError> {
     }
 }
 
+/// Of the files dragged onto the profile picture, the one to use: the first
+/// picture, or else the first file, so its error shows.
+pub fn dropped_picture(paths: &[PathBuf]) -> Option<&Path> {
+    let is_picture = |path: &&PathBuf| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(image_extension)
+            .is_some()
+    };
+    paths
+        .iter()
+        .find(is_picture)
+        .or(paths.first())
+        .map(PathBuf::as_path)
+}
+
 /// Width and height of a picture, read from its header.
 pub fn image_size(path: &Path) -> Option<(u32, u32)> {
     image::image_dimensions(path).ok()
@@ -294,5 +310,25 @@ fn remove_unused_pictures(dir: &Path, profile: &Profile) {
         if name.starts_with("avatar-") && is_safe_image_name(name) && Some(name) != keep {
             let _ = std::fs::remove_file(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dropped_picture;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn of_the_dropped_files_the_first_picture_is_used() {
+        let paths = [
+            PathBuf::from(r"C:\x\notes.txt"),
+            PathBuf::from(r"C:\x\me.PNG"),
+            PathBuf::from(r"C:\x\other.jpg"),
+        ];
+        assert_eq!(dropped_picture(&paths), Some(Path::new(r"C:\x\me.PNG")));
+        // No picture: the first file, so "not a picture" shows.
+        let none = [PathBuf::from(r"C:\x\a.txt"), PathBuf::from(r"C:\x\b.zip")];
+        assert_eq!(dropped_picture(&none), Some(Path::new(r"C:\x\a.txt")));
+        assert_eq!(dropped_picture(&[]), None);
     }
 }

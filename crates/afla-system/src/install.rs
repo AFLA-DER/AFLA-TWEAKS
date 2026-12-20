@@ -167,13 +167,74 @@ pub fn remove_old_program(folder: &Path) {
     let _ = std::fs::remove_file(folder.join(OLD_EXE_NAME));
 }
 
-/// Writes the "Installed apps" entry and the Start menu shortcut.
-pub fn register(folder: &Path, version: &str) -> Result<(), String> {
+/// The values of the "Installed apps" entry that remember the downloaded
+/// file the app was installed from, and its SHA-256 (PRD §6.13).
+const DOWNLOADED_VALUE: &str = "AflaDownloadedFile";
+const DOWNLOADED_HASH_VALUE: &str = "AflaDownloadedSha256";
+
+/// The downloaded file the app was installed from, as recorded then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Downloaded {
+    pub path: PathBuf,
+    /// SHA-256 in lowercase hex.
+    pub sha256: String,
+}
+
+/// The SHA-256 of a file's content, in lowercase hex.
+pub fn sha256_file(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let digest = imp_hash::sha256(&bytes)?;
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The recorded downloaded file, if it is still there and still the same:
+/// a file changed or replaced since is the user's, and stays.
+pub fn unchanged_download(recorded: &Downloaded) -> Option<PathBuf> {
+    let now = sha256_file(&recorded.path)?;
+    now.eq_ignore_ascii_case(&recorded.sha256)
+        .then(|| recorded.path.clone())
+}
+
+/// The downloaded file recorded by the installer. Read it before
+/// [`unregister`], which deletes the entry.
+pub fn recorded_download() -> Option<Downloaded> {
+    #[cfg(windows)]
+    {
+        let path = crate::tweaks::read_text(UNINSTALL_KEY, DOWNLOADED_VALUE).ok()??;
+        let sha256 = crate::tweaks::read_text(UNINSTALL_KEY, DOWNLOADED_HASH_VALUE).ok()??;
+        (!path.is_empty() && sha256.len() == 64).then(|| Downloaded {
+            path: PathBuf::from(path),
+            sha256,
+        })
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Writes the "Installed apps" entry and the Start menu shortcut. `source`
+/// is the file the installer runs from: when it is not the installed program
+/// itself, its path and SHA-256 are kept for the uninstaller.
+pub fn register(folder: &Path, version: &str, source: Option<&Path>) -> Result<(), String> {
     let exe = folder.join(EXE_NAME);
     let size_kb = std::fs::metadata(&exe)
         .map(|meta| (meta.len() / 1024) as u32)
         .unwrap_or(0);
     write_entry(UNINSTALL_KEY, &exe, folder, version, size_kb)?;
+    #[cfg(windows)]
+    if let Some(source) = source
+        && !same_path(source, &exe)
+        && let Some(sha256) = sha256_file(source)
+    {
+        use crate::tweaks::write_text;
+        write_text(
+            UNINSTALL_KEY,
+            DOWNLOADED_VALUE,
+            Some(&source.display().to_string()),
+        )?;
+        write_text(UNINSTALL_KEY, DOWNLOADED_HASH_VALUE, Some(&sha256))?;
+    }
+    #[cfg(not(windows))]
+    let _ = source;
     let links = crate::shortcuts::folder_of(crate::shortcuts::Place::StartMenu)?;
     let link = links.join(LINK_NAME);
     let _ = std::fs::remove_file(&link);
@@ -390,6 +451,23 @@ pub fn start(exe: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+mod imp_hash {
+    /// SHA-256 with Windows' own provider (CNG).
+    #[cfg(windows)]
+    pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+        use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+        let mut digest = [0u8; 32];
+        // SAFETY: both buffers live until the call returns.
+        let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut digest) };
+        status.is_ok().then_some(digest)
+    }
+
+    #[cfg(not(windows))]
+    pub fn sha256(_: &[u8]) -> Option<[u8; 32]> {
+        None
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -472,6 +550,33 @@ mod tests {
         assert!(script.contains("Wait-Process -Id 7"));
         assert!(script.contains(r"'D:\it''s\AFLA TWEAKS'"));
         assert!(!script.contains(r"'C:\'"));
+    }
+
+    #[test]
+    fn sha256_is_the_standard_one() {
+        let path = std::env::temp_dir().join(format!("afla-sha-{}.txt", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            sha256_file(&path).as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_download_goes_only_while_it_is_the_same_file() {
+        let path = std::env::temp_dir().join(format!("afla-download-{}.exe", std::process::id()));
+        std::fs::write(&path, b"program").unwrap();
+        let recorded = Downloaded {
+            path: path.clone(),
+            sha256: sha256_file(&path).unwrap().to_uppercase(),
+        };
+        assert_eq!(unchanged_download(&recorded), Some(path.clone()));
+        // Replaced by another file of the same name: the user's, it stays.
+        std::fs::write(&path, b"another").unwrap();
+        assert_eq!(unchanged_download(&recorded), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(unchanged_download(&recorded), None);
     }
 
     #[test]

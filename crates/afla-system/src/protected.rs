@@ -26,6 +26,10 @@ pub const TASK_ARG: &str = afla_core::tray::RESIDENT_TASK_ARG;
 /// removes it.
 pub const INSTALL_ARG: &str = "--protected-install";
 pub const REMOVE_ARG: &str = "--protected-remove";
+/// With [`REMOVE_ARG`]: the emergency kit goes too.
+pub const WITH_KIT_ARG: &str = "--with-kit";
+/// The exit code of [`remove`] when the kit could not be deleted.
+const KIT_LEFT_EXIT: i32 = 2;
 
 /// Where the copy goes: <Program Files>\AFLA TWEAKS\afla-tweaks.exe (the author's
 /// choice, 10/12/2026). The old C# AFLA Tweaks used the same folder: the copy
@@ -373,11 +377,15 @@ fn try_install(sid: &str) -> Result<(), String> {
     result
 }
 
-/// The elevated part of turning it off: removes the task and the copy.
-/// Exit code 0 when both are gone.
-pub fn remove() -> i32 {
+/// The elevated part of turning it off: removes the task and the copy, and
+/// with `with_kit` (the uninstaller's choice) the emergency kit. Exit code 0
+/// when all of it is gone, 2 when only the kit is left.
+pub fn remove(with_kit: bool) -> i32 {
     if !crate::resident::is_elevated() {
         return 1;
+    }
+    if with_kit && crate::recovery::remove_kit().is_err() {
+        return KIT_LEFT_EXIT;
     }
     crate::schedule::delete_task(TASK_NAME);
     if let Some(copy) = copy_path()
@@ -509,9 +517,28 @@ pub fn run_elevated(install: bool, sid: &str) -> Result<bool, String> {
     let parameters = if install {
         format!("{INSTALL_ARG} {sid}")
     } else {
-        REMOVE_ARG.to_string()
+        removal_parameters(false)
     };
-    let process = match crate::resident::launch(&parameters, true) {
+    run_elevated_with(&parameters, install)
+}
+
+/// The uninstaller's elevated step: the removal, and with `with_kit` the
+/// emergency kit too, under one Windows prompt. Same answers as
+/// [`run_elevated`].
+pub fn run_elevated_removal(with_kit: bool) -> Result<bool, String> {
+    run_elevated_with(&removal_parameters(with_kit), false)
+}
+
+fn removal_parameters(with_kit: bool) -> String {
+    if with_kit {
+        format!("{REMOVE_ARG} {WITH_KIT_ARG}")
+    } else {
+        REMOVE_ARG.to_string()
+    }
+}
+
+fn run_elevated_with(parameters: &str, install: bool) -> Result<bool, String> {
+    let process = match crate::resident::launch(parameters, true) {
         Ok(process) => process,
         Err(crate::resident::StartError::Cancelled) => return Ok(false),
         Err(crate::resident::StartError::WrongUser) => return Err("another account".into()),
@@ -524,6 +551,8 @@ pub fn run_elevated(install: bool, sid: &str) -> Result<bool, String> {
                 Ok(true)
             } else if install && code == OTHER_ACCOUNT_EXIT as u32 {
                 Err(OTHER_ACCOUNT.into())
+            } else if !install && code == KIT_LEFT_EXIT as u32 {
+                Err("the emergency kit could not be deleted".into())
             } else {
                 Err(format!("exit code {code}"))
             };
@@ -684,6 +713,20 @@ mod tests {
         assert_ne!(OTHER_ACCOUNT_EXIT, 0);
         assert_ne!(OTHER_ACCOUNT_EXIT, 1);
         assert_ne!(OTHER_ACCOUNT_EXIT, crate::resident::WRONG_USER);
+    }
+
+    #[test]
+    fn the_kit_goes_only_when_asked_and_has_an_exit_code_of_its_own() {
+        assert_eq!(removal_parameters(false), "--protected-remove");
+        assert_eq!(removal_parameters(true), "--protected-remove --with-kit");
+        for other in [0, 1, OTHER_ACCOUNT_EXIT, crate::resident::WRONG_USER] {
+            assert_ne!(KIT_LEFT_EXIT, other);
+        }
+        // Only when not elevated: as administrator it would really remove
+        // the copy, its task and the kit of this PC.
+        if !crate::resident::is_elevated() {
+            assert_eq!(remove(true), 1);
+        }
     }
 
     #[test]

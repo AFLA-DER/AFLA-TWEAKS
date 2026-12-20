@@ -201,6 +201,50 @@ pub fn write_kit_to(dir: &Path, kit: &EmergencyKit) -> Result<(), String> {
     write("LEGGIMI.txt", readme().as_bytes())
 }
 
+/// The kit's own files, the ones [`write_kit_to`] writes.
+const KIT_FILES: [&str; 3] = ["valori.json", "ripristina.cmd", "LEGGIMI.txt"];
+
+/// The kit as the uninstaller sees it (PRD §6.13): readable without the
+/// administrator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KitState {
+    /// The system changes the kit still puts back.
+    pub changes: usize,
+    /// The size of the kit's own files.
+    pub bytes: u64,
+}
+
+/// The kit in [`kit_dir`], or `None` when it is missing or has nothing left
+/// to put back.
+pub fn kit_state() -> Option<KitState> {
+    let dir = kit_dir();
+    let text = std::fs::read_to_string(dir.join(KIT_FILES[0])).ok()?;
+    let changes = EmergencyKit::from_json(&text).entries.len();
+    let bytes = KIT_FILES
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
+        .map(|meta| meta.len())
+        .sum();
+    (changes > 0).then_some(KitState { changes, bytes })
+}
+
+/// Deletes the kit's own files from [`kit_dir`], then the folder if nothing
+/// else is in it. The log of the administrator's changes stays, and with it
+/// the folder. Needs the administrator (the folder is theirs).
+pub fn remove_kit() -> Result<(), String> {
+    let dir = kit_dir();
+    for name in KIT_FILES {
+        let path = dir.join(name);
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    }
+    let _ = std::fs::remove_dir(&dir);
+    Ok(())
+}
+
 /// The log of every change the resident made with the administrator, one
 /// JSON line each. Only the elevated resident writes it, in the kit folder
 /// (administrators write, users only read): a program running as the user

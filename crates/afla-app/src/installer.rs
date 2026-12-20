@@ -113,6 +113,50 @@ fn removes_app(mode: Mode, clean: bool, installed: bool) -> bool {
     mode == Mode::Uninstall || (clean && installed)
 }
 
+/// Whether the uninstall needs Windows' prompt first, and if so whether the
+/// emergency kit goes in the same elevated step: `Some(with_kit)`.
+fn elevated_step(mode: Mode, protected: bool, delete_kit: bool, kit: bool) -> Option<bool> {
+    let with_kit = delete_kit && kit;
+    (mode == Mode::Uninstall && (protected || with_kit)).then_some(with_kit)
+}
+
+/// The newest restore point, as the kit's warning names it.
+#[derive(Clone, Debug, PartialEq)]
+enum PointState {
+    Checking,
+    Found { name: String, created: String },
+    NoPoint,
+    /// Windows lists restore points only to an administrator.
+    Unreadable,
+}
+
+impl PointState {
+    fn from_read(read: Result<Option<afla_system::recovery::RestorePoint>, String>) -> Self {
+        match read {
+            Ok(Some(point)) => PointState::Found {
+                name: point.description,
+                created: point.created,
+            },
+            Ok(None) => PointState::NoPoint,
+            Err(_) => PointState::Unreadable,
+        }
+    }
+}
+
+/// The warning under the kit's box once it is ticked.
+fn kit_warning(tr: &Tr, point: &PointState) -> String {
+    let point = match point {
+        PointState::Checking => tr.inst_point_checking.to_string(),
+        PointState::Found { name, created } => tr
+            .inst_point_found
+            .replace("{name}", name)
+            .replace("{date}", created),
+        PointState::NoPoint => tr.inst_point_none.to_string(),
+        PointState::Unreadable => tr.inst_point_unreadable.to_string(),
+    };
+    tr.inst_kit_warning.replace("{point}", &point)
+}
+
 /// The backup still chosen once the list was read again (Back after a
 /// failure): `None` when it is no longer listed, since a failed clean install
 /// may have deleted it with the data.
@@ -153,6 +197,14 @@ pub struct Installer {
     nudged_at: Option<Instant>,
     clean: bool,
     delete_data: bool,
+    /// Uninstall: the downloaded file the app was installed from, recorded
+    /// by the installer and still there when this window opened.
+    download: Option<install::Downloaded>,
+    delete_download: bool,
+    /// Uninstall: the emergency kit, when it still puts system changes back.
+    kit: Option<afla_system::recovery::KitState>,
+    delete_kit: bool,
+    point: PointState,
     /// The backup restored before removing (`None`: Windows stays as it is).
     restore: Option<PathBuf>,
     backups: Vec<BackupFile>,
@@ -187,9 +239,30 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
         .iter()
         .find(|backup| backup.first)
         .map(|backup| backup.path.clone());
-    let protected = mode == Mode::Uninstall && afla_system::protected::task_exists();
+    // For both modes: the installer's Uninstall button switches to the
+    // uninstall without opening the window again.
+    let protected = afla_system::protected::task_exists();
+    let download = install::recorded_download().filter(|download| download.path.exists());
+    let kit = afla_system::recovery::kit_state();
+    let read_point = kit.is_some();
     gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(|_| Installer {
+        cx.new(|cx| {
+            // The kit's warning names the newest restore point; Windows
+            // takes a while to list them, so it is read off this thread.
+            if read_point {
+                cx.spawn(async move |this, cx| {
+                    let read = cx
+                        .background_executor()
+                        .spawn(async { afla_system::recovery::last_restore_point() })
+                        .await;
+                    let _ = this.update(cx, |this: &mut Installer, cx| {
+                        this.point = PointState::from_read(read);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Installer {
             mode,
             step: Step::Form,
             // Over an installed copy the same folder is proposed.
@@ -206,11 +279,17 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
             nudged_at: None,
             clean: false,
             delete_data: false,
+            download,
+            delete_download: true,
+            kit,
+            delete_kit: false,
+            point: PointState::Checking,
             restore,
             backups,
             refused: false,
             hover: Hover::default(),
             scroll: ScrollHandle::new(),
+            }
         })
     })
     .expect("failed to open the installer");
@@ -339,22 +418,37 @@ impl Installer {
     /// the data folder after it is deleted).
     fn work(&mut self, cx: &mut Context<Self>) {
         self.step = Step::Working;
-        // The protected copy in Program Files and its task go first, with the
-        // administrator (Windows asks once more). Off the window's thread:
+        // The protected copy in Program Files and its task, and the kit if
+        // ticked, go first, with the administrator (Windows asks once more):
+        // a "No" there leaves everything as it was. Off the window's thread:
         // waiting there for Windows' answer pumps messages and GPUI breaks.
-        if self.mode == Mode::Uninstall && self.protected {
+        if let Some(with_kit) =
+            elevated_step(self.mode, self.protected, self.delete_kit, self.kit.is_some())
+        {
+            // The kit keeps the originals the app restores from: the chosen
+            // backup goes back before it, so a failed restore leaves the app
+            // installed with its kit.
+            if with_kit && let Some(path) = self.restore.clone() {
+                if let Err(error) = settings_store::restore_backup_checked(cx, &path) {
+                    self.step = Step::Failed(error);
+                    cx.notify();
+                    return;
+                }
+                self.restore = None;
+            }
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
-                    .spawn(async move {
-                        let sid = afla_system::resident::current_sid()?;
-                        afla_system::protected::run_elevated(false, &sid)
-                    })
+                    .spawn(async move { afla_system::protected::run_elevated_removal(with_kit) })
                     .await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok(true) => {
                         this.protected = false;
+                        if with_kit {
+                            this.kit = None;
+                            this.delete_kit = false;
+                        }
                         this.work(cx);
                     }
                     Ok(false) => {
@@ -419,7 +513,10 @@ impl Installer {
             }
         }
         let program = install::copy_program(&exe, &target)?;
-        install::register(&target, env!("CARGO_PKG_VERSION"))?;
+        // A development build runs from the build folder, not a download:
+        // the uninstaller must never offer to delete it.
+        let source = (!cfg!(debug_assertions)).then_some(exe.as_path());
+        install::register(&target, env!("CARGO_PKG_VERSION"), source)?;
         // A different folder than before: the old program goes.
         if let Some(old) = &self.existing
             && !self.clean
@@ -450,6 +547,12 @@ impl Installer {
             && let Some(dir) = settings_store::data_dir()
         {
             leftover.trees.push(dir);
+        }
+        // Checked now, not when the window opened: only the same file goes.
+        if self.delete_download
+            && let Some(file) = self.download.as_ref().and_then(install::unchanged_download)
+        {
+            leftover.files.push(file);
         }
         install::delete_after_exit(&leftover)
     }
@@ -720,19 +823,51 @@ impl Installer {
                 );
             }
         } else {
-            blocks.push(
-                card(&p)
-                    .child(tick_row(
-                        "inst-delete-data",
-                        tr.inst_delete_data,
-                        Some(tr.inst_delete_data_desc),
-                        self.delete_data,
-                        |this| this.delete_data = !this.delete_data,
-                        &p,
-                        cx,
-                    ))
-                    .into_any_element(),
-            );
+            let mut ticks = v_flex().gap_4().child(tick_row(
+                "inst-delete-data",
+                tr.inst_delete_data,
+                Some(tr.inst_delete_data_desc),
+                self.delete_data,
+                |this| this.delete_data = !this.delete_data,
+                &p,
+                cx,
+            ));
+            if let Some(download) = &self.download {
+                ticks = ticks.child(tick_row(
+                    "inst-delete-download",
+                    tr.inst_delete_download,
+                    Some(
+                        tr.inst_delete_download_desc
+                            .replace("{path}", &download.path.display().to_string()),
+                    ),
+                    self.delete_download,
+                    |this| this.delete_download = !this.delete_download,
+                    &p,
+                    cx,
+                ));
+            }
+            if let Some(kit) = &self.kit {
+                let folder = afla_system::recovery::kit_dir().display().to_string();
+                ticks = ticks.child(tick_row(
+                    "inst-delete-kit",
+                    tr.inst_delete_kit
+                        .replace("{size}", &afla_core::format::bytes(kit.bytes)),
+                    Some(tr.inst_delete_kit_desc.replace("{folder}", &folder)),
+                    self.delete_kit,
+                    |this| this.delete_kit = !this.delete_kit,
+                    &p,
+                    cx,
+                ));
+                if self.delete_kit {
+                    ticks = ticks.child(
+                        div()
+                            .text_sm()
+                            .text_color(p.red)
+                            .child(kit_warning(tr, &self.point)),
+                    );
+                }
+            }
+            blocks.push(card(&p).child(ticks).into_any_element());
         }
         // Before the app or its data go: restore a backup, or keep Windows as it is.
         let removing = removes_app(self.mode, self.clean, self.existing.is_some());
@@ -847,7 +982,7 @@ impl Installer {
             .child(tick_row(
                 "inst-accept",
                 tr.inst_accept,
-                None,
+                None::<&str>,
                 self.accepted,
                 |this| this.toggle_accept(),
                 &p,
@@ -1004,8 +1139,8 @@ fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
 /// A tick box with its label (and a line under it); a click toggles it.
 fn tick_row(
     key: &'static str,
-    label: &'static str,
-    desc: Option<&'static str>,
+    label: impl Into<SharedString>,
+    desc: Option<impl Into<SharedString>>,
     on: bool,
     toggle: fn(&mut Installer),
     p: &Palette,
@@ -1025,8 +1160,8 @@ fn tick_row(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().text_color(p.text).child(label))
-                .children(desc.map(|desc| div().text_xs().text_color(p.dim).child(desc))),
+                .child(div().text_sm().text_color(p.text).child(label.into()))
+                .children(desc.map(|desc| div().text_xs().text_color(p.dim).child(desc.into()))),
         )
         .into_any_element()
 }
@@ -1057,7 +1192,8 @@ fn choice_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, kept_restore, removes_app};
+    use super::{Mode, PointState, elevated_step, kept_restore, kit_warning, removes_app};
+    use afla_system::recovery::RestorePoint;
     use crate::settings_store::BackupFile;
     use std::path::PathBuf;
 
@@ -1107,5 +1243,37 @@ mod tests {
         assert!(!removes_app(Mode::Install, true, false));
         assert!(!removes_app(Mode::Install, false, true));
         assert!(!removes_app(Mode::Install, false, false));
+    }
+
+    #[test]
+    fn windows_asks_once_for_the_copy_and_the_kit_together() {
+        assert_eq!(elevated_step(Mode::Uninstall, false, false, true), None);
+        assert_eq!(elevated_step(Mode::Uninstall, true, false, true), Some(false));
+        assert_eq!(elevated_step(Mode::Uninstall, false, true, true), Some(true));
+        assert_eq!(elevated_step(Mode::Uninstall, true, true, true), Some(true));
+        // Ticked, but no kit left: nothing to delete.
+        assert_eq!(elevated_step(Mode::Uninstall, false, true, false), None);
+        // An install never asks here.
+        assert_eq!(elevated_step(Mode::Install, true, true, true), None);
+    }
+
+    #[test]
+    fn the_kit_warning_never_claims_no_point_it_could_not_read() {
+        let tr = &crate::i18n::IT;
+        let unreadable = PointState::from_read(Err("Accesso negato".into()));
+        assert_eq!(unreadable, PointState::Unreadable);
+        let text = kit_warning(tr, &unreadable);
+        assert!(text.contains(tr.inst_point_unreadable));
+        assert!(!text.contains(tr.inst_point_none));
+        assert!(!text.contains("{point}"));
+        assert!(kit_warning(tr, &PointState::from_read(Ok(None))).contains(tr.inst_point_none));
+        let found = PointState::from_read(Ok(Some(RestorePoint {
+            sequence: 9,
+            description: "AFLA TWEAKS - prima di X".into(),
+            created: "2026-12-20 10:30".into(),
+        })));
+        let text = kit_warning(tr, &found);
+        assert!(text.contains("AFLA TWEAKS - prima di X") && text.contains("2026-12-20 10:30"));
+        assert!(!text.contains('{'));
     }
 }

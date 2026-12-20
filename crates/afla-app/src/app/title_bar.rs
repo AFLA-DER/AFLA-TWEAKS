@@ -938,6 +938,17 @@ impl AflaApp {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_title_panel(TitlePanel::Profile, cx)
             }))
+            // A picture dragged here from File Explorer opens the editor
+            // with it, as "Choose a picture" does (PRD §6.12 bis).
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.red))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if let Some(path) = profile::dropped_picture(paths.paths()) {
+                    if this.profile_draft.is_none() {
+                        this.open_profile_editor(window, cx);
+                    }
+                    this.use_profile_picture(path.to_path_buf(), cx);
+                }
+            }))
             .child(profile::avatar(&look, profile.shape, 22., &p));
         let button = self.draggable(button, TitleItem::Profile, IconName::CircleUser, &p, cx);
         let rest = if open {
@@ -1363,24 +1374,27 @@ impl AflaApp {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                match profile::check_picture(&path) {
-                    Ok(()) => {
-                        let look = AvatarLook::Image(path);
-                        this.profile_crop = match &look {
-                            AvatarLook::Image(path) => profile::CropDraft::of(path, true),
-                            AvatarLook::Icon(_) => None,
-                        };
-                        this.crop_zoom_reset = true;
-                        this.profile_draft = Some(look);
-                        this.profile_error = None;
-                    }
-                    Err(error) => this.profile_error = Some(error),
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.use_profile_picture(path, cx));
         })
         .detach();
+    }
+
+    /// A picture chosen or dragged in: once checked, the editor shows it.
+    fn use_profile_picture(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        match profile::check_picture(&path) {
+            Ok(()) => {
+                let look = AvatarLook::Image(path);
+                self.profile_crop = match &look {
+                    AvatarLook::Image(path) => profile::CropDraft::of(path, true),
+                    AvatarLook::Icon(_) => None,
+                };
+                self.crop_zoom_reset = true;
+                self.profile_draft = Some(look);
+                self.profile_error = None;
+            }
+            Err(error) => self.profile_error = Some(error),
+        }
+        cx.notify();
     }
 
     /// Name, picture (one of the icons or an image) and the error, if any: the

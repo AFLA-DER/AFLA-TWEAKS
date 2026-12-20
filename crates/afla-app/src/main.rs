@@ -755,7 +755,8 @@ fn main() {
         std::process::exit(protected::install(sid));
     }
     if all_args.iter().any(|arg| arg == protected::REMOVE_ARG) {
-        std::process::exit(protected::remove());
+        let with_kit = all_args.iter().any(|arg| arg == protected::WITH_KIT_ARG);
+        std::process::exit(protected::remove(with_kit));
     }
     if all_args
         .iter()
