@@ -8,18 +8,7 @@ use afla_core::tweaks::{CatalogTweak, SavedValue, TweakId, catalog};
 
 /// Registry key and value, or system setting, behind a tweak (shown in Pro mode).
 pub fn technical(id: TweakId) -> String {
-    let text = match id {
-        TweakId::GameMode => r"HKCU\Software\Microsoft\GameBar · AutoGameModeEnabled = 1",
-        TweakId::GameDvr => {
-            r"HKCU\System\GameConfigStore · GameDVR_Enabled = 0 · GameDVR\AppCaptureEnabled = 0"
-        }
-        TweakId::MenuDelay => "SystemParametersInfo · SPI_SETMENUSHOWDELAY = 100 ms",
-        TweakId::WindowAnimations => "SystemParametersInfo · SPI_SETANIMATION · iMinAnimate = 0",
-        TweakId::StartupDelay => r"HKCU\…\Explorer\Serialize · StartupDelayInMSec = 0",
-        TweakId::PointerPrecision => "SystemParametersInfo · SPI_SETMOUSE = 0, 0, 0",
-        _ => return catalog(id).map(CatalogTweak::technical).unwrap_or_default(),
-    };
-    text.to_string()
+    catalog(id).map(CatalogTweak::technical).unwrap_or_default()
 }
 
 /// Registry helpers shared with the installer (HKCU only).
@@ -116,7 +105,7 @@ mod fallback {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use afla_core::tweaks::{RegKind, RegOp, Root};
+    use afla_core::tweaks::{RegKind, RegOp, Root, SystemParam};
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WRITE, REG_DWORD,
@@ -129,16 +118,6 @@ mod imp {
         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
     use windows::core::{HSTRING, PCWSTR};
-
-    const GAME_BAR: &str = r"Software\Microsoft\GameBar";
-    const GAME_CONFIG: &str = r"System\GameConfigStore";
-    const GAME_DVR: &str = r"Software\Microsoft\Windows\CurrentVersion\GameDVR";
-    const SERIALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize";
-
-    /// Windows' own values, used when there is no saved original.
-    const MENU_DELAY_DEFAULT: i64 = 400;
-    const MENU_DELAY_FAST: u32 = 100;
-    const MOUSE_DEFAULT: [i32; 3] = [6, 10, 1];
 
     // ------------------------------------------------------------ Registry
 
@@ -323,10 +302,6 @@ mod imp {
 
     // The same helpers on HKEY_CURRENT_USER, used by the window and the installer.
 
-    fn read_dword(key: &str, name: &str) -> Result<Option<u32>, String> {
-        read_dword_in(HKEY_CURRENT_USER, key, name)
-    }
-
     pub(crate) fn write_dword(key: &str, name: &str, value: Option<u32>) -> Result<(), String> {
         write_dword_in(HKEY_CURRENT_USER, key, name, value)
     }
@@ -346,8 +321,10 @@ mod imp {
     // ------------------------------------------------------------ Catalog engine
     //
     // One engine for every tweak in `afla_core::tweaks::CATALOG`: a list of
-    // registry values, saved before, written, compared and put back. `user` is
-    // the hive behind `Root::User`; `Root::Machine` is always HKLM.
+    // registry values and system settings, saved before, written, compared and
+    // put back. `user` is the hive behind `Root::User`; `Root::Machine` is
+    // always HKLM. System settings are always the current user's: the
+    // `*_for` functions refuse tweaks that have them.
 
     fn at(op: &RegOp, user: HKEY) -> HKEY {
         match op.root {
@@ -393,12 +370,12 @@ mod imp {
 
     fn catalog_applied(tweak: &CatalogTweak, user: HKEY) -> Result<bool, String> {
         for op in tweak.ops {
-            let matches = match (op.on, read_op(op, user)?) {
-                (RegKind::Dword(want), SavedValue::Dword { value }) => value == Some(want),
-                (RegKind::Str(want), SavedValue::Str { value }) => value.as_deref() == Some(want),
-                _ => false,
-            };
-            if !matches {
+            if !op.is_on(&read_op(op, user)?) {
+                return Ok(false);
+            }
+        }
+        for param in tweak.params {
+            if !param.is_on(&read_param(param)?) {
                 return Ok(false);
             }
         }
@@ -406,7 +383,8 @@ mod imp {
     }
 
     /// Saved values: first whether the tweak's key existed (when it has one that
-    /// undo may delete), then one value per operation.
+    /// undo may delete), then one value per operation, then one per system
+    /// setting (see `CatalogTweak::saved_parts`).
     fn catalog_snapshot(tweak: &CatalogTweak, user: HKEY) -> Result<Vec<SavedValue>, String> {
         let mut saved = Vec::new();
         if let Some(key) = tweak.undo_deletes_key {
@@ -417,12 +395,18 @@ mod imp {
         for op in tweak.ops {
             saved.push(read_op(op, user)?);
         }
+        for param in tweak.params {
+            saved.push(read_param(param)?);
+        }
         Ok(saved)
     }
 
     fn catalog_apply(tweak: &CatalogTweak, user: HKEY) -> Result<(), String> {
         for op in tweak.ops {
             write_kind(op, user, Some(op.on))?;
+        }
+        for param in tweak.params {
+            write_param(param, true)?;
         }
         Ok(())
     }
@@ -444,20 +428,16 @@ mod imp {
         user: HKEY,
         saved: &[SavedValue],
     ) -> Result<(), String> {
-        let (existed, values) = match (tweak.undo_deletes_key, saved.split_first()) {
-            (None, _) => (true, saved),
-            (Some(_), Some((SavedValue::KeyExisted { existed }, rest))) => (*existed, rest),
-            _ => return Err(MISMATCH.to_string()),
-        };
-        if values.len() != tweak.ops.len() {
-            return Err(MISMATCH.to_string());
-        }
-        for (op, value) in tweak.ops.iter().zip(values) {
+        let parts = tweak.saved_parts(saved).ok_or(MISMATCH)?;
+        for (op, value) in tweak.ops.iter().zip(parts.values) {
             write_saved(op, user, value)?;
+        }
+        for (param, value) in tweak.params.iter().zip(parts.params) {
+            write_param_saved(param, value)?;
         }
         drop_empty_policy_keys(tweak, user)?;
         match tweak.undo_deletes_key {
-            Some(key) if !existed => delete_key_in(user, key),
+            Some(key) if !parts.key_existed => delete_key_in(user, key),
             _ => Ok(()),
         }
     }
@@ -466,6 +446,9 @@ mod imp {
     fn catalog_unapply(tweak: &CatalogTweak, user: HKEY) -> Result<(), String> {
         for op in tweak.ops {
             write_kind(op, user, op.off)?;
+        }
+        for param in tweak.params {
+            write_param(param, false)?;
         }
         drop_empty_policy_keys(tweak, user)?;
         match tweak.undo_deletes_key {
@@ -478,8 +461,7 @@ mod imp {
     /// already the optimized ones (`restore` would switch those off). Used by
     /// `--selftest-tweaks`.
     pub fn restore_exact(id: TweakId, saved: &[SavedValue]) -> Result<(), String> {
-        let tweak = catalog(id).ok_or("not a catalog tweak")?;
-        catalog_put_back(tweak, HKEY_CURRENT_USER, saved)
+        catalog_put_back(tweak(id)?, HKEY_CURRENT_USER, saved)
     }
 
     // ------------------------------------------------------------ Another user's hive
@@ -517,8 +499,14 @@ mod imp {
         }
     }
 
+    /// A tweak for another user's hive: never one with system settings,
+    /// which SystemParametersInfo would change for the resident's own user.
     fn catalog_for(id: TweakId) -> Result<&'static CatalogTweak, String> {
-        catalog(id).ok_or_else(|| "not a catalog tweak".to_string())
+        match catalog(id) {
+            Some(tweak) if tweak.params.is_empty() => Ok(tweak),
+            Some(_) => Err("system settings change only in the window".to_string()),
+            None => Err("not a catalog tweak".to_string()),
+        }
     }
 
     /// Like `is_applied`, for the user with this SID.
@@ -640,6 +628,44 @@ mod imp {
         Ok(values)
     }
 
+    fn read_param(param: &SystemParam) -> Result<SavedValue, String> {
+        Ok(match param {
+            SystemParam::MenuShowDelay { .. } => SavedValue::Number {
+                value: i64::from(menu_delay()?),
+            },
+            SystemParam::MinAnimate { .. } => SavedValue::Number {
+                value: i64::from(window_animation()?),
+            },
+            SystemParam::Mouse { .. } => SavedValue::Mouse { values: mouse()? },
+        })
+    }
+
+    /// The tweak's value (`on`), or the one for switching off.
+    fn write_param(param: &SystemParam, on: bool) -> Result<(), String> {
+        match *param {
+            SystemParam::MenuShowDelay { on: fast, off } => {
+                set_menu_delay(if on { fast } else { off })
+            }
+            SystemParam::MinAnimate { on: none, off } => {
+                set_window_animation(if on { none } else { off })
+            }
+            SystemParam::Mouse { on: flat, off } => set_mouse(if on { flat } else { off }),
+        }
+    }
+
+    fn write_param_saved(param: &SystemParam, saved: &SavedValue) -> Result<(), String> {
+        match (param, saved) {
+            (SystemParam::MenuShowDelay { .. }, SavedValue::Number { value }) => {
+                set_menu_delay((*value).clamp(0, 4000) as u32)
+            }
+            (SystemParam::MinAnimate { .. }, SavedValue::Number { value }) => {
+                set_window_animation((*value).clamp(0, 1) as i32)
+            }
+            (SystemParam::Mouse { .. }, SavedValue::Mouse { values }) => set_mouse(*values),
+            _ => Err(MISMATCH.to_string()),
+        }
+    }
+
     fn set_mouse(mut values: [i32; 3]) -> Result<(), String> {
         unsafe {
             SystemParametersInfoW(
@@ -654,118 +680,33 @@ mod imp {
 
     // ------------------------------------------------------------ Tweaks
 
+    fn tweak(id: TweakId) -> Result<&'static CatalogTweak, String> {
+        catalog(id).ok_or_else(|| "unknown tweak".to_string())
+    }
+
     /// True when the tweak is in its optimized state, whoever applied it.
     pub fn is_applied(id: TweakId) -> Result<bool, String> {
-        Ok(match id {
-            // Windows 11 turns Game Mode on unless the value says 0.
-            TweakId::GameMode => read_dword(GAME_BAR, "AutoGameModeEnabled")? != Some(0),
-            TweakId::GameDvr => {
-                read_dword(GAME_CONFIG, "GameDVR_Enabled")? == Some(0)
-                    && read_dword(GAME_DVR, "AppCaptureEnabled")? == Some(0)
-            }
-            TweakId::MenuDelay => menu_delay()? <= MENU_DELAY_FAST,
-            TweakId::WindowAnimations => window_animation()? == 0,
-            TweakId::StartupDelay => read_dword(SERIALIZE, "StartupDelayInMSec")? == Some(0),
-            TweakId::PointerPrecision => mouse()?[2] == 0,
-            _ => catalog_applied(catalog(id).ok_or("unknown tweak")?, HKEY_CURRENT_USER)?,
-        })
+        catalog_applied(tweak(id)?, HKEY_CURRENT_USER)
     }
 
     /// The current values, saved before applying so they can be put back.
     pub fn snapshot(id: TweakId) -> Result<Vec<SavedValue>, String> {
-        let dword = |key, name| -> Result<SavedValue, String> {
-            Ok(SavedValue::Dword {
-                value: read_dword(key, name)?,
-            })
-        };
-        Ok(match id {
-            TweakId::GameMode => vec![dword(GAME_BAR, "AutoGameModeEnabled")?],
-            TweakId::GameDvr => vec![
-                dword(GAME_CONFIG, "GameDVR_Enabled")?,
-                dword(GAME_DVR, "AppCaptureEnabled")?,
-            ],
-            TweakId::MenuDelay => vec![SavedValue::Number {
-                value: menu_delay()? as i64,
-            }],
-            TweakId::WindowAnimations => vec![SavedValue::Number {
-                value: window_animation()? as i64,
-            }],
-            TweakId::StartupDelay => vec![dword(SERIALIZE, "StartupDelayInMSec")?],
-            TweakId::PointerPrecision => vec![SavedValue::Mouse { values: mouse()? }],
-            _ => catalog_snapshot(catalog(id).ok_or("unknown tweak")?, HKEY_CURRENT_USER)?,
-        })
+        catalog_snapshot(tweak(id)?, HKEY_CURRENT_USER)
     }
 
     pub fn apply(id: TweakId) -> Result<(), String> {
-        match id {
-            TweakId::GameMode => write_dword(GAME_BAR, "AutoGameModeEnabled", Some(1)),
-            TweakId::GameDvr => {
-                write_dword(GAME_CONFIG, "GameDVR_Enabled", Some(0))?;
-                write_dword(GAME_DVR, "AppCaptureEnabled", Some(0))
-            }
-            TweakId::MenuDelay => set_menu_delay(MENU_DELAY_FAST),
-            TweakId::WindowAnimations => set_window_animation(0),
-            TweakId::StartupDelay => write_dword(SERIALIZE, "StartupDelayInMSec", Some(0)),
-            TweakId::PointerPrecision => set_mouse([0, 0, 0]),
-            _ => catalog_apply(catalog(id).ok_or("unknown tweak")?, HKEY_CURRENT_USER),
-        }
-    }
-
-    /// The "switched off" state, used when there is no saved original or the
-    /// original was already optimized.
-    fn unapply(id: TweakId) -> Result<(), String> {
-        match id {
-            TweakId::GameMode => write_dword(GAME_BAR, "AutoGameModeEnabled", Some(0)),
-            TweakId::GameDvr => {
-                write_dword(GAME_CONFIG, "GameDVR_Enabled", Some(1))?;
-                write_dword(GAME_DVR, "AppCaptureEnabled", Some(1))
-            }
-            TweakId::MenuDelay => set_menu_delay(MENU_DELAY_DEFAULT as u32),
-            TweakId::WindowAnimations => set_window_animation(1),
-            TweakId::StartupDelay => write_dword(SERIALIZE, "StartupDelayInMSec", None),
-            TweakId::PointerPrecision => set_mouse(MOUSE_DEFAULT),
-            _ => catalog_unapply(catalog(id).ok_or("unknown tweak")?, HKEY_CURRENT_USER),
-        }
-    }
-
-    fn put_back(id: TweakId, saved: &[SavedValue]) -> Result<(), String> {
-        if let Some(tweak) = catalog(id) {
-            return catalog_put_back(tweak, HKEY_CURRENT_USER, saved);
-        }
-        let dword = |index: usize| match saved.get(index) {
-            Some(SavedValue::Dword { value }) => Ok(*value),
-            _ => Err("saved values do not match".to_string()),
-        };
-        let number = || match saved.first() {
-            Some(SavedValue::Number { value }) => Ok(*value),
-            _ => Err("saved values do not match".to_string()),
-        };
-        match id {
-            TweakId::GameMode => write_dword(GAME_BAR, "AutoGameModeEnabled", dword(0)?),
-            TweakId::GameDvr => {
-                write_dword(GAME_CONFIG, "GameDVR_Enabled", dword(0)?)?;
-                write_dword(GAME_DVR, "AppCaptureEnabled", dword(1)?)
-            }
-            TweakId::MenuDelay => set_menu_delay(number()?.clamp(0, 4000) as u32),
-            TweakId::WindowAnimations => set_window_animation(number()?.clamp(0, 1) as i32),
-            TweakId::StartupDelay => write_dword(SERIALIZE, "StartupDelayInMSec", dword(0)?),
-            TweakId::PointerPrecision => match saved.first() {
-                Some(SavedValue::Mouse { values }) => set_mouse(*values),
-                _ => Err("saved values do not match".to_string()),
-            },
-            // Catalog tweaks returned above.
-            _ => Err("saved values do not match".to_string()),
-        }
+        catalog_apply(tweak(id)?, HKEY_CURRENT_USER)
     }
 
     /// Undoes a tweak: puts back the saved original values, or switches it off
     /// when there are none (or when the original was already optimized).
     pub fn restore(id: TweakId, saved: Option<&[SavedValue]>) -> Result<(), String> {
+        let tweak = tweak(id)?;
         if let Some(saved) = saved {
-            put_back(id, saved)?;
+            catalog_put_back(tweak, HKEY_CURRENT_USER, saved)?;
         }
-        if is_applied(id)? {
-            unapply(id)?;
+        if catalog_applied(tweak, HKEY_CURRENT_USER)? {
+            catalog_unapply(tweak, HKEY_CURRENT_USER)?;
         }
         Ok(())
     }

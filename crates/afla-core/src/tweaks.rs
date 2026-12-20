@@ -128,25 +128,12 @@ impl TweakId {
 
     /// When the change is visible.
     pub fn takes_effect(self) -> Effect {
-        match self {
-            TweakId::StartupDelay => Effect::NextSignIn,
-            TweakId::GameMode | TweakId::GameDvr => Effect::NextGame,
-            TweakId::MenuDelay | TweakId::WindowAnimations | TweakId::PointerPrecision => {
-                Effect::Now
-            }
-            _ => catalog(self).map_or(Effect::Now, |tweak| tweak.effect),
-        }
+        catalog(self).map_or(Effect::Now, |tweak| tweak.effect)
     }
 
     /// How careful one should be before turning it on (see [`Risk`]).
     pub fn risk(self) -> Risk {
-        match self {
-            TweakId::GameMode | TweakId::StartupDelay | TweakId::MenuDelay => Risk::Safe,
-            // Something works differently afterwards: the mouse feels different,
-            // windows no longer animate, Win+Alt+R no longer records.
-            TweakId::GameDvr | TweakId::WindowAnimations | TweakId::PointerPrecision => Risk::Low,
-            _ => catalog(self).map_or(Risk::Low, |tweak| tweak.risk),
-        }
+        catalog(self).map_or(Risk::Low, |tweak| tweak.risk)
     }
 
     /// Shown only in Pro mode (the medium-risk ones).
@@ -186,6 +173,22 @@ pub struct RegOp {
     /// What to write when switching off with no saved original (or when the
     /// original was already optimized); `None` deletes the value.
     pub off: Option<RegKind>,
+    /// A missing value counts as on: Windows' own choice is the tweak's.
+    pub absent_is_on: bool,
+}
+
+/// A setting a tweak changes through SystemParametersInfo, for the user the
+/// window runs as (never from the resident). Saved as `SavedValue::Number`,
+/// or `SavedValue::Mouse` for the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemParam {
+    /// SPI_SETMENUSHOWDELAY, in milliseconds: on at `on` or less.
+    MenuShowDelay { on: u32, off: u32 },
+    /// SPI_SETANIMATION, the minimize and maximize animations (iMinAnimate).
+    MinAnimate { on: i32, off: i32 },
+    /// SPI_SETMOUSE: two thresholds and the acceleration; on while the
+    /// acceleration is the one of `on`.
+    Mouse { on: [i32; 3], off: [i32; 3] },
 }
 
 /// A tweak made only of registry writes, run by one generic engine.
@@ -196,6 +199,8 @@ pub struct CatalogTweak {
     pub effect: Effect,
     pub pro_only: bool,
     pub ops: &'static [RegOp],
+    /// Settings changed through SystemParametersInfo, after the registry values.
+    pub params: &'static [SystemParam],
     /// A key (under HKCU) that the tweak creates: undoing deletes it, with
     /// everything below, if it did not exist before.
     pub undo_deletes_key: Option<&'static str>,
@@ -227,6 +232,7 @@ const fn dword(path: &'static str, name: &'static str, on: u32, off: Option<u32>
             Some(value) => Some(RegKind::Dword(value)),
             None => None,
         },
+        absent_is_on: false,
     }
 }
 
@@ -242,6 +248,7 @@ const fn text(
         name,
         on: RegKind::Str(on),
         off: Some(RegKind::Str(off)),
+        absent_is_on: false,
     }
 }
 
@@ -261,7 +268,7 @@ const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `docs/ottimizzazioni-da-importare.md`. Policies switch off by deleting the
 /// value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 20] = [
+pub const CATALOG: [CatalogTweak; 26] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -281,6 +288,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
                 None,
             ),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -296,6 +304,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             0,
             Some(1),
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -309,6 +318,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             1,
             Some(0),
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -324,6 +334,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             3,
             None,
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -336,6 +347,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             machine(UPDATE_POLICY, "DeferFeatureUpdates", 1, None),
             machine(UPDATE_POLICY, "DeferFeatureUpdatesPeriodInDays", 365, None),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -349,6 +361,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             machine(UPDATE_POLICY, "ActiveHoursStart", 6, None),
             machine(UPDATE_POLICY, "ActiveHoursEnd", 23, None),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -363,6 +376,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             0,
             None,
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -371,6 +385,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
         effect: Effect::Now,
         pro_only: true,
         ops: &[machine(SEARCH_POLICY, "PreventIndexOnBattery", 1, None)],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -384,6 +399,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             1,
             None,
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -392,6 +408,80 @@ pub const CATALOG: [CatalogTweak; 20] = [
         effect: Effect::Now,
         pro_only: true,
         ops: &[machine(SEARCH_POLICY, "AllowSearchToUseLocation", 0, None)],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::GameMode,
+        risk: Risk::Safe,
+        effect: Effect::NextGame,
+        pro_only: false,
+        // Windows 11 turns Game Mode on unless the value says 0.
+        ops: &[RegOp {
+            absent_is_on: true,
+            ..dword(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, Some(0))
+        }],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    // Something works differently afterwards for the Low ones: Win+Alt+R no
+    // longer records, windows no longer animate, the mouse feels different.
+    CatalogTweak {
+        id: TweakId::GameDvr,
+        risk: Risk::Low,
+        effect: Effect::NextGame,
+        pro_only: false,
+        ops: &[
+            dword(r"System\GameConfigStore", "GameDVR_Enabled", 0, Some(1)),
+            dword(cv!(r"\GameDVR"), "AppCaptureEnabled", 0, Some(1)),
+        ],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::StartupDelay,
+        risk: Risk::Safe,
+        effect: Effect::NextSignIn,
+        pro_only: false,
+        ops: &[dword(
+            cv!(r"\Explorer\Serialize"),
+            "StartupDelayInMSec",
+            0,
+            None,
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::MenuDelay,
+        risk: Risk::Safe,
+        effect: Effect::Now,
+        pro_only: false,
+        ops: &[],
+        // 400 ms is Windows' own choice.
+        params: &[SystemParam::MenuShowDelay { on: 100, off: 400 }],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::WindowAnimations,
+        risk: Risk::Low,
+        effect: Effect::Now,
+        pro_only: false,
+        ops: &[],
+        params: &[SystemParam::MinAnimate { on: 0, off: 1 }],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::PointerPrecision,
+        risk: Risk::Low,
+        effect: Effect::Now,
+        pro_only: false,
+        ops: &[],
+        // 6, 10, 1 is Windows' own choice (acceleration on).
+        params: &[SystemParam::Mouse {
+            on: [0, 0, 0],
+            off: [6, 10, 1],
+        }],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -409,6 +499,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             dword(EXPLORER_ADVANCED, "ShowSyncProviderNotifications", 0, None),
             dword(EXPLORER_ADVANCED, "Start_IrisRecommendations", 0, None),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -422,6 +513,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             0,
             None,
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -431,6 +523,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
         pro_only: false,
         // Windows hides extensions unless the value says 0.
         ops: &[dword(EXPLORER_ADVANCED, "HideFileExt", 0, Some(1))],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -440,6 +533,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
         pro_only: false,
         // 1 shows hidden files; 2 is Windows' own choice (hidden).
         ops: &[dword(EXPLORER_ADVANCED, "Hidden", 1, Some(2))],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -453,6 +547,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             0,
             Some(1),
         )],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -461,6 +556,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
         effect: Effect::Now,
         pro_only: false,
         ops: &[dword(EXPLORER_ADVANCED, "DisallowShaking", 1, None)],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -478,7 +574,9 @@ pub const CATALOG: [CatalogTweak; 20] = [
             name: "",
             on: RegKind::Str(""),
             off: None,
+            absent_is_on: false,
         }],
+        params: &[],
         undo_deletes_key: Some(CLASSIC_MENU_KEY),
     },
     CatalogTweak {
@@ -493,6 +591,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
             dword(STORAGE_POLICY, "256", 30, None),
             dword(STORAGE_POLICY, "2048", 30, None),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -520,6 +619,7 @@ pub const CATALOG: [CatalogTweak; 20] = [
                 "62",
             ),
         ],
+        params: &[],
         undo_deletes_key: None,
     },
     CatalogTweak {
@@ -534,11 +634,12 @@ pub const CATALOG: [CatalogTweak; 20] = [
             3,
             Some(1),
         )],
+        params: &[],
         undo_deletes_key: None,
     },
 ];
 
-/// The registry description of a tweak, or `None` for the ones with their own code.
+/// The description of a tweak, for the engine in `afla_system::tweaks`.
 pub fn catalog(id: TweakId) -> Option<&'static CatalogTweak> {
     CATALOG.iter().find(|tweak| tweak.id == id)
 }
@@ -552,6 +653,18 @@ impl RegOp {
         self.root == Root::Machine || self.is_policy()
     }
 
+    /// Whether a value read from the registry is the tweak's.
+    pub fn is_on(&self, saved: &SavedValue) -> bool {
+        match (self.on, saved) {
+            (_, SavedValue::Dword { value: None } | SavedValue::Str { value: None }) => {
+                self.absent_is_on
+            }
+            (RegKind::Dword(want), SavedValue::Dword { value }) => *value == Some(want),
+            (RegKind::Str(want), SavedValue::Str { value }) => value.as_deref() == Some(want),
+            _ => false,
+        }
+    }
+
     /// Below `Software\Policies`, in either hive.
     pub fn is_policy(&self) -> bool {
         self.path
@@ -560,7 +673,65 @@ impl RegOp {
     }
 }
 
+impl SystemParam {
+    /// Whether a value read with SystemParametersInfo is the tweak's.
+    pub fn is_on(&self, saved: &SavedValue) -> bool {
+        match (self, saved) {
+            (SystemParam::MenuShowDelay { on, .. }, SavedValue::Number { value }) => {
+                *value <= i64::from(*on)
+            }
+            (SystemParam::MinAnimate { on, .. }, SavedValue::Number { value }) => {
+                *value == i64::from(*on)
+            }
+            (SystemParam::Mouse { on, .. }, SavedValue::Mouse { values }) => values[2] == on[2],
+            _ => false,
+        }
+    }
+
+    /// As shown in Pro mode, like `SPI_SETMOUSE = 0, 0, 0`.
+    pub fn technical(&self) -> String {
+        match self {
+            SystemParam::MenuShowDelay { on, .. } => format!("SPI_SETMENUSHOWDELAY = {on} ms"),
+            SystemParam::MinAnimate { on, .. } => format!("SPI_SETANIMATION · iMinAnimate = {on}"),
+            SystemParam::Mouse { on, .. } => {
+                format!("SPI_SETMOUSE = {}, {}, {}", on[0], on[1], on[2])
+            }
+        }
+    }
+}
+
+/// The saved values of a catalog tweak, in their places.
+#[derive(Debug, PartialEq)]
+pub struct SavedParts<'a> {
+    /// Whether the key that undo may delete was there (true without one).
+    pub key_existed: bool,
+    /// One per registry value, in the order of `ops`.
+    pub values: &'a [SavedValue],
+    /// One per system setting, in the order of `params`.
+    pub params: &'a [SavedValue],
+}
+
 impl CatalogTweak {
+    /// Splits saved values as the engine wrote them: first whether the key
+    /// existed (when undo may delete one), then the registry values, then the
+    /// system settings. `None` when they do not fit this tweak.
+    pub fn saved_parts<'a>(&self, saved: &'a [SavedValue]) -> Option<SavedParts<'a>> {
+        let (key_existed, rest) = match (self.undo_deletes_key, saved.split_first()) {
+            (None, _) => (true, saved),
+            (Some(_), Some((SavedValue::KeyExisted { existed }, rest))) => (*existed, rest),
+            _ => return None,
+        };
+        if rest.len() != self.ops.len() + self.params.len() {
+            return None;
+        }
+        let (values, params) = rest.split_at(self.ops.len());
+        Some(SavedParts {
+            key_existed,
+            values,
+            params,
+        })
+    }
+
     /// Written by the resident with the administrator (Pro mode only).
     pub fn needs_admin(&self) -> bool {
         self.ops.iter().any(RegOp::needs_admin)
@@ -592,6 +763,10 @@ impl CatalogTweak {
                 RegKind::Dword(value) => format!("{name} = {value} (DWORD)"),
                 RegKind::Str(value) => format!("{name} = \"{value}\" (REG_SZ)"),
             });
+        }
+        if !self.params.is_empty() {
+            parts.push("SystemParametersInfo".to_string());
+            parts.extend(self.params.iter().map(SystemParam::technical));
         }
         if let Some(key) = self.undo_deletes_key {
             parts.push(format!(r"undo: delete HKCU\{key} if it was not there"));
@@ -1137,7 +1312,11 @@ mod tests {
     #[test]
     fn every_catalog_tweak_has_operations_and_is_listed_once() {
         for tweak in &CATALOG {
-            assert!(!tweak.ops.is_empty(), "{:?}", tweak.id);
+            assert!(
+                !tweak.ops.is_empty() || !tweak.params.is_empty(),
+                "{:?}",
+                tweak.id
+            );
             assert_eq!(TweakId::ALL.iter().filter(|id| **id == tweak.id).count(), 1);
             assert!(catalog(tweak.id).is_some());
             for op in tweak.ops {
@@ -1151,13 +1330,88 @@ mod tests {
             }
             assert!(!tweak.technical().is_empty());
         }
-        // Each one of the six hand-written tweaks stays out of the catalog.
+        // Every tweak goes through the catalog engine.
+        assert!(TweakId::ALL.iter().all(|id| catalog(*id).is_some()));
+        assert_eq!(TweakId::ALL.len(), CATALOG.len());
+    }
+
+    #[test]
+    fn saved_values_from_before_the_catalog_still_fit() {
+        // How 0.1 saved the six tweaks that had code of their own: a journal
+        // kept since then must still undo.
+        let number = |value| vec![SavedValue::Number { value }];
+        let kept = [
+            (TweakId::GameMode, dword(Some(0))),
+            (
+                TweakId::GameDvr,
+                vec![
+                    SavedValue::Dword { value: Some(1) },
+                    SavedValue::Dword { value: None },
+                ],
+            ),
+            (TweakId::MenuDelay, number(400)),
+            (TweakId::WindowAnimations, number(1)),
+            (TweakId::StartupDelay, dword(None)),
+            (
+                TweakId::PointerPrecision,
+                vec![SavedValue::Mouse { values: [6, 10, 1] }],
+            ),
+        ];
+        for (id, saved) in kept {
+            let tweak = catalog(id).unwrap();
+            let parts = tweak.saved_parts(&saved).unwrap();
+            assert!(parts.key_existed);
+            assert_eq!(parts.values.len(), tweak.ops.len(), "{id:?}");
+            assert_eq!(parts.params.len(), tweak.params.len(), "{id:?}");
+            for (op, value) in tweak.ops.iter().zip(parts.values) {
+                assert_eq!(
+                    matches!(op.on, RegKind::Dword(_)),
+                    matches!(value, SavedValue::Dword { .. }),
+                    "{id:?}"
+                );
+            }
+            assert!(tweak.saved_parts(&[]).is_none(), "{id:?}");
+        }
+        // The GameDvr values in the order 0.1 saved them.
+        let dvr = catalog(TweakId::GameDvr).unwrap();
+        assert_eq!(dvr.ops[0].name, "GameDVR_Enabled");
+        assert_eq!(dvr.ops[1].name, "AppCaptureEnabled");
+        // A key that undo may delete comes first.
+        let menu = catalog(TweakId::ClassicContextMenu).unwrap();
+        let saved = [
+            SavedValue::KeyExisted { existed: false },
+            SavedValue::Str { value: None },
+        ];
+        assert!(!menu.saved_parts(&saved).unwrap().key_existed);
+        assert!(menu.saved_parts(&saved[1..]).is_none());
+    }
+
+    #[test]
+    fn on_means_what_it_meant_with_the_own_code() {
+        let game = &catalog(TweakId::GameMode).unwrap().ops[0];
+        // Windows 11 turns Game Mode on unless the value says 0.
+        assert!(game.is_on(&SavedValue::Dword { value: None }));
+        assert!(game.is_on(&SavedValue::Dword { value: Some(1) }));
+        assert!(!game.is_on(&SavedValue::Dword { value: Some(0) }));
+        let startup = &catalog(TweakId::StartupDelay).unwrap().ops[0];
+        assert!(!startup.is_on(&SavedValue::Dword { value: None }));
+        assert!(startup.is_on(&SavedValue::Dword { value: Some(0) }));
+        let param = |id| catalog(id).unwrap().params[0];
+        let menu = param(TweakId::MenuDelay);
+        assert!(menu.is_on(&SavedValue::Number { value: 100 }));
+        assert!(menu.is_on(&SavedValue::Number { value: 20 }));
+        assert!(!menu.is_on(&SavedValue::Number { value: 400 }));
+        let animations = param(TweakId::WindowAnimations);
+        assert!(animations.is_on(&SavedValue::Number { value: 0 }));
+        assert!(!animations.is_on(&SavedValue::Number { value: 1 }));
+        // Only the acceleration counts, not the thresholds.
+        let mouse = param(TweakId::PointerPrecision);
+        assert!(mouse.is_on(&SavedValue::Mouse { values: [6, 10, 0] }));
+        assert!(!mouse.is_on(&SavedValue::Mouse { values: [0, 0, 1] }));
+        assert!(!mouse.is_on(&SavedValue::Number { value: 0 }));
         assert_eq!(
-            TweakId::ALL
-                .iter()
-                .filter(|id| catalog(**id).is_none())
-                .count(),
-            TweakId::ALL.len() - CATALOG.len()
+            catalog(TweakId::PointerPrecision).unwrap().technical(),
+            "SystemParametersInfo · SPI_SETMOUSE = 0, 0, 0"
         );
     }
 

@@ -2012,7 +2012,8 @@ fn key_line(
     p: &crate::theme::Palette,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    let Some(tweak) = catalog(id) else {
+    // System settings are not registry values: shown as text.
+    let Some(tweak) = catalog(id).filter(|tweak| tweak.params.is_empty()) else {
         return div()
             .font_family(MONO)
             .text_xs()
@@ -2608,7 +2609,7 @@ fn writes_block(
 ) -> Div {
     let p = ui.p;
     let amber = p.risk[2];
-    let Some(tweak) = catalog(id) else {
+    let Some(tweak) = catalog(id).filter(|tweak| tweak.params.is_empty()) else {
         return v_flex()
             .gap_2()
             .child(eyebrow(tr.opt_writes, &p))

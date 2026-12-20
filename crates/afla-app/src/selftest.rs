@@ -1,7 +1,7 @@
-//! `--selftest-tweaks`: no window. For each registry tweak of the catalog it
-//! saves the values, applies, checks, undoes and compares with the saved
-//! values, then always puts the saved values back. Touches only the HKCU
-//! values listed in `afla_core::tweaks::CATALOG`.
+//! `--selftest-tweaks`: no window. For each tweak of the catalog it saves the
+//! values, applies, checks, undoes and compares with the saved values, then
+//! always puts the saved values back. Touches only the registry values and
+//! the SystemParametersInfo settings listed in `afla_core::tweaks::CATALOG`.
 
 use afla_core::tweaks::{TweakId, catalog};
 use afla_system::tweaks::{apply, is_applied, restore, restore_exact, snapshot};
