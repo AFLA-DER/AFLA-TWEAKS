@@ -42,15 +42,15 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.2.0",
-        date: None,
+        date: Some("2026-12-21"),
         title: text(
             "Le ottimizzazioni con amministratore",
             "Optimizations with administrator rights",
         ),
         changes: &[
             text(
-                "Dieci ottimizzazioni con amministratore, solo in Pro, con punto di ripristino e kit d'emergenza prima di ognuna.",
-                "Ten optimizations with administrator rights, Pro only, with a restore point and the emergency kit before each one.",
+                "Dieci ottimizzazioni con amministratore, solo in Pro, con il kit d'emergenza prima di ognuna e un punto di ripristino al giorno.",
+                "Ten optimizations with administrator rights, Pro only, with the emergency kit before each one and a restore point a day.",
             ),
             text(
                 "Pulizia con dodici voci, e in Pro i dispositivi fantasma.",

@@ -19,7 +19,7 @@
 AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, libera spazio e applica ottimizzazioni che annulli con un clic. Funziona offline e non chiede account; non manda dati d'uso e va su internet solo dopo che hai detto sì.
 
 > [!NOTE]
-> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra, e prima di ognuna l'app crea un punto di ripristino e salva i valori originali in un kit d'emergenza. Le [note della 0.2.0](docs/release-notes/0.2.0.md) elencano le novità e i problemi noti.
+> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Le [note della 0.2.0](docs/release-notes/0.2.0.md) elencano le novità e i problemi noti.
 
 <p align="center">
   <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: ottimizzazioni attive (15 su 16), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">

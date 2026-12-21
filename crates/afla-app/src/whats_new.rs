@@ -86,8 +86,8 @@ pub const HISTORY: &[Release] = &[
                     "Optimizations with administrator rights",
                 ),
                 t(
-                    "Dieci nuove, solo in Pro. Le fa un processo a parte, mai la finestra, e prima di ognuna l'app crea un punto di ripristino e salva i valori originali nel kit d'emergenza.",
-                    "Ten new ones, Pro only. A separate process makes them, never the window, and before each one the app creates a restore point and keeps the original values in the emergency kit.",
+                    "Dieci nuove, solo in Pro. Le fa un processo a parte, mai la finestra, e prima di ognuna l'app salva i valori originali nel kit d'emergenza. Con la prima della giornata crea anche un punto di ripristino.",
+                    "Ten new ones, Pro only. A separate process makes them, never the window, and before each one the app saves the original values in the emergency kit. With the first one of the day it also creates a restore point.",
                 ),
             ),
             new(
@@ -104,8 +104,8 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Icona nell'area di notifica", "Icon in the notification area"),
                 t(
-                    "Il clic destro apre il menu. Se tieni l'app in sottofondo, la X chiude solo la finestra e riaprirla è quasi immediato.",
-                    "Right-click opens the menu. If you keep the app in the background, the X closes only the window and opening it again is almost instant.",
+                    "Il clic destro apre il menu. La X ora chiude solo la finestra e riaprirla è quasi immediato; per chiudere del tutto scegli Esci dal menu.",
+                    "Right-click opens the menu. The X now closes only the window and opening it again is almost instant; to close the app completely choose Exit from the menu.",
                 ),
             ),
             new(
@@ -142,8 +142,8 @@ pub const HISTORY: &[Release] = &[
                         "Uninstall can also delete the downloaded file and the emergency kit.",
                     ),
                     t(
-                        "Un'immagine trascinata sul pulsante del profilo apre l'editor.",
-                        "A picture dragged onto the profile button opens the editor.",
+                        "Un'immagine trascinata sulla finestra apre l'editor del profilo.",
+                        "A picture dragged onto the window opens the profile editor.",
                     ),
                     t(
                         "La voce di AFLA TWEAKS compare in Programmi › Avvio, e le Licenze hanno i testi completi.",
