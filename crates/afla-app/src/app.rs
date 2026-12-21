@@ -260,6 +260,8 @@ pub struct AflaApp {
     customizing_title: bool,
     /// The profile editor is open, showing this picture.
     profile_draft: Option<AvatarLook>,
+    /// The picture being dragged over the window from File Explorer.
+    picture_drop: Option<std::path::PathBuf>,
     /// The editor's outline for the picture, and the picture being cut.
     pub(crate) profile_shape: afla_core::profile::AvatarShape,
     pub(crate) profile_crop: Option<crate::profile::CropDraft>,
@@ -967,6 +969,7 @@ impl AflaApp {
             title_menu: dev_env("AFLA_DEV_TITLE_MENU").map(|_| point(px(420.), px(24.))),
             customizing_title: dev_env("AFLA_DEV_CUSTOMIZE").is_some(),
             profile_draft: None,
+            picture_drop: None,
             profile_shape: crate::profile::profile(cx).shape,
             profile_crop: None,
             crop_zoom,
@@ -1798,6 +1801,10 @@ impl AflaApp {
     fn go_to(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
             Target::Page(page) => self.navigate(page, cx),
+            Target::StartupList => {
+                settings_store::save_view(cx, |s| s.programs.startup_view = true);
+                self.navigate(Page::Programs, cx);
+            }
             Target::Setting(anchor) => {
                 self.navigate(Page::Settings, cx);
                 self.show_settings_tab(anchor.tab(), cx);
@@ -2713,6 +2720,7 @@ impl Render for AflaApp {
         let legal = crate::legal::dialog(self, &ui, tr, cx);
         let pro_admin = crate::resident_link::dialog(self, &ui, tr, cx);
         let protection = crate::resident_link::protection_dialog(self, &ui, tr, cx);
+        let picture_drop = self.picture_drop_layer(&ui, tr, cx);
         // A modal or popup open: the tooltips under it go (one more frame
         // when this changes, since the page was built before).
         let modal_open = changelog.is_some()
@@ -2784,6 +2792,14 @@ impl Render for AflaApp {
                 }),
             )
             .when(resizing, |root| root.cursor_col_resize())
+            // A picture dragged in from File Explorer: the drop layer shows.
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, window, cx| {
+                    let picture = crate::profile::dropped_picture(event.drag(cx).paths())
+                        .map(std::path::Path::to_path_buf);
+                    this.note_picture_drag(picture, window, cx);
+                }),
+            )
             .child(self.ctrl_wheel_zoom(cx))
             .child(title_bar)
             .child(div().flex_1().min_h_0().flex().child(body))
@@ -2813,6 +2829,7 @@ impl Render for AflaApp {
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
             .when_some(switch_tracker, |root, tracker| root.child(tracker))
+            .when_some(picture_drop, |root, layer| root.child(layer))
             .into_any_element()
     }
 }

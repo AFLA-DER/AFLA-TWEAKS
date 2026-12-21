@@ -192,20 +192,15 @@ pub fn check_picture(path: &Path) -> Result<(), ProfileError> {
     }
 }
 
-/// Of the files dragged onto the profile picture, the one to use: the first
-/// picture, or else the first file, so its error shows.
+/// Of the files dragged onto the window, the picture to use: the first one.
+/// Other files are left alone: the drop layer doesn't show for them.
 pub fn dropped_picture(paths: &[PathBuf]) -> Option<&Path> {
-    let is_picture = |path: &&PathBuf| {
+    paths.iter().map(PathBuf::as_path).find(|path| {
         path.file_name()
             .and_then(|name| name.to_str())
             .and_then(image_extension)
             .is_some()
-    };
-    paths
-        .iter()
-        .find(is_picture)
-        .or(paths.first())
-        .map(PathBuf::as_path)
+    })
 }
 
 /// Width and height of a picture, read from its header.
@@ -326,9 +321,9 @@ mod tests {
             PathBuf::from(r"C:\x\other.jpg"),
         ];
         assert_eq!(dropped_picture(&paths), Some(Path::new(r"C:\x\me.PNG")));
-        // No picture: the first file, so "not a picture" shows.
+        // No picture: nothing is taken.
         let none = [PathBuf::from(r"C:\x\a.txt"), PathBuf::from(r"C:\x\b.zip")];
-        assert_eq!(dropped_picture(&none), Some(Path::new(r"C:\x\a.txt")));
+        assert_eq!(dropped_picture(&none), None);
         assert_eq!(dropped_picture(&[]), None);
     }
 }

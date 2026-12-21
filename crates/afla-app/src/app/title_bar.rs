@@ -938,17 +938,6 @@ impl AflaApp {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.toggle_title_panel(TitlePanel::Profile, cx)
             }))
-            // A picture dragged here from File Explorer opens the editor
-            // with it, as "Choose a picture" does (PRD §6.12 bis).
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(p.red))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                if let Some(path) = profile::dropped_picture(paths.paths()) {
-                    if this.profile_draft.is_none() {
-                        this.open_profile_editor(window, cx);
-                    }
-                    this.use_profile_picture(path.to_path_buf(), cx);
-                }
-            }))
             .child(profile::avatar(&look, profile.shape, 22., &p));
         let button = self.draggable(button, TitleItem::Profile, IconName::CircleUser, &p, cx);
         let rest = if open {
@@ -1395,6 +1384,122 @@ impl AflaApp {
             Err(error) => self.profile_error = Some(error),
         }
         cx.notify();
+    }
+
+    /// Files dragged in from File Explorer have reached the window: notes the
+    /// picture among them, if any, for the drop layer. Not during the
+    /// first-run setup.
+    ///
+    /// The drag stops being GPUI's at once. While one of its drags is active,
+    /// GPUI draws the whole window again on every move, with no cache: about
+    /// 45 ms a frame here, and Windows moves the dragged image only between
+    /// frames, so it stuttered (screen test of 21/12/2026). The drop then
+    /// comes as a plain mouse up, which the drop layer takes.
+    pub(super) fn note_picture_drag(
+        &mut self,
+        picture: Option<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_active_drag(window);
+        let picture = picture.filter(|_| self.welcome.is_none());
+        if self.picture_drop != picture {
+            self.picture_drop = picture;
+            cx.notify();
+        }
+    }
+
+    /// While a picture is dragged over the window from File Explorer: a veil
+    /// over the whole app that takes it anywhere and opens the profile editor
+    /// with it, as "Choose a picture" does (PRD §6.12 bis). Before, only the
+    /// 30 px profile button took it, with no sign, under Windows' drag image:
+    /// the drop was missed (screen test of 21/12/2026).
+    pub(super) fn picture_drop_layer(
+        &mut self,
+        ui: &Ui,
+        tr: &'static Tr,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.picture_drop.as_ref()?;
+        let p = ui.p;
+        let m = crate::motion::Motion::of(cx);
+        let card = v_flex()
+            .items_center()
+            .gap_3()
+            .px_10()
+            .py_8()
+            .max_w(size_px(460.))
+            .rounded(px(R_PANEL))
+            .border_2()
+            .border_dashed()
+            .border_color(p.red)
+            .bg(p.raised)
+            .shadow(p.glow(1.))
+            .child(
+                Icon::new(IconName::ImagePlus)
+                    .size(size_px(40.))
+                    .text_color(p.red),
+            )
+            .child(
+                div()
+                    .text_size(text_px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_center()
+                    .child(tr.profile_drop_title),
+            )
+            .child(
+                div()
+                    .text_color(p.muted)
+                    .text_center()
+                    .child(tr.profile_drop_hint),
+            );
+        let layer = div()
+            .id("picture-drop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(p.background.opacity(0.85))
+            // The drop: see `note_picture_drag`.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                    if let Some(path) = this.picture_drop.take() {
+                        if this.profile_draft.is_none() {
+                            this.open_profile_editor(window, cx);
+                        }
+                        this.use_profile_picture(path, cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_file_drop_exit(cx.listener(|this, _: &FileDropEvent, _, cx| {
+                this.picture_drop = None;
+                cx.notify();
+            }))
+            // A move with no button down: the drag ended without passing here.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button.is_none() {
+                    this.picture_drop = None;
+                    cx.notify();
+                }
+            }))
+            .child(card);
+        // A fade only: it follows the pointer's arrival, nothing should move.
+        Some(if m.off() {
+            layer.into_any_element()
+        } else {
+            layer
+                .with_animation(
+                    "picture-drop-in",
+                    Animation::new(m.ms(crate::motion::MODAL_FADE_MS / 2.))
+                        .with_easing(crate::motion::ease),
+                    |layer, t| layer.opacity(t),
+                )
+                .into_any_element()
+        })
     }
 
     /// Name, picture (one of the icons or an image) and the error, if any: the

@@ -951,6 +951,9 @@ pub struct Tr {
     pub cancel: &'static str,
     pub image_too_big: &'static str,
     pub image_not_supported: &'static str,
+    /// Over the whole window while a picture is dragged onto it.
+    pub profile_drop_title: &'static str,
+    pub profile_drop_hint: &'static str,
     pub profile_save_failed: &'static str,
     /// Title bar menu and customization.
     pub customize_title_bar: &'static str,
@@ -2130,6 +2133,8 @@ pub static IT: Tr = Tr {
     cancel: "Annulla",
     image_too_big: "L'immagine supera 8 MB.",
     image_not_supported: "Usa un'immagine PNG, JPG, WEBP, BMP o GIF.",
+    profile_drop_title: "Rilascia per usarla come immagine del profilo",
+    profile_drop_hint: "Si apre l'editor del profilo: niente cambia finché non premi Salva.",
     profile_save_failed: "Non è stato possibile salvare il profilo.",
     customize_title_bar: "Personalizza la barra del titolo…",
     reset_title_bar: "Ripristina la barra predefinita",
@@ -3587,6 +3592,8 @@ pub static EN: Tr = Tr {
     cancel: "Cancel",
     image_too_big: "The picture is larger than 8 MB.",
     image_not_supported: "Use a PNG, JPG, WEBP, BMP or GIF picture.",
+    profile_drop_title: "Drop to use it as your profile picture",
+    profile_drop_hint: "The profile editor opens: nothing changes until you press Save.",
     profile_save_failed: "The profile could not be saved.",
     customize_title_bar: "Customize the title bar…",
     reset_title_bar: "Reset the title bar",

@@ -267,6 +267,8 @@ impl SettingAnchor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Page(Page),
+    /// Programs › Startup, the programs that start with Windows.
+    StartupList,
     Setting(SettingAnchor),
     Tweak(TweakId),
 }
@@ -409,6 +411,20 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             ),
         });
     }
+    // Before the settings: on a tie with "Start with Windows" (AFLA's own
+    // startup) the list of programs comes first. It is the one a user looks
+    // for, and the home page's search may have room for one row only.
+    if Page::Programs.visible_in(s.mode) {
+        let programs = Page::Programs.info(s.language, s.mode);
+        entries.push(Entry {
+            title: tr.startup_tab,
+            path: programs.title.to_string(),
+            icon: IconName::Power,
+            target: Target::StartupList,
+            soon: false,
+            keywords: "avvio startup esecuzione automatica autorun accesso sign in login app programmi programs".to_string(),
+        });
+    }
     for anchor in SettingAnchor::ALL {
         entries.push(Entry {
             title: anchor.title(tr),
@@ -490,6 +506,28 @@ mod tests {
                         .iter()
                         .any(|entry| entry.target == Target::Setting(SettingAnchor::Permissions)),
                     "{language:?}: {query}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn startup_words_find_the_startup_list_first() {
+        // The startup list lives in Programs › Startup since the page of its
+        // own went; the home page's search may show one row only.
+        for (language, query) in [(Language::It, "avvio"), (Language::En, "startup")] {
+            for mode in [UiMode::Base, UiMode::Pro] {
+                let s = Settings {
+                    language,
+                    mode,
+                    ..Settings::default()
+                };
+                let found = results(query, s);
+                assert_eq!(
+                    found.first().map(|entry| entry.target),
+                    Some(Target::StartupList),
+                    "{language:?} {mode:?}: {:?}",
+                    found.iter().map(|entry| entry.title).collect::<Vec<_>>()
                 );
             }
         }
