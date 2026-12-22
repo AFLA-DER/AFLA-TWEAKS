@@ -193,7 +193,7 @@ pub fn render(
                 "settings-permissions",
             )]
         }
-        SettingsTab::News => news_tab(tr, s, &p),
+        SettingsTab::News => news_tab(ui, tr, s, cx),
         SettingsTab::About => vec![
             (about_section(ui, tr, s, cx), "settings-about"),
             (startup_section(ui, tr, s, cx), "settings-startup"),
@@ -1196,8 +1196,15 @@ fn update_search(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
         .child(control)
 }
 
-/// Every version and what it changed, readable without opening "What's new".
-fn news_tab(tr: &'static Tr, s: Settings, p: &Palette) -> Vec<(Div, &'static str)> {
+/// Every version and what it changed, readable without opening "What's new",
+/// each with its page on GitHub.
+fn news_tab(
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Vec<(Div, &'static str)> {
+    let p = &ui.p;
     let current = env!("CARGO_PKG_VERSION");
     crate::whats_new::HISTORY
         .iter()
@@ -1216,7 +1223,14 @@ fn news_tab(tr: &'static Tr, s: Settings, p: &Palette) -> Vec<(Div, &'static str
                 })
                 .when(release.version == current, |head| {
                     head.child(badge(tr.in_use, Tone::Success, p))
-                });
+                })
+                .child(div().flex_1())
+                .children(crate::whats_new::github_button(
+                    "news",
+                    release.version,
+                    ui,
+                    cx,
+                ));
             let mut panel = card(p).gap_4().child(head);
             for change in release.changes {
                 panel = panel.child(crate::whats_new::line(change, s.language, p));

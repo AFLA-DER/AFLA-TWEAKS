@@ -35,7 +35,7 @@ pub const CORES: Both = [
     "Mostra ogni thread del processore",
     "Show every processor thread",
 ];
-/// After the processor's name.
+/// Before the processor's name.
 pub const PROCESSOR: Both = [
     "{cores} core, {threads} thread",
     "{cores} cores, {threads} threads",

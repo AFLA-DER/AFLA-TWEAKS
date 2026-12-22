@@ -754,14 +754,20 @@ fn selection_card(
         cx,
     );
     let fill_color: Hsla = rgb(fill.number()).into();
-    card(&p)
-        .child(head(
-            read,
-            (SELECTION, text::SELECTION[at], &[]),
+    let windows = Part::BOTH.map(|part| (part, part.default()));
+    let as_windows = (windows != [(Part::Fill, fill), (Part::Border, border)]).then(|| {
+        small_button(
+            "look-selection-windows",
+            text::SELECTION_WINDOWS[at],
+            Some(IconName::RotateCcw),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| set_selection(this, &windows, cx)),
             ui,
-            at,
             cx,
-        ))
+        )
+    });
+    card(&p)
+        .child(head(read, (SELECTION, text::SELECTION[at], &[]), ui, at, cx).children(as_windows))
         .child(body_text(text::SELECTION_TEXT[at], &p))
         .child(
             h_flex()

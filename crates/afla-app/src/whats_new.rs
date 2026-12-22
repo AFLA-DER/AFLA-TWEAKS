@@ -23,7 +23,7 @@ use crate::i18n::Tr;
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, MONO, R_CONTROL, R_TILE, Rest, Ui, button, glow, icon_badge, icon_button,
-    size_px,
+    size_px, small_button,
 };
 
 /// What a change is.
@@ -570,6 +570,7 @@ pub fn overlay(
                         .replace("{total}", &total.to_string()),
                 ),
         )
+        .children(github_button("whats-new", version, ui, cx))
         .when(index > 0, |row| {
             row.child(button(
                 "whats-new-back",
@@ -623,6 +624,26 @@ pub fn overlay(
             cx.notify();
         }),
     )
+}
+
+/// Opens the page of `version` on GitHub, in the browser. `place` keeps the
+/// buttons of two places apart.
+pub fn github_button(
+    place: &str,
+    version: &str,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let page = crate::links::release_page(version)?;
+    Some(small_button(
+        format!("{place}-github-{version}"),
+        crate::i18n::VERSION_ON_GITHUB[crate::i18n::at(cx)].replace("{version}", version),
+        Some(IconName::ExternalLink),
+        ButtonKind::Ghost,
+        cx.listener(move |_, _: &ClickEvent, _, cx| cx.open_url(&page)),
+        ui,
+        cx,
+    ))
 }
 
 /// The versions, each with its changes; the chosen change is lit.

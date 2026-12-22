@@ -22,6 +22,9 @@ pub mod uninstall;
 /// `TEXT[at]`, with `at` from `at(cx)`.
 pub type Both = [&'static str; 2];
 
+/// Beside a version in the release notes: its page on GitHub.
+pub const VERSION_ON_GITHUB: Both = ["{version} su GitHub", "{version} on GitHub"];
+
 pub fn at(cx: &App) -> usize {
     settings(cx).language as usize
 }

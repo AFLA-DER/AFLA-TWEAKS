@@ -82,7 +82,8 @@ fn sensor_name(quantity: Quantity, at: usize) -> String {
         .map_or(name.to_string(), |core| format!("{name} {core}"))
 }
 
-/// The part's model; the processor's with its cores and threads.
+/// The part's model; the processor's after its cores and threads, which a long
+/// name would push out of the card.
 fn model(part: Part, parts: &Parts, at: usize) -> String {
     let name = parts.names.get(&part).cloned().unwrap_or_default();
     let count = parts
@@ -93,7 +94,7 @@ fn model(part: Part, parts: &Parts, at: usize) -> String {
                 .replace("{cores}", &cores.to_string())
                 .replace("{threads}", &threads.to_string())
         });
-    let words: Vec<String> = [Some(name), count]
+    let words: Vec<String> = [count, Some(name)]
         .into_iter()
         .flatten()
         .filter(|word| !word.is_empty())

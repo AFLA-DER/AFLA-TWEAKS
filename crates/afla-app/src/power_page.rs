@@ -548,14 +548,33 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
     page("power", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
+/// The plans scroll in their list past this height: about two and a half, so
+/// the cut row says there are more and the suggested plans stay in sight.
+const PLANS_HEIGHT: f32 = 170.;
+
 fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let mut panel = card(&p).child(
+    let panel = card(&p).child(
         v_flex()
             .gap_1()
-            .child(section_title(text::PLANS[at]))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .items_center()
+                    .child(section_title(text::PLANS[at]))
+                    // Its row may be further down the list.
+                    .children(read.plans.iter().find(|plan| plan.active).map(|plan| {
+                        badge(
+                            format!("{}: {}", text::IN_USE[at], plan.name),
+                            Tone::Success,
+                            &p,
+                        )
+                    })),
+            )
             .child(body_text(text::PLANS_TEXT[at], &p)),
     );
+    let mut rows = v_flex();
     for (index, plan) in read.plans.iter().enumerate() {
         let own = read.own.owns(&plan.id);
         let key = |what: &str| format!("plan-{what}-{index}");
@@ -618,7 +637,7 @@ fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
             ));
         }
         let picked = plan.id.clone();
-        panel = panel.child(
+        rows = rows.child(
             list_row(&p)
                 .id(("power-plan", index))
                 .role(Role::Button)
@@ -642,7 +661,12 @@ fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
                 .child(actions),
         );
     }
-    panel
+    panel.child(crate::app::scroll_list(
+        "power-plans",
+        div().max_h(size_px(PLANS_HEIGHT)).child(rows),
+        10.,
+        cx,
+    ))
 }
 
 fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {

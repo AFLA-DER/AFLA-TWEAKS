@@ -1805,7 +1805,8 @@ pub fn tweak_card_view(
         };
         words = words.child(div().text_xs().text_color(p.red_text).child(message));
     }
-    let key_line = (pro && layout == ViewLayout::List).then(|| key_line(id, on, &key, &p, cx));
+    let key_line =
+        (shows_writes(s) && layout == ViewLayout::List).then(|| key_line(id, on, &key, &p, cx));
     words = words.child(
         h_flex()
             .flex_wrap()
@@ -2171,6 +2172,12 @@ fn badges(
                         .safe_tooltip(cx, move |window, cx| Tooltip::new(tip).build(window, cx))
                 }),
         )
+}
+
+/// What an optimization writes in Windows is shown in Pro, but not with the
+/// simple explanations (the user's request, 22/12/2026).
+fn shows_writes(s: Settings) -> bool {
+    s.mode == UiMode::Pro && s.explain != ExplainLevel::Simple
 }
 
 /// Pro mode, list: the value the optimization writes, from what to what; the
@@ -2706,7 +2713,7 @@ fn detail_dialog(
         }));
 
     // Pro: what it writes in Windows, and how to copy it.
-    let writes = pro.then(|| writes_block(app, id, ui, tr, cx));
+    let writes = shows_writes(s).then(|| writes_block(app, id, ui, tr, cx));
 
     let saved = match row.applied {
         Some(time) => format!("{} {}", tr.opt_saved_on, settings_store::format_time(time)),
@@ -2735,7 +2742,7 @@ fn detail_dialog(
         .id("opt-detail")
         .role(Role::Dialog)
         .aria_label(title)
-        .w(size_px(if pro { 660. } else { 520. }))
+        .w(size_px(if writes.is_some() { 660. } else { 520. }))
         .max_w(relative(0.92))
         .max_h(relative(0.9))
         .overflow_y_scroll()

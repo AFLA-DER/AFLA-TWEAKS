@@ -28,9 +28,34 @@ pub const ACCOUNT_TYPE: Option<&str> = Some(
     "https://support.microsoft.com/windows/make-an-account-an-administrator-db55461d-c5f8-4254-8799-c59fd29ad00a",
 );
 
+/// The page of a version on GitHub: its own once it is out (it has a date in
+/// the changelog), the list of releases before.
+pub fn release_page(version: &str) -> Option<String> {
+    let releases = format!("{}/releases", GITHUB?);
+    let out = afla_core::changelog::RELEASES
+        .iter()
+        .any(|release| release.version == version && release.date.is_some());
+    Some(if out {
+        format!("{releases}/tag/v{version}")
+    } else {
+        releases
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_out_leads_to_its_own_page() {
+        let releases = "https://github.com/AFLA-DER/AFLA-TWEAKS/releases";
+        assert_eq!(
+            release_page("0.2.0"),
+            Some(format!("{releases}/tag/v0.2.0"))
+        );
+        // Never published on GitHub.
+        assert_eq!(release_page("0.0.1").as_deref(), Some(releases));
+    }
 
     #[test]
     fn links_are_secure_addresses() {
