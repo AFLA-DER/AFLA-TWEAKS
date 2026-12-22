@@ -324,7 +324,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Power => "energia power batteria battery piano plan",
         Page::Personalize => "personalizzazione personalization aspetto windows",
         Page::Debloat => "debloat app preinstallate bloatware rimuovi remove",
-        Page::Network => "rete network internet wifi dns velocita speed",
+        Page::Network => {
+            "rete network internet wifi dns velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection"
+        },
         Page::Programs => {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
         }

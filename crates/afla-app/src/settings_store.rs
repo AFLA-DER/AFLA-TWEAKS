@@ -1442,6 +1442,7 @@ mod tests {
             internet: InternetPermissions {
                 programs: Consent::NotNow,
                 icons: Consent::Unasked,
+                network: Consent::NotNow,
             },
             ..Settings::default()
         }
@@ -1457,6 +1458,7 @@ mod tests {
             internet: InternetPermissions {
                 programs: Consent::Allowed,
                 icons: Consent::Allowed,
+                network: Consent::NotNow,
             },
             ..Settings::default()
         }

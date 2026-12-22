@@ -178,6 +178,7 @@ impl Page {
                 | Page::Processes
                 | Page::Services
                 | Page::Optimize
+                | Page::Network
                 | Page::Programs
                 | Page::Repairs
                 | Page::Backup
@@ -192,11 +193,12 @@ impl Page {
             Page::Tasks => "0.4",
             Page::Power => "0.5",
             Page::Personalize | Page::Debloat => "0.6",
-            Page::Network | Page::Diagnostics => "0.8",
+            Page::Diagnostics => "0.8",
             Page::Dashboard
             | Page::Processes
             | Page::Services
             | Page::Optimize
+            | Page::Network
             | Page::Programs
             | Page::Repairs
             | Page::Backup
@@ -352,14 +354,9 @@ impl Page {
             ),
             Page::Network => p(
                 "Rete",
-                "Velocità e diagnostica della rete",
-                "Misura la tua connessione e trova i problemi: speed test, ping, jitter, perdita di pacchetti, DNS e gateway.",
-                [
-                    "Speed test, ping, jitter e perdita di pacchetti",
-                    "Test di DNS e gateway",
-                    "Gestione dei server DNS",
-                    "Traffico in tempo reale per app",
-                ],
+                "Test di velocità, stabilità e DNS",
+                "",
+                [""; 4],
             ),
             Page::Programs => p(
                 "Programmi",
@@ -531,14 +528,9 @@ impl Page {
             ),
             Page::Network => p(
                 "Network",
-                "Network speed and diagnostics",
-                "Measure your connection and find problems: speed test, ping, jitter, packet loss, DNS and gateway.",
-                [
-                    "Speed test, ping, jitter and packet loss",
-                    "DNS and gateway tests",
-                    "DNS server management",
-                    "Live traffic per app",
-                ],
+                "Speed, steadiness and DNS test",
+                "",
+                [""; 4],
             ),
             Page::Programs => p(
                 "Programs",

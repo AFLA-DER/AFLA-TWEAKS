@@ -17,6 +17,7 @@ pub mod exe_info;
 pub mod install;
 pub mod installed;
 pub mod leftovers;
+pub mod network;
 pub mod processes;
 pub mod protected;
 pub mod recovery;

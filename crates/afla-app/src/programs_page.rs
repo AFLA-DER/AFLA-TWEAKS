@@ -703,7 +703,13 @@ pub fn terms_dialog(
 
 /// The texts of one Internet permission: title, then what it connects to, why
 /// and what the server receives (Pro adds the addresses).
-fn consent_texts(what: InternetUse, tr: &'static Tr, s: Settings) -> (&'static str, &'static str) {
+fn consent_texts(
+    what: InternetUse,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &App,
+) -> (&'static str, &'static str) {
+    let network = &crate::i18n::tools::tools(cx).network;
     let pro = s.mode == UiMode::Pro;
     match what {
         InternetUse::Programs => (
@@ -722,14 +728,16 @@ fn consent_texts(what: InternetUse, tr: &'static Tr, s: Settings) -> (&'static s
                 tr.net_icons_base
             },
         ),
+        InternetUse::Network => (network.consent_title, network.consent),
     }
 }
 
 /// Opens the permission box by itself the first time, once per run.
-fn ask_once(app: &mut AflaApp, what: InternetUse, s: Settings, cx: &mut Context<AflaApp>) {
+pub(crate) fn ask_once(app: &mut AflaApp, what: InternetUse, s: Settings, cx: &mut Context<AflaApp>) {
     let key = match what {
         InternetUse::Programs => "programs",
         InternetUse::Icons => "icons",
+        InternetUse::Network => "network",
     };
     if s.internet.get(what) == Consent::Unasked
         && app.programs.consent_for.is_none()
@@ -757,7 +765,7 @@ fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Co
 }
 
 /// After "Not now": the explanation and the Allow button, in the page.
-fn consent_card(
+pub(crate) fn consent_card(
     what: InternetUse,
     ui: &Ui,
     tr: &'static Tr,
@@ -765,7 +773,7 @@ fn consent_card(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let (title, text) = consent_texts(what, tr, s);
+    let (title, text) = consent_texts(what, tr, s, cx);
     card(&p)
         .gap_3()
         .child(
@@ -780,6 +788,7 @@ fn consent_card(
             match what {
                 InternetUse::Programs => "net-allow-programs",
                 InternetUse::Icons => "net-allow-icons",
+                InternetUse::Network => "net-allow-network",
             },
             tr.net_allow,
             Some(IconName::Check),
@@ -802,7 +811,7 @@ pub fn consent_dialog(
 ) -> Option<AnyElement> {
     let what = app.programs.consent_for?;
     let p = ui.p;
-    let (title, text) = consent_texts(what, tr, s);
+    let (title, text) = consent_texts(what, tr, s, cx);
     let panel = card(&p)
         .id("net-consent")
         .w(size_px(500.))

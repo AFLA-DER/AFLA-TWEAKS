@@ -13,6 +13,7 @@ pub struct Tools {
     pub services: Services,
     pub repairs: Repairs,
     pub storage: Storage,
+    pub network: Network,
 }
 
 pub fn tools(cx: &App) -> &'static Tools {
@@ -145,6 +146,43 @@ pub struct Storage {
     pub failed: &'static str,
     /// Copied, moved, deleted, renamed, folder made.
     pub done: [&'static str; 5],
+}
+
+pub struct Network {
+    pub subtitle: Levels,
+    pub consent_title: &'static str,
+    pub consent: &'static str,
+    /// Cable, Wi-Fi, something else: the order of `Medium`.
+    pub mediums: [&'static str; 3],
+    pub offline: &'static str,
+    pub gateway: &'static str,
+    pub dns: &'static str,
+    pub start: &'static str,
+    pub again: &'static str,
+    pub stop: &'static str,
+    pub data: &'static str,
+    /// Delay, download, upload, DNS: the order of `Phase`.
+    pub phases: [&'static str; 4],
+    pub failed: &'static str,
+    /// Delay, jitter, loss, download, upload, bufferbloat.
+    pub names: [&'static str; 6],
+    pub what: [Levels; 6],
+    pub grades: [&'static str; 3],
+    pub unknown: &'static str,
+    pub dns_title: &'static str,
+    pub dns_text: Levels,
+    pub in_use: &'static str,
+    pub fastest: &'static str,
+    pub local_dns: &'static str,
+    pub no_answer: &'static str,
+    pub copy: &'static str,
+    pub windows_settings: &'static str,
+    pub advice: &'static str,
+    /// Cable, router, loss, bufferbloat, provider, slow cable, VPN, DNS, all
+    /// good: the order of `Advice`.
+    pub tips: [(&'static str, Levels); 9],
+    pub optimize: &'static str,
+    pub optimize_text: &'static str,
 }
 
 static IT: Tools = Tools {
@@ -415,6 +453,161 @@ static IT: Tools = Tools {
             "Cartella creata",
         ],
     },
+    network: Network {
+        subtitle: [
+            "Controlla quanto è veloce e stabile la tua connessione, e cosa puoi fare per migliorarla.",
+            "Misura latenza, velocità, stabilità e DNS in circa mezzo minuto, poi ti dice cosa migliorare.",
+            "Ping ICMP a riposo e sotto carico verso 1.1.1.1, sei connessioni HTTPS in parallelo verso speed.cloudflare.com, query DNS di tipo A sulla porta UDP 53.",
+        ],
+        consent_title: "Rete: usare Internet per il test?",
+        consent: "Quando premi \"Avvia il test\", l'app scambia dati finti con il server di prova di Cloudflare (speed.cloudflare.com e 1.1.1.1) e chiede l'indirizzo di quattro siti noti ai DNS che usi e a Cloudflare, Google, Quad9, OpenDNS e AdGuard. Ricevono l'indirizzo IP del PC e queste richieste, nient'altro. Un test usa al massimo circa 600 MB. Si toglie da Impostazioni › Permessi.",
+        mediums: ["Cavo", "Wi-Fi", "Altra connessione"],
+        offline: "Nessuna connessione a Internet trovata.",
+        gateway: "Router",
+        dns: "DNS",
+        start: "Avvia il test",
+        again: "Ripeti il test",
+        stop: "Ferma",
+        data: "Dura circa mezzo minuto e usa al massimo circa 600 MB. Per un risultato giusto, ferma download, giochi e video.",
+        phases: [
+            "Misuro la latenza…",
+            "Provo il download…",
+            "Provo l'upload…",
+            "Confronto i DNS…",
+        ],
+        failed: "Il test non ha avuto risposte: controlla che il PC sia collegato a Internet.",
+        names: [
+            "Latenza",
+            "Jitter",
+            "Pacchetti persi",
+            "Download",
+            "Upload",
+            "Bufferbloat",
+        ],
+        what: [
+            [
+                "Quanto ci mette la rete a rispondere. Più è bassa, più i giochi sono pronti.",
+                "Il tempo di andata e ritorno di un messaggio. Sotto 30 ms è ottima per giocare.",
+                "Mediana di 100 echo ICMP verso 1.1.1.1, a connessione libera.",
+            ],
+            [
+                "Quanto la risposta cambia da un momento all'altro. Se è alto, giochi e chiamate vanno a scatti.",
+                "La variazione della latenza tra un messaggio e il successivo. Sotto 5 ms è stabile.",
+                "Media delle differenze assolute tra echo ICMP consecutivi.",
+            ],
+            [
+                "Dati che non arrivano. Dovrebbe essere zero.",
+                "I messaggi rimasti senza risposta. Anche l'1% si sente nei giochi e nelle chiamate.",
+                "Quota di echo ICMP senza risposta entro 1000 ms.",
+            ],
+            [
+                "Quanto in fretta ricevi: giochi da scaricare, video, pagine.",
+                "La velocità con cui il PC riceve dati.",
+                "Dati ricevuti su sei connessioni HTTPS, escluso il primo quarto della prova.",
+            ],
+            [
+                "Quanto in fretta invii: dirette, foto, copie nel cloud.",
+                "La velocità con cui il PC invia dati.",
+                "Dati inviati su sei connessioni HTTPS, escluso il primo quarto della prova.",
+            ],
+            [
+                "Quanto rallenta tutto quando qualcuno in casa scarica o carica.",
+                "La latenza che si aggiunge mentre la connessione è occupata, con un voto da A+ a F.",
+                "Mediana sotto carico meno mediana a riposo, la peggiore tra download e upload.",
+            ],
+        ],
+        grades: ["Buono", "Discreto", "Da migliorare"],
+        unknown: "Non misurabile",
+        dns_title: "Il DNS più veloce",
+        dns_text: [
+            "Il DNS trova l'indirizzo dei siti. Uno veloce apre prima le pagine, ma non cambia download e giochi.",
+            "Tempo medio di risposta dalla tua connessione. Un DNS veloce accelera l'apertura dei siti, non la velocità né la latenza nei giochi.",
+            "Mediana di 12 query A su UDP 53, anche verso nomi già in cache. Differenze di pochi millisecondi non si notano.",
+        ],
+        in_use: "In uso",
+        fastest: "Più veloce",
+        local_dns: "Router o provider",
+        no_answer: "Nessuna risposta",
+        copy: "Copia indirizzo",
+        windows_settings: "Impostazioni di rete di Windows",
+        advice: "Consigli",
+        tips: [
+            (
+                "Usa un cavo di rete",
+                [
+                    "Il Wi-Fi è meno stabile. Se puoi, collega il PC al router con un cavo.",
+                    "Un cavo LAN toglie interferenze e sbalzi del Wi-Fi. Se non puoi, avvicinati al router e usa la rete a 5 o 6 GHz.",
+                    "Il Wi-Fi è half-duplex e ritrasmette i frame persi: jitter e code crescono. Un cavo Cat 5e basta per 1 Gbit/s.",
+                ],
+            ),
+            (
+                "Controlla il router",
+                [
+                    "Il router risponde lentamente. Prova a spegnerlo, aspettare 30 secondi e riaccenderlo.",
+                    "Il ritardo nasce già tra PC e router: riavvialo, aggiornalo e controlla cavo o segnale Wi-Fi.",
+                    "Mediana oltre 10 ms o perdita oltre il 2% verso il gateway: il problema è nella rete locale, non nel provider.",
+                ],
+            ),
+            (
+                "Si perdono dati",
+                [
+                    "Una parte dei dati non arriva. Riavvia il router; se continua, chiama il tuo operatore.",
+                    "Ripeti il test con un cavo. Se la perdita resta, segnala il problema al provider.",
+                    "Perdita ICMP oltre l'1% verso 1.1.1.1. Confrontala con quella verso il gateway per capire il tratto colpevole.",
+                ],
+            ),
+            (
+                "Riduci il bufferbloat",
+                [
+                    "Quando qualcuno scarica, tutto rallenta. Nel router cerca la voce \"QoS\" e accendila.",
+                    "Accendi QoS o SQM nel router e limita la velocità a circa il 90% di quella misurata. Evita grandi download mentre giochi.",
+                    "Le code del router si riempiono: servono SQM con fq_codel o CAKE, con limiti al 85-95% della banda reale.",
+                ],
+            ),
+            (
+                "La latenza dipende dalla linea",
+                [
+                    "Il PC e il router vanno bene: il ritardo è della linea. Chiedi al tuo operatore se c'è di meglio, come la fibra.",
+                    "Il router risponde subito, quindi il ritardo è dopo: tipo di linea o percorso del provider. La fibra ha la latenza più bassa.",
+                    "Gateway rapido e RTT alto verso 1.1.1.1: accesso (FWA, satellite, FTTC) o instradamento del provider.",
+                ],
+            ),
+            (
+                "Il cavo limita la velocità",
+                [
+                    "Il cavo o la presa vanno piano. Prova un cavo di rete nuovo.",
+                    "Il collegamento con il router è a 100 Mbit/s e il download lo riempie. Un cavo Cat 5e o migliore arriva a 1 Gbit/s.",
+                    "Link negoziato a 100 Mbit/s o meno: di solito una coppia interrotta, un cavo Cat 5 o una porta Fast Ethernet.",
+                ],
+            ),
+            (
+                "Forse usi una VPN",
+                [
+                    "Se hai una VPN accesa, spegnila e ripeti il test.",
+                    "La connessione non è un cavo né un Wi-Fi: una VPN o un telefono in mezzo aggiungono ritardo. Ripeti il test senza.",
+                    "L'interfaccia verso Internet non è di tipo Ethernet o 802.11: tunnel VPN, PPP o rete mobile.",
+                ],
+            ),
+            (
+                "Cambia DNS",
+                [
+                    "C'è un DNS più veloce del tuo. Copia il suo indirizzo e scrivilo nelle impostazioni di rete di Windows.",
+                    "Copia l'indirizzo e impostalo in Windows: Impostazioni di rete, la tua connessione, Assegnazione server DNS, Modifica, Manuale.",
+                    "Impostalo per interfaccia o nel router. Alcuni DNS filtrano: Quad9 i siti dannosi, AdGuard anche la pubblicità.",
+                ],
+            ),
+            (
+                "La connessione va bene",
+                [
+                    "Non c'è niente da sistemare.",
+                    "Nessun valore fuori posto. Ripeti il test la sera, quando la linea è più usata.",
+                    "Tutti i valori sono entro le soglie. Una misura sola non descrive la linea: ripetila in orari diversi.",
+                ],
+            ),
+        ],
+        optimize: "Vai alle ottimizzazioni di rete",
+        optimize_text: "In Ottimizzazione trovi le regolazioni di Windows per la rete, che puoi annullare quando vuoi.",
+    },
 };
 
 static EN: Tools = Tools {
@@ -680,6 +873,161 @@ static EN: Tools = Tools {
             "Folder made",
         ],
     },
+    network: Network {
+        subtitle: [
+            "Check how fast and steady your connection is, and what you can do to improve it.",
+            "Measures delay, speed, steadiness and DNS in about half a minute, then tells you what to improve.",
+            "ICMP pings at rest and under load to 1.1.1.1, six parallel HTTPS connections to speed.cloudflare.com, type A DNS queries on UDP port 53.",
+        ],
+        consent_title: "Network: use the Internet for the test?",
+        consent: "When you press \"Start the test\", the app exchanges made-up data with Cloudflare's test server (speed.cloudflare.com and 1.1.1.1) and asks the address of four well-known sites to the DNS you use and to Cloudflare, Google, Quad9, OpenDNS and AdGuard. They receive your PC's IP address and these requests, nothing else. A test uses at most about 600 MB. Take it back in Settings › Permissions.",
+        mediums: ["Cable", "Wi-Fi", "Other connection"],
+        offline: "No Internet connection found.",
+        gateway: "Router",
+        dns: "DNS",
+        start: "Start the test",
+        again: "Test again",
+        stop: "Stop",
+        data: "It takes about half a minute and uses at most about 600 MB. For a fair result, stop downloads, games and videos.",
+        phases: [
+            "Measuring the delay…",
+            "Trying the download…",
+            "Trying the upload…",
+            "Comparing DNS servers…",
+        ],
+        failed: "The test got no answers: check that the PC is connected to the Internet.",
+        names: [
+            "Latency",
+            "Jitter",
+            "Lost packets",
+            "Download",
+            "Upload",
+            "Bufferbloat",
+        ],
+        what: [
+            [
+                "How long the network takes to answer. The lower it is, the snappier games feel.",
+                "The round trip of a message. Under 30 ms is great for gaming.",
+                "Median of 100 ICMP echoes to 1.1.1.1 with the connection idle.",
+            ],
+            [
+                "How much the answer changes from one moment to the next. When high, games and calls stutter.",
+                "How much latency varies between one message and the next. Under 5 ms is steady.",
+                "Mean absolute difference between consecutive ICMP echoes.",
+            ],
+            [
+                "Data that doesn't arrive. It should be zero.",
+                "Messages left without an answer. Even 1% is felt in games and calls.",
+                "Share of ICMP echoes without a reply within 1000 ms.",
+            ],
+            [
+                "How quickly you receive: game downloads, videos, pages.",
+                "The speed at which the PC receives data.",
+                "Data received over six HTTPS connections, without the first quarter of the run.",
+            ],
+            [
+                "How quickly you send: live streams, photos, cloud copies.",
+                "The speed at which the PC sends data.",
+                "Data sent over six HTTPS connections, without the first quarter of the run.",
+            ],
+            [
+                "How much everything slows down when someone at home downloads or uploads.",
+                "The latency added while the connection is busy, with a grade from A+ to F.",
+                "Median under load minus median at rest, the worse of download and upload.",
+            ],
+        ],
+        grades: ["Good", "Fair", "To improve"],
+        unknown: "Can't be measured",
+        dns_title: "The fastest DNS",
+        dns_text: [
+            "DNS finds the address of sites. A fast one opens pages sooner, but doesn't change downloads and games.",
+            "Typical answer time from your connection. A fast DNS speeds up opening sites, not the speed nor the latency in games.",
+            "Median of 12 type A queries over UDP 53, names already cached included. A few milliseconds make no visible difference.",
+        ],
+        in_use: "In use",
+        fastest: "Fastest",
+        local_dns: "Router or provider",
+        no_answer: "No answer",
+        copy: "Copy address",
+        windows_settings: "Windows network settings",
+        advice: "Advice",
+        tips: [
+            (
+                "Use a network cable",
+                [
+                    "Wi-Fi is less steady. If you can, connect the PC to the router with a cable.",
+                    "A LAN cable removes Wi-Fi interference and spikes. If you can't, move closer to the router and use the 5 or 6 GHz network.",
+                    "Wi-Fi is half-duplex and resends lost frames, so jitter and queues grow. A Cat 5e cable is enough for 1 Gbit/s.",
+                ],
+            ),
+            (
+                "Check the router",
+                [
+                    "The router answers slowly. Try turning it off, waiting 30 seconds and turning it on again.",
+                    "The delay already starts between the PC and the router: restart it, update it and check the cable or Wi-Fi signal.",
+                    "Median over 10 ms or loss over 2% to the gateway: the problem is in the local network, not at the provider.",
+                ],
+            ),
+            (
+                "Data is getting lost",
+                [
+                    "Part of the data doesn't arrive. Restart the router; if it goes on, call your provider.",
+                    "Test again with a cable. If the loss stays, report it to your provider.",
+                    "ICMP loss over 1% to 1.1.1.1. Compare it with the loss to the gateway to find the stretch at fault.",
+                ],
+            ),
+            (
+                "Reduce bufferbloat",
+                [
+                    "When someone downloads, everything slows down. Look for \"QoS\" in the router and turn it on.",
+                    "Turn on QoS or SQM in the router and cap the speed at about 90% of the one measured. Avoid big downloads while gaming.",
+                    "The router's queues fill up: you need SQM with fq_codel or CAKE, capped at 85-95% of the real bandwidth.",
+                ],
+            ),
+            (
+                "The latency comes from the line",
+                [
+                    "The PC and the router are fine: the delay is on the line. Ask your provider for something better, such as fiber.",
+                    "The router answers at once, so the delay comes after it: the kind of line or the provider's route. Fiber has the lowest latency.",
+                    "Quick gateway and high RTT to 1.1.1.1: access technology (fixed wireless, satellite, FTTC) or provider routing.",
+                ],
+            ),
+            (
+                "The cable limits the speed",
+                [
+                    "The cable or the socket is slow. Try a new network cable.",
+                    "The link to the router runs at 100 Mbit/s and the download fills it. A Cat 5e cable or better reaches 1 Gbit/s.",
+                    "Link negotiated at 100 Mbit/s or less: usually a broken pair, a Cat 5 cable or a Fast Ethernet port.",
+                ],
+            ),
+            (
+                "You may be using a VPN",
+                [
+                    "If you have a VPN on, turn it off and test again.",
+                    "The connection is neither a cable nor Wi-Fi: a VPN or a phone in between adds delay. Test again without it.",
+                    "The interface to the Internet is not Ethernet or 802.11: a VPN tunnel, PPP or mobile network.",
+                ],
+            ),
+            (
+                "Change DNS",
+                [
+                    "There is a DNS faster than yours. Copy its address and write it in Windows' network settings.",
+                    "Copy the address and set it in Windows: network settings, your connection, DNS server assignment, Edit, Manual.",
+                    "Set it per interface or in the router. Some filter: Quad9 malicious sites, AdGuard ads too.",
+                ],
+            ),
+            (
+                "The connection is fine",
+                [
+                    "There is nothing to fix.",
+                    "No value is out of place. Test again in the evening, when the line is busier.",
+                    "Every value is within its threshold. One measurement doesn't describe a line: repeat it at different times.",
+                ],
+            ),
+        ],
+        optimize: "Go to the network optimizations",
+        optimize_text: "In Optimization you find Windows' settings for the network, which you can undo whenever you want.",
+    },
 };
 
 #[cfg(test)]
@@ -691,15 +1039,21 @@ mod tests {
         let levels = |tools: &Tools| {
             let services = &tools.services;
             let repairs = tools.repairs.all.iter().map(|repair| repair.what);
+            let network = &tools.network;
+            let tips = network.tips.iter().map(|tip| tip.1);
             [
                 services.subtitle,
                 services.start_text,
                 services.undo_text,
                 tools.repairs.subtitle,
                 tools.storage.subtitle,
+                network.subtitle,
+                network.dns_text,
             ]
             .into_iter()
             .chain(repairs)
+            .chain(network.what)
+            .chain(tips)
             .collect::<Vec<_>>()
         };
         for (it, en) in levels(&IT).into_iter().zip(levels(&EN)) {

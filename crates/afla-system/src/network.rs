@@ -1,0 +1,477 @@
+//! Measures the connection for the Network page (PRD §6.8): pings as
+//! Windows' own `ping` sends them, downloads and uploads of made-up bytes
+//! with Windows' curl to Cloudflare's speed test, questions to DNS servers.
+//! Nothing here needs the administrator, and nothing runs until asked.
+
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use afla_core::network::{
+    DnsTime, Link, PUBLIC_DNS, Pings, Report, dns_answered, dns_query, median,
+};
+
+/// The address the pings go to: Cloudflare's, like the speed test's server.
+const TARGET: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
+const HOST: &str = "https://speed.cloudflare.com";
+/// One request for each connection, and as many connections as a browser opens.
+const PIECE: u64 = 50_000_000;
+const CONNECTIONS: usize = 6;
+/// A direction is measured for this long, or until this many bytes.
+const TRANSFER: Duration = Duration::from_secs(8);
+const MOST_DOWN: u64 = 400_000_000;
+const MOST_UP: u64 = 200_000_000;
+const PINGS: usize = 100;
+/// Names every DNS server is asked for.
+const NAMES: [&str; 4] = [
+    "example.com",
+    "wikipedia.org",
+    "microsoft.com",
+    "google.com",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Ping,
+    Download,
+    Upload,
+    Dns,
+}
+
+/// What the page shows while the test runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub phase: Phase,
+    /// Megabits per second now, in the two transfers.
+    pub speed: Option<f32>,
+}
+
+/// The whole test, about half a minute. `None`: stopped.
+pub fn test(stop: &AtomicBool, tell: impl Fn(Step) + Sync) -> Option<Report> {
+    let stopped = || stop.load(Ordering::Relaxed);
+    let step = |phase, speed| tell(Step { phase, speed });
+    let mut report = Report {
+        link: link(),
+        ..Report::default()
+    };
+    step(Phase::Ping, None);
+    std::thread::scope(|scope| {
+        let router = report
+            .link
+            .gateway
+            .map(|gateway| scope.spawn(move || ping_many(gateway, PINGS / 2, stop)));
+        report.idle = ping_many(TARGET, PINGS, stop);
+        report.router = router
+            .and_then(|router| router.join().ok())
+            .unwrap_or_default();
+    });
+    for phase in [Phase::Download, Phase::Upload] {
+        if stopped() {
+            return None;
+        }
+        step(phase, None);
+        let over = AtomicBool::new(false);
+        let (speed, pings) = std::thread::scope(|scope| {
+            let pings = scope.spawn(|| ping_until(TARGET, &over, stop));
+            let speed = transfer(phase, stop, |speed| step(phase, Some(speed)));
+            over.store(true, Ordering::Relaxed);
+            (speed, pings.join().unwrap_or_default())
+        });
+        match phase {
+            Phase::Upload => (report.up, report.loaded_up) = (speed, pings),
+            _ => (report.down, report.loaded_down) = (speed, pings),
+        }
+    }
+    if stopped() {
+        return None;
+    }
+    step(Phase::Dns, None);
+    report.dns = dns_times(&report.link.dns);
+    (!stopped()).then_some(report)
+}
+
+/// How long each DNS server takes, the ones in use included; the quickest
+/// first, those that don't answer last.
+fn dns_times(in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
+    let mut servers: Vec<Ipv4Addr> = in_use.to_vec();
+    servers.extend(PUBLIC_DNS.iter().map(|server| server.address));
+    servers.sort();
+    servers.dedup();
+    let mut times: Vec<DnsTime> = std::thread::scope(|scope| {
+        let asked: Vec<_> = servers
+            .into_iter()
+            .map(|address| scope.spawn(move || (address, ask_dns(address))))
+            .collect();
+        asked
+            .into_iter()
+            .filter_map(|asked| asked.join().ok())
+            .map(|(address, ms)| DnsTime {
+                address,
+                ms,
+                in_use: in_use.contains(&address),
+            })
+            .collect()
+    });
+    times.sort_by(|a, b| {
+        let key = |time: &DnsTime| time.ms.unwrap_or(f32::MAX);
+        key(a).total_cmp(&key(b))
+    });
+    times
+}
+
+fn ask_dns(server: Ipv4Addr) -> Option<f32> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(SocketAddr::from((server, 53))).ok()?;
+    let mut times = Vec::new();
+    for round in 0..3u16 {
+        for (at, name) in NAMES.iter().enumerate() {
+            // Unlikely to match an answer to someone else's question.
+            let id = (std::process::id() as u16) ^ (round * 16 + at as u16);
+            let since = Instant::now();
+            let until = since + Duration::from_millis(800);
+            if socket.send(&dns_query(id, name)).is_err() {
+                continue;
+            }
+            let mut packet = [0; 1500];
+            // An answer that comes late to an earlier question is skipped.
+            while let Some(left) = until.checked_duration_since(Instant::now()) {
+                let _ = socket.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+                match socket.recv(&mut packet) {
+                    Ok(size) if dns_answered(id, &packet[..size]) => {
+                        times.push(since.elapsed().as_secs_f32() * 1000.);
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        if times.is_empty() {
+            return None;
+        }
+    }
+    median(times)
+}
+
+/// Moves made-up bytes over several connections and gives the speed in
+/// megabits per second. The first quarter, while it gathers speed, is left
+/// out.
+fn transfer(phase: Phase, stop: &AtomicBool, live: impl Fn(f32)) -> Option<f32> {
+    let moved = AtomicU64::new(0);
+    let over = AtomicBool::new(false);
+    let most = if phase == Phase::Upload {
+        MOST_UP
+    } else {
+        MOST_DOWN
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..CONNECTIONS {
+            scope.spawn(|| connection(phase, &moved, &over));
+        }
+        let since = Instant::now();
+        let mut samples = vec![(0., 0u64)];
+        while since.elapsed() < TRANSFER
+            && moved.load(Ordering::Relaxed) < most
+            && !stop.load(Ordering::Relaxed)
+        {
+            std::thread::sleep(Duration::from_millis(200));
+            samples.push((since.elapsed().as_secs_f32(), moved.load(Ordering::Relaxed)));
+            // Over the last second, so the number doesn't jump.
+            live(speed(&samples[samples.len().saturating_sub(6)..]));
+        }
+        over.store(true, Ordering::Relaxed);
+        let end = samples[samples.len() - 1];
+        let start = samples
+            .iter()
+            .position(|sample| sample.0 >= end.0 / 4.)
+            .unwrap_or(0);
+        (end.1 > 0).then(|| speed(&samples[start..]))
+    })
+}
+
+/// Megabits per second between the first and the last sample.
+fn speed(samples: &[(f32, u64)]) -> f32 {
+    match (samples.first(), samples.last()) {
+        (Some(first), Some(last)) if last.0 > first.0 => {
+            (last.1 - first.1) as f32 * 8. / 1_000_000. / (last.0 - first.0)
+        }
+        _ => 0.,
+    }
+}
+
+/// One connection, a request after the other until `over`.
+fn connection(phase: Phase, moved: &AtomicU64, over: &AtomicBool) {
+    let mut failures = 0;
+    while !over.load(Ordering::Relaxed) && failures < 3 {
+        let before = moved.load(Ordering::Relaxed);
+        if let Ok(mut child) = curl(phase) {
+            let reached_end = match phase {
+                Phase::Upload => send(&mut child, moved, over),
+                _ => receive(&mut child, moved, over),
+            };
+            // Cut short: nothing of it is needed any more.
+            if !reached_end {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+        if moved.load(Ordering::Relaxed) == before {
+            failures += 1;
+        }
+    }
+}
+
+fn curl(phase: Phase) -> std::io::Result<Child> {
+    let program = crate::processes::windows_dir().join(r"System32\curl.exe");
+    let mut command: Command = crate::leftovers::quiet(&program.to_string_lossy());
+    command
+        .args(["--silent", "--fail", "--max-time", "20"])
+        .stderr(Stdio::null());
+    if phase == Phase::Upload {
+        command
+            .args(["--request", "POST", "--upload-file", "-"])
+            .args(["--header", "Expect:"])
+            .args(["--header", "Content-Type: application/octet-stream"])
+            .arg(format!("{HOST}/__up"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+    } else {
+        command
+            .arg(format!("{HOST}/__down?bytes={PIECE}"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+    }
+    command.spawn()
+}
+
+fn receive(child: &mut Child, moved: &AtomicU64, over: &AtomicBool) -> bool {
+    let Some(mut pipe) = child.stdout.take() else {
+        return false;
+    };
+    let mut buffer = vec![0; 128 * 1024];
+    while !over.load(Ordering::Relaxed) {
+        match pipe.read(&mut buffer) {
+            Ok(0) => return true,
+            Ok(size) => moved.fetch_add(size as u64, Ordering::Relaxed),
+            Err(_) => return false,
+        };
+    }
+    false
+}
+
+fn send(child: &mut Child, moved: &AtomicU64, over: &AtomicBool) -> bool {
+    let Some(mut pipe) = child.stdin.take() else {
+        return false;
+    };
+    let zeros = vec![0; 64 * 1024];
+    let mut sent = 0;
+    while !over.load(Ordering::Relaxed) && sent < PIECE {
+        if pipe.write_all(&zeros).is_err() {
+            return false;
+        }
+        sent += zeros.len() as u64;
+        moved.fetch_add(zeros.len() as u64, Ordering::Relaxed);
+    }
+    sent >= PIECE
+}
+
+/// `count` pings, one every 40 ms or as soon as the one before ends.
+fn ping_many(to: Ipv4Addr, count: usize, stop: &AtomicBool) -> Pings {
+    let mut pings = Pings::default();
+    ping_while(to, &mut pings, |done| {
+        // Pings are blocked: no need to wait for all of them.
+        let silent = done.0.len() >= 5 && done.0.iter().all(Option::is_none);
+        done.0.len() < count && !silent && !stop.load(Ordering::Relaxed)
+    });
+    pings
+}
+
+fn ping_until(to: Ipv4Addr, over: &AtomicBool, stop: &AtomicBool) -> Pings {
+    let mut pings = Pings::default();
+    ping_while(to, &mut pings, |_| {
+        !over.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed)
+    });
+    pings
+}
+
+#[cfg(not(windows))]
+fn ping_while(_: Ipv4Addr, _: &mut Pings, _: impl Fn(&Pings) -> bool) {}
+
+#[cfg(not(windows))]
+pub fn link() -> Link {
+    Link::default()
+}
+
+#[cfg(windows)]
+fn ping_while(to: Ipv4Addr, pings: &mut Pings, more: impl Fn(&Pings) -> bool) {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        ICMP_ECHO_REPLY, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho,
+    };
+    const DATA: [u8; 32] = [b'a'; 32];
+    const WAIT_MS: u32 = 1000;
+    // SAFETY: closed below, on the only way out.
+    let Ok(handle) = (unsafe { IcmpCreateFile() }) else {
+        return;
+    };
+    // Room for the reply, its data and an error message, aligned as it wants.
+    let mut reply = [0u64; (size_of::<ICMP_ECHO_REPLY>() + DATA.len() + 8).div_ceil(8) + 1];
+    while more(pings) {
+        let since = Instant::now();
+        // SAFETY: both buffers live until the call returns, with their sizes.
+        let answers = unsafe {
+            IcmpSendEcho(
+                handle,
+                u32::from_ne_bytes(to.octets()),
+                DATA.as_ptr().cast(),
+                DATA.len() as u16,
+                None,
+                reply.as_mut_ptr().cast(),
+                size_of_val(&reply) as u32,
+                WAIT_MS,
+            )
+        };
+        let took = since.elapsed();
+        // SAFETY: Windows wrote at least one reply there when it says so.
+        let status = (answers > 0)
+            .then(|| unsafe { std::ptr::read(reply.as_ptr().cast::<ICMP_ECHO_REPLY>()) }.Status);
+        pings
+            .0
+            .push((status == Some(0)).then_some(took.as_secs_f32() * 1000.));
+        if let Some(rest) = Duration::from_millis(40).checked_sub(took) {
+            std::thread::sleep(rest);
+        }
+    }
+    // SAFETY: opened above and used no more.
+    let _ = unsafe { IcmpCloseHandle(handle) };
+}
+
+/// The connection Windows would use to reach the Internet now.
+#[cfg(windows)]
+pub fn link() -> Link {
+    use afla_core::network::Medium;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
+        GetAdaptersAddresses, GetBestInterface, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR, SOCKADDR_IN};
+
+    let mut index = 0;
+    // SAFETY: the number lives until the call returns.
+    unsafe { GetBestInterface(u32::from_ne_bytes(TARGET.octets()), &mut index) };
+    // As Microsoft suggests: 15 KB, and more if Windows asks for it.
+    let mut size = 15_000u32;
+    let mut buffer: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        buffer = vec![0; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer has the size given and lives until the end.
+        let status = unsafe {
+            GetAdaptersAddresses(
+                AF_INET.0.into(),
+                GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
+                None,
+                Some(buffer.as_mut_ptr().cast()),
+                &mut size,
+            )
+        };
+        const TOO_SMALL: u32 = 111;
+        match status {
+            0 => break,
+            TOO_SMALL => buffer.clear(),
+            _ => return Link::default(),
+        }
+    }
+    if buffer.is_empty() {
+        return Link::default();
+    }
+    // SAFETY: only IPv4 addresses were asked for, and they live in the buffer.
+    let ipv4 = |address: *const SOCKADDR| {
+        (!address.is_null())
+            .then(|| unsafe { std::ptr::read_unaligned(address.cast::<SOCKADDR_IN>()) })
+            .filter(|address| address.sin_family == AF_INET)
+            .map(|address| Ipv4Addr::from(unsafe { address.sin_addr.S_un.S_addr }.to_ne_bytes()))
+    };
+    let mut next: *const IP_ADAPTER_ADDRESSES_LH = buffer.as_ptr().cast();
+    // SAFETY: a list Windows wrote in the buffer, ended by a null.
+    while let Some(adapter) = unsafe { next.as_ref() } {
+        next = adapter.Next;
+        // SAFETY: the plain form of a union both of whose forms are numbers.
+        if unsafe { adapter.Anonymous1.Anonymous.IfIndex } != index {
+            continue;
+        }
+        let mut found = Link {
+            // SAFETY: a text of the buffer that ends with a zero.
+            name: unsafe { adapter.FriendlyName.to_string() }.unwrap_or_default(),
+            medium: match adapter.IfType {
+                6 => Medium::Cable,
+                71 => Medium::Wifi,
+                _ => Medium::Other,
+            },
+            speed: adapter.ReceiveLinkSpeed,
+            ..Link::default()
+        };
+        // SAFETY: lists in the same buffer, ended by a null.
+        unsafe {
+            if let Some(gateway) = adapter.FirstGatewayAddress.as_ref() {
+                found.gateway = ipv4(gateway.Address.lpSockaddr);
+            }
+            let mut dns = adapter.FirstDnsServerAddress;
+            while let Some(server) = dns.as_ref() {
+                found.dns.extend(ipv4(server.Address.lpSockaddr));
+                dns = server.Next;
+            }
+        }
+        return found;
+    }
+    Link::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_speed_is_between_two_samples() {
+        assert_eq!(speed(&[(0., 0), (1., 1_000_000)]), 8.);
+        assert_eq!(speed(&[(1., 5), (3., 2_000_005)]), 8.);
+        assert_eq!(speed(&[(1., 5)]), 0.);
+    }
+
+    /// Uses the Internet for half a minute, as the page does.
+    #[test]
+    #[ignore]
+    fn measures_the_real_connection() {
+        let last = std::sync::Mutex::new(None);
+        let report = test(&AtomicBool::new(false), |step| {
+            *last.lock().unwrap() = Some(step);
+        })
+        .unwrap();
+        println!(
+            "medium {:?} speed {} gateway {} dns {}",
+            report.link.medium,
+            report.link.speed,
+            report.link.gateway.is_some(),
+            report.link.dns.len()
+        );
+        println!(
+            "ping {:?} jitter {:?} loss {:?} router {:?}",
+            report.idle.median(),
+            report.idle.jitter(),
+            report.idle.loss(),
+            report.router.median()
+        );
+        println!(
+            "down {:?} up {:?} bloat {:?} ({} + {} pings)",
+            report.down,
+            report.up,
+            report.bufferbloat(),
+            report.loaded_down.0.len(),
+            report.loaded_up.0.len()
+        );
+        for dns in &report.dns {
+            println!("dns {:?} {:?} in use {}", dns.name(), dns.ms, dns.in_use);
+        }
+        println!("{:?}", afla_core::network::advice(&report));
+    }
+}

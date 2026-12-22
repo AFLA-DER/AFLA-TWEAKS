@@ -1244,6 +1244,8 @@ pub struct InternetPermissions {
     pub programs: Consent,
     /// Google's icon service: it receives only the program's website.
     pub icons: Consent,
+    /// Cloudflare's speed test and the DNS servers compared (since 0.3.0).
+    pub network: Consent,
 }
 
 /// Which permission a box or a button asks for.
@@ -1251,6 +1253,7 @@ pub struct InternetPermissions {
 pub enum InternetUse {
     Programs,
     Icons,
+    Network,
 }
 
 impl InternetPermissions {
@@ -1258,6 +1261,7 @@ impl InternetPermissions {
         match what {
             InternetUse::Programs => self.programs,
             InternetUse::Icons => self.icons,
+            InternetUse::Network => self.network,
         }
     }
 
@@ -1265,6 +1269,7 @@ impl InternetPermissions {
         match what {
             InternetUse::Programs => self.programs = consent,
             InternetUse::Icons => self.icons = consent,
+            InternetUse::Network => self.network = consent,
         }
     }
 }

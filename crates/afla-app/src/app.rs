@@ -360,6 +360,7 @@ pub struct AflaApp {
     pub(crate) services: crate::services_page::ServicesState,
     pub(crate) repairs: crate::repairs_page::RepairsState,
     pub(crate) storage: crate::storage_page::StorageState,
+    pub(crate) network: crate::network_page::NetworkState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
@@ -1067,6 +1068,7 @@ impl AflaApp {
             services: Default::default(),
             repairs: Default::default(),
             storage: Default::default(),
+            network: Default::default(),
             service_query,
             sched_panel: None,
             sched_fields,
@@ -1443,6 +1445,7 @@ impl AflaApp {
             Page::Services => self.services.asked = false,
             Page::Repairs => self.repairs.asked = false,
             Page::Storage => self.storage.asked = false,
+            Page::Network => self.network.asked = false,
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
@@ -2705,6 +2708,7 @@ impl Render for AflaApp {
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, &ui, s, cx),
+                Page::Network => crate::network_page::render(self, &ui, tr, s, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
             let content = reveal(

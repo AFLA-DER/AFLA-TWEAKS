@@ -17,6 +17,7 @@ mod links;
 mod logs;
 mod monitor;
 mod motion;
+mod network_page;
 mod notifications;
 mod optimize_page;
 mod pages;

@@ -1395,6 +1395,7 @@ const ICONS: &[IconName] = &[
     IconName::Undo2,
     IconName::Upload,
     IconName::Usb,
+    IconName::Unplug,
     IconName::User,
     IconName::UserCheck,
     IconName::UserPen,

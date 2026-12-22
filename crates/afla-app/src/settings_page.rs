@@ -886,6 +886,8 @@ fn permissions_section(
     };
     let net_programs = consent(InternetUse::Programs, "perm-net-programs");
     let net_icons = consent(InternetUse::Icons, "perm-net-icons");
+    let net_test = consent(InternetUse::Network, "perm-net-test");
+    let network = &crate::i18n::tools::tools(cx).network;
     let folder = button(
         "permissions-open-folder",
         tr.open_folder,
@@ -956,6 +958,13 @@ fn permissions_section(
             tr.net_icons_title,
             tr.net_icons_base,
             net_icons,
+            false,
+        ))
+        .child(line(
+            IconName::Wifi,
+            network.consent_title,
+            network.consent,
+            net_test,
             false,
         ))
         .child(line(

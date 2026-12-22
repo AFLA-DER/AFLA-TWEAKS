@@ -15,6 +15,7 @@ pub mod home;
 pub mod install_progress;
 pub mod leftovers;
 pub mod log;
+pub mod network;
 pub mod notifications;
 pub mod processes;
 pub mod profile;
