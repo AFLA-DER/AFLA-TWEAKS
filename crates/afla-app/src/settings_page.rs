@@ -195,7 +195,7 @@ pub fn render(
         }
         SettingsTab::News => news_tab(ui, tr, s, cx),
         SettingsTab::About => vec![
-            (about_section(ui, tr, s, cx), "settings-about"),
+            (about_section(ui, tr, cx), "settings-about"),
             (startup_section(ui, tr, s, cx), "settings-startup"),
             (updates_section(ui, tr, s, cx), "settings-updates"),
             (legal_section(ui, tr), "settings-legal"),
@@ -1009,7 +1009,7 @@ fn permissions_section(
             } else {
                 tr.perm_internet_desc
             },
-            if automatic {
+            if automatic || crate::schedule::file(cx).auto.enabled {
                 badge(tr.perm_updates_only, Tone::Neutral, &p)
             } else {
                 badge(tr.perm_never_alone, Tone::Success, &p)
@@ -1299,7 +1299,7 @@ fn licenses_section(ui: &Ui, tr: &'static Tr) -> Div {
         .child(div().text_xs().text_color(p.dim).child(LICENSES))
 }
 
-fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+fn about_section(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let reset = button(
         "reset",
@@ -1344,16 +1344,7 @@ fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp
             v_flex()
                 .mt(size_px(-20.))
                 .child(info(tr.development, tr.development_value.to_string(), &p))
-                .child(info(
-                    tr.privacy,
-                    if s.updates.automatic() {
-                        tr.privacy_value_auto
-                    } else {
-                        tr.privacy_value
-                    }
-                    .to_string(),
-                    &p,
-                ))
+                .child(info(tr.privacy, tr.privacy_value.to_string(), &p))
                 .child(info(tr.settings_file, SETTINGS_FILE_HINT.to_string(), &p)),
         )
         // The project's pages; each opens in the browser only when clicked.

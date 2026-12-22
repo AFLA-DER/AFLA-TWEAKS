@@ -1,6 +1,6 @@
 //! Before uninstalling: which of the chosen programs are open now, and the
-//! button that closes them first. An open program keeps its files busy, and
-//! its uninstaller leaves them behind or gives up.
+//! buttons that close them, alone or before uninstalling. An open program
+//! keeps its files busy, and its uninstaller leaves them behind or gives up.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -159,6 +159,17 @@ pub fn go(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         crate::programs_page::start_install(app, InstallKind::Uninstall, cx);
         return;
     }
+    close_open(app, true, cx);
+}
+
+/// Closes the chosen programs that are open; `uninstall`: then removes them,
+/// if all of them closed. Without it the question stays, for the user to
+/// go on or not.
+pub fn close_open(app: &mut AflaApp, uninstall: bool, cx: &mut Context<AflaApp>) {
+    let state = &mut app.programs.still_open;
+    if state.closing {
+        return;
+    }
     state.closing = true;
     let places = state.places.clone();
     let task = cx
@@ -172,7 +183,7 @@ pub fn go(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             state.stuck = !left.is_empty();
             state.open = left;
             // Cancelled in the meantime: closed, not uninstalled.
-            if !state.stuck && this.programs.popup == Some(ProgramsPopup::Uninstall) {
+            if uninstall && !state.stuck && this.programs.popup == Some(ProgramsPopup::Uninstall) {
                 this.programs.still_open.look = None;
                 crate::programs_page::start_install(this, InstallKind::Uninstall, cx);
             }

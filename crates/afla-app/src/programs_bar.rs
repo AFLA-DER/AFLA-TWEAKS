@@ -462,7 +462,23 @@ fn uninstall_question(
                     .replace("{names}", &needed.join(", ")),
             ))
         })
-        .children(running.map(warning))
+        .when_some(running, |panel, text| {
+            panel.child(
+                warning(text).when(!app.programs.still_open.closing, |line| {
+                    line.child(small_button(
+                        "programs-uninstall-close",
+                        text::CLOSE_NOW[at],
+                        Some(IconName::X),
+                        ButtonKind::Secondary,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            crate::uninstall_open::close_open(this, false, cx)
+                        }),
+                        ui,
+                        cx,
+                    ))
+                }),
+            )
+        })
         .child(find_box)
         .child(
             h_flex()

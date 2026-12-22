@@ -10,5 +10,7 @@ pub const STUCK: Both = [
     "Non si chiude da qui: {names}. Chiudilo tu, anche dall'icona vicino all'orologio. Se disinstalli lo stesso, possono restare dei file.",
     "Can't be closed from here: {names}. Close it yourself, also from its icon near the clock. If you uninstall anyway, some files may stay behind.",
 ];
+/// Closes the open programs and stays on the question.
+pub const CLOSE_NOW: Both = ["Chiudi ora", "Close now"];
 pub const CLOSE_AND_GO: Both = ["Chiudi e disinstalla", "Close and uninstall"];
 pub const CLOSING: Both = ["Chiusura in corso…", "Closing…"];
