@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use afla_core::network::{
-    DnsTime, Link, Pings, Report, dns_answered, dns_in_use, dns_query, dns_to_compare, median,
+    DnsTime, Link, PUBLIC_DNS, Pings, Report, dns_answered, dns_in_use, dns_query, dns_to_compare,
+    median,
 };
 
 /// The address the pings go to: Cloudflare's, like the speed test's server.
@@ -88,6 +89,9 @@ pub fn test(stop: &AtomicBool, tell: impl Fn(Step) + Sync) -> Option<Report> {
         return None;
     }
     step(Phase::Dns, None);
+    // The upload just over may still fill the line: the first questions
+    // would get lost in it.
+    std::thread::sleep(Duration::from_secs(1));
     report.dns = dns_times(&report.link.dns);
     (!stopped()).then_some(report)
 }
@@ -98,7 +102,7 @@ fn dns_times(in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
     let mut times: Vec<DnsTime> = std::thread::scope(|scope| {
         let asked: Vec<_> = dns_to_compare(in_use)
             .into_iter()
-            .map(|address| scope.spawn(move || (address, ask_dns(address))))
+            .map(|address| scope.spawn(move || (address, ask_service(address))))
             .collect();
         asked
             .into_iter()
@@ -117,9 +121,25 @@ fn dns_times(in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
     times
 }
 
-fn ask_dns(server: Ipv4Addr) -> Option<f32> {
+/// The server's time; if it stays silent, that of the service's other address.
+fn ask_service(server: Ipv4Addr) -> Option<f32> {
+    ask_dns((server, 53).into()).or_else(|| {
+        let service = PUBLIC_DNS
+            .iter()
+            .find(|public| [public.address, public.second].contains(&server))?;
+        let other = if server == service.address {
+            service.second
+        } else {
+            service.address
+        };
+        ask_dns((other, 53).into())
+    })
+}
+
+/// `None`: none of the questions had an answer, in none of the rounds.
+fn ask_dns(server: SocketAddr) -> Option<f32> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect(SocketAddr::from((server, 53))).ok()?;
+    socket.connect(server).ok()?;
     let mut times = Vec::new();
     for round in 0..3u16 {
         for (at, name) in NAMES.iter().enumerate() {
@@ -143,9 +163,6 @@ fn ask_dns(server: Ipv4Addr) -> Option<f32> {
                     Err(_) => break,
                 }
             }
-        }
-        if times.is_empty() {
-            return None;
         }
     }
     median(times)
@@ -479,6 +496,28 @@ mod tests {
         assert_eq!(speed(&[(0., 0), (1., 1_000_000)]), 8.);
         assert_eq!(speed(&[(1., 5), (3., 2_000_005)]), 8.);
         assert_eq!(speed(&[(1., 5)]), 0.);
+    }
+
+    #[test]
+    fn a_dns_server_that_misses_the_first_questions_is_asked_again() {
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let address = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut packet = [0; 512];
+            for question in 0.. {
+                let Ok((size, from)) = server.recv_from(&mut packet) else {
+                    return;
+                };
+                if question >= NAMES.len() {
+                    packet[2] |= 0x80;
+                    let _ = server.send_to(&packet[..size], from);
+                }
+            }
+        });
+        assert!(ask_dns(address).is_some());
     }
 
     /// Uses the Internet for half a minute, as the page does.

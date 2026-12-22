@@ -218,6 +218,16 @@ impl StorageState {
         tabs.find_map(|tab| tab.scan.clone().filter(|_| folder.starts_with(&tab.root)))
     }
 
+    /// The tab of a folder's drive: the one on screen, or the first.
+    fn tab_for(&self, folder: &Path) -> Option<usize> {
+        if folder.starts_with(&self.tab().root) {
+            return Some(self.at);
+        }
+        self.tabs
+            .iter()
+            .position(|tab| folder.starts_with(&tab.root))
+    }
+
     fn room_for_tabs(&self) -> bool {
         self.tabs.iter().filter(|tab| tab.extra).count() < EXTRA_TABS
     }
@@ -356,6 +366,14 @@ fn go(app: &mut AflaApp, to: Option<PathBuf>, cx: &mut Context<AflaApp>) {
     app.storage.show_part.set(Some(usize::MAX));
     let id = app.storage.tab().id;
     read(app, id, to, cx);
+}
+
+/// The same in the tab `at`, which comes on screen.
+fn go_in(app: &mut AflaApp, at: usize, to: PathBuf, cx: &mut Context<AflaApp>) {
+    if at != app.storage.at {
+        show(app, at, cx);
+    }
+    go(app, Some(to), cx);
 }
 
 /// The same in any tab.
@@ -668,24 +686,13 @@ fn follow_path(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             if state.path.as_ref() != Some(&input) {
                 return;
             }
-            // The tab of its drive: the one on screen, or the first.
-            let at = found.as_ref().and_then(|(folder, _)| {
-                let mut tabs = state.tabs.iter();
-                if folder.starts_with(&state.tab().root) {
-                    Some(state.at)
-                } else {
-                    tabs.position(|tab| folder.starts_with(&tab.root))
-                }
-            });
+            let at = found.as_ref().and_then(|(folder, _)| state.tab_for(folder));
             let (Some((folder, file)), Some(at)) = (found, at) else {
                 state.path_missing = true;
                 cx.notify();
                 return;
             };
-            if at != state.at {
-                show(this, at, cx);
-            }
-            go(this, Some(folder), cx);
+            go_in(this, at, folder, cx);
             if let Some(file) = file {
                 let tab = this.storage.tab_mut();
                 tab.selected = HashSet::from([file.clone()]);
@@ -733,19 +740,55 @@ fn choose_only(app: &mut AflaApp, name: OsString) {
     tab.cursor = Some(name);
 }
 
-/// Enters a folder, or opens a file with its own program.
+/// Enters a folder, or opens a file with its own program. A link or a shortcut
+/// to a folder enters that one.
 fn enter(app: &mut AflaApp, name: &OsString, cx: &mut Context<AflaApp>) {
     let tab = app.storage.tab();
     let path = tab.folder.join(name);
-    let folder = tab
+    let plain = tab
         .items()
         .iter()
-        .any(|item| item.name == *name && item.folder);
-    if folder {
-        go(app, Some(path), cx);
-    } else if let Err(error) = storage::open(&path) {
-        tell(Err(error), 0, cx);
+        .any(|item| item.name == *name && item.folder && !item.link);
+    if plain {
+        return go(app, Some(path), cx);
     }
+    let from = (tab.id, tab.folder.clone());
+    follow(app, path, cx, move |this, to, cx| {
+        let tab = this.storage.tab();
+        // Somewhere else in the meantime: that one stays.
+        if (tab.id, &tab.folder) == (from.0, &from.1)
+            && let Some(at) = this.storage.tab_for(&to)
+        {
+            go_in(this, at, to, cx);
+        }
+    });
+}
+
+/// Hands `then` the folder `path` leads to; a file opens with its program.
+fn follow(
+    _: &AflaApp,
+    path: PathBuf,
+    cx: &mut Context<AflaApp>,
+    then: impl FnOnce(&mut AflaApp, PathBuf, &mut Context<AflaApp>) + 'static,
+) {
+    // A thread of its own: a program may keep Windows waiting.
+    let (done, answer) = futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let led = storage::leads_to(&path).and_then(|folder| match folder {
+            Some(folder) => Ok(Some(folder)),
+            None => storage::open(&path).map(|()| None),
+        });
+        let _ = done.send(led);
+    });
+    cx.spawn(async move |this, cx| {
+        let led = answer.await;
+        let _ = this.update(cx, |this, cx| match led {
+            Ok(Ok(Some(folder))) => then(this, folder, cx),
+            Ok(Err(error)) => tell(Err(error), 0, cx),
+            _ => {}
+        });
+    })
+    .detach();
 }
 
 fn select(app: &mut AflaApp, at: usize, held: Modifiers, cx: &mut Context<AflaApp>) {
@@ -987,7 +1030,7 @@ fn act(app: &mut AflaApp, what: Act, window: &mut Window, cx: &mut Context<AflaA
         }
         Act::NewTab => {
             if let Some(path) = one {
-                add_tab(app, path, cx);
+                follow(app, path, cx, add_tab);
             }
         }
         Act::Show => {
@@ -1665,7 +1708,7 @@ fn entries(state: &StorageState, texts: &crate::i18n::tools::Storage) -> Vec<Vec
         let ending = ending.map(|ending| ending.to_string_lossy().to_lowercase());
         !item.folder && matches!(ending.as_deref(), Some("exe" | "bat" | "cmd"))
     });
-    let new_tab = state.room_for_tabs() && item.is_some_and(|item| item.folder && !item.link);
+    let new_tab = state.room_for_tabs() && item.is_some_and(|item| item.folder);
     let plain = String::new;
     let row = |on: bool, key, icon, label, keys: String, act| -> Option<Entry> {
         on.then_some((key, icon, label, keys, act))

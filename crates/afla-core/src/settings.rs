@@ -894,6 +894,7 @@ mod tests {
             monitor: crate::monitor::MonitorView {
                 complete: true,
                 cores: true,
+                bits: true,
                 seconds: 300,
             },
             storage: crate::storage::StorageView {

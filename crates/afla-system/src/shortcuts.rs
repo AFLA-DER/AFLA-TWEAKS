@@ -119,6 +119,11 @@ pub fn every_link() -> Vec<(PathBuf, Option<PathBuf>)> {
     links.into_iter().zip(targets).collect()
 }
 
+/// What a shortcut opens, when it is a file or a folder.
+pub fn target(link: &Path) -> Option<PathBuf> {
+    imp::link_targets(&[link.to_path_buf()]).pop().flatten()
+}
+
 /// The Start menu programs folders: the user's and everyone's.
 pub fn start_menus() -> Vec<PathBuf> {
     imp::known_folders(imp::Known::StartMenus)

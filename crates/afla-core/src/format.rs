@@ -52,6 +52,19 @@ pub fn rate(bytes_per_sec: u64) -> String {
     format!("{}/s", bytes(bytes_per_sec))
 }
 
+/// The same in bits, as Internet plans are sold: "9,6 Mbit/s", "350 kbit/s".
+/// Each unit is 1000 of the one before.
+pub fn bit_rate(bytes_per_sec: u64) -> String {
+    let kilobits = bytes_per_sec as f64 * 8. / 1000.;
+    if kilobits < 999.5 {
+        format!("{kilobits:.0} kbit/s")
+    } else if kilobits < 999_950. {
+        format!("{} Mbit/s", decimal(kilobits / 1000., 1))
+    } else {
+        format!("{} Gbit/s", decimal(kilobits / 1_000_000., 2))
+    }
+}
+
 /// Formats a download speed: "8,7 MB/s" (one decimal from 1 MB/s up), "350 KB/s".
 pub fn speed(bytes_per_sec: f64) -> String {
     const MB: f64 = 1024.0 * 1024.0;
@@ -102,6 +115,15 @@ mod tests {
     fn frequency_switches_to_ghz() {
         assert_eq!(frequency(4620), "4,62 GHz");
         assert_eq!(frequency(800), "800 MHz");
+    }
+
+    #[test]
+    fn bits_count_by_the_thousand() {
+        assert_eq!(bit_rate(0), "0 kbit/s");
+        assert_eq!(bit_rate(43_750), "350 kbit/s");
+        assert_eq!(bit_rate(124_990), "1,0 Mbit/s");
+        assert_eq!(bit_rate(1_200_000), "9,6 Mbit/s");
+        assert_eq!(bit_rate(125_000_000), "1,00 Gbit/s");
     }
 
     #[test]

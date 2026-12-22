@@ -31,7 +31,18 @@ pub const DONE_NOTICE: Both = [
     "Misura finita. I minimi, i medi e i massimi sono in Monitor live, vista completa.",
     "Measurement finished. The lowest, average and highest values are in Live monitor, complete view.",
 ];
-pub const CORES: Both = ["Mostra ogni core", "Show every core"];
+pub const CORES: Both = [
+    "Mostra ogni thread del processore",
+    "Show every processor thread",
+];
+/// After the processor's name.
+pub const PROCESSOR: Both = [
+    "{cores} core, {threads} thread",
+    "{cores} cores, {threads} threads",
+];
+pub const TRAFFIC: Both = ["Velocità di rete in", "Network speed in"];
+pub const BYTES: Both = ["Byte", "Bytes"];
+pub const BITS: Both = ["Bit", "Bits"];
 pub const COLUMNS: [Both; 5] = [
     ["Sensore", "Sensor"],
     ["Adesso", "Now"],
@@ -65,7 +76,8 @@ pub fn part(part: Part) -> Both {
     }
 }
 
-/// The name of a measure; a core's comes with its number after it.
+/// The name of a measure; that of one of the processor's threads comes with
+/// its number after it, as Task Manager numbers them.
 pub fn quantity(quantity: Quantity) -> Both {
     match quantity {
         Quantity::Usage => ["Utilizzo", "Use"],
@@ -87,10 +99,14 @@ pub fn quantity(quantity: Quantity) -> Both {
         Quantity::Charge => ["Carica", "Charge"],
         Quantity::Discharge => ["Consumo", "Drain"],
         Quantity::Charging => ["Ricarica", "Charging"],
+        Quantity::Health => ["Salute", "Health"],
+        Quantity::FullCapacity => ["Capacità attuale", "Capacity now"],
+        Quantity::DesignCapacity => ["Capacità da nuova", "Capacity when new"],
+        Quantity::Cycles => ["Cicli di ricarica", "Charge cycles"],
         Quantity::Processes => ["Processi", "Processes"],
-        Quantity::Threads => ["Thread", "Threads"],
+        Quantity::Threads => ["Thread dei programmi", "Programs' threads"],
         Quantity::Handles => ["Handle", "Handles"],
-        Quantity::CoreUsage(_) => ["Utilizzo core", "Use of core"],
-        Quantity::CoreFrequency(_) => ["Frequenza core", "Frequency of core"],
+        Quantity::CoreUsage(_) => ["Utilizzo thread", "Use of thread"],
+        Quantity::CoreFrequency(_) => ["Frequenza thread", "Frequency of thread"],
     }
 }

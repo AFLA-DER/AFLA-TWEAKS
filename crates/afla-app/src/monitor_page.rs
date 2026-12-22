@@ -3,7 +3,8 @@
 //! the user wants. The readings come from `monitor.rs`.
 
 use afla_core::monitor::{
-    GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, Part, Parts, Quantity, Sensor, Stat,
+    GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, MonitorView, Part, Parts, Quantity, Sensor,
+    Stat,
 };
 use afla_core::settings::Settings;
 use gpui_kit::assets::IconName;
@@ -81,28 +82,50 @@ fn sensor_name(quantity: Quantity, at: usize) -> String {
         .map_or(name.to_string(), |core| format!("{name} {core}"))
 }
 
+/// The part's model; the processor's with its cores and threads.
+fn model(part: Part, parts: &Parts, at: usize) -> String {
+    let name = parts.names.get(&part).cloned().unwrap_or_default();
+    let count = parts
+        .processor
+        .filter(|_| part == Part::Cpu)
+        .map(|(cores, threads)| {
+            text::PROCESSOR[at]
+                .replace("{cores}", &cores.to_string())
+                .replace("{threads}", &threads.to_string())
+        });
+    let words: Vec<String> = [Some(name), count]
+        .into_iter()
+        .flatten()
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" · ")
+}
+
 fn part_name(part: Part, parts: &Parts, at: usize) -> String {
     let kind = text::part(part)[at];
-    match parts.names.get(&part) {
-        Some(name) if !name.is_empty() => format!("{kind} · {name}"),
-        _ => kind.to_string(),
+    match model(part, parts, at) {
+        model if model.is_empty() => kind.to_string(),
+        model => format!("{kind} · {model}"),
     }
 }
 
 /// The results as plain text, one sensor per line.
-fn as_text(measured: &Measurement, parts: &Parts, cores: bool, at: usize) -> String {
+fn as_text(measured: &Measurement, parts: &Parts, view: MonitorView, at: usize) -> String {
     let mut out = format!("AFLA TWEAKS · {}\n", clock(measured.elapsed()));
     let mut last = None;
     for ((part, quantity), stat) in &measured.stats {
-        if quantity.core().is_some() && !cores {
+        if quantity.core().is_some() && !view.cores {
             continue;
         }
         if last != Some(*part) {
             out.push_str(&format!("\n{}\n", part_name(*part, parts, at)));
             last = Some(*part);
         }
-        let unit = quantity.unit();
         out.push_str(&sensor_name(*quantity, at));
+        if quantity.fixed() {
+            out.push_str(&format!("\t{}\n", quantity.text(stat.now, view.bits)));
+            continue;
+        }
         for (value, column) in [stat.min, stat.average(), stat.max]
             .into_iter()
             .zip(&text::COLUMNS[2..])
@@ -110,7 +133,7 @@ fn as_text(measured: &Measurement, parts: &Parts, cores: bool, at: usize) -> Str
             out.push_str(&format!(
                 "\t{} {}",
                 column[at].to_lowercase(),
-                unit.text(value)
+                quantity.text(value, view.bits)
             ));
         }
         out.push('\n');
@@ -186,11 +209,11 @@ pub fn render(
         );
     }
     if s.monitor.complete {
-        blocks.push(table(&measured, &parts, s.monitor.cores, ui, at, cx).into_any_element());
+        blocks.push(table(&measured, &parts, s.monitor, ui, at).into_any_element());
     } else {
         let mut grid = fitting_grid("monitor-cards", 2, CARD_MIN_WIDTH, cx).gap_4();
         for part in parts_of(&measured) {
-            grid = grid.child(part_card(part, monitor.read(cx), &p, at));
+            grid = grid.child(part_card(part, monitor.read(cx), s.monitor.bits, &p, at));
         }
         blocks.push(grid.into_any_element());
     }
@@ -305,7 +328,18 @@ fn controls(
             ))
             .into_any_element()
     };
-    let copied = as_text(measured, parts, s.monitor.cores, at);
+    let copied = as_text(measured, parts, s.monitor, at);
+    let traffic = segmented(
+        "monitor-traffic",
+        vec![
+            (false, text::BYTES[at].into()),
+            (true, text::BITS[at].into()),
+        ],
+        s.monitor.bits,
+        ui,
+        cx,
+        |bits, cx| settings_store::save_view(cx, |s| s.monitor.bits = bits),
+    );
     let progress = measured
         .limit
         .filter(|_| running)
@@ -343,6 +377,13 @@ fn controls(
                 .gap_4()
                 .items_center()
                 .child(body_text(status, &p).flex_1().min_w(size_px(240.)))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(div().text_sm().child(text::TRAFFIC[at]))
+                        .child(traffic),
+                )
                 .when(s.monitor.complete, |row| {
                     row.child(
                         h_flex()
@@ -389,7 +430,7 @@ fn look(part: Part, p: &Palette) -> (IconName, Hsla) {
 }
 
 /// A part of the PC: its main value, the last minute, everything else.
-fn part_card(part: Part, monitor: &Monitor, p: &Palette, at: usize) -> Div {
+fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) -> Div {
     let (icon, color) = look(part, p);
     let stats = &monitor.measured.stats;
     // What the graphs draw; the first is the big number.
@@ -398,11 +439,7 @@ fn part_card(part: Part, monitor: &Monitor, p: &Palette, at: usize) -> Div {
         Part::Battery => &[Quantity::Charge],
         _ => &[Quantity::Usage],
     };
-    let value = |sensor: Sensor| {
-        stats
-            .get(&sensor)
-            .map(|stat| sensor.1.unit().text(stat.now))
-    };
+    let value = |sensor: Sensor| stats.get(&sensor).map(|stat| sensor.1.text(stat.now, bits));
     let lines: Vec<Vec<(f32, f32)>> = drawn
         .iter()
         .map(|quantity| monitor.recent.points((part, *quantity)))
@@ -439,7 +476,7 @@ fn part_card(part: Part, monitor: &Monitor, p: &Palette, at: usize) -> Div {
         .filter(|((of, quantity), _)| *of == part && matches!(quantity, Quantity::CoreUsage(_)))
         .map(|(_, stat)| stat.now)
         .collect();
-    let name = monitor.parts.names.get(&part).cloned().unwrap_or_default();
+    let name = model(part, &monitor.parts, at);
     card(p)
         .gap_3()
         .child(
@@ -464,7 +501,7 @@ fn part_card(part: Part, monitor: &Monitor, p: &Palette, at: usize) -> Div {
         .child(h_flex().flex_wrap().gap_x_5().gap_y_2().children(facts))
 }
 
-/// One small bar per core.
+/// One small bar per thread.
 fn core_bars(cores: &[f64], color: Hsla, p: &Palette) -> Div {
     h_flex()
         .h(size_px(26.))
@@ -553,9 +590,8 @@ fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) 
 }
 
 /// Every sensor with its value now and its lowest, average and highest.
-fn table(measured: &Measurement, parts: &Parts, cores: bool, ui: &Ui, at: usize, cx: &App) -> Div {
+fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: usize) -> Div {
     let p = ui.p;
-    let _ = cx;
     let cell = |text: SharedString| {
         div()
             .w(size_px(VALUE_COLUMN))
@@ -590,10 +626,9 @@ fn table(measured: &Measurement, parts: &Parts, cores: bool, ui: &Ui, at: usize,
         for ((_, quantity), stat) in measured
             .stats
             .iter()
-            .filter(|((of, quantity), _)| *of == part && (cores || quantity.core().is_none()))
+            .filter(|((of, quantity), _)| *of == part && (view.cores || quantity.core().is_none()))
         {
             let Stat { now, min, max, .. } = *stat;
-            let unit = quantity.unit();
             panel = panel.child(
                 h_flex()
                     .py_1p5()
@@ -609,7 +644,12 @@ fn table(measured: &Measurement, parts: &Parts, cores: bool, ui: &Ui, at: usize,
                     )
                     .children([now, min, stat.average(), max].into_iter().enumerate().map(
                         |(column, value)| {
-                            cell(unit.text(value).into())
+                            // What doesn't change has only its value.
+                            let shown = match quantity.fixed() && column > 0 {
+                                true => "—".to_string(),
+                                false => quantity.text(value, view.bits),
+                            };
+                            cell(shown.into())
                                 .font_family(MONO)
                                 .when(column == 0, |cell| cell.font_weight(FontWeight::BOLD))
                                 .when(column > 0, |cell| cell.text_color(p.muted))
@@ -623,7 +663,7 @@ fn table(measured: &Measurement, parts: &Parts, cores: bool, ui: &Ui, at: usize,
 
 #[cfg(test)]
 mod tests {
-    use afla_core::monitor::{Measurement, Part, Parts, Quantity};
+    use afla_core::monitor::{Measurement, MonitorView, Part, Parts, Quantity};
 
     use super::{as_text, clock};
 
@@ -642,12 +682,25 @@ mod tests {
             &vec![
                 ((Part::Cpu, Quantity::Usage), 20.),
                 ((Part::Cpu, Quantity::CoreUsage(3)), 40.),
+                ((Part::Network, Quantity::Download), 1_200_000.),
+                ((Part::Battery, Quantity::Health), 91.),
             ],
         );
-        let parts = Parts::default();
-        let short = as_text(&measured, &parts, false, 1);
-        assert!(short.contains("Processor\nUse\tlowest 20%\taverage 20%\thighest 20%"));
-        assert!(!short.contains("core 3"));
-        assert!(as_text(&measured, &parts, true, 1).contains("Use of core 3"));
+        let parts = Parts {
+            processor: Some((8, 16)),
+            ..Default::default()
+        };
+        let mut view = MonitorView::default();
+        let short = as_text(&measured, &parts, view, 1);
+        assert!(short.contains(
+            "Processor · 8 cores, 16 threads\nUse\tlowest 20%\taverage 20%\thighest 20%"
+        ));
+        assert!(!short.contains("thread 3"));
+        assert!(short.contains("Download\tlowest 1 MB/s"));
+        assert!(short.ends_with("\nBattery\nHealth\t91%\n"));
+        (view.cores, view.bits) = (true, true);
+        let long = as_text(&measured, &parts, view, 1);
+        assert!(long.contains("Use of thread 3"));
+        assert!(long.contains("Download\tlowest 9,6 Mbit/s"));
     }
 }

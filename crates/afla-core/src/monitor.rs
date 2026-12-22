@@ -44,6 +44,13 @@ pub enum Quantity {
     Discharge,
     /// Watts into the battery.
     Charging,
+    /// How much of its first capacity the battery still holds.
+    Health,
+    /// What it holds now when full, and when it was new.
+    FullCapacity,
+    DesignCapacity,
+    /// How many times it was charged in all.
+    Cycles,
     Processes,
     Threads,
     Handles,
@@ -58,6 +65,7 @@ pub enum Unit {
     Celsius,
     Watts,
     Rpm,
+    WattHours,
     Bytes,
     BytesPerSecond,
     Milliseconds,
@@ -68,19 +76,37 @@ impl Quantity {
     pub fn unit(self) -> Unit {
         use Quantity::*;
         match self {
-            Usage | Charge | CoreUsage(_) => Unit::Percent,
+            Usage | Charge | Health | CoreUsage(_) => Unit::Percent,
             Frequency | TopFrequency | MemoryFrequency | CoreFrequency(_) => Unit::Mhz,
             Temperature => Unit::Celsius,
             Power | Discharge | Charging => Unit::Watts,
+            FullCapacity | DesignCapacity => Unit::WattHours,
             Fan => Unit::Rpm,
             Used | Available | Committed | Cached => Unit::Bytes,
             Read | Write | Download | Upload => Unit::BytesPerSecond,
             Response => Unit::Milliseconds,
-            Processes | Threads | Handles => Unit::Count,
+            Processes | Threads | Handles | Cycles => Unit::Count,
         }
     }
 
-    /// The core it is about, for those that are about one.
+    /// A value as the app writes it; `bits`: the network's traffic in bits.
+    pub fn text(self, value: f64, bits: bool) -> String {
+        if bits && matches!(self, Self::Download | Self::Upload) {
+            crate::format::bit_rate(value.max(0.).round() as u64)
+        } else {
+            self.unit().text(value)
+        }
+    }
+
+    /// Whether it stays the same while it is measured: no lowest nor highest.
+    pub fn fixed(self) -> bool {
+        matches!(
+            self,
+            Self::Health | Self::FullCapacity | Self::DesignCapacity | Self::Cycles
+        )
+    }
+
+    /// The processor's thread it is about, for those that are about one.
     pub fn core(self) -> Option<u16> {
         match self {
             Self::CoreUsage(core) | Self::CoreFrequency(core) => Some(core),
@@ -100,6 +126,7 @@ impl Unit {
             Self::Mhz => format::frequency(whole),
             Self::Celsius => format!("{value:.0} °C"),
             Self::Watts => format!("{} W", decimal(value, 1)),
+            Self::WattHours => format!("{} Wh", decimal(value, 1)),
             Self::Rpm => format!("{} rpm", format::count(whole)),
             Self::Bytes => format::bytes(whole),
             Self::BytesPerSecond => format::rate(whole),
@@ -120,6 +147,8 @@ pub struct Parts {
     pub names: BTreeMap<Part, String>,
     /// The memory in the PC and in each graphics card, in bytes.
     pub totals: BTreeMap<Part, u64>,
+    /// The processor's cores and threads.
+    pub processor: Option<(u32, u32)>,
 }
 
 /// How far back the graphs go.
@@ -249,8 +278,10 @@ pub const MAX_MINUTES: u16 = 720;
 pub struct MonitorView {
     /// The table with lowest, average and highest values.
     pub complete: bool,
-    /// Every core in the table too.
+    /// Every thread of the processor in the table too.
     pub cores: bool,
+    /// The network's traffic in bits instead of bytes.
+    pub bits: bool,
     /// How long a measurement lasts, in seconds.
     pub seconds: u32,
 }
@@ -260,6 +291,7 @@ impl Default for MonitorView {
         Self {
             complete: false,
             cores: false,
+            bits: false,
             seconds: 60,
         }
     }
@@ -388,6 +420,11 @@ mod tests {
         assert_eq!(Unit::Rpm.text(2150.), "2.150 rpm");
         assert_eq!(Unit::Milliseconds.text(0.25), "0,2 ms");
         assert_eq!(Unit::Mhz.text(4312.), "4,31 GHz");
+        assert_eq!(Unit::WattHours.text(76.04), "76,0 Wh");
+        assert_eq!(Quantity::Upload.text(1_200_000., true), "9,6 Mbit/s");
+        assert_eq!(Quantity::Upload.text(2_097_152., false), "2 MB/s");
+        // Only the network's: disks are sold in bytes.
+        assert_eq!(Quantity::Read.text(2_097_152., true), "2 MB/s");
         assert_eq!(
             MonitorView {
                 seconds: 1,

@@ -136,8 +136,6 @@ impl Sampler {
             .system
             .processes()
             .values()
-            // PID 0 is the "System Idle Process", not a real program.
-            .filter(|process| process.pid().as_u32() != 0)
             .map(|process| {
                 let pid = process.pid().as_u32();
                 let details = processes::details_of(pid);
@@ -146,7 +144,12 @@ impl Sampler {
                     pid,
                     name: process.name().to_string_lossy().into_owned(),
                     // sysinfo reports a share of one core; divide to get a share of the whole CPU.
-                    cpu_percent: process.cpu_usage() / logical_cores as f32,
+                    // PID 0 is the "System Idle Process": what the CPU doesn't use.
+                    cpu_percent: if pid == 0 {
+                        0.
+                    } else {
+                        process.cpu_usage() / logical_cores as f32
+                    },
                     // Its private working set, as Task Manager shows it; sysinfo's
                     // working set also counts memory shared with other processes.
                     memory_bytes: details.private_memory.unwrap_or(process.memory()),
@@ -251,4 +254,31 @@ fn refresh_processes(system: &mut System) {
             .with_memory()
             .with_exe(UpdateKind::OnlyIfNotSet),
     );
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use afla_core::monitor::Quantity;
+
+    use super::*;
+
+    #[test]
+    fn every_process_windows_counts_is_listed() {
+        let mut sampler = Sampler::for_processes().unwrap();
+        let mut sensors = sensors::Sensors::open().unwrap();
+        // One may start or end between the two readings: tried a few times.
+        let same = (0..20).any(|_| {
+            let listed = sampler.sample().processes;
+            let idle = listed.iter().find(|process| process.pid == 0).unwrap();
+            assert_eq!(idle.cpu_percent, 0.);
+            assert!(!idle.name.is_empty());
+            let counted = sensors
+                .read()
+                .iter()
+                .find(|((_, quantity), _)| *quantity == Quantity::Processes)
+                .map(|(_, count)| *count as usize);
+            counted == Some(listed.len())
+        });
+        assert!(same);
+    }
 }

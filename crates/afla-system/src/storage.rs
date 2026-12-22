@@ -506,19 +506,82 @@ pub fn new_folder(inside: &Path, name: &str) -> Result<(), String> {
     std::fs::create_dir(inside.join(name)).map_err(|error| error.to_string())
 }
 
+/// The folder an entry leads to: itself, or where a link or a shortcut to a
+/// folder points. `None`: a file, to open with `open`. An error: a link that
+/// leads nowhere any more. Not on the window's thread.
+pub fn leads_to(path: &Path) -> Result<Option<PathBuf>, String> {
+    let meta = path.symlink_metadata().map_err(|error| error.to_string())?;
+    let shortcut = path
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("lnk"));
+    let target = if meta.is_symlink() {
+        // Fails when the target is gone.
+        path.canonicalize().map_err(|error| error.to_string())?;
+        path.to_path_buf()
+    } else if meta.is_dir() {
+        return Ok(Some(path.to_path_buf()));
+    } else if shortcut && let Some(target) = crate::shortcuts::target(path) {
+        target
+    } else {
+        return Ok(None);
+    };
+    // A folder without a drive letter is File Explorer's to open.
+    Ok(target
+        .is_dir()
+        .then(|| resolve(&target.to_string_lossy()))
+        .flatten()
+        .map(|(folder, _)| folder))
+}
+
 /// Opens a file with its own program, as a double click in File Explorer
-/// does: Explorer starts it, so never with more rights than the user's.
+/// does, never with more rights than the user's. Not on the window's thread:
+/// Windows may ask something first.
 pub fn open(path: &Path) -> Result<(), String> {
-    std::process::Command::new(crate::processes::windows_dir().join("explorer.exe"))
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    if crate::processes::is_elevated() {
+        // Explorer starts it, without the administrator.
+        return std::process::Command::new(crate::processes::windows_dir().join("explorer.exe"))
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+    }
+    crate::processes::open_file(path).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn links_and_shortcuts_lead_to_their_folder() {
+        let root = std::env::temp_dir().join(format!("afla-links-{}", std::process::id()));
+        let real = root.join("Vera");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("nota.txt"), "x").unwrap();
+        let real = resolve(&real.to_string_lossy()).unwrap().0;
+        // A junction, which needs no rights.
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(root.join("Ponte"))
+            .arg(&real)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let folder = crate::shortcuts::create_in(&real, "Cartella", &root).unwrap();
+        let file = crate::shortcuts::create_in(&real.join("nota.txt"), "Nota", &root).unwrap();
+        for leads in [&real, &root.join("Ponte"), &folder] {
+            assert_eq!(leads_to(leads), Ok(Some(real.clone())), "{leads:?}");
+        }
+        assert_eq!(leads_to(&file), Ok(None));
+        assert_eq!(leads_to(&real.join("nota.txt")), Ok(None));
+        std::fs::remove_dir_all(&real).unwrap();
+        assert!(leads_to(&root.join("Ponte")).is_err());
+        // The shortcut says by itself, once opened, what is missing.
+        assert_eq!(leads_to(&folder), Ok(None));
+        std::fs::remove_dir(root.join("Ponte")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]

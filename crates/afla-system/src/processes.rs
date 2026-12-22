@@ -80,6 +80,11 @@ pub fn relaunch_as_admin() -> Result<bool, ProcessError> {
     imp::run_as_admin(&exe)
 }
 
+/// Opens a file as a double click on it does. Not on the window's thread.
+pub fn open_file(path: &Path) -> Result<(), ProcessError> {
+    imp::open_file(path)
+}
+
 /// Starts a program as administrator, after Windows' own prompt; `false`:
 /// the user said no. Off the window's thread: it waits for the answer.
 pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
@@ -166,6 +171,9 @@ mod imp {
     };
     use windows::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
@@ -407,30 +415,49 @@ mod imp {
         read.is_ok() && elevation.TokenIsElevated != 0
     }
 
-    pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
+    pub fn open_file(path: &Path) -> Result<(), ProcessError> {
+        // SAFETY: the shell's extensions want a single-threaded apartment,
+        // started and stopped on this thread.
+        let started = unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok()
+        };
+        let code = shell_execute(PCWSTR::null(), path);
+        if started {
+            unsafe { CoUninitialize() };
+        }
+        match code {
+            code if code > 32 => Ok(()),
+            code => Err(ProcessError::Failed(format!("ShellExecute ({code})"))),
+        }
+    }
+
+    /// Windows' answer: above 32 when it started.
+    fn shell_execute(verb: PCWSTR, program: &Path) -> isize {
         let wide =
             |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
         let exe = wide(program);
         let folder = wide(program.parent().unwrap_or(program));
-        // "runas": Windows shows its own prompt.
+        // SAFETY: both texts end with a zero and outlive the call.
         let result = unsafe {
             ShellExecuteW(
                 None,
-                w!("runas"),
+                verb,
                 PCWSTR(exe.as_ptr()),
                 PCWSTR::null(),
                 PCWSTR(folder.as_ptr()),
                 SW_SHOWNORMAL,
             )
         };
+        result.0 as isize
+    }
+
+    pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
+        // "runas": Windows shows its own prompt.
         // Above 32: started. SE_ERR_ACCESSDENIED (5): the user said no.
-        match result.0 as isize {
+        match shell_execute(w!("runas"), program) {
             code if code > 32 => Ok(true),
             5 => Ok(false),
-            _ => Err(ProcessError::Failed(format!(
-                "ShellExecute runas ({})",
-                result.0 as isize
-            ))),
+            code => Err(ProcessError::Failed(format!("ShellExecute runas ({code})"))),
         }
     }
 
@@ -481,6 +508,9 @@ mod imp {
         false
     }
     pub fn run_as_admin(_: &Path) -> Result<bool, ProcessError> {
+        Err(unsupported())
+    }
+    pub fn open_file(_: &Path) -> Result<(), ProcessError> {
         Err(unsupported())
     }
     pub fn set_priority(_: u32, _: Option<&Path>, _: Priority) -> Result<(), ProcessError> {

@@ -6,7 +6,7 @@
 //! The processor's temperature is the thermal zone its firmware declares
 //! (ACPI): Windows gives programs no temperature core by core.
 
-use afla_core::monitor::{Parts, Reading};
+use afla_core::monitor::{Part, Parts, Quantity, Reading};
 
 /// Keep one alive while the page is open: many values are measured between two
 /// readings.
@@ -26,6 +26,48 @@ impl Sensors {
     }
 }
 
+/// What a battery says of itself, in milliwatt-hours.
+#[derive(Clone, Copy, Debug, Default)]
+struct Battery {
+    design: u32,
+    full: u32,
+    /// Zero when it doesn't count them.
+    cycles: u32,
+    /// Its capacities are only good to compare with each other.
+    relative: bool,
+}
+
+/// The health of the PC's batteries, all together. What they don't say is
+/// left out.
+fn wear(batteries: &[Battery]) -> Reading {
+    let known: Vec<_> = batteries
+        .iter()
+        // All ones: Windows doesn't know.
+        .filter(|battery| {
+            [battery.design, battery.full]
+                .iter()
+                .all(|capacity| (1..u32::MAX).contains(capacity))
+        })
+        .collect();
+    let mut out = Reading::new();
+    let mut add = |quantity, value| out.push(((Part::Battery, quantity), value));
+    let sum = |of: fn(&Battery) -> u32| -> f64 { known.iter().map(|b| f64::from(of(b))).sum() };
+    let (design, full) = (sum(|b| b.design), sum(|b| b.full));
+    if design > 0. {
+        // A new one may hold a little more than it declares.
+        add(Quantity::Health, (full / design * 100.).min(100.));
+        if known.iter().all(|battery| !battery.relative) {
+            add(Quantity::FullCapacity, full / 1000.);
+            add(Quantity::DesignCapacity, design / 1000.);
+        }
+    }
+    let cycles = batteries.iter().map(|battery| battery.cycles).max();
+    if let Some(cycles) = cycles.filter(|cycles| (1..100_000).contains(cycles)) {
+        add(Quantity::Cycles, f64::from(cycles));
+    }
+    out
+}
+
 #[cfg(windows)]
 mod imp {
     use std::collections::BTreeMap;
@@ -38,7 +80,11 @@ mod imp {
         KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
         KMTQAITYPE_GETSEGMENTSIZE, KMTQAITYPE_NODEPERFDATA, KMTQUERYADAPTERINFOTYPE,
     };
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
+        CM_Get_Device_Interface_ListW, CR_SUCCESS,
+    };
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
@@ -49,10 +95,14 @@ mod imp {
         StorageDeviceProperty, StorageDeviceTemperatureProperty,
     };
     use windows::Win32::System::Power::{
-        CallNtPowerInformation, SYSTEM_BATTERY_STATE, SystemBatteryState,
+        BATTERY_CAPACITY_RELATIVE, BATTERY_INFORMATION, BATTERY_QUERY_INFORMATION,
+        BatteryInformation, CallNtPowerInformation, GUID_DEVICE_BATTERY,
+        IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
+        SystemBatteryState,
     };
     use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
-    use windows::core::HSTRING;
+    use windows::Win32::System::Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount};
+    use windows::core::{HSTRING, Owned, PCWSTR};
 
     use crate::counters::Counters;
 
@@ -110,6 +160,8 @@ mod imp {
         counters: Counters,
         cards: Vec<Card>,
         drives: Vec<Drive>,
+        /// The battery's health: it changes over months, so it is read once.
+        wear: Reading,
     }
 
     impl Sensors {
@@ -120,6 +172,7 @@ mod imp {
                 counters,
                 cards: cards(),
                 drives,
+                wear: super::wear(&batteries()),
             })
         }
 
@@ -131,6 +184,12 @@ mod imp {
             ) {
                 parts.names.insert(Part::Cpu, name.trim().to_string());
             }
+            // SAFETY: a plain question.
+            let threads = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
+            parts.processor = sysinfo::System::physical_core_count()
+                .ok()
+                .filter(|_| threads > 0)
+                .map(|cores| (cores as u32, threads));
             if let Some(memory) = performance() {
                 let total = memory.PhysicalTotal as u64 * memory.PageSize as u64;
                 parts.totals.insert(Part::Memory, total);
@@ -160,6 +219,7 @@ mod imp {
             }
             memory(&mut out);
             battery(&mut out);
+            out.extend(&self.wear);
             out
         }
 
@@ -370,6 +430,90 @@ mod imp {
         }
     }
 
+    /// What each battery of the PC says of itself.
+    fn batteries() -> Vec<super::Battery> {
+        let mut size = 0;
+        // SAFETY: Windows writes the size it needs, then at most that many
+        // characters: names with a zero after each and one more at the end.
+        let names = unsafe {
+            let which = CM_GET_DEVICE_INTERFACE_LIST_PRESENT;
+            let class = &GUID_DEVICE_BATTERY;
+            if CM_Get_Device_Interface_List_SizeW(&mut size, class, PCWSTR::null(), which)
+                != CR_SUCCESS
+            {
+                return Vec::new();
+            }
+            let mut names = vec![0u16; size as usize];
+            if CM_Get_Device_Interface_ListW(class, PCWSTR::null(), &mut names, which) != CR_SUCCESS
+            {
+                return Vec::new();
+            }
+            names
+        };
+        names
+            .split(|c| *c == 0)
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| battery_info(&HSTRING::from_wide(name)))
+            .map(|info| super::Battery {
+                design: info.DesignedCapacity,
+                full: info.FullChargedCapacity,
+                cycles: info.CycleCount,
+                relative: info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0,
+            })
+            .collect()
+    }
+
+    /// Only questions: nothing of the battery is set.
+    fn battery_info(path: &HSTRING) -> Option<BATTERY_INFORMATION> {
+        // SAFETY: a plain open, closed when dropped; each question gets the
+        // structures Windows documents for it, with their sizes.
+        unsafe {
+            let handle = Owned::new(
+                CreateFileW(
+                    path,
+                    (GENERIC_READ | GENERIC_WRITE).0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    None,
+                    OPEN_EXISTING,
+                    FILE_FLAGS_AND_ATTRIBUTES(0),
+                    None,
+                )
+                .ok()?,
+            );
+            let mut question = BATTERY_QUERY_INFORMATION {
+                InformationLevel: BatteryInformation,
+                ..Default::default()
+            };
+            let mut written = 0;
+            // The tag of the battery in the slot now; zero: none.
+            let no_wait = 0u32;
+            DeviceIoControl(
+                *handle,
+                IOCTL_BATTERY_QUERY_TAG,
+                Some(&no_wait as *const _ as *const _),
+                size_of::<u32>() as u32,
+                Some(&mut question.BatteryTag as *mut _ as *mut _),
+                size_of::<u32>() as u32,
+                Some(&mut written),
+                None,
+            )
+            .ok()?;
+            let mut info = BATTERY_INFORMATION::default();
+            DeviceIoControl(
+                *handle,
+                IOCTL_BATTERY_QUERY_INFORMATION,
+                Some(&question as *const _ as *const _),
+                size_of::<BATTERY_QUERY_INFORMATION>() as u32,
+                Some(&mut info as *mut _ as *mut _),
+                size_of::<BATTERY_INFORMATION>() as u32,
+                Some(&mut written),
+                None,
+            )
+            .ok()?;
+            (question.BatteryTag != 0).then_some(info)
+        }
+    }
+
     fn query<T>(adapter: u32, what: KMTQUERYADAPTERINFOTYPE, data: &mut T) -> bool {
         let mut request = D3DKMT_QUERYADAPTERINFO {
             hAdapter: adapter,
@@ -533,9 +677,48 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use afla_core::monitor::{Part, Quantity};
+    use super::*;
 
-    use super::Sensors;
+    #[test]
+    fn a_battery_s_health_is_what_it_still_holds() {
+        let battery = Battery {
+            design: 76_000,
+            full: 60_800,
+            cycles: 0,
+            relative: false,
+        };
+        let text = |batteries: &[Battery]| -> Vec<(Quantity, String)> {
+            wear(batteries)
+                .into_iter()
+                .map(|((_, quantity), value)| (quantity, quantity.unit().text(value)))
+                .collect()
+        };
+        let health = |text: &str| (Quantity::Health, text.to_string());
+        assert_eq!(
+            text(&[battery]),
+            [
+                health("80%"),
+                (Quantity::FullCapacity, "60,8 Wh".into()),
+                (Quantity::DesignCapacity, "76,0 Wh".into()),
+            ]
+        );
+        // Two in one PC, and one that only compares its own numbers.
+        let second = Battery {
+            design: 24_000,
+            full: 24_500,
+            cycles: 120,
+            relative: true,
+        };
+        assert_eq!(
+            text(&[battery, second]),
+            [health("85%"), (Quantity::Cycles, "120".into())]
+        );
+        let unknown = Battery {
+            design: u32::MAX,
+            ..battery
+        };
+        assert!(text(&[]).is_empty() && text(&[unknown]).is_empty());
+    }
 
     #[test]
     fn the_basics_are_read_on_any_pc() {

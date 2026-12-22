@@ -722,6 +722,8 @@ impl ProcessesPage {
             .rows
             .iter()
             .filter(|process| s.processes.filter.keeps(process, &self.windows_dir))
+            // The idle process is no app: only Pro lists it.
+            .filter(|process| process.pid != 0 || s.mode == UiMode::Pro)
             .filter(|process| {
                 let description = process
                     .exe_path
