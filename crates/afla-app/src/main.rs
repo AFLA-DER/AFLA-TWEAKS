@@ -279,6 +279,7 @@ fn serve(
     user_sid: Option<String>,
     replace: Option<u32>,
     language: Language,
+    single_click: bool,
     open_window: bool,
 ) -> i32 {
     resident::serve_tray(ServeConfig {
@@ -286,6 +287,7 @@ fn serve(
         replace,
         texts: tray_texts(),
         language,
+        single_click,
         open_window,
         // Development builds only: AFLA_DEV_FORCE_SHELL_LAUNCH=1 starts the
         // windows through Explorer even without the administrator.
@@ -345,17 +347,23 @@ fn run_launcher() -> i32 {
         LauncherPlan::RunTask | LauncherPlan::RunTaskThenOpenWindow
     ) {
         match protected::run_task() {
-            Ok(()) => return after_task(&sid, settings.language, open_window),
+            Ok(()) => return after_task(&sid, &settings, open_window),
             // Pro starts without the administrator: the window asks Windows.
             Err(error) => eprintln!("Launcher: the protected task did not start: {error}"),
         }
     }
-    serve(None, None, settings.language, open_window)
+    serve(
+        None,
+        None,
+        settings.language,
+        settings.tray_single_click,
+        open_window,
+    )
 }
 
 /// The protected task's resident is starting: once it answers it gets the
-/// app's language, then the window opens if asked.
-fn after_task(sid: &str, language: Language, open_window: bool) -> i32 {
+/// settings the icon follows, then the window opens if asked.
+fn after_task(sid: &str, settings: &Settings, open_window: bool) -> i32 {
     let build = resident::build_id();
     let since = Instant::now();
     while since.elapsed() < TASK_ANSWER_WITHIN {
@@ -363,9 +371,9 @@ fn after_task(sid: &str, language: Language, open_window: bool) -> i32 {
             && hello.admin
             && hello.build == build
         {
-            let fields = serde_json::json!({ "language": language });
+            let fields = resident_link::IconSettings::of(settings).fields();
             if let Err(error) = resident::control(sid, "settings_changed", fields, CONTROL_WITHIN) {
-                eprintln!("Launcher: the resident did not take the language: {error:?}");
+                eprintln!("Launcher: the resident did not take the settings: {error:?}");
             }
             break;
         }
@@ -455,12 +463,18 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
             user_sid,
             replace,
             language,
-        } => serve(user_sid, replace, language.unwrap_or_default(), false),
+        } => serve(
+            user_sid,
+            replace,
+            language.unwrap_or_default(),
+            false,
+            false,
+        ),
         // The protected task's: it never reads %APPDATA% (TRD §4.2); the
-        // language comes with `settings_changed`.
+        // settings it follows come with `settings_changed`.
         Role::ResidentTask => {
             protected::detach_console();
-            serve(None, None, Language::default(), false)
+            serve(None, None, Language::default(), false, false)
         }
         Role::ResidentExit => exit_resident(),
         Role::Menu { x, y, at_us } => {

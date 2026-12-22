@@ -265,9 +265,31 @@ fn dev_pair_ok(name: &str, text: &str) -> bool {
 /// A click or a pointer on the icon; points in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayInput {
+    /// One click: it opens the app only with that setting on (see `asked`).
+    Click,
+    DoubleClick,
     Open,
-    Menu { x: i32, y: i32 },
-    Hover { x: i32, y: i32 },
+    Menu {
+        x: i32,
+        y: i32,
+    },
+    Hover {
+        x: i32,
+        y: i32,
+    },
+}
+
+impl TrayInput {
+    /// What the input asks for: a double click opens the app, a single one
+    /// only with `single_click` on. None: nothing to do.
+    pub fn asked(self, single_click: bool) -> Option<Self> {
+        match self {
+            Self::Click => single_click.then_some(Self::Open),
+            Self::DoubleClick => Some(Self::Open),
+            Self::Hover { .. } => None,
+            Self::Open | Self::Menu { .. } => Some(self),
+        }
+    }
 }
 
 /// The icon's id given to the shell.
@@ -277,6 +299,7 @@ const NIN_SELECT: usize = 0x400;
 const NIN_KEYSELECT: usize = 0x401;
 const WM_CONTEXTMENU: usize = 0x7B;
 const WM_MOUSEMOVE: usize = 0x200;
+const WM_LBUTTONDBLCLK: usize = 0x203;
 
 /// The icon's callback message under NOTIFYICON_VERSION_4: the event in
 /// LOWORD(lParam), the icon's id in HIWORD(lParam), and the anchor as signed
@@ -289,7 +312,10 @@ pub fn decode_tray_msg(wparam: usize, lparam: isize) -> Option<TrayInput> {
     let x = i32::from((wparam & 0xFFFF) as u16 as i16);
     let y = i32::from(((wparam >> 16) & 0xFFFF) as u16 as i16);
     match lparam & 0xFFFF {
-        NIN_SELECT | NIN_KEYSELECT => Some(TrayInput::Open),
+        NIN_SELECT => Some(TrayInput::Click),
+        WM_LBUTTONDBLCLK => Some(TrayInput::DoubleClick),
+        // The keyboard: Enter or space on the icon.
+        NIN_KEYSELECT => Some(TrayInput::Open),
         WM_CONTEXTMENU => Some(TrayInput::Menu { x, y }),
         WM_MOUSEMOVE => Some(TrayInput::Hover { x, y }),
         _ => None,
@@ -896,7 +922,9 @@ impl Clients {
     /// a process only without one.
     pub fn on_input(&mut self, input: TrayInput, now_ms: u64) -> TrayAction {
         match input {
-            TrayInput::Hover { .. } => TrayAction::Nothing,
+            TrayInput::Hover { .. } | TrayInput::Click | TrayInput::DoubleClick => {
+                TrayAction::Nothing
+            }
             TrayInput::Open => {
                 if within(self.opened_at, now_ms, OPEN_DEBOUNCE_MS) {
                     return TrayAction::Nothing;
@@ -984,7 +1012,14 @@ mod tests {
     #[test]
     fn tray_messages_decode_under_version_4() {
         let at = wparam(1800, 1060);
-        assert_eq!(decode_tray_msg(at, lparam(0x400, 1)), Some(TrayInput::Open));
+        assert_eq!(
+            decode_tray_msg(at, lparam(0x400, 1)),
+            Some(TrayInput::Click)
+        );
+        assert_eq!(
+            decode_tray_msg(at, lparam(0x203, 1)),
+            Some(TrayInput::DoubleClick)
+        );
         assert_eq!(decode_tray_msg(at, lparam(0x401, 1)), Some(TrayInput::Open));
         assert_eq!(
             decode_tray_msg(at, lparam(0x7B, 1)),
@@ -1004,6 +1039,20 @@ mod tests {
         assert_eq!(decode_tray_msg(at, lparam(0xBEEF, 1)), None);
         assert_eq!(decode_tray_msg(at, lparam(0x400, 2)), None);
         assert_eq!(decode_tray_msg(at, lparam(0x7B, 0)), None);
+    }
+
+    #[test]
+    fn one_click_opens_the_app_only_when_chosen() {
+        let open = Some(TrayInput::Open);
+        for single_click in [false, true] {
+            assert_eq!(TrayInput::DoubleClick.asked(single_click), open);
+            assert_eq!(TrayInput::Open.asked(single_click), open);
+            let menu = TrayInput::Menu { x: 1, y: 2 };
+            assert_eq!(menu.asked(single_click), Some(menu));
+            assert_eq!(TrayInput::Hover { x: 1, y: 2 }.asked(single_click), None);
+        }
+        assert_eq!(TrayInput::Click.asked(true), open);
+        assert_eq!(TrayInput::Click.asked(false), None);
     }
 
     #[test]

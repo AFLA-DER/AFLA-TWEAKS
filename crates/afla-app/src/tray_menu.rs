@@ -52,6 +52,8 @@ const MENU_BLUR: f32 = 12.;
 /// active window before it closes by itself; with the mouse over it, it waits
 /// as long again, until the mouse has gone.
 const ACTIVATION_WAIT: Duration = Duration::from_secs(1);
+/// The menu shows after at most this long even if its first frame gave no sign.
+const COVERED_MAX: Duration = Duration::from_millis(250);
 
 /// What the rows do. A click closes the menu and runs its row's action before
 /// the menu's window is gone, so a process that started only for the menu can
@@ -146,7 +148,9 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         focus: true,
-        show: true,
+        // Shown at once, Windows drew its own square frame for a moment
+        // before `frameless` took it away (the user's report, 22/12/2026).
+        show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
         is_resizable: false,
@@ -156,10 +160,14 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
     };
     let actions = Rc::new(actions);
     let opened = cx.open_window(options, |window, cx| {
-        // Before the first frame, so the frame Windows draws never shows.
+        // Covered until its first frame is on it (`render`): neither the
+        // frame Windows draws nor an empty window ever shows.
         if let Some(hwnd) = hwnd(window) {
             afla_system::tray::frameless(hwnd);
+            afla_system::tray::cover(hwnd, true);
         }
+        // Puts the window in its place, shows it and gives it the keyboard.
+        window.activate_window();
         cx.new(|cx: &mut Context<TrayMenu>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
@@ -195,6 +203,11 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
     };
     log_phase("opened", at_us, now_us());
     cx.set_global(OpenMenu(Some(handle)));
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(COVERED_MAX).await;
+        cx.update(|cx| handle.update(cx, |_, window, _| uncover(window)).ok());
+    })
+    .detach();
     // AFLA_DEV_MENU_AUTOCLOSE_MS=500 closes it by itself, so measured runs
     // follow each other without a click.
     if let Some(ms) =
@@ -215,6 +228,12 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
 /// window, and would never close.
 fn in_front(window: &Window) -> bool {
     window.is_window_active() && afla_system::tray::foreground_is_this_thread()
+}
+
+fn uncover(window: &Window) {
+    if let Some(hwnd) = hwnd(window) {
+        afla_system::tray::cover(hwnd, false);
+    }
 }
 
 /// The window's Win32 handle (HWND) as a number; None off Windows.
@@ -329,10 +348,10 @@ fn lit_color(rest: Hsla, red: Hsla, lit: f32) -> Hsla {
     rest.blend(red.opacity(lit.clamp(0., 1.)))
 }
 
-/// A menu that never became the active window closes by itself only when it
-/// is not in front either and the mouse is not over it.
-fn closes_unused(activated: bool, in_front: bool, hovered: bool) -> bool {
-    !activated && !in_front && !hovered
+/// A menu that never became the active window closes by itself only when the
+/// mouse is not over it.
+fn closes_unused(activated: bool, hovered: bool) -> bool {
+    !activated && !hovered
 }
 
 /// Milliseconds from `at_us` to `now_us`; negative if the clock went back.
@@ -423,40 +442,49 @@ fn release(menu: &mut TrayMenu, _: &MouseUpEvent, _: &mut Window, cx: &mut Conte
     }
 }
 
+impl TrayMenu {
+    /// The menu is drawn: it shows.
+    fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        uncover(window);
+        timing_line(&format!(
+            "tray-menu visible {:.1} ms {}",
+            elapsed_ms(self.at_us, now_us()),
+            self.kind
+        ));
+        // A menu Windows kept from the front never becomes active, so no
+        // click elsewhere could close it: it goes by itself, but not from
+        // under the mouse.
+        cx.spawn_in(window, async move |menu, cx| {
+            loop {
+                cx.background_executor().timer(ACTIVATION_WAIT).await;
+                let waiting = menu.update_in(cx, |menu, window, _| {
+                    // Active once: losing that closes it.
+                    menu.activated |= in_front(window);
+                    if closes_unused(menu.activated, window.is_window_hovered()) {
+                        eprintln!("tray-menu: never active, closed");
+                        window.remove_window();
+                        return false;
+                    }
+                    !menu.activated
+                });
+                if !matches!(waiting, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
 impl Render for TrayMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.drawn {
             self.drawn = true;
             log_phase("first-render", self.at_us, now_us());
-            // Runs as the first frame is about to reach the screen.
-            cx.on_next_frame(window, |menu, window, cx| {
-                timing_line(&format!(
-                    "tray-menu visible {:.1} ms {}",
-                    elapsed_ms(menu.at_us, now_us()),
-                    menu.kind
-                ));
-                // A menu Windows kept from the front never becomes active, so
-                // no click elsewhere could close it: it goes by itself, but
-                // not from under the mouse.
-                cx.spawn_in(window, async move |menu, cx| {
-                    loop {
-                        cx.background_executor().timer(ACTIVATION_WAIT).await;
-                        let waiting = menu.update_in(cx, |menu, window, _| {
-                            let front = in_front(window);
-                            if closes_unused(menu.activated, front, window.is_window_hovered()) {
-                                eprintln!("tray-menu: never active, closed");
-                                window.remove_window();
-                                return false;
-                            }
-                            // Active once: losing that closes it.
-                            !(menu.activated || front)
-                        });
-                        if !matches!(waiting, Ok(true)) {
-                            break;
-                        }
-                    }
-                })
-                .detach();
+            // The first frame drawn in the window's place: the next one finds
+            // it on the window, and the menu is uncovered.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |menu, window, cx| menu.shown(window, cx));
             });
         }
         let settings = crate::settings_store::settings(cx);
@@ -570,13 +598,12 @@ mod tests {
 
     #[test]
     fn an_unused_menu_waits_for_the_mouse_to_leave() {
-        // Never active, not in front, the mouse elsewhere: it goes.
-        assert!(closes_unused(false, false, false));
+        // Never active, the mouse elsewhere: it goes.
+        assert!(closes_unused(false, false));
         // The mouse over it: it stays.
-        assert!(!closes_unused(false, false, true));
-        // Active or in front: losing that closes it, not the timer.
-        assert!(!closes_unused(true, false, false));
-        assert!(!closes_unused(false, true, false));
+        assert!(!closes_unused(false, true));
+        // Active: losing that closes it, not the timer.
+        assert!(!closes_unused(true, false));
     }
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RectPx {

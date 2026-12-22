@@ -565,6 +565,8 @@ pub struct Settings {
     /// (the default), or ends, icon included.
     #[serde(deserialize_with = "close_action_from_json")]
     pub close_action: CloseAction,
+    /// One click on the icon by the clock opens the app; off, a double click.
+    pub tray_single_click: bool,
     /// The notice "AFLA TWEAKS is still running" was shown: the first time
     /// the X kept the app running. Missing in older files, so it reads false.
     pub tray_hint_shown: bool,
@@ -654,6 +656,7 @@ impl Default for Settings {
             start_with_windows: false,
             start_in_background: true,
             close_action: CloseAction::Background,
+            tray_single_click: false,
             tray_hint_shown: false,
             refresh_ms: 1000,
             sidebar: SidebarMode::default(),
@@ -858,6 +861,7 @@ mod tests {
             start_with_windows: true,
             start_in_background: false,
             close_action: CloseAction::Exit,
+            tray_single_click: true,
             tray_hint_shown: true,
             refresh_ms: 2000,
             sidebar: SidebarMode::Floating,

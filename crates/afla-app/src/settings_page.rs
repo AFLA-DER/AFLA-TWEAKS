@@ -1064,7 +1064,8 @@ fn permissions_section(
 /// Automatic or manual update check (also chosen in the first-run setup).
 /// "Start with Windows", and under it "in background" (the user's request,
 /// 28/11/2026). The Run key follows these settings (schedule::sync_startup).
-/// Then what the window's X does, always shown.
+/// Then what the window's X does and the clicks on the icon by the clock,
+/// always shown.
 fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let on = segmented(
@@ -1106,7 +1107,19 @@ fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
         cx,
         |action, cx| settings_store::update(cx, |s| s.close_action = action),
     );
+    let click = segmented(
+        "tray-click",
+        vec![
+            (false, tr.tray_click_double.into()),
+            (true, tr.tray_click_single.into()),
+        ],
+        s.tray_single_click,
+        ui,
+        cx,
+        |single, cx| settings_store::update(cx, |s| s.tray_single_click = single),
+    );
     part.child(row(tr.close_action_title, tr.close_action_desc, close, &p))
+        .child(row(tr.tray_click_title, tr.tray_click_desc, click, &p))
 }
 
 fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {

@@ -270,7 +270,7 @@ impl SettingAnchor {
                 "informazioni about info versione version licenza license autore author community discord dona donate"
             }
             Self::Startup => {
-                "avvio startup automatico automatic windows accesso sign in login background sottofondo ridotta minimized esecuzione automatica chiudi chiusura close x finestra window area di notifica notification tray icona icon esci exit"
+                "avvio startup automatico automatic windows accesso sign in login background sottofondo ridotta minimized esecuzione automatica chiudi chiusura close x finestra window area di notifica notification tray icona icon esci exit clic doppio singolo click double single orologio clock miniatura del tutto completely"
             }
             Self::Updates => {
                 "aggiornamenti updates automatici automatic manuali manual versione version github nuova new cerca controlla check search"
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn what_the_x_does_is_found_by_the_notification_area() {
-        // The row "Chiudendo la finestra" lives in the startup panel.
+        // "Chiudendo la finestra" and the clicks live in the startup panel.
         assert_eq!(SettingAnchor::Startup.panel_key(), "settings-startup");
         for language in [Language::It, Language::En] {
             let s = Settings {
@@ -607,6 +607,8 @@ mod tests {
                 "tray",
                 "chiudi finestra",
                 "close window",
+                "doppio clic",
+                "double click",
             ] {
                 assert!(
                     results(query, s)

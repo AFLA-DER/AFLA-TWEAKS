@@ -1570,6 +1570,8 @@ pub struct ServeConfig {
     pub replace: Option<u32>,
     pub texts: TrayTexts,
     pub language: Language,
+    /// One click on the icon opens the app, not only a double click.
+    pub single_click: bool,
     /// Starts the window as soon as the resident serves.
     pub open_window: bool,
     /// Debug builds: starts programs through Explorer even without the
@@ -1608,6 +1610,7 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
         twin_wins: config.replace.is_none(),
         texts: config.texts,
         language: config.language,
+        single_click: config.single_click,
         launch: Arc::new(move |action, at_us| {
             let first = matches!(action, TrayAction::LaunchWindow)
                 && signed_in.swap(false, Ordering::SeqCst);
@@ -1796,6 +1799,7 @@ struct Setup {
     twin_wins: bool,
     texts: TrayTexts,
     language: Language,
+    single_click: bool,
     launch: Launch,
     /// How often a spare is looked after; None: never one.
     spare_every: Option<Duration>,
@@ -1941,6 +1945,8 @@ struct Core {
     build: String,
     texts: TrayTexts,
     language: Mutex<Language>,
+    /// One click on the icon opens the app (`settings_changed`).
+    single_click: AtomicBool,
     clients: Arc<Mutex<Clients>>,
     /// The events connections' inboxes. Locked after `clients`, never before.
     events: Mutex<HashMap<u64, Sender<Event>>>,
@@ -1982,6 +1988,7 @@ fn start_core(
         build: build_id(),
         texts: setup.texts,
         language: Mutex::new(setup.language),
+        single_click: AtomicBool::new(setup.single_click),
         clients: Arc::new(Mutex::new(Clients::new())),
         events: Mutex::new(HashMap::new()),
         jobs,
@@ -2042,8 +2049,7 @@ impl Core {
 
     /// A click on the icon, from the icon's thread.
     fn click(&self, input: TrayInput, at_us: u64) {
-        // The pointer passing over the icon changes nothing.
-        if !matches!(input, TrayInput::Hover { .. }) {
+        if let Some(input) = input.asked(self.single_click.load(Ordering::SeqCst)) {
             self.dispatch(input, at_us, None);
         }
     }
@@ -2227,13 +2233,19 @@ impl Core {
                 None => bad(),
             },
             "settings_changed" => {
-                match serde_json::from_value::<Language>(request["language"].clone()) {
-                    Ok(language) => {
+                let language = serde_json::from_value::<Language>(request["language"].clone());
+                // Optional: without it, the click stays as it is.
+                let click = request.get("single_click");
+                match (language, click.map(serde_json::Value::as_bool)) {
+                    (Err(_), _) | (_, Some(None)) => bad(),
+                    (Ok(language), click) => {
+                        if let Some(single) = click.flatten() {
+                            self.single_click.store(single, Ordering::SeqCst);
+                        }
                         *lock(&self.language) = language;
                         self.show_tooltip();
                         ok()
                     }
-                    Err(_) => bad(),
                 }
             }
             "exit" => return (ok(), Some(Ending::Exit)),
@@ -4008,6 +4020,7 @@ mod serve_tests {
             twin_wins: true,
             texts: texts(),
             language: Language::It,
+            single_click: false,
             launch: Arc::new(move |action, _| lock(&log).push(action)),
             spare_every: None,
         }
@@ -4380,6 +4393,34 @@ mod serve_tests {
         let launches = served.launches.clone();
         assert!(soon(Duration::from_secs(1), || !lock(&launches).is_empty()));
         assert_eq!(*lock(&served.launches), [TrayAction::LaunchWindow]);
+    }
+
+    /// One click opens the app only from when the window says so.
+    #[test]
+    fn the_window_chooses_what_one_click_does() {
+        let served = serve(false, false, answer_ok);
+        let mut client = connect(&served.name);
+        let mut tell = |single: Value| {
+            let fields = json!({
+                "v": 1, "kind": "settings_changed", "language": "it", "single_click": single
+            });
+            ask(&mut client, fields)["ok"] == true
+        };
+        let launches = served.launches.clone();
+        served.core.click(TrayInput::Click, now_us());
+        assert!(!tell(json!("yes")));
+        served.core.click(TrayInput::Click, now_us());
+        assert!(tell(json!(false)));
+        served.core.click(TrayInput::Click, now_us());
+        // The dispatcher answers in order: a menu after the clicks says that
+        // none of them opened anything.
+        served.core.click(TrayInput::Menu { x: 1, y: 1 }, now_us());
+        assert!(soon(Duration::from_secs(1), || !lock(&launches).is_empty()));
+        assert_eq!(*lock(&launches), [TrayAction::LaunchMenu { x: 1, y: 1 }]);
+        assert!(tell(json!(true)));
+        served.core.click(TrayInput::Click, now_us());
+        assert!(soon(Duration::from_secs(1), || lock(&launches).len() == 2));
+        assert_eq!(lock(&launches)[1], TrayAction::LaunchWindow);
     }
 
     #[test]

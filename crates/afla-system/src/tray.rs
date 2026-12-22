@@ -112,6 +112,13 @@ pub fn frameless(window: isize) {
     imp::frameless(window)
 }
 
+/// Hides a window from the screen, or shows it, without Windows treating it as
+/// hidden: it still gets its place, the foreground and its frames. The tray
+/// menu stays covered until its first frame is ready.
+pub fn cover(window: isize, covered: bool) {
+    imp::cover(window, covered)
+}
+
 /// Gives this process's memory back to Windows as far as it can (its working
 /// set), for the spare, which waits long without drawing: the pages come back
 /// one by one as it touches them. What it has reserved stays reserved.
@@ -162,9 +169,9 @@ mod imp {
         WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{
-        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWINDOWATTRIBUTE,
-        DwmSetWindowAttribute,
+        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_COLOR_NONE,
+        DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
@@ -632,20 +639,24 @@ mod imp {
         }
     }
 
-    pub fn frameless(window: isize) {
-        let window = HWND(window as *mut _);
-        let set = |attribute: DWMWINDOWATTRIBUTE, value: u32| {
-            // Each one on its own: a Windows that does not know one of them
-            // refuses only that one.
-            let _ = unsafe {
-                DwmSetWindowAttribute(
-                    window,
-                    attribute,
-                    &value as *const u32 as *const _,
-                    size_of::<u32>() as u32,
-                )
-            };
+    /// A Windows that does not know the attribute refuses it: nothing happens.
+    fn set_attribute(window: isize, attribute: DWMWINDOWATTRIBUTE, value: u32) {
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                HWND(window as *mut _),
+                attribute,
+                &value as *const u32 as *const _,
+                size_of::<u32>() as u32,
+            )
         };
+    }
+
+    pub fn cover(window: isize, covered: bool) {
+        set_attribute(window, DWMWA_CLOAK, u32::from(covered));
+    }
+
+    pub fn frameless(window: isize) {
+        let set = |attribute, value| set_attribute(window, attribute, value);
         // No frame and no shadow drawn around the window...
         set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
         // ...and, on Windows 11, no rounded corners and no border either.
@@ -739,6 +750,8 @@ mod imp {
     }
 
     pub fn frameless(_: isize) {}
+
+    pub fn cover(_: isize, _: bool) {}
 
     pub fn trim_memory() {}
 

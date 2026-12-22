@@ -66,8 +66,8 @@ enum Command {
     Use(UiMode),
     Tweak(TweakRequest),
     Cleanup(CleanupRequest),
-    /// The app's language changed: the icon's tooltip follows it.
-    Language(Language),
+    /// The settings the icon follows changed.
+    Icon(IconSettings),
     /// The events connection `generation` ended; `exit`: after the
     /// resident's exit, which ends the window too.
     EventsEnded {
@@ -481,7 +481,7 @@ fn send(client: &mut Client, command: Command) -> Result<(), Box<(Command, Strin
                 Err(error) => Err(Box::new((Command::Cleanup(request), error.to_string()))),
             }
         }
-        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => Ok(()),
+        Command::Use(_) | Command::Icon(_) | Command::EventsEnded { .. } => Ok(()),
     }
 }
 
@@ -544,7 +544,7 @@ fn abandoned(command: &Command) -> bool {
     match command {
         Command::Tweak(request) => request.reply.is_canceled(),
         Command::Cleanup(request) => request.reply.is_canceled(),
-        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => false,
+        Command::Use(_) | Command::Icon(_) | Command::EventsEnded { .. } => false,
     }
 }
 
@@ -556,7 +556,7 @@ fn refuse(command: Command) {
         Command::Cleanup(request) => {
             let _ = request.reply.send(Err(TweakError::NoResident));
         }
-        Command::Use(_) | Command::Language(_) | Command::EventsEnded { .. } => {}
+        Command::Use(_) | Command::Icon(_) | Command::EventsEnded { .. } => {}
     }
 }
 
@@ -564,26 +564,48 @@ pub struct ResidentLink {
     pub status: Status,
     /// The mode the thread was last asked for.
     mode: UiMode,
-    /// The language the thread was last told.
-    language: Language,
+    /// The settings the thread was last told.
+    icon: IconSettings,
     /// The window holds a connection to a resident, of any mode.
     connected: bool,
     commands: mpsc::Sender<Command>,
 }
 impl Global for ResidentLink {}
 
+/// The settings the icon by the clock follows, sent to the resident with
+/// `settings_changed`: its tooltip's language, and whether one click opens
+/// the app.
+#[derive(Clone, Copy, PartialEq)]
+pub struct IconSettings {
+    language: Language,
+    single_click: bool,
+}
+
+impl IconSettings {
+    pub fn of(settings: &afla_core::settings::Settings) -> Self {
+        Self {
+            language: settings.language,
+            single_click: settings.tray_single_click,
+        }
+    }
+
+    pub fn fields(self) -> serde_json::Value {
+        serde_json::json!({ "language": self.language, "single_click": self.single_click })
+    }
+}
+
 /// Starts the link in the saved mode and follows every later change of mode
-/// and language.
+/// and of the settings the icon follows.
 pub fn init(cx: &mut App) {
     let (commands, inbox) = mpsc::channel();
     let (report, mut reports) = async_mpsc::unbounded();
     let (alert, mut alerts) = async_mpsc::unbounded();
     let saved = settings(cx);
-    let (mode, language) = (saved.mode, saved.language);
+    let (mode, icon) = (saved.mode, IconSettings::of(&saved));
     let own = commands.clone();
     let started = std::thread::Builder::new()
         .name("resident-link".into())
-        .spawn(move || run(&inbox, &own, &report, &alert, language));
+        .spawn(move || run(&inbox, &own, &report, &alert, icon));
     if started.is_err() {
         return;
     }
@@ -591,7 +613,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(ResidentLink {
         status: Status::Starting,
         mode,
-        language,
+        icon,
         connected: false,
         commands,
     });
@@ -601,9 +623,10 @@ pub fn init(cx: &mut App) {
             ask(cx, now.mode);
         }
         let link = cx.global_mut::<ResidentLink>();
-        if now.language != link.language {
-            link.language = now.language;
-            let _ = link.commands.send(Command::Language(now.language));
+        let icon = IconSettings::of(&now);
+        if icon != link.icon {
+            link.icon = icon;
+            let _ = link.commands.send(Command::Icon(icon));
         }
     })
     .detach();
@@ -751,11 +774,6 @@ fn show(cx: &mut App, mode: UiMode, status: Status) {
     cx.refresh_windows();
 }
 
-/// The fields of `settings_changed`.
-fn language_fields(language: Language) -> serde_json::Value {
-    serde_json::json!({ "language": language })
-}
-
 /// Closes every handle this window holds to its resident, the events
 /// connection included, so its pipe name is free once it ends.
 fn let_go(client: &mut Option<Client>, events: &mut Option<resident::Events>) {
@@ -800,7 +818,7 @@ fn run(
     commands: &mpsc::Sender<Command>,
     report: &async_mpsc::UnboundedSender<Report>,
     alerts: &async_mpsc::UnboundedSender<serde_json::Value>,
-    mut language: Language,
+    mut icon: IconSettings,
 ) {
     let sid = match resident::current_sid() {
         Ok(sid) => sid,
@@ -853,16 +871,16 @@ fn run(
                 for command in inbox.try_iter() {
                     match command {
                         Command::Use(latest) => mode = latest,
-                        Command::Language(latest) => language = latest,
+                        Command::Icon(latest) => icon = latest,
                         other => refuse(other),
                     }
                 }
             }
-            Ok(Command::Language(wanted)) => {
-                language = wanted;
+            Ok(Command::Icon(wanted)) => {
+                icon = wanted;
                 if let Some(resident) = client.as_mut() {
-                    // Only the tooltip: a resident that fails it shows at the ping.
-                    let _ = resident.request_with("settings_changed", language_fields(language));
+                    // Only the icon: a resident that fails it shows at the ping.
+                    let _ = resident.request_with("settings_changed", icon.fields());
                 }
                 continue;
             }
@@ -937,9 +955,16 @@ fn run(
         let_go(&mut client, &mut events);
         let _ = report.unbounded_send(Report::Status(mode, Status::Starting));
         let replace = stuck.map(|(pid, _)| pid);
-        let status = connect(&sid, mode, language, &mut client, &mut current, replace);
+        let status = connect(
+            &sid,
+            mode,
+            icon.language,
+            &mut client,
+            &mut current,
+            replace,
+        );
         if let Some(resident) = client.as_mut() {
-            let _ = resident.request_with("settings_changed", language_fields(language));
+            let _ = resident.request_with("settings_changed", icon.fields());
             generation += 1;
             events = follow_events(&sid, generation, commands, report);
         }
@@ -1433,21 +1458,26 @@ pub fn exit_everything() -> bool {
 }
 
 #[cfg(test)]
-mod language_tests {
-    use super::language_fields;
-    use afla_core::settings::Language;
+mod icon_tests {
+    use super::IconSettings;
+    use afla_core::settings::{Language, Settings};
     use afla_system::resident::serde_json;
 
     #[test]
-    fn the_tooltip_follows_the_apps_language() {
-        assert_eq!(
-            language_fields(Language::It),
-            serde_json::json!({ "language": "it" })
-        );
-        assert_eq!(
-            language_fields(Language::En),
-            serde_json::json!({ "language": "en" })
-        );
+    fn the_icon_follows_the_settings() {
+        for (language, name) in [(Language::It, "it"), (Language::En, "en")] {
+            for single_click in [false, true] {
+                let settings = Settings {
+                    language,
+                    tray_single_click: single_click,
+                    ..Settings::default()
+                };
+                assert_eq!(
+                    IconSettings::of(&settings).fields(),
+                    serde_json::json!({ "language": name, "single_click": single_click })
+                );
+            }
+        }
     }
 }
 

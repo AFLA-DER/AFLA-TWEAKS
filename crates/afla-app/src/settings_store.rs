@@ -332,13 +332,14 @@ fn undone_settings(now: &Settings, mut before: Settings) -> Settings {
 }
 
 /// The settings a preset gives: its look, with what is personal kept as it is
-/// now: the Internet permissions, what the window's X does and whether the
-/// notice about the icon by the clock was shown. A preset changes the look,
-/// not the behaviour.
+/// now: the Internet permissions, what the window's X does, how the icon by
+/// the clock opens the app and whether the notice about it was shown. A preset
+/// changes the look, not the behaviour.
 pub(crate) fn keep_personal(current: &Settings, incoming: Settings) -> Settings {
     Settings {
         internet: current.internet,
         close_action: current.close_action,
+        tray_single_click: current.tray_single_click,
         tray_hint_shown: current.tray_hint_shown,
         ..incoming
     }
@@ -1479,6 +1480,7 @@ mod tests {
     fn now() -> Settings {
         Settings {
             close_action: CloseAction::Exit,
+            tray_single_click: true,
             tray_hint_shown: true,
             theme: ThemeChoice::Light,
             language: Language::En,
@@ -1518,11 +1520,13 @@ mod tests {
         assert_eq!(applied.language, preset.language);
         assert_eq!(applied.internet, now.internet);
         assert_eq!(applied.close_action, CloseAction::Exit);
+        assert!(applied.tray_single_click);
         assert!(applied.tray_hint_shown);
         // A preset that differs only in those changes nothing.
         let same_look = Settings {
             internet: preset.internet,
             close_action: CloseAction::Background,
+            tray_single_click: false,
             tray_hint_shown: false,
             ..now
         };
