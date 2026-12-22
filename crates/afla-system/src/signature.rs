@@ -22,6 +22,20 @@ pub fn signed_by_microsoft(path: &Path) -> bool {
     }
 }
 
+/// True when the file carries a valid signature whose certificate names exactly
+/// `signer`, such as "NVIDIA Corporation".
+pub fn signed_by(path: &Path, signer: &str) -> bool {
+    #[cfg(windows)]
+    {
+        imp::embedded_by(path, signer)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, signer);
+        false
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::fs::File;
@@ -37,13 +51,15 @@ mod imp {
     };
     use windows::Win32::Security::Cryptography::{
         BCRYPT_SHA256_ALGORITHM, CERT_CHAIN_POLICY_MICROSOFT_ROOT, CERT_CHAIN_POLICY_PARA,
-        CERT_CHAIN_POLICY_STATUS, CertVerifyCertificateChainPolicy,
+        CERT_CHAIN_POLICY_STATUS, CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW,
+        CertVerifyCertificateChainPolicy,
     };
     use windows::Win32::Security::WinTrust::{
-        WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO, WINTRUST_DATA, WINTRUST_DATA_0,
-        WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_CATALOG, WTD_CHOICE_FILE,
-        WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY,
-        WTD_UI_NONE, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
+        CRYPT_PROVIDER_SGNR, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_CATALOG_INFO,
+        WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL,
+        WTD_CHOICE_CATALOG, WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE,
+        WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WTHelperGetProvCertFromChain,
+        WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust,
     };
     use windows::core::PCWSTR;
 
@@ -71,17 +87,57 @@ mod imp {
 
     /// Runs the check, reads the signer's chain before Windows frees it, then
     /// frees it.
-    fn verify(data: &mut WINTRUST_DATA) -> bool {
+    fn verify(data: &mut WINTRUST_DATA, accepted: impl Fn(HANDLE) -> bool) -> bool {
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         let pointer = data as *mut WINTRUST_DATA as *mut core::ffi::c_void;
         // SAFETY: `data` and what it points to live through both calls; the
         // second call releases the state the first one opened.
         unsafe {
             let trusted = WinVerifyTrust(HWND::default(), &mut action, pointer) == 0
-                && microsoft_root(data.hWVTStateData);
+                && accepted(data.hWVTStateData);
             data.dwStateAction = WTD_STATEACTION_CLOSE;
             WinVerifyTrust(HWND::default(), &mut action, pointer);
             trusted
+        }
+    }
+
+    /// The first signer.
+    ///
+    /// # Safety
+    /// `state` must come from a `WinVerifyTrust` call not yet closed.
+    unsafe fn signer(state: HANDLE) -> Option<*mut CRYPT_PROVIDER_SGNR> {
+        unsafe {
+            let provider = WTHelperProvDataFromStateData(state);
+            if provider.is_null() {
+                return None;
+            }
+            let signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            (!signer.is_null()).then_some(signer)
+        }
+    }
+
+    /// The name on the first signer's own certificate.
+    ///
+    /// # Safety
+    /// As for `signer`.
+    unsafe fn signer_name(state: HANDLE) -> Option<String> {
+        unsafe {
+            let signer = signer(state)?;
+            let certificate = WTHelperGetProvCertFromChain(signer, 0);
+            if certificate.is_null() || (*certificate).pCert.is_null() {
+                return None;
+            }
+            let mut name = [0u16; 256];
+            let length = CertGetNameStringW(
+                (*certificate).pCert,
+                CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                0,
+                None,
+                Some(&mut name),
+            );
+            Some(String::from_utf16_lossy(
+                &name[..(length as usize).saturating_sub(1)],
+            ))
         }
     }
 
@@ -91,12 +147,10 @@ mod imp {
     /// `state` must come from a `WinVerifyTrust` call not yet closed.
     unsafe fn microsoft_root(state: HANDLE) -> bool {
         unsafe {
-            let provider = WTHelperProvDataFromStateData(state);
-            if provider.is_null() {
+            let Some(signer) = signer(state) else {
                 return false;
-            }
-            let signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
-            if signer.is_null() || (*signer).pChainContext.is_null() {
+            };
+            if (*signer).pChainContext.is_null() {
                 return false;
             }
             let para = CERT_CHAIN_POLICY_PARA {
@@ -118,15 +172,31 @@ mod imp {
         }
     }
 
-    /// A signature inside the file.
+    /// A signature inside the file, from Microsoft.
     pub fn embedded(path: &Path) -> bool {
+        // SAFETY: `check_file` calls it before it closes the state.
+        check_file(path, |state| unsafe { microsoft_root(state) })
+    }
+
+    /// A signature inside the file, from `name`.
+    pub fn embedded_by(path: &Path, name: &str) -> bool {
+        // SAFETY: as above.
+        check_file(path, |state| unsafe {
+            signer_name(state).as_deref() == Some(name)
+        })
+    }
+
+    fn check_file(path: &Path, accepted: impl Fn(HANDLE) -> bool) -> bool {
         let path = wide(path);
         let mut file = WINTRUST_FILE_INFO {
             cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32,
             pcwszFilePath: PCWSTR(path.as_ptr()),
             ..Default::default()
         };
-        verify(&mut trust_data(WINTRUST_DATA_0 { pFile: &mut file }, false))
+        verify(
+            &mut trust_data(WINTRUST_DATA_0 { pFile: &mut file }, false),
+            accepted,
+        )
     }
 
     /// A signature in one of the system's catalogs, found by the file's hash.
@@ -180,12 +250,15 @@ mod imp {
                     hCatAdmin: admin,
                     ..Default::default()
                 };
-                trusted = verify(&mut trust_data(
-                    WINTRUST_DATA_0 {
-                        pCatalog: &mut member_info,
-                    },
-                    true,
-                ));
+                trusted = verify(
+                    &mut trust_data(
+                        WINTRUST_DATA_0 {
+                            pCatalog: &mut member_info,
+                        },
+                        true,
+                    ),
+                    |state| microsoft_root(state),
+                );
             }
             if catalog != 0 {
                 let _ = CryptCATAdminReleaseCatalogContext(admin, catalog, 0);
@@ -210,6 +283,16 @@ mod tests {
         assert!(signed_by_microsoft(Path::new(&format!(
             r"{windir}\explorer.exe"
         ))));
+    }
+
+    #[test]
+    fn a_signer_is_recognized_by_name() {
+        let system = std::path::Path::new(r"C:\Windows\System32");
+        // Signed inside the file, not in a catalog.
+        let curl = system.join("curl.exe");
+        let ours = std::env::current_exe().unwrap();
+        assert!(!super::signed_by(&ours, "NVIDIA Corporation"));
+        assert!(!super::signed_by(&curl, "NVIDIA Corporation"));
     }
 
     #[test]

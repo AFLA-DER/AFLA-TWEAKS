@@ -2520,6 +2520,81 @@ pub(crate) fn modal(
     .into_any_element()
 }
 
+/// What a dialog asks before it does something.
+pub(crate) struct Question {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub title: SharedString,
+    /// The button that does it.
+    pub yes: SharedString,
+    pub kind: ButtonKind,
+}
+
+/// A question of a page, with "Cancel" and the button that does it. `close`
+/// forgets the question.
+pub(crate) fn ask(
+    question: Question,
+    body: impl IntoElement,
+    close: fn(&mut AflaApp),
+    confirm: impl Fn(&mut AflaApp, &mut Context<AflaApp>) + 'static,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let id = question.id;
+    let close = move |this: &mut AflaApp,
+                      _: &ClickEvent,
+                      window: &mut Window,
+                      cx: &mut Context<AflaApp>| {
+        close(this);
+        window.focus(&this.focus, cx);
+        cx.notify();
+    };
+    let panel = card(&p)
+        .id("question")
+        .role(Role::Dialog)
+        .w(size_px(520.))
+        .max_w(relative(0.92))
+        .occlude()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(question.icon, p.red, 40., &p))
+                .child(section_title(question.title)),
+        )
+        .child(body)
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(button(
+                    format!("{id}-no"),
+                    tr.cancel,
+                    None,
+                    ButtonKind::Secondary,
+                    cx.listener(close),
+                    ui,
+                    cx,
+                ))
+                .child(button(
+                    format!("{id}-yes"),
+                    question.yes,
+                    None,
+                    question.kind,
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.focus(&this.focus, cx);
+                        confirm(this, cx);
+                    }),
+                    ui,
+                    cx,
+                )),
+        );
+    modal(id, panel, cx.listener(close))
+}
+
 #[derive(IntoElement)]
 struct Modal {
     backdrop_id: &'static str,

@@ -1443,6 +1443,7 @@ mod tests {
                 programs: Consent::NotNow,
                 icons: Consent::Unasked,
                 network: Consent::NotNow,
+                drivers: Consent::NotNow,
             },
             ..Settings::default()
         }
@@ -1459,6 +1460,7 @@ mod tests {
                 programs: Consent::Allowed,
                 icons: Consent::Allowed,
                 network: Consent::NotNow,
+                drivers: Consent::NotNow,
             },
             ..Settings::default()
         }

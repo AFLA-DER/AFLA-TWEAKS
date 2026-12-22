@@ -18,7 +18,7 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::AflaApp;
+use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
 use crate::i18n::tools::tools;
 use crate::pages::Page;
@@ -449,7 +449,13 @@ pub fn key(
 ) -> bool {
     let held = keys.modifiers;
     if app.storage.ask.is_some() {
-        if keys.key == "enter" {
+        // Enter on one of the dialog's buttons is that button's.
+        let writing = app
+            .storage
+            .input
+            .as_ref()
+            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
+        if keys.key == "enter" && (writing || app.focus.is_focused(window)) {
             confirm(app, cx);
             return true;
         }
@@ -1020,56 +1026,21 @@ pub fn dialog(
                 .child(body_text(texts.delete_text, &p))
         }
     };
-    let close =
-        |this: &mut AflaApp, _: &ClickEvent, window: &mut Window, cx: &mut Context<AflaApp>| {
+    Some(crate::app::ask(
+        Question {
+            id: "storage-ask",
+            icon,
+            title: title.into(),
+            yes: yes.into(),
+            kind,
+        },
+        body,
+        |this| {
             this.storage.close_dialog();
-            window.focus(&this.focus, cx);
-            cx.notify();
-        };
-    let panel = card(&p)
-        .id("storage-dialog")
-        .role(Role::Dialog)
-        .w(size_px(480.))
-        .max_w(relative(0.92))
-        .occlude()
-        .gap_4()
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(icon_badge(icon, p.red, 40., &p))
-                .child(section_title(title)),
-        )
-        .child(body)
-        .child(
-            h_flex()
-                .gap_2()
-                .justify_end()
-                .child(button(
-                    "storage-no",
-                    tr.cancel,
-                    None,
-                    ButtonKind::Secondary,
-                    cx.listener(close),
-                    ui,
-                    cx,
-                ))
-                .child(button(
-                    "storage-yes",
-                    yes,
-                    None,
-                    kind,
-                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                        window.focus(&this.focus, cx);
-                        confirm(this, cx)
-                    }),
-                    ui,
-                    cx,
-                )),
-        );
-    Some(crate::app::modal(
-        "storage-backdrop",
-        panel,
-        cx.listener(close),
+        },
+        confirm,
+        ui,
+        tr,
+        cx,
     ))
 }

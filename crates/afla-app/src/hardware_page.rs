@@ -153,7 +153,13 @@ impl AflaApp {
         {
             return;
         }
-        self.apply_change(monitor.device.clone(), monitor.name.clone(), Mode::of(monitor), target, cx);
+        self.apply_change(
+            monitor.device.clone(),
+            monitor.name.clone(),
+            Mode::of(monitor),
+            target,
+            cx,
+        );
     }
 
     /// "Keep": the pending change stays, saved as the mode Windows starts
@@ -177,9 +183,7 @@ impl AflaApp {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    display::keep_mode(&device, mode.width, mode.height, mode.hz)
-                })
+                .spawn(async move { display::keep_mode(&device, mode.width, mode.height, mode.hz) })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.hardware.busy = false;
@@ -270,9 +274,7 @@ impl AflaApp {
                         // The mode Windows has saved: the one kept last.
                         (Target::Back { .. }, _) => display::put_back(&at),
                         // Tried only: saved by "Keep" alone.
-                        (_, Some(mode)) => {
-                            display::set_mode(&at, mode.width, mode.height, mode.hz)
-                        }
+                        (_, Some(mode)) => display::set_mode(&at, mode.width, mode.height, mode.hz),
                         (_, None) => Err(RateError::NotSupported),
                     };
                     (mode, result)
@@ -293,7 +295,11 @@ impl AflaApp {
                 };
                 let asked = match (mode, target) {
                     (Some(mode), _) => mode,
-                    (None, Target::Resolution(width, height)) => Mode { width, height, ..now },
+                    (None, Target::Resolution(width, height)) => Mode {
+                        width,
+                        height,
+                        ..now
+                    },
                     (None, _) => now,
                 };
                 let value = value_label(what, asked, now);
@@ -420,7 +426,14 @@ impl AflaApp {
     }
 }
 
-pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+pub fn render(
+    app: &mut AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: afla_core::settings::Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let drivers = crate::drivers_page::blocks(app, ui, tr, s, cx);
     let p = ui.p;
     let state = &app.hardware;
     let info = Page::Hardware.info(
@@ -529,17 +542,13 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
     }
     let cable = hint(IconName::Cable, tr.hw_cable_title, cable_text, &p);
 
-    page(
-        "hardware",
-        Some(PAGE_MAX_WIDTH),
-        vec![
-            page_header(info.title, tr.hw_subtitle, &p).into_any_element(),
-            refresh.into_any_element(),
-            missing.into_any_element(),
-            cable.into_any_element(),
-        ],
-        &ui.scroll,
-    )
+    let mut blocks = vec![
+        page_header(info.title, tr.hw_subtitle, &p).into_any_element(),
+        refresh.into_any_element(),
+    ];
+    blocks.extend(drivers);
+    blocks.extend([missing.into_any_element(), cable.into_any_element()]);
+    page("hardware", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
 fn index_of(monitors: &[Monitor], device: &str) -> usize {
@@ -598,22 +607,15 @@ fn monitor_block(
         .map(|size| (size, size_label(size).into()))
         .collect();
     let target = monitor.clone();
-    let res_picker = segmented(
-        "hw-resolution",
-        options,
-        current,
-        ui,
-        cx,
-        {
-            let this = this.clone();
-            move |(width, height): (u32, u32), cx| {
-                let monitor = target.clone();
-                let _ = this.update(cx, |app, cx| {
-                    app.change_monitor(&monitor, Target::Resolution(width, height), cx)
-                });
-            }
-        },
-    );
+    let res_picker = segmented("hw-resolution", options, current, ui, cx, {
+        let this = this.clone();
+        move |(width, height): (u32, u32), cx| {
+            let monitor = target.clone();
+            let _ = this.update(cx, |app, cx| {
+                app.change_monitor(&monitor, Target::Resolution(width, height), cx)
+            });
+        }
+    });
     let res_below = !monitor.at_max_resolution();
     let target = monitor.clone();
     let res_button = (res_below && !waiting).then(|| {
@@ -661,7 +663,9 @@ fn monitor_block(
         cx,
         move |hz: u32, cx| {
             let monitor = target.clone();
-            let _ = this.update(cx, |app, cx| app.change_monitor(&monitor, Target::Rate(hz), cx));
+            let _ = this.update(cx, |app, cx| {
+                app.change_monitor(&monitor, Target::Rate(hz), cx)
+            });
         },
     );
     let max = monitor.max_hz();
@@ -697,7 +701,9 @@ fn monitor_block(
                     .child(status),
             )
             .child(h_flex().flex_wrap().child(picker))
-            .when_some(action, |section, action| section.child(h_flex().child(action)))
+            .when_some(action, |section, action| {
+                section.child(h_flex().child(action))
+            })
     };
     v_flex()
         .gap_4()
@@ -709,7 +715,12 @@ fn monitor_block(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(monitor.name.clone()),
                 )
-                .child(div().text_sm().text_color(p.muted).child(monitor.adapter.clone())),
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child(monitor.adapter.clone()),
+                ),
         )
         .child(section(
             tr.hw_resolution,
@@ -831,9 +842,7 @@ fn keep_box(
                         tr.hw_go_back,
                         Some(IconName::Undo2),
                         ButtonKind::Secondary,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.revert_change(false, cx)
-                        }),
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.revert_change(false, cx)),
                         ui,
                         cx,
                     )),

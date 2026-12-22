@@ -293,6 +293,20 @@ pub fn repair(cx: &App, repair: Repair, title: &str, undo: bool) -> Long {
     send_job(cx, "repair", fields, true)
 }
 
+/// Installs drivers of Windows Update.
+pub fn install_drivers(cx: &App, updates: &[afla_core::drivers::UpdateRef], title: &str) -> Long {
+    let point = format!("{} {title}", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "updates": updates, "restore_point": point });
+    send_job(cx, "drivers_install", fields, true)
+}
+
+/// Downloads NVIDIA's latest driver and opens its installer.
+pub fn install_nvidia(cx: &App) -> Long {
+    let point = format!("{} NVIDIA", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "restore_point": point });
+    send_job(cx, "nvidia_install", fields, true)
+}
+
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
     send_job(cx, kind, fields, false)
 }
@@ -585,6 +599,9 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             let texts = &crate::i18n::tools::tools(cx).repairs;
             let title = Repair::from_key(key).map_or(key, |repair| texts.of(repair).title);
             format!("{}: {title}", texts.elsewhere)
+        }
+        "drivers_install" | "nvidia_install" => {
+            crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
         }
         other => other.to_string(),
     };

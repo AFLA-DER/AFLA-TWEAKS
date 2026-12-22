@@ -335,7 +335,7 @@ fn page_keywords(page: Page) -> &'static str {
         }
         Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
         Page::Hardware => {
-            "hardware cpu gpu ram scheda video componenti components monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
+            "driver drivers aggiorna update scheda video gpu nvidia amd intel firmware hardware cpu gpu ram scheda video componenti components monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
         }
         Page::Backup => "backup ripristina restore esporta export importa import salva save",
         Page::Logs => {

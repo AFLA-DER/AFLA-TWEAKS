@@ -73,18 +73,29 @@ pub fn remove(ids: &[String]) -> (usize, Vec<String>) {
     (removed, failed)
 }
 
+/// The connected devices with the driver each one uses.
+pub fn with_drivers() -> Vec<afla_core::drivers::Device> {
+    imp::with_drivers()
+}
+
 #[cfg(windows)]
 mod imp {
     use super::Phantom;
+    use afla_core::drivers::Device;
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
-        CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_Status, CM_PROB, CR_NO_SUCH_DEVINST,
-        DIGCF_ALLCLASSES, DiUninstallDevice, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA,
-        SPDRP_CLASS, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SetupDiCreateDeviceInfoList,
+        CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_PROB,
+        CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT, DiUninstallDevice,
+        GUID_DEVCLASS_DISPLAY, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_CLASS,
+        SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SetupDiCreateDeviceInfoList,
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDescriptionW,
         SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
         SetupDiOpenDeviceInfoW,
     };
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Devices::Properties::{
+        DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider,
+        DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
+    };
+    use windows::Win32::Foundation::{DEVPROPKEY, HWND};
     use windows::core::{GUID, HSTRING, PCWSTR};
 
     /// A device list, destroyed when it goes away.
@@ -179,6 +190,90 @@ mod imp {
         found
     }
 
+    /// The raw bytes of a device's property.
+    fn raw(device: u32, key: &DEVPROPKEY) -> Option<Vec<u8>> {
+        let mut kind = DEVPROPTYPE::default();
+        let mut buffer = vec![0u8; 8192];
+        let mut size = buffer.len() as u32;
+        // SAFETY: the buffer and its size live until the call returns.
+        let answer = unsafe {
+            CM_Get_DevNode_PropertyW(
+                device,
+                key,
+                &mut kind,
+                Some(buffer.as_mut_ptr()),
+                &mut size,
+                0,
+            )
+        };
+        buffer.truncate(size as usize);
+        (answer == CR_SUCCESS).then_some(buffer)
+    }
+
+    /// A property made of texts, one or many.
+    fn texts(device: u32, key: &DEVPROPKEY) -> Vec<String> {
+        let bytes = raw(device, key).unwrap_or_default();
+        let wide: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        wide.split(|&c| c == 0)
+            .filter(|text| !text.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect()
+    }
+
+    /// The connected devices with the driver each one uses.
+    pub fn with_drivers() -> Vec<Device> {
+        // SAFETY: no pointers are passed.
+        let Ok(handle) = (unsafe {
+            SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES | DIGCF_PRESENT)
+        }) else {
+            return Vec::new();
+        };
+        let list = List(handle);
+        let mut found = Vec::new();
+        for index in 0.. {
+            let mut data = SP_DEVINFO_DATA {
+                cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the data lives until the call returns.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, index, &mut data) }.is_err() {
+                break;
+            }
+            let first = |key| texts(data.DevInst, key).into_iter().next();
+            let Some(version) = first(&DEVPKEY_Device_DriverVersion) else {
+                continue;
+            };
+            let Some(name) = property(&list, &data, SPDRP_FRIENDLYNAME)
+                .or_else(|| property(&list, &data, SPDRP_DEVICEDESC))
+            else {
+                continue;
+            };
+            let date = raw(data.DevInst, &DEVPKEY_Device_DriverDate)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map_or(0, u64::from_le_bytes);
+            found.push(Device {
+                name,
+                class: class_name(&data.ClassGuid, &list, &data),
+                display: data.ClassGuid == GUID_DEVCLASS_DISPLAY,
+                provider: first(&DEVPKEY_Device_DriverProvider).unwrap_or_default(),
+                version,
+                // From 100 ns since 1601 to days since 1970.
+                date: (date / 864_000_000_000) as i64 - 134_774,
+                ids: texts(data.DevInst, &DEVPKEY_Device_HardwareIds)
+                    .iter()
+                    .map(|id| id.to_lowercase())
+                    .collect(),
+                inf: first(&DEVPKEY_Device_DriverInfPath).unwrap_or_default(),
+            });
+        }
+        found
+    }
+
     pub fn uninstall(id: &str) -> Result<(), String> {
         // SAFETY: no pointers are passed.
         let list = List(
@@ -210,6 +305,10 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    pub fn with_drivers() -> Vec<afla_core::drivers::Device> {
+        Vec::new()
+    }
+
     pub fn phantoms() -> Vec<super::Phantom> {
         Vec::new()
     }

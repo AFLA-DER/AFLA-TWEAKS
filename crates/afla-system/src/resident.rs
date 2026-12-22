@@ -17,6 +17,7 @@
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport};
+use afla_core::drivers::UpdateRef;
 use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::Language;
@@ -198,6 +199,40 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             working_on(None);
             (crate::repairs::reply(result), false)
         }
+        // Only which updates of Windows Update: `drivers::install` searches
+        // for them again and leaves out what is not a driver.
+        Some("drivers_install") => {
+            let wanted: Vec<UpdateRef> = request
+                .get("updates")
+                .and_then(|updates| serde_json::from_value(updates.clone()).ok())
+                .unwrap_or_default();
+            working_on(Some("drivers"));
+            let result = admin
+                .restore_point_if_on(&point("prima dei driver"))
+                .and_then(|_| crate::drivers::install(&wanted).map_err(AdminError::Failed));
+            working_on(None);
+            let body = match result {
+                Ok(report) => serde_json::json!({ "ok": true, "report": report }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
+        // Nothing but the wish: the resident finds the card, the version and
+        // the address by itself.
+        Some("nvidia_install") => {
+            let result = admin
+                .restore_point_if_on(&point("prima del driver NVIDIA"))
+                .and_then(|_| {
+                    crate::drivers::nvidia_install(|step| working_on(Some(step)))
+                        .map_err(AdminError::Failed)
+                });
+            working_on(None);
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
         // Only instance IDs, and only those that are phantoms when it runs
         // (`devices::remove` lists them again); at most `AT_ONCE`.
         Some("devices_remove") => {
@@ -300,6 +335,12 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "repair" => Repair::from_key(request.get("repair")?.as_str()?)?
             .key()
             .into(),
+        "drivers_install" => request
+            .get("updates")
+            .and_then(|updates| updates.as_array())
+            .map_or(0, Vec::len)
+            .into(),
+        "nvidia_install" => "NVIDIA".into(),
         "devices_remove" => request
             .get("ids")
             .and_then(|ids| ids.as_array())
@@ -3029,6 +3070,12 @@ mod audit_tests {
             r#"{"ok":false,"err":"x"}"#,
         )
         .unwrap();
+        let drivers = line(
+            r#"{"kind":"drivers_install","updates":[{"id":"x","revision":1}]}"#,
+            r#"{"ok":true}"#,
+        )
+        .unwrap();
+        assert_eq!(drivers["what"], 1);
         assert_eq!(cleanup["ok"], false);
         assert_eq!(cleanup["from"], "");
         assert!(!cleanup["what"].to_string().contains("bogus"));

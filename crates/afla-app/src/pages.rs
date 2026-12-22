@@ -189,13 +189,14 @@ impl Page {
 
     pub fn planned_version(self) -> &'static str {
         match self {
-            Page::Monitor | Page::Hardware => "0.3",
+            Page::Monitor => "0.4",
             Page::Tasks => "0.4",
             Page::Power => "0.5",
             Page::Personalize | Page::Debloat => "0.6",
             Page::Diagnostics => "0.8",
             Page::Dashboard
             | Page::Processes
+            | Page::Hardware
             | Page::Services
             | Page::Optimize
             | Page::Network
@@ -388,14 +389,9 @@ impl Page {
             ),
             Page::Hardware => p(
                 "Hardware",
-                "Componenti e driver",
-                "La scheda completa del tuo PC: processore, scheda video, memoria, scheda madre, BIOS, dischi e periferiche.",
-                [
-                    "Dettagli di CPU, GPU, RAM e scheda madre",
-                    "Salute e temperature dei dischi",
-                    "Elenco dei driver con versione e data",
-                    "Benchmark e storico dei risultati",
-                ],
+                "Monitor e driver",
+                "",
+                [""; 4],
             ),
         }
     }
@@ -562,14 +558,9 @@ impl Page {
             ),
             Page::Hardware => p(
                 "Hardware",
-                "Components and drivers",
-                "The full spec sheet of your PC: processor, graphics card, memory, motherboard, BIOS, drives and devices.",
-                [
-                    "CPU, GPU, RAM and motherboard details",
-                    "Drive health and temperatures",
-                    "Driver list with version and date",
-                    "Benchmarks and result history",
-                ],
+                "Monitors and drivers",
+                "",
+                [""; 4],
             ),
         }
     }

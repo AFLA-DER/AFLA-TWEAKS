@@ -1246,6 +1246,8 @@ pub struct InternetPermissions {
     pub icons: Consent,
     /// Cloudflare's speed test and the DNS servers compared (since 0.3.0).
     pub network: Consent,
+    /// Windows Update and NVIDIA, asked about drivers (since 0.3.0).
+    pub drivers: Consent,
 }
 
 /// Which permission a box or a button asks for.
@@ -1254,6 +1256,7 @@ pub enum InternetUse {
     Programs,
     Icons,
     Network,
+    Drivers,
 }
 
 impl InternetPermissions {
@@ -1262,6 +1265,7 @@ impl InternetPermissions {
             InternetUse::Programs => self.programs,
             InternetUse::Icons => self.icons,
             InternetUse::Network => self.network,
+            InternetUse::Drivers => self.drivers,
         }
     }
 
@@ -1270,6 +1274,7 @@ impl InternetPermissions {
             InternetUse::Programs => self.programs = consent,
             InternetUse::Icons => self.icons = consent,
             InternetUse::Network => self.network = consent,
+            InternetUse::Drivers => self.drivers = consent,
         }
     }
 }

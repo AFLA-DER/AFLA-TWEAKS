@@ -7,6 +7,7 @@ mod backup_page;
 mod cleanup_page;
 mod coming_soon;
 mod downloads;
+mod drivers_page;
 mod hardware_page;
 mod home;
 mod i18n;

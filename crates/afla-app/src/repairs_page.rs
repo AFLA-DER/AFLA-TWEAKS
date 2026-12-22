@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::AflaApp;
+use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
 use crate::i18n::tools::tools;
 use crate::pages::Page;
@@ -259,51 +259,21 @@ pub fn dialog(
     let repair = app.repairs.ask?;
     let texts = &tools(cx).repairs;
     let text = texts.of(repair);
-    let close = |this: &mut AflaApp, _: &ClickEvent, _: &mut Window, cx: &mut Context<AflaApp>| {
-        this.repairs.close_dialog();
-        cx.notify();
-    };
-    let panel = card(&p)
-        .id("repair-dialog")
-        .role(Role::Dialog)
-        .w(size_px(520.))
-        .max_w(relative(0.92))
-        .occlude()
-        .gap_4()
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(icon_badge(icon(repair), p.red, 40., &p))
-                .child(section_title(text.title)),
-        )
-        .children(text.warning.map(|warning| body_text(warning, &p)))
-        .child(
-            h_flex()
-                .gap_2()
-                .justify_end()
-                .child(button(
-                    "repair-no",
-                    tr.cancel,
-                    None,
-                    ButtonKind::Secondary,
-                    cx.listener(close),
-                    ui,
-                    cx,
-                ))
-                .child(button(
-                    "repair-yes",
-                    texts.yes,
-                    Some(IconName::Wrench),
-                    ButtonKind::Danger,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| start(this, repair, false, cx)),
-                    ui,
-                    cx,
-                )),
-        );
-    Some(crate::app::modal(
-        "repair-backdrop",
-        panel,
-        cx.listener(close),
+    Some(crate::app::ask(
+        Question {
+            id: "repair",
+            icon: icon(repair),
+            title: text.title.into(),
+            yes: texts.yes.into(),
+            kind: ButtonKind::Danger,
+        },
+        body_text(text.warning.unwrap_or_default(), &p),
+        |this| {
+            this.repairs.close_dialog();
+        },
+        move |this, cx| start(this, repair, false, cx),
+        ui,
+        tr,
+        cx,
     ))
 }

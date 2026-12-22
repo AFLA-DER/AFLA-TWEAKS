@@ -6,6 +6,7 @@
 pub mod backup;
 pub mod changelog;
 pub mod cleanup;
+pub mod drivers;
 pub mod easing;
 pub mod emergency_kit;
 pub mod format;

@@ -887,7 +887,10 @@ fn permissions_section(
     let net_programs = consent(InternetUse::Programs, "perm-net-programs");
     let net_icons = consent(InternetUse::Icons, "perm-net-icons");
     let net_test = consent(InternetUse::Network, "perm-net-test");
-    let network = &crate::i18n::tools::tools(cx).network;
+    let net_drivers = consent(InternetUse::Drivers, "perm-net-drivers");
+    let crate::i18n::tools::Tools {
+        network, drivers, ..
+    } = crate::i18n::tools::tools(cx);
     let folder = button(
         "permissions-open-folder",
         tr.open_folder,
@@ -965,6 +968,13 @@ fn permissions_section(
             network.consent_title,
             network.consent,
             net_test,
+            false,
+        ))
+        .child(line(
+            IconName::Cpu,
+            drivers.consent_title,
+            drivers.consent,
+            net_drivers,
             false,
         ))
         .child(line(

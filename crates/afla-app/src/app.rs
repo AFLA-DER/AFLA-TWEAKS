@@ -43,7 +43,7 @@ use crate::widgets::{
 use crate::{backup_page, coming_soon, home, optimize_page, settings_page};
 pub(crate) use autoscroll::scroll_list;
 pub(crate) use title_bar::TitlePanel;
-pub(crate) use title_bar::modal;
+pub(crate) use title_bar::{Question, ask, modal};
 use welcome::WelcomeStep;
 pub(crate) use welcome::update_choices;
 
@@ -338,6 +338,7 @@ pub struct AflaApp {
     pub(crate) optimize: crate::optimize_page::OptimizeState,
     /// The Hardware page: the monitors and their refresh rate.
     pub(crate) hardware: crate::hardware_page::HardwareState,
+    pub(crate) drivers: crate::drivers_page::DriversState,
     /// The protected copy (Settings › Permissions): None when this PC or this
     /// copy of the app can't use it (or not checked yet), else whether it is on.
     pub(crate) protected: Option<bool>,
@@ -1069,6 +1070,7 @@ impl AflaApp {
             repairs: Default::default(),
             storage: Default::default(),
             network: Default::default(),
+            drivers: Default::default(),
             service_query,
             sched_panel: None,
             sched_fields,
@@ -1440,7 +1442,10 @@ impl AflaApp {
         self.autoscroll = None;
         match page {
             Page::Backup => self.backups = list_backups(),
-            Page::Hardware => self.hardware.refresh(),
+            Page::Hardware => {
+                self.hardware.refresh();
+                self.drivers.asked = false;
+            }
             Page::Optimize => self.refresh_tweaks(),
             Page::Services => self.services.asked = false,
             Page::Repairs => self.repairs.asked = false,
@@ -1469,6 +1474,7 @@ impl AflaApp {
             Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             Page::Storage => crate::storage_page::dialog(self, ui, tr, cx),
+            Page::Hardware => crate::drivers_page::dialog(self, ui, tr, cx),
             _ => None,
         }
     }
@@ -1699,6 +1705,11 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.page == Page::Storage && self.storage.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Hardware && self.drivers.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2704,7 +2715,7 @@ impl Render for AflaApp {
                 Page::Backup => backup_page::render(self, &ui, tr, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
-                Page::Hardware => crate::hardware_page::render(self, &ui, tr, cx),
+                Page::Hardware => crate::hardware_page::render(self, &ui, tr, s, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, &ui, s, cx),

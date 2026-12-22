@@ -709,7 +709,9 @@ fn consent_texts(
     s: Settings,
     cx: &App,
 ) -> (&'static str, &'static str) {
-    let network = &crate::i18n::tools::tools(cx).network;
+    let crate::i18n::tools::Tools {
+        network, drivers, ..
+    } = crate::i18n::tools::tools(cx);
     let pro = s.mode == UiMode::Pro;
     match what {
         InternetUse::Programs => (
@@ -729,6 +731,7 @@ fn consent_texts(
             },
         ),
         InternetUse::Network => (network.consent_title, network.consent),
+        InternetUse::Drivers => (drivers.consent_title, drivers.consent),
     }
 }
 
@@ -738,6 +741,7 @@ pub(crate) fn ask_once(app: &mut AflaApp, what: InternetUse, s: Settings, cx: &m
         InternetUse::Programs => "programs",
         InternetUse::Icons => "icons",
         InternetUse::Network => "network",
+        InternetUse::Drivers => "drivers",
     };
     if s.internet.get(what) == Consent::Unasked
         && app.programs.consent_for.is_none()
@@ -789,6 +793,7 @@ pub(crate) fn consent_card(
                 InternetUse::Programs => "net-allow-programs",
                 InternetUse::Icons => "net-allow-icons",
                 InternetUse::Network => "net-allow-network",
+                InternetUse::Drivers => "net-allow-drivers",
             },
             tr.net_allow,
             Some(IconName::Check),
