@@ -475,10 +475,10 @@ fn work(
             .into_iter()
             .map(|(folder, again)| (storage::list(&folder).ok(), folder, again))
             .collect();
-        (result, touched, paths.len())
+        (result, touched, paths)
     });
     cx.spawn(async move |this, cx| {
-        let (result, touched, count) = task.await;
+        let (result, touched, paths) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.storage.busy = false;
             for (items, folder, again) in &touched {
@@ -487,14 +487,14 @@ fn work(
                 }
             }
             if job == Job::Move && result == Ok(true) {
-                // Unless something else was copied in the meantime.
-                let moved = std::mem::take(&mut this.storage.cut);
-                if file_clipboard::get().is_some_and(|(paths, cut)| cut && paths == moved) {
+                this.storage.cut.retain(|path| !paths.contains(path));
+                // Unless something else was copied or cut in the meantime.
+                if file_clipboard::get().is_some_and(|(now, cut)| cut && now == paths) {
                     file_clipboard::clear();
                 }
             }
             tell(
-                result.map(|done| done.then_some(count)),
+                result.map(|done| done.then_some(paths.len())),
                 match job {
                     Job::Copy => 0,
                     Job::Move => 1,
@@ -541,6 +541,9 @@ fn tell(result: Result<Option<usize>, String>, done: usize, cx: &mut Context<Afl
 }
 
 fn paste(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.storage.busy {
+        return;
+    }
     // From here or from File Explorer: the clipboard is the same.
     let Some((paths, cut)) = file_clipboard::get() else {
         return;
@@ -1037,9 +1040,15 @@ fn act(app: &mut AflaApp, what: Act, window: &mut Window, cx: &mut Context<AflaA
         Act::Unselect => app.storage.tab_mut().selected.clear(),
         Act::Refresh => measure(app, cx),
         Act::Properties => {
-            if let Err(error) = storage::properties(&tab.chosen_or_folder()[0]) {
-                tell(Err(error), 0, cx);
-            }
+            let path = tab.chosen_or_folder()[0].clone();
+            // On this thread but after this update: Windows can call the
+            // window back before it returns.
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = storage::properties(&path) {
+                    let _ = this.update(cx, |_, cx| tell(Err(error), 0, cx));
+                }
+            })
+            .detach();
         }
         Act::Up => {
             if let Some(parent) = tab.folder.parent() {
