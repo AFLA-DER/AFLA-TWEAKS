@@ -17,6 +17,7 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, modal};
 use crate::i18n::Tr;
+use crate::i18n::uninstall as text;
 use crate::programs_page::{chosen_list, chosen_mut, order_panel, request_install, updatable_ids};
 use crate::theme::Palette;
 use crate::widgets::{
@@ -199,8 +200,7 @@ pub fn floating_bar(
             Some(IconName::Trash),
             ButtonKind::Danger,
             cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.programs.popup = Some(ProgramsPopup::Uninstall);
-                cx.notify();
+                crate::uninstall_open::ask(this, cx);
             }),
             ui,
             cx,
@@ -334,6 +334,7 @@ fn uninstall_question(
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
+    let at = crate::i18n::at(cx);
     let chosen = &app.programs.chosen_installed;
     let title = match chosen.iter().next() {
         Some((_, name)) if chosen.len() == 1 => tr.uninstall_title_one.replace("{name}", name),
@@ -364,6 +365,41 @@ fn uninstall_question(
                 .child(div().text_sm().child(name.to_string())),
         );
     }
+    // In red, with the shield: what the user should know before going on.
+    let warning = |text: String| {
+        h_flex()
+            .gap_2()
+            .items_start()
+            .child(
+                Icon::new(IconName::ShieldAlert)
+                    .size(size_px(16.))
+                    .text_color(p.red),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(p.red_text)
+                    .child(text),
+            )
+    };
+    let still_open = &app.programs.still_open;
+    let running = still_open.names().map(|names| {
+        let text = if still_open.stuck {
+            text::STUCK
+        } else {
+            text::STILL_OPEN
+        };
+        text[at].replace("{names}", &names)
+    });
+    let go = if still_open.closing {
+        text::CLOSING[at]
+    } else if running.is_some() && !still_open.stuck {
+        text::CLOSE_AND_GO[at]
+    } else {
+        tr.programs_uninstall
+    };
     let find = !crate::settings_store::settings(cx).programs.skip_leftovers;
     let find_box = h_flex()
         .id("programs-uninstall-find")
@@ -421,28 +457,12 @@ fn uninstall_question(
         .child(names)
         .child(div().text_sm().text_color(p.muted).child(tr.uninstall_text))
         .when(!needed.is_empty(), |panel| {
-            panel.child(
-                h_flex()
-                    .gap_2()
-                    .items_start()
-                    .child(
-                        Icon::new(IconName::ShieldAlert)
-                            .size(size_px(16.))
-                            .text_color(p.red),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .text_color(p.red_text)
-                            .child(
-                                tr.uninstall_system_warning
-                                    .replace("{names}", &needed.join(", ")),
-                            ),
-                    ),
-            )
+            panel.child(warning(
+                tr.uninstall_system_warning
+                    .replace("{names}", &needed.join(", ")),
+            ))
         })
+        .children(running.map(warning))
         .child(find_box)
         .child(
             h_flex()
@@ -460,12 +480,10 @@ fn uninstall_question(
                 ))
                 .child(button(
                     "programs-uninstall-go",
-                    tr.programs_uninstall,
+                    go,
                     Some(IconName::Trash),
                     ButtonKind::Danger,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        crate::programs_page::start_install(this, InstallKind::Uninstall, cx);
-                    }),
+                    cx.listener(|this, _: &ClickEvent, _, cx| crate::uninstall_open::go(this, cx)),
                     ui,
                     cx,
                 )),

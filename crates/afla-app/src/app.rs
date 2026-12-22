@@ -1223,9 +1223,7 @@ impl AflaApp {
             }
             Some("filter") => app.programs.filter_open = true,
             Some("leftovers") => app.programs.leftovers = crate::leftovers::example(),
-            Some("uninstall") => {
-                app.programs.popup = Some(crate::programs_bar::ProgramsPopup::Uninstall)
-            }
+            Some("uninstall") => crate::uninstall_open::ask(&mut app, cx),
             Some("later-custom") => {
                 app.programs.later.pick = crate::programs_bar::LaterPick::Custom;
                 app.programs.later.notice = true;

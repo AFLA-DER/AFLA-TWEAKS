@@ -49,6 +49,7 @@ mod tasks_page;
 mod theme;
 mod tray_menu;
 mod tray_requests;
+mod uninstall_open;
 mod updates;
 mod whats_new;
 mod widgets;

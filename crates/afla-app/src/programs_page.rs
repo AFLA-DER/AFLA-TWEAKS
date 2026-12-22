@@ -59,6 +59,10 @@ const ICON_WORKERS: usize = 4;
 const TILE_COLUMNS: u16 = 3;
 /// Results shown before "Show all".
 const RESULTS_SHOWN: usize = 12;
+/// How many times Windows is asked whether an uninstalled program is gone, and
+/// how long after each other.
+const REMOVED_ASKS: u8 = 4;
+const REMOVED_AGAIN: Duration = Duration::from_secs(5);
 /// Installed programs per row in the Grid and Tiles layouts, at most (fewer
 /// when they would get too thin).
 const INSTALLED_GRID_COLUMNS: u16 = 4;
@@ -109,6 +113,11 @@ pub struct Programs {
     /// What is open over the page: "Later…", "Order and mode" or the
     /// uninstall question.
     pub(crate) popup: Option<ProgramsPopup>,
+    /// The programs of the uninstall question that are open now.
+    pub(crate) still_open: crate::uninstall_open::StillOpen,
+    /// Uninstalled in this run (ids), and how many more times Windows is asked
+    /// whether they are gone: some uninstallers finish after they say so.
+    removed: HashMap<String, u8>,
     /// The choices in "Later…".
     pub(crate) later: LaterDraft,
     /// What this run of the queue did, for its notifications: kind, name, ok.
@@ -259,7 +268,14 @@ fn ask_installed(cx: &mut Context<AflaApp>) {
         let result = task.await;
         let _ = this.update(cx, |this, cx| {
             match result {
-                Ok(list) => {
+                Ok(mut list) => {
+                    if still_leaving(&mut list, &mut this.programs.removed) {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(REMOVED_AGAIN).await;
+                            let _ = this.update(cx, |_, cx| ask_installed(cx));
+                        })
+                        .detach();
+                    }
                     let index = InstalledIndex::new(&list);
                     prune_icon_cache(index.ids(), &this.programs.icons);
                     this.programs.installed = Some(index);
@@ -272,6 +288,27 @@ fn ask_installed(cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Leaves out of the list what was just uninstalled and Windows still names;
+/// says whether to ask again. Still there after the last time: it stays, since
+/// it really is installed.
+fn still_leaving(list: &mut Vec<InstalledPackage>, removed: &mut HashMap<String, u8>) -> bool {
+    removed.retain(|id, asks| {
+        *asks = asks.saturating_sub(1);
+        *asks > 0 && list.iter().any(|package| package.id == *id)
+    });
+    list.retain(|package| !removed.contains_key(&package.id));
+    !removed.is_empty()
+}
+
+/// Takes an uninstalled program off the list at once, before Windows is asked.
+fn forget_installed(app: &mut AflaApp, id: &str, cx: &mut Context<AflaApp>) {
+    let programs = &mut app.programs;
+    programs.installed_list.retain(|package| package.id != id);
+    programs.installed = Some(InstalledIndex::new(&programs.installed_list));
+    programs.removed.insert(id.to_string(), REMOVED_ASKS);
+    cx.notify();
 }
 
 // ---------------------------------------------------------------- Installing
@@ -544,6 +581,11 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 }
             }
             let ok = cx.update(|cx| finish(&job, result, cx));
+            let _ = this.update(cx, |this, cx| match kind {
+                InstallKind::Uninstall if ok => forget_installed(this, &job.id, cx),
+                // Installed again: it belongs in the list.
+                _ => drop(this.programs.removed.remove(&job.id)),
+            });
             if let Some(search) = search {
                 let id = job.id.clone();
                 if ok {
@@ -3070,4 +3112,37 @@ fn select_all_button(
         ui,
         cx,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HashMap, InstalledPackage, still_leaving};
+
+    #[test]
+    fn an_uninstalled_program_stays_out_while_windows_still_names_it() {
+        let package = |id: &str| InstalledPackage {
+            name: id.into(),
+            id: id.into(),
+            version: String::new(),
+            available: None,
+            origin: afla_core::winget::Origin::Winget,
+            system: false,
+            publisher: String::new(),
+        };
+        let both = || vec![package("Uno"), package("Due")];
+        let mut removed = HashMap::from([("Uno".to_string(), 3)]);
+        for _ in 0..2 {
+            let mut list = both();
+            assert!(still_leaving(&mut list, &mut removed));
+            assert_eq!(list, [package("Due")]);
+        }
+        // Still there: it was not uninstalled after all.
+        let mut list = both();
+        assert!(!still_leaving(&mut list, &mut removed));
+        assert_eq!(list, both());
+        // Gone at the first look: nothing more to ask.
+        let mut removed = HashMap::from([("Uno".to_string(), 3)]);
+        assert!(!still_leaving(&mut vec![package("Due")], &mut removed));
+        assert!(removed.is_empty());
+    }
 }

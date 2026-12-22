@@ -165,6 +165,19 @@ pub fn entry_for<'a>(name: &str, installed: &'a [InstalledApp]) -> Option<&'a In
         })
 }
 
+/// Windows' entry of the program `id` (WinGet's id) called `name`: its own
+/// for "ARP\…" ids, else one of the same name.
+pub fn windows_entry<'a>(
+    id: &str,
+    name: &str,
+    installed: &'a [InstalledApp],
+) -> Option<&'a InstalledApp> {
+    installed
+        .iter()
+        .find(|app| app.arp_id.eq_ignore_ascii_case(id))
+        .or_else(|| entry_for(name, installed))
+}
+
 /// Whether Windows still lists the program `id` (WinGet's id) called
 /// `name`: its own entry for "ARP\…" ids, its package for "MSIX\…", an
 /// entry of the same name for WinGet's ids.
@@ -185,11 +198,7 @@ pub fn still_installed(id: &str, name: &str) -> bool {
 /// once it is gone. Windows' own entries ("ARP\…") are found exactly.
 pub fn search_for(id: &str, name: &str) -> Search {
     let installed = afla_system::installed::every_entry();
-    let entry = installed
-        .iter()
-        .find(|app| app.arp_id.eq_ignore_ascii_case(id))
-        .or_else(|| entry_for(name, &installed));
-    match entry {
+    match windows_entry(id, name, &installed) {
         Some(app) => Search::new(app, &installed),
         None => Search::by_name(name, &installed),
     }

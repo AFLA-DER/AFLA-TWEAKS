@@ -254,6 +254,42 @@ pub fn package_folder(full_name: &str) -> Option<PathBuf> {
     imp::package_root(full_name).map(PathBuf::from)
 }
 
+/// The programs open now, services and this app left out: number and file.
+pub fn running_now() -> Vec<(u32, PathBuf)> {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let session = crate::resident::current_session();
+    let own = std::env::current_exe().unwrap_or_default();
+    system
+        .processes()
+        .iter()
+        .filter_map(|(pid, process)| Some((pid.as_u32(), process.exe()?.to_path_buf())))
+        .filter(|(pid, exe)| *exe != own && crate::resident::session_of(*pid) == Some(session))
+        .collect()
+}
+
+/// Those of `running` whose file is in a program's folder. Not those of
+/// `others`, programs with a folder of their own in there (Steam's games).
+pub fn running_in(
+    folder: &std::path::Path,
+    others: &[PathBuf],
+    running: &[(u32, PathBuf)],
+) -> Vec<(u32, PathBuf)> {
+    use afla_core::processes::is_inside;
+    running
+        .iter()
+        .filter(|(_, exe)| {
+            is_inside(exe, folder)
+                && !others
+                    .iter()
+                    .any(|other| is_inside(other, folder) && is_inside(exe, other))
+        })
+        .cloned()
+        .collect()
+}
+
 /// The bytes of all a folder holds, links (junctions) not followed; Steam's
 /// games are left out of Steam's own folder, they have their own rows. On
 /// Windows the size of each file comes with the folder's listing (no file is
@@ -555,6 +591,43 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_s_processes_are_those_of_its_folder() {
+        let running: Vec<(u32, PathBuf)> = [
+            (10, r"C:\Program Files (x86)\Steam\steam.exe"),
+            (
+                11,
+                r"c:\program files (x86)\steam\bin\cef\steamwebhelper.exe",
+            ),
+            (
+                12,
+                r"C:\Program Files (x86)\Steam\steamapps\common\Gioco\gioco.exe",
+            ),
+            (13, r"C:\Program Files (x86)\SteamTools\tools.exe"),
+        ]
+        .map(|(pid, exe)| (pid, PathBuf::from(exe)))
+        .into();
+        let steam = PathBuf::from(r"C:\Program Files (x86)\Steam");
+        let game = steam.join(r"steamapps\common\Gioco");
+        let found = |folder: &PathBuf| -> Vec<u32> {
+            running_in(folder, &[steam.clone(), game.clone()], &running)
+                .into_iter()
+                .map(|(pid, _)| pid)
+                .collect()
+        };
+        assert_eq!(found(&steam), [10, 11]);
+        assert_eq!(found(&game), [12]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_runs_now_is_this_session_s_and_not_this_app() {
+        let running = running_now();
+        assert!(!running.is_empty());
+        let own = std::process::id();
+        assert!(running.iter().all(|(pid, _)| *pid != own));
+    }
 
     #[test]
     fn reads_the_icon_value() {

@@ -775,7 +775,12 @@ pub fn pipe_suffix() -> &'static str {
 /// The Windows session this process runs in.
 pub fn current_session() -> u32 {
     // It can't fail for the process itself.
-    imp::session_id().unwrap_or(0)
+    session_of(std::process::id()).unwrap_or(0)
+}
+
+/// The Windows session a process runs in: services have one of their own.
+pub(crate) fn session_of(pid: u32) -> Option<u32> {
+    imp::session_id(pid)
 }
 
 /// The resident's pipe for `sid` in this session.
@@ -2629,11 +2634,11 @@ mod imp {
         Ok(available)
     }
 
-    pub fn session_id() -> Option<u32> {
+    pub fn session_id(pid: u32) -> Option<u32> {
         use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
         let mut session = 0u32;
         // SAFETY: the out value lives for the call.
-        unsafe { ProcessIdToSessionId(std::process::id(), &mut session) }.ok()?;
+        unsafe { ProcessIdToSessionId(pid, &mut session) }.ok()?;
         Some(session)
     }
 
@@ -3189,7 +3194,7 @@ mod imp {
     pub fn is_trusted_client(_pid: u32) -> bool {
         false
     }
-    pub fn session_id() -> Option<u32> {
+    pub fn session_id(_pid: u32) -> Option<u32> {
         None
     }
     pub fn name_held(_name: &str) -> bool {

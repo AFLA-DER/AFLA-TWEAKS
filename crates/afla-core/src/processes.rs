@@ -623,7 +623,8 @@ pub fn is_windows_process(process: &ProcessInfo, windows_dir: &Path) -> bool {
     }
 }
 
-fn is_inside(path: &Path, dir: &Path) -> bool {
+/// Whether a path is somewhere in a folder, in any case (not the folder itself).
+pub fn is_inside(path: &Path, dir: &Path) -> bool {
     let path = path.to_string_lossy().to_lowercase().replace('/', "\\");
     let dir = dir.to_string_lossy().to_lowercase().replace('/', "\\");
     path.strip_prefix(dir.trim_end_matches('\\'))

@@ -16,6 +16,7 @@ pub mod power;
 pub mod tasks;
 pub mod tools;
 pub mod tweaks;
+pub mod uninstall;
 
 /// A text in Italian and in English, for the pages with a file of their own:
 /// `TEXT[at]`, with `at` from `at(cx)`.

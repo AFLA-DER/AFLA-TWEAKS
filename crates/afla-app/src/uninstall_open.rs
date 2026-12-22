@@ -1,0 +1,245 @@
+//! Before uninstalling: which of the chosen programs are open now, and the
+//! button that closes them first. An open program keeps its files busy, and
+//! its uninstaller leaves them behind or gives up.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use afla_core::winget::InstallKind;
+use afla_system::installed::{running_in, running_now};
+use gpui_kit::*;
+
+use crate::app::AflaApp;
+use crate::programs_bar::ProgramsPopup;
+
+/// How long a program has to close by itself, asked as its X does.
+const CLOSE_WITHIN: Duration = Duration::from_secs(8);
+const LOOK_EVERY: Duration = Duration::from_millis(1500);
+
+/// A chosen program: its name, its folder and the other programs' folders.
+#[derive(Clone)]
+struct Place {
+    name: String,
+    folder: PathBuf,
+    others: Vec<PathBuf>,
+}
+
+/// What of one program is open: its processes, number and file.
+#[derive(Clone)]
+struct Open {
+    name: String,
+    processes: Vec<(u32, PathBuf)>,
+}
+
+/// What the uninstall question knows of the programs still open.
+#[derive(Default)]
+pub struct StillOpen {
+    places: Vec<Place>,
+    open: Vec<Open>,
+    /// Looked at least once.
+    known: bool,
+    /// "Uninstall" was clicked before the first look.
+    wanted: bool,
+    /// Being closed now.
+    pub closing: bool,
+    /// Something didn't let itself be closed.
+    pub stuck: bool,
+    /// Looks again while the question is open.
+    look: Option<Task<()>>,
+}
+
+impl StillOpen {
+    /// The open programs' names, ", " between them; none: `None`.
+    pub fn names(&self) -> Option<String> {
+        let names: Vec<&str> = self.open.iter().map(|open| open.name.as_str()).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+}
+
+fn places(chosen: Vec<(String, String)>) -> Vec<Place> {
+    let apps = afla_system::installed::every_entry();
+    let folders: Vec<PathBuf> = apps
+        .iter()
+        .filter_map(afla_system::installed::program_folder)
+        .collect();
+    chosen
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let folder = match id.strip_prefix("MSIX\\") {
+                Some(full_name) => afla_system::installed::package_folder(full_name),
+                None => crate::leftovers::windows_entry(&id, &name, &apps)
+                    .and_then(afla_system::installed::program_folder),
+            }?;
+            Some(Place {
+                name,
+                others: folders.clone(),
+                folder,
+            })
+        })
+        .collect()
+}
+
+fn look(places: &[Place]) -> Vec<Open> {
+    let running = running_now();
+    places
+        .iter()
+        .map(|place| Open {
+            name: place.name.clone(),
+            processes: running_in(&place.folder, &place.others, &running),
+        })
+        .filter(|open| !open.processes.is_empty())
+        .collect()
+}
+
+/// Opens the uninstall question, and keeps looking at what is open while it
+/// is on screen: a program the user closes leaves it by itself.
+pub fn ask(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    app.programs.popup = Some(ProgramsPopup::Uninstall);
+    let chosen: Vec<(String, String)> = app
+        .programs
+        .chosen_installed
+        .iter()
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .collect();
+    let task = cx.spawn(async move |this, cx| {
+        let places = cx
+            .background_executor()
+            .spawn(async move { places(chosen) })
+            .await;
+        loop {
+            let looked = places.clone();
+            let open = cx
+                .background_executor()
+                .spawn(async move { look(&looked) })
+                .await;
+            let goes_on = this.update(cx, |this, cx| {
+                if this.programs.popup != Some(ProgramsPopup::Uninstall) {
+                    return false;
+                }
+                let state = &mut this.programs.still_open;
+                if !state.known {
+                    state.places = places.clone();
+                }
+                state.known = true;
+                state.stuck &= !open.is_empty();
+                state.open = open;
+                if std::mem::take(&mut state.wanted) && state.open.is_empty() {
+                    crate::programs_page::start_install(this, InstallKind::Uninstall, cx);
+                    return false;
+                }
+                cx.notify();
+                true
+            });
+            if !goes_on.unwrap_or(false) {
+                return;
+            }
+            cx.background_executor().timer(LOOK_EVERY).await;
+        }
+    });
+    app.programs.still_open = StillOpen {
+        look: Some(task),
+        ..Default::default()
+    };
+    cx.notify();
+}
+
+/// The question's red button: closes what is open, then uninstalls. What
+/// can't be closed is told, and the next click goes on anyway.
+pub fn go(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let state = &mut app.programs.still_open;
+    if state.closing {
+        return;
+    }
+    if !state.known {
+        state.wanted = true;
+        return;
+    }
+    if state.open.is_empty() || state.stuck {
+        state.look = None;
+        crate::programs_page::start_install(app, InstallKind::Uninstall, cx);
+        return;
+    }
+    state.closing = true;
+    let places = state.places.clone();
+    let task = cx
+        .background_executor()
+        .spawn(async move { close(&places, CLOSE_WITHIN) });
+    cx.spawn(async move |this, cx| {
+        let left = task.await;
+        let _ = this.update(cx, |this, cx| {
+            let state = &mut this.programs.still_open;
+            state.closing = false;
+            state.stuck = !left.is_empty();
+            state.open = left;
+            // Cancelled in the meantime: closed, not uninstalled.
+            if !state.stuck && this.programs.popup == Some(ProgramsPopup::Uninstall) {
+                this.programs.still_open.look = None;
+                crate::programs_page::start_install(this, InstallKind::Uninstall, cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+/// Closes the programs as their X does, ends what is still there after a
+/// while, and gives what stays open.
+fn close(places: &[Place], within: Duration) -> Vec<Open> {
+    let numbers = |open: &[Open]| -> Vec<u32> {
+        let all = open.iter().flat_map(|open| &open.processes);
+        all.map(|(pid, _)| *pid).collect()
+    };
+    let mut open = look(places);
+    afla_system::install::ask_to_close(&numbers(&open));
+    let since = Instant::now();
+    while !open.is_empty() && since.elapsed() < within {
+        std::thread::sleep(Duration::from_millis(400));
+        open = look(places);
+    }
+    for (pid, exe) in open.iter().flat_map(|open| &open.processes) {
+        // What it can't end is still there at the next look.
+        let _ = afla_system::processes::end_pid(*pid, exe);
+    }
+    if !open.is_empty() {
+        std::thread::sleep(Duration::from_millis(700));
+        open = look(places);
+    }
+    open
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    use super::{Place, close, look};
+
+    /// Ends only the copy of ping it starts itself.
+    #[test]
+    fn an_open_program_is_found_and_closed() {
+        let folder = std::env::temp_dir().join(format!("afla-open-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("prova.exe");
+        let ping = afla_system::processes::windows_dir().join(r"System32\PING.EXE");
+        std::fs::copy(ping, &exe).unwrap();
+        let mut child = Command::new(&exe)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let places = [Place {
+            name: "Prova".into(),
+            folder: folder.clone(),
+            others: vec![folder.clone()],
+        }];
+        let open = look(&places);
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].processes, [(child.id(), exe)]);
+        let left = close(&places, Duration::from_millis(500));
+        assert!(left.is_empty());
+        assert!(child.wait().is_ok());
+        assert!(look(&places).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}
