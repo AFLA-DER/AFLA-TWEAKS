@@ -30,10 +30,27 @@ pub fn here(id: TweakId) -> Option<&'static CatalogTweak> {
             cards.push(card.to_string());
         }
     }
-    if cards.is_empty() {
-        cards = crate::network::cards();
-    }
+    // A failed read keeps the card: its original must not be lost.
+    let exists = |card: &str| {
+        let key = tweak.ops[0].path.replace(CARD, card);
+        imp::machine_key_exists(&key).unwrap_or(true)
+    };
+    let cards = cards_to_use(cards, exists, crate::network::cards());
     Some(with_cards(tweak, cards))
+}
+
+/// The kit's cards that Windows still knows; with none of them in the PC now
+/// also those that are, or the tweak would act on cards no longer there.
+fn cards_to_use(
+    mut kit: Vec<String>,
+    exists: impl Fn(&str) -> bool,
+    present: Vec<String>,
+) -> Vec<String> {
+    kit.retain(|card| exists(card));
+    if !kit.iter().any(|card| present.contains(card)) {
+        kit.extend(present);
+    }
+    kit
 }
 
 /// The tweak's values once per card. The catalog is made of texts that last
@@ -321,6 +338,11 @@ mod imp {
         check(status, key)?;
         let _ = unsafe { RegCloseKey(handle) };
         Ok(true)
+    }
+
+    /// Whether a key of `HKEY_LOCAL_MACHINE` is there.
+    pub(crate) fn machine_key_exists(key: &str) -> Result<bool, String> {
+        key_exists_in(HKEY_LOCAL_MACHINE, key)
     }
 
     /// Deletes a key with everything below it; fine if it is not there.
@@ -914,6 +936,24 @@ mod power_tests {
         // The same cards give the same tweak: nothing is made twice.
         assert!(std::ptr::eq(placed, with_cards(tweak, cards())));
         assert!(std::ptr::eq(tweak, with_cards(tweak, Vec::new())));
+    }
+
+    #[test]
+    fn cards_that_left_the_pc_give_way_to_the_new_ones() {
+        let list = |cards: &[&str]| -> Vec<String> {
+            cards.iter().map(|card| card.to_string()).collect()
+        };
+        let known = |card: &str| card != "{gone}";
+        // On: the kit's cards, even with a new one in the PC.
+        let on = cards_to_use(list(&["{a}"]), known, list(&["{a}", "{b}"]));
+        assert_eq!(on, ["{a}"]);
+        // Its card no longer exists, or is unplugged and may come back.
+        let gone = cards_to_use(list(&["{gone}"]), known, list(&["{b}"]));
+        assert_eq!(gone, ["{b}"]);
+        let unplugged = cards_to_use(list(&["{a}"]), known, list(&["{b}"]));
+        assert_eq!(unplugged, ["{a}", "{b}"]);
+        // Never on.
+        assert_eq!(cards_to_use(Vec::new(), known, list(&["{b}"])), ["{b}"]);
     }
 
     /// Reads only: the four tweaks of 22/12/2026 on this PC.

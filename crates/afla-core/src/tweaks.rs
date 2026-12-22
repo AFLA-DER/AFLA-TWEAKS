@@ -843,8 +843,7 @@ pub const CATALOG: [CatalogTweak; 38] = [
         risk: Risk::Medium,
         effect: Effect::NextRestart,
         pro_only: true,
-        // Microsoft KB 948066: 10 packets per millisecond unless changed,
-        // 0xFFFFFFFF for no limit.
+        // 10 unless changed, 0xFFFFFFFF for no limit.
         ops: &[machine(
             r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
             "NetworkThrottlingIndex",

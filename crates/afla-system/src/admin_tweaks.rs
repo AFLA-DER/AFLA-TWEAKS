@@ -398,10 +398,11 @@ mod imp {
             recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
             let [v4, v6] = choice.servers();
             let changed = dns::set(card, Family::V4, &v4)
-                // Only where IPv6 works: elsewhere Windows may refuse.
-                .and_then(|()| match link.dns6.is_empty() {
-                    true => Ok(()),
-                    false => dns::set(card, Family::V6, &v6),
+                // Always, or old IPv6 servers would wait for IPv6 to come
+                // back; without it in use Windows may refuse, and it's fine.
+                .and_then(|()| match dns::set(card, Family::V6, &v6) {
+                    Err(_) if link.dns6.is_empty() => Ok(()),
+                    done => done,
                 })
                 .and_then(|()| in_use(choice));
             let old = before.map(Option::unwrap_or_default);

@@ -677,8 +677,8 @@ static IT: Tools = Tools {
             (
                 "Cambia DNS",
                 [
-                    "C'è un DNS più veloce del tuo. Copia il suo indirizzo e scrivilo nelle impostazioni di rete di Windows.",
-                    "Copia l'indirizzo e impostalo in Windows: Impostazioni di rete, la tua connessione, Assegnazione server DNS, Modifica, Manuale.",
+                    "C'è un DNS più veloce del tuo. Lo trovi in cima all'elenco qui sotto.",
+                    "Nell'elenco qui sotto: in Pro premi Usa. In Base copia l'indirizzo e impostalo in Windows: Impostazioni di rete, la tua connessione, Assegnazione server DNS, Modifica, Manuale.",
                     "Impostalo per interfaccia o nel router. Alcuni DNS filtrano: Quad9 i siti dannosi, AdGuard anche la pubblicità.",
                 ],
             ),
@@ -1196,8 +1196,8 @@ static EN: Tools = Tools {
             (
                 "Change DNS",
                 [
-                    "There is a DNS faster than yours. Copy its address and write it in Windows' network settings.",
-                    "Copy the address and set it in Windows: network settings, your connection, DNS server assignment, Edit, Manual.",
+                    "There is a DNS faster than yours. It is at the top of the list below.",
+                    "In the list below: in Pro press Use. In Base copy the address and set it in Windows: network settings, your connection, DNS server assignment, Edit, Manual.",
                     "Set it per interface or in the router. Some filter: Quad9 malicious sites, AdGuard ads too.",
                 ],
             ),

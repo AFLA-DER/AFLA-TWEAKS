@@ -2,6 +2,8 @@
 //! hand, for IPv4 and IPv6. Only the resident calls `set`.
 
 use crate::tweaks::read_text_in;
+use std::net::IpAddr;
+use std::time::Duration;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::NetworkManagement::IpHelper::{
     DNS_INTERFACE_SETTINGS, DNS_INTERFACE_SETTINGS_VERSION1, DNS_SETTING_IPV6,
@@ -48,10 +50,25 @@ fn guid(card: &str) -> Option<GUID> {
     u128::from_str_radix(&digits, 16).ok().map(GUID::from_u128)
 }
 
+/// The same servers in the same order, however they are written: Windows
+/// accepts commas and spaces, and an IPv6 address has many forms.
+fn same(one: &str, other: &str) -> bool {
+    let list = |servers: &str| -> Vec<Result<IpAddr, String>> {
+        servers
+            .split([',', ' '])
+            .filter(|server| !server.is_empty())
+            .map(|server| server.parse().map_err(|_| server.to_string()))
+            .collect()
+    };
+    list(one) == list(other)
+}
+
 /// Sets the servers of a card, at once and for good; empty: the router's.
-/// What is already so is not touched.
+/// What is already so is not touched, and it is an error (`dns_not_used`) if
+/// Windows says yes but goes on with others.
 pub fn set(card: &str, family: Family, servers: &str) -> Result<(), String> {
-    if fixed(card, family)?.unwrap_or_default() == servers {
+    let done = || fixed(card, family).map(|now| same(&now.unwrap_or_default(), servers));
+    if done()? {
         return Ok(());
     }
     let guid = guid(card).ok_or("not a network card")?;
@@ -69,14 +86,19 @@ pub fn set(card: &str, family: Family, servers: &str) -> Result<(), String> {
     };
     // SAFETY: the text and the settings live until the call returns.
     let status = unsafe { SetInterfaceDnsSettings(guid, &settings) };
-    if status == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!(
+    if status != ERROR_SUCCESS {
+        return Err(format!(
             "DNS: {}",
             windows::core::Error::from(status.to_hresult()).message()
-        ))
+        ));
     }
+    for _ in 0..10 {
+        if done()? {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("dns_not_used".into())
 }
 
 #[cfg(test)]
@@ -93,6 +115,16 @@ mod tests {
         for wrong in ["", "{}", "25e11b6e-98c1-4501-8c23-f19ee14bd7b9", r"{..\x}"] {
             assert_eq!(guid(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn the_same_servers_in_another_form_are_the_same() {
+        assert!(same("1.1.1.1,1.0.0.1", "1.1.1.1 1.0.0.1"));
+        assert!(same("2620:FE::fe", "2620:fe:0:0:0:0:0:fe"));
+        assert!(same("", ""));
+        assert!(!same("1.1.1.1", ""));
+        assert!(!same("1.1.1.1,1.0.0.1", "1.0.0.1,1.1.1.1"));
+        assert!(!same("wrong", "other"));
     }
 
     /// Reads only: Windows' own function and the registry say the same about

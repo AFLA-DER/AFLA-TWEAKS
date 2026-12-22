@@ -1018,6 +1018,9 @@ fn open_detail(id: TweakId) -> Toggle {
 
 // ---------------------------------------------------------------- Apply in one go
 
+/// Never applied in one go: they take something away and only suit some PCs.
+const ONE_BY_ONE: [TweakId; 2] = [TweakId::OverlayPlanes, TweakId::Hibernation];
+
 /// The optimizations "apply in one go" turns on at the chosen level, and
 /// those it skips because the user switched them off.
 fn candidates(
@@ -1029,6 +1032,7 @@ fn candidates(
     let off: Vec<&Row> = rows
         .iter()
         .filter(|row| matches!(row.state, Ok(false)) && row.id.risk().index() <= level)
+        .filter(|row| !ONE_BY_ONE.contains(&row.id))
         .collect();
     let manual = off
         .iter()
@@ -2908,8 +2912,8 @@ fn writes_block(
 #[cfg(test)]
 mod tests {
     use super::{
-        Row, candidates, end_sweep, jump_scroll, listed, on_counts, pinned_cover, scroll_block,
-        sweep_ms,
+        ONE_BY_ONE, Row, candidates, end_sweep, jump_scroll, listed, on_counts, pinned_cover,
+        scroll_block, sweep_ms,
     };
     use afla_core::settings::UiMode;
     use afla_core::tweaks::{TweakFilter, TweakId, TweakJournal};
@@ -3017,6 +3021,13 @@ mod tests {
             assert_eq!(ids, levels[..=level].to_vec());
             assert_eq!(manual, 0);
         }
+    }
+
+    #[test]
+    fn hibernation_and_overlay_planes_are_only_turned_on_by_hand() {
+        let rows = ONE_BY_ONE.map(|id| row(id, Ok(false), false));
+        let journal = TweakJournal::default();
+        assert_eq!(candidates(&rows, &journal, 3, true), (Vec::new(), 0));
     }
 
     #[test]
