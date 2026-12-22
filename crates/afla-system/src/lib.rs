@@ -8,6 +8,7 @@
 pub mod admin_tweaks;
 pub mod atomic_file;
 pub mod browser;
+pub mod clean_driver;
 pub mod cleanup;
 pub mod console;
 pub mod desktop;

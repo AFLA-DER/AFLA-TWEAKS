@@ -307,6 +307,19 @@ pub fn install_nvidia(cx: &App) -> Long {
     send_job(cx, "nvidia_install", fields, true)
 }
 
+/// The clean installation of NVIDIA's driver: gets it ready, or restarts in
+/// safe mode once it is.
+pub fn clean_nvidia(cx: &App, restart: bool) -> Long {
+    let kind = if restart {
+        "driver_clean_restart"
+    } else {
+        "driver_clean_prepare"
+    };
+    let point = format!("{} NVIDIA", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "restore_point": point });
+    send_job(cx, kind, fields, true)
+}
+
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
     send_job(cx, kind, fields, false)
 }
@@ -600,7 +613,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             let title = Repair::from_key(key).map_or(key, |repair| texts.of(repair).title);
             format!("{}: {title}", texts.elsewhere)
         }
-        "drivers_install" | "nvidia_install" => {
+        "drivers_install" | "nvidia_install" | "driver_clean_restart" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
         }
         other => other.to_string(),

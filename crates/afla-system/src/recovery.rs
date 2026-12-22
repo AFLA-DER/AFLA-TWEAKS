@@ -241,6 +241,7 @@ pub fn remove_kit() -> Result<(), String> {
             Err(error) => return Err(format!("{}: {error}", path.display())),
         }
     }
+    crate::clean_driver::remove_folder();
     let _ = std::fs::remove_dir(&dir);
     Ok(())
 }

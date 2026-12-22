@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 afla-core.workspace = true
 png = "0.18"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo.workspace = true
 

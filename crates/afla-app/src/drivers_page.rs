@@ -37,6 +37,10 @@ enum Ask {
     /// Drivers of Windows Update, with the names to show.
     Updates(Vec<UpdateRef>, Vec<String>),
     Nvidia,
+    /// Get the clean installation ready.
+    Clean,
+    /// It is ready: restart in safe mode.
+    Restart,
 }
 
 /// What the resident is doing.
@@ -45,7 +49,9 @@ enum Work {
     Updates,
     /// How many bytes arrived.
     Download(u64),
+    Backup,
     Installer,
+    Restarting,
 }
 
 /// The page's state while the app runs.
@@ -63,6 +69,8 @@ pub struct DriversState {
     latest: Option<Result<Option<Latest>, String>>,
     ask: Option<Ask>,
     work: Option<Work>,
+    /// The clean installation is ready; whether BitLocker is on.
+    prepared: Option<bool>,
     /// How the last installation went, and whether all is well.
     ended: Option<(String, bool)>,
     show_all: bool,
@@ -104,6 +112,15 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 && settings_store::settings(cx).internet.drivers.allowed()
             {
                 check(this, cx);
+            }
+            // And its two questions: AFLA_DEV_CLEAN=prepare or restart.
+            if let Some(ask) = crate::app::dev_env("AFLA_DEV_CLEAN") {
+                this.drivers.prepared = Some(true);
+                this.drivers.ask = Some(if ask == "restart" {
+                    Ask::Restart
+                } else {
+                    Ask::Clean
+                });
             }
             cx.notify();
         });
@@ -166,20 +183,31 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             app.drivers.work = Some(Work::Download(0));
             (crate::resident_link::install_nvidia(cx), true)
         }
+        Ask::Clean => {
+            app.drivers.work = Some(Work::Download(0));
+            (crate::resident_link::clean_nvidia(cx, false), true)
+        }
+        Ask::Restart => {
+            app.drivers.work = Some(Work::Restarting);
+            (crate::resident_link::clean_nvidia(cx, true), false)
+        }
     };
     cx.notify();
     if nvidia {
         follow_download(cx);
         cx.spawn(async move |this, cx| {
             while let Some(step) = job.progress.next().await {
-                if step == "nvidia_install" {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.drivers.work.is_some() {
-                            this.drivers.work = Some(Work::Installer);
-                            cx.notify();
-                        }
-                    });
-                }
+                let work = match step.as_str() {
+                    "nvidia_install" => Work::Installer,
+                    "nvidia_backup" => Work::Backup,
+                    _ => continue,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if this.drivers.work.is_some() {
+                        this.drivers.work = Some(work);
+                        cx.notify();
+                    }
+                });
             }
         })
         .detach();
@@ -196,8 +224,22 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             this.drivers.devices = devices;
             let (text, well) = match result {
                 Err(error) => {
+                    // What was prepared may be gone: the next click starts over.
+                    this.drivers.prepared = None;
                     let error = crate::resident_link::error_text(cx, error);
                     (format!("{}: {error}", texts.failed), false)
+                }
+                // Ready: the second question.
+                Ok(reply) if ask == Ask::Clean => {
+                    this.drivers.prepared = Some(reply["bitlocker"].as_bool() == Some(true));
+                    this.drivers.ask = Some(Ask::Restart);
+                    cx.notify();
+                    return;
+                }
+                Ok(_) if ask == Ask::Restart => {
+                    this.drivers.work = Some(Work::Restarting);
+                    cx.notify();
+                    return;
                 }
                 Ok(_) if nvidia => {
                     let version = this.drivers.nvidia().map(version).unwrap_or_default();
@@ -313,6 +355,8 @@ pub fn blocks(
     let status = match (state.work, state.checking) {
         (Some(Work::Updates), _) => Some(texts.working.to_string()),
         (Some(Work::Installer), _) => Some(texts.installer_open.to_string()),
+        (Some(Work::Backup), _) => Some(texts.backing_up.to_string()),
+        (Some(Work::Restarting), _) => Some(texts.restarting.to_string()),
         (Some(Work::Download(bytes)), _) => {
             let mut text = format!("{} {}", texts.downloading, afla_core::format::bytes(bytes));
             if let Some(Ok(Some(latest))) = &state.latest {
@@ -429,6 +473,24 @@ fn graphics_card(
             cx,
         )
     });
+    let clean = (latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
+        small_button(
+            "drivers-clean",
+            texts.clean_button,
+            None,
+            ButtonKind::Ghost,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.drivers.ask = Some(if this.drivers.prepared.is_some() {
+                    Ask::Restart
+                } else {
+                    Ask::Clean
+                });
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    });
     h_flex()
         .flex_wrap()
         .gap_4()
@@ -465,6 +527,7 @@ fn graphics_card(
             ui,
             cx,
         ))
+        .children(clean)
         .children(install)
 }
 
@@ -673,23 +736,42 @@ pub fn dialog(
     let p = ui.p;
     let texts = &tools(cx).drivers;
     let ask = app.drivers.ask.as_ref()?;
-    let (title, text, names) = match ask {
-        Ask::Updates(_, names) => (texts.ask_updates, texts.ask_updates_text, names.join(", ")),
-        Ask::Nvidia => (texts.ask_nvidia, texts.ask_nvidia_text, String::new()),
+    let (title, text, yes) = match ask {
+        Ask::Updates(..) => (texts.ask_updates, texts.ask_updates_text, texts.install),
+        Ask::Nvidia => (texts.ask_nvidia, texts.ask_nvidia_text, texts.install),
+        Ask::Clean => (texts.ask_clean, texts.ask_clean_text, texts.prepare),
+        Ask::Restart => (texts.ask_restart, texts.ask_restart_text, texts.restart_now),
     };
+    let names = match ask {
+        Ask::Updates(_, names) => names.join(", "),
+        _ => String::new(),
+    };
+    let bitlocker = *ask == Ask::Restart && app.drivers.prepared == Some(true);
     let body = v_flex()
         .gap_3()
         .when(!names.is_empty(), |body| {
             body.child(div().text_sm().child(names))
         })
-        .child(body_text(text, &p));
+        .child(body_text(text, &p))
+        .when(bitlocker, |body| {
+            body.child(
+                div()
+                    .text_sm()
+                    .text_color(p.red_text)
+                    .child(texts.bitlocker_on),
+            )
+        });
     Some(crate::app::ask(
         Question {
             id: "drivers-ask",
             icon: IconName::Cpu,
             title: title.into(),
-            yes: texts.install.into(),
-            kind: ButtonKind::Primary,
+            yes: yes.into(),
+            kind: if *ask == Ask::Restart {
+                ButtonKind::Danger
+            } else {
+                ButtonKind::Primary
+            },
         },
         body,
         |this| {

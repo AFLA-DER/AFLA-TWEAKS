@@ -18,7 +18,11 @@ pub struct Tools {
 }
 
 pub fn tools(cx: &App) -> &'static Tools {
-    match crate::settings_store::settings(cx).language {
+    for_language(crate::settings_store::settings(cx).language)
+}
+
+pub fn for_language(language: Language) -> &'static Tools {
+    match language {
         Language::It => &IT,
         Language::En => &EN,
     }
@@ -230,6 +234,18 @@ pub struct Drivers {
     pub failed: &'static str,
     /// Another program asked the resident for it.
     pub elsewhere: &'static str,
+    pub clean_button: &'static str,
+    pub ask_clean: &'static str,
+    pub ask_clean_text: &'static str,
+    pub prepare: &'static str,
+    pub backing_up: &'static str,
+    pub ask_restart: &'static str,
+    pub ask_restart_text: &'static str,
+    pub bitlocker_on: &'static str,
+    pub restart_now: &'static str,
+    pub restarting: &'static str,
+    /// What is read after the restart, outside the app.
+    pub clean: afla_system::clean_driver::Texts,
 }
 
 static IT: Tools = Tools {
@@ -704,6 +720,30 @@ static IT: Tools = Tools {
         reboot: "Riavvia il PC per finire.",
         failed: "Non riuscito",
         elsewhere: "Installazione di driver",
+        clean_button: "Installazione pulita",
+        ask_clean: "Installazione pulita del driver NVIDIA",
+        ask_clean_text: "Serve solo se il driver dà problemi. L'app scarica e controlla il driver nuovo, copia quello attuale, poi riavvia il PC in modalità provvisoria. Lì, dopo una tua conferma, toglie del tutto il driver NVIDIA e svuota le cache degli shader. Al riavvio successivo si apre il programma di installazione di NVIDIA.\n\nI giochi dovranno ricreare le cache degli shader e le impostazioni del driver tornano quelle di fabbrica. Questa funzione è sperimentale: non è ancora stata provata su un PC reale. Salva prima il tuo lavoro. Servono 10 GB liberi. Per ora non si riavvia niente.",
+        prepare: "Prepara",
+        backing_up: "Copio il driver attuale…",
+        ask_restart: "Riavviare in modalità provvisoria?",
+        ask_restart_text: "È tutto pronto. Salva il lavoro e chiudi i programmi: il PC si riavvia tra 5 secondi. Nella modalità provvisoria lo schermo ha una risoluzione bassa, manca Internet e il PIN può non funzionare: tieni pronta la password del tuo account. Se qualcosa va storto, basta un altro riavvio per tornare a Windows normale.",
+        bitlocker_on: "Questo disco è protetto da BitLocker. La protezione resta sospesa per due riavvii, poi torna da sola: nel frattempo chi ha in mano il PC potrebbe leggere il disco. Tieni a portata la chiave di ripristino (account.microsoft.com/devices/recoverykey).",
+        restart_now: "Riavvia ora",
+        restarting: "Il PC si riavvia tra pochi secondi…",
+        clean: afla_system::clean_driver::Texts {
+            remove: "Togliere ora il driver NVIDIA?\n\nCon Sì l'app elimina il driver e svuota le cache degli shader. Può durare qualche minuto.\nCon No non cambia niente e il PC torna a Windows normale.",
+            removing: "Tolgo il pacchetto",
+            caches: "Svuoto le cache degli shader…",
+            not_removed: "Windows non ha lasciato togliere il driver: non è cambiato niente.\n\nRiavviare ora in Windows normale?",
+            unchanged: "Non è cambiato niente.\n\nRiavviare ora in Windows normale?",
+            restart: "Il vecchio driver è stato tolto.\n\nRiavviare ora in Windows normale? Dopo l'accesso si apre da solo il programma di installazione di NVIDIA.",
+            still_safe: "Windows è ancora in modalità provvisoria: il driver si installa in Windows normale.\n\nRiavviare ora?",
+            no_safe_mode: "Windows non è partito in modalità provvisoria: il driver non è stato toccato. Puoi riprovare da AFLA TWEAKS, pagina Hardware.",
+            installing: "Apro il programma di installazione di NVIDIA. Tra le opzioni scegli \"Personalizzata\" ed \"Esegui un'installazione pulita\". Non chiudere questa finestra.",
+            done: "Il programma di installazione di NVIDIA si è chiuso.\n\nSe il driver è installato, reimposta le tue preferenze nell'app NVIDIA. Al primo avvio i giochi ricreano le cache degli shader e possono andare a scatti per qualche minuto.",
+            not_installed: "Il driver nuovo non è stato installato. Lo schermo funziona con il driver di base di Windows: scarica il driver da nvidia.com/drivers.",
+            backup: "Una copia del driver precedente è nella cartella \"AFLA TWEAKS Ripristino\\Driver\\backup\" del disco di Windows.",
+        },
     },
 };
 
@@ -1174,6 +1214,30 @@ static EN: Tools = Tools {
         reboot: "Restart the PC to finish.",
         failed: "Failed",
         elsewhere: "Driver installation",
+        clean_button: "Clean installation",
+        ask_clean: "Clean installation of the NVIDIA driver",
+        ask_clean_text: "Only needed if the driver gives problems. The app downloads and checks the new driver, copies the current one, then restarts the PC in safe mode. There, after you confirm, it removes the NVIDIA driver completely and empties the shader caches. At the next restart NVIDIA's installer opens.\n\nGames will have to build their shader caches again and the driver's settings go back to factory ones. This feature is experimental: it has not been tried on a real PC yet. Save your work first. It needs 10 GB of free space. Nothing restarts for now.",
+        prepare: "Get ready",
+        backing_up: "Copying the current driver…",
+        ask_restart: "Restart in safe mode?",
+        ask_restart_text: "Everything is ready. Save your work and close your programs: the PC restarts in 5 seconds. In safe mode the screen has a low resolution, there is no Internet and the PIN may not work: have your account's password at hand. If something goes wrong, one more restart brings back normal Windows.",
+        bitlocker_on: "BitLocker protects this drive. The protection is suspended for two restarts, then comes back by itself: meanwhile whoever holds the PC could read the drive. Keep the recovery key at hand (account.microsoft.com/devices/recoverykey).",
+        restart_now: "Restart now",
+        restarting: "The PC restarts in a few seconds…",
+        clean: afla_system::clean_driver::Texts {
+            remove: "Remove the NVIDIA driver now?\n\nWith Yes the app deletes the driver and empties the shader caches. It can take a few minutes.\nWith No nothing changes and the PC goes back to normal Windows.",
+            removing: "Removing the package",
+            caches: "Emptying the shader caches…",
+            not_removed: "Windows didn't let the driver be removed: nothing changed.\n\nRestart in normal Windows now?",
+            unchanged: "Nothing changed.\n\nRestart in normal Windows now?",
+            restart: "The old driver is gone.\n\nRestart in normal Windows now? After you sign in, NVIDIA's installer opens by itself.",
+            still_safe: "Windows is still in safe mode: the driver is installed in normal Windows.\n\nRestart now?",
+            no_safe_mode: "Windows didn't start in safe mode: the driver was not touched. You can try again from AFLA TWEAKS, Hardware page.",
+            installing: "Opening NVIDIA's installer. Among the options pick \"Custom\" and \"Perform a clean installation\". Don't close this window.",
+            done: "NVIDIA's installer closed.\n\nIf the driver is installed, set your preferences again in the NVIDIA app. The first time, games build their shader caches again and may stutter for a few minutes.",
+            not_installed: "The new driver was not installed. The screen works with Windows' basic driver: download the driver from nvidia.com/drivers.",
+            backup: "A copy of the previous driver is in the folder \"AFLA TWEAKS Ripristino\\Driver\\backup\" on the Windows drive.",
+        },
     },
 };
 

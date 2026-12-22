@@ -137,6 +137,7 @@ version = "0.2.1"
 dependencies = [
  "afla-core",
  "png 0.18.1",
+ "serde",
  "serde_json",
  "sysinfo 0.40.4",
  "windows 0.62.2",

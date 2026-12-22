@@ -763,6 +763,18 @@ fn main() {
         let with_kit = all_args.iter().any(|arg| arg == protected::WITH_KIT_ARG);
         std::process::exit(protected::remove(with_kit));
     }
+    // After a restart, the clean installation of the graphics driver goes on
+    // without the window (afla_system::clean_driver).
+    if all_args
+        .iter()
+        .any(|arg| arg == afla_system::clean_driver::ARG)
+    {
+        let language = settings_store::data_dir()
+            .map(|dir| read_settings_capped(&dir.join("settings.json")).language)
+            .unwrap_or_default();
+        let texts = &i18n::tools::for_language(language).drivers.clean;
+        std::process::exit(afla_system::clean_driver::run(texts));
+    }
     if all_args
         .iter()
         .any(|arg| arg == afla_system::resident::REPORT_ARG)

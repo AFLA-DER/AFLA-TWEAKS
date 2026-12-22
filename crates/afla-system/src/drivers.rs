@@ -41,7 +41,7 @@ pub fn devices() -> Vec<Device> {
     devices
 }
 
-fn system32(program: &str) -> PathBuf {
+pub(crate) fn system32(program: &str) -> PathBuf {
     crate::processes::windows_dir()
         .join("System32")
         .join(program)
@@ -140,7 +140,7 @@ pub fn arrived() -> u64 {
 
 /// Downloads NVIDIA's latest driver in the protected folder and checks that
 /// NVIDIA signed it. Nothing stays when it fails.
-fn nvidia_package() -> Result<PathBuf, String> {
+pub(crate) fn nvidia_package() -> Result<(), String> {
     let card = devices()
         .into_iter()
         .find(|device| device.vendor() == Some(Vendor::Nvidia) && device.display)
@@ -151,15 +151,11 @@ fn nvidia_package() -> Result<PathBuf, String> {
     crate::recovery::secure_folder(&crate::recovery::kit_dir())?;
     crate::recovery::secure_folder(folder)?;
     let _ = std::fs::remove_file(&file);
-    let done = download(&latest.download, &file).and_then(|()| {
-        crate::signature::signed_by(&file, NVIDIA)
-            .then_some(())
-            .ok_or_else(|| "the file is not signed by NVIDIA".into())
-    });
+    let done = download(&latest.download, &file).and_then(|()| check_package());
     if done.is_err() {
         discard_package();
     }
-    done.map(|()| file)
+    done
 }
 
 fn download(url: &str, to: &Path) -> Result<(), String> {
@@ -182,7 +178,23 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
     }
 }
 
-fn discard_package() {
+/// Whether the package is there and NVIDIA signed it.
+pub(crate) fn check_package() -> Result<(), String> {
+    crate::signature::signed_by(&package(), NVIDIA)
+        .then_some(())
+        .ok_or_else(|| "the file is not signed by NVIDIA".into())
+}
+
+/// Checks the package once more and opens its installer; ends with it.
+pub(crate) fn run_package() -> Result<(), String> {
+    check_package()?;
+    std::process::Command::new(package())
+        .status()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn discard_package() {
     let file = package();
     let _ = std::fs::remove_file(&file);
     if let Some(folder) = file.parent() {
@@ -195,13 +207,11 @@ fn discard_package() {
 /// `step` tells what it is doing.
 pub fn nvidia_install(step: impl Fn(&'static str)) -> Result<(), String> {
     step("nvidia_download");
-    let file = nvidia_package()?;
+    nvidia_package()?;
     step("nvidia_install");
-    let ended = std::process::Command::new(&file)
-        .status()
-        .map_err(|error| error.to_string());
+    let ended = run_package();
     discard_package();
-    ended.map(|_| ())
+    ended
 }
 
 #[cfg(windows)]

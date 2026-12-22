@@ -233,6 +233,27 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // The clean installation, up to the restart (`clean_driver`).
+        Some(kind @ ("driver_clean_prepare" | "driver_clean_restart")) => {
+            let result = if kind == "driver_clean_restart" {
+                crate::clean_driver::restart_to_remove()
+                    .map(|()| false)
+                    .map_err(AdminError::Failed)
+            } else {
+                admin
+                    .restore_point_if_on(&point("prima del driver NVIDIA"))
+                    .and_then(|_| {
+                        crate::clean_driver::prepare(|step| working_on(Some(step)))
+                            .map_err(AdminError::Failed)
+                    })
+            };
+            working_on(None);
+            let body = match result {
+                Ok(bitlocker) => serde_json::json!({ "ok": true, "bitlocker": bitlocker }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
         // Only instance IDs, and only those that are phantoms when it runs
         // (`devices::remove` lists them again); at most `AT_ONCE`.
         Some("devices_remove") => {
@@ -340,7 +361,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|updates| updates.as_array())
             .map_or(0, Vec::len)
             .into(),
-        "nvidia_install" => "NVIDIA".into(),
+        "nvidia_install" | "driver_clean_restart" => "NVIDIA".into(),
         "devices_remove" => request
             .get("ids")
             .and_then(|ids| ids.as_array())
@@ -1081,6 +1102,11 @@ fn window_exe() -> Option<PathBuf> {
     ))
 }
 
+/// Starts this same program again as administrator: Windows asks the user.
+pub(crate) fn launch_as_admin(parameters: &str) -> Result<(), StartError> {
+    imp::launch(parameters, true).map(|_| ())
+}
+
 /// Starts `exe` with `parameters` as the desktop shell's user, through
 /// Explorer, so never with this process's administrator rights. Runs on a
 /// short thread of its own, which COM needs as a single-threaded apartment.
@@ -1697,6 +1723,7 @@ fn admin_work(work: &Work, inbox: Receiver<Job>, sid: &str, elevated: bool) {
                 crate::services::keep_journal(&journal);
                 working_on(Some("services"));
                 let _ = crate::services::recover(crate::cleanup::stops_service);
+                crate::clean_driver::tidy();
                 working_on(None);
             }
         },
