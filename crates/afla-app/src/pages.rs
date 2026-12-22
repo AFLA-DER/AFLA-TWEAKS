@@ -174,6 +174,7 @@ impl Page {
             Page::Dashboard
                 | Page::Hardware
                 | Page::Cleaner
+                | Page::Storage
                 | Page::Processes
                 | Page::Services
                 | Page::Optimize
@@ -187,7 +188,7 @@ impl Page {
 
     pub fn planned_version(self) -> &'static str {
         match self {
-            Page::Monitor | Page::Storage | Page::Hardware => "0.3",
+            Page::Monitor | Page::Hardware => "0.3",
             Page::Tasks => "0.4",
             Page::Power => "0.5",
             Page::Personalize | Page::Debloat => "0.6",
@@ -201,6 +202,7 @@ impl Page {
             | Page::Backup
             | Page::Logs
             | Page::Cleaner
+            | Page::Storage
             | Page::Settings => "0.0.1",
         }
     }
@@ -299,15 +301,10 @@ impl Page {
                 ],
             ),
             Page::Storage => p(
-                "Spazio disco",
-                "Scopri cosa occupa spazio",
-                "Analizza le unità e mostra le cartelle e i file più pesanti, con ricerca dei duplicati.",
-                [
-                    "Mappa delle cartelle per dimensione",
-                    "File più grandi e duplicati",
-                    "Apri la posizione o sposta nel Cestino",
-                    "Esportazione di un report",
-                ],
+                "Spazio su disco",
+                "Cosa occupa spazio, e i tuoi file",
+                "",
+                [""; 4],
             ),
             Page::Optimize => p(
                 "Ottimizzazione",
@@ -483,15 +480,10 @@ impl Page {
                 ],
             ),
             Page::Storage => p(
-                "Storage",
+                "Disk space",
                 "See what takes up space",
-                "Scans your drives and shows the biggest folders and files, with duplicate search.",
-                [
-                    "Folder map by size",
-                    "Largest files and duplicates",
-                    "Open location or move to Recycle Bin",
-                    "Export a report",
-                ],
+                "",
+                [""; 4],
             ),
             Page::Optimize => p(
                 "Optimization",

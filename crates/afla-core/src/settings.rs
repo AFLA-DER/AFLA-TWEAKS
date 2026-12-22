@@ -615,6 +615,8 @@ pub struct Settings {
     pub programs: ProgramsView,
     /// The Services page: its filters and order (since 0.3.0).
     pub services: crate::services::ServicesView,
+    /// How the Disk space page was left (since 0.3.0).
+    pub storage: crate::storage::StorageView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
     pub optimize_layout: ViewLayout,
     /// The Optimization page's filter and badge names (since 9/12/2026).
@@ -668,6 +670,7 @@ impl Default for Settings {
             processes: ProcessView::default(),
             programs: ProgramsView::default(),
             services: Default::default(),
+            storage: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice::default(),
@@ -874,6 +877,11 @@ mod tests {
             processes: ProcessView {
                 filter: crate::processes::ProcessFilter::NotWindows,
                 ..ProcessView::default()
+            },
+            storage: crate::storage::StorageView {
+                sort: crate::storage::StorageSort::Name,
+                reversed: true,
+                drive: Some('D'),
             },
             services: crate::services::ServicesView {
                 start: Some(crate::services::StartKind::Manual),

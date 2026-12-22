@@ -16,6 +16,19 @@ pub fn bytes(value: u64) -> String {
     }
 }
 
+/// A whole number with a dot every three digits: "1.112.470".
+pub fn count(value: u64) -> String {
+    let digits = value.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push('.');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 /// Formats a percentage: "23%", or "0,4%" below 10.
 pub fn percent(value: f32) -> String {
     if value < 10.0 {
@@ -102,5 +115,15 @@ mod tests {
         assert_eq!(duration(45 * 60), "45 min");
         assert_eq!(duration(3 * 3600 + 12 * 60), "3 h 12 min");
         assert_eq!(duration(2 * 86_400 + 5 * 3600), "2 g 5 h");
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    #[test]
+    fn a_dot_every_three_digits() {
+        for (value, text) in [(0, "0"), (999, "999"), (1_000, "1.000"), (1_112_470, "1.112.470")] {
+            assert_eq!(super::count(value), text);
+        }
     }
 }

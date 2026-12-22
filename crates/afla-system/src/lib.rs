@@ -28,6 +28,7 @@ pub mod session;
 pub mod shortcuts;
 pub mod signature;
 pub mod startup;
+pub mod storage;
 pub mod toast;
 pub mod tray;
 pub mod tweaks;

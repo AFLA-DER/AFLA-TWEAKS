@@ -25,6 +25,7 @@ pub mod services;
 pub mod settings;
 pub mod slider;
 pub mod startup;
+pub mod storage;
 pub mod title_bar;
 pub mod tray;
 pub mod tweaks;

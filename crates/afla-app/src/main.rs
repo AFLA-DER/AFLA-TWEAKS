@@ -36,6 +36,7 @@ mod settings_store;
 mod smooth_scroll;
 mod services_page;
 mod startup_page;
+mod storage_page;
 mod switch;
 mod theme;
 mod tray_menu;

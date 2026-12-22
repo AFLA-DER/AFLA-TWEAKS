@@ -12,6 +12,7 @@ pub type Levels = [&'static str; 3];
 pub struct Tools {
     pub services: Services,
     pub repairs: Repairs,
+    pub storage: Storage,
 }
 
 pub fn tools(cx: &App) -> &'static Tools {
@@ -106,6 +107,44 @@ impl Repairs {
     pub fn of(&self, repair: Repair) -> &RepairText {
         &self.all[repair as usize]
     }
+}
+
+pub struct Storage {
+    pub subtitle: Levels,
+    /// Name, size, modified: the order of `StorageSort`.
+    pub columns: [&'static str; 3],
+    pub free_of: [&'static str; 2],
+    pub measuring: &'static str,
+    /// "N files measured in S s".
+    pub measured: [&'static str; 2],
+    /// Folders this account can't read, after their number.
+    pub denied: &'static str,
+    pub reading: &'static str,
+    pub empty: &'static str,
+    pub unreadable: &'static str,
+    pub refresh: &'static str,
+    pub up: &'static str,
+    pub open: &'static str,
+    pub show: &'static str,
+    pub copy: &'static str,
+    pub cut: &'static str,
+    pub paste: &'static str,
+    pub rename: &'static str,
+    pub delete: &'static str,
+    pub new_folder: &'static str,
+    pub selected: &'static str,
+    /// Why a selection can't be renamed, moved or deleted.
+    pub kept: &'static str,
+    pub working: &'static str,
+    pub cloud: &'static str,
+    pub link: &'static str,
+    pub delete_title: &'static str,
+    pub delete_text: &'static str,
+    pub delete_yes: &'static str,
+    pub bad_name: &'static str,
+    pub failed: &'static str,
+    /// Copied, moved, deleted, renamed, folder made.
+    pub done: [&'static str; 5],
 }
 
 static IT: Tools = Tools {
@@ -334,6 +373,48 @@ static IT: Tools = Tools {
         restart: "Riavvia il PC per finire.",
         elsewhere: "Riparazione",
     },
+    storage: Storage {
+        subtitle: [
+            "Guarda cosa occupa spazio. Doppio clic per entrare in una cartella o aprire un file.",
+            "Il peso di ogni cartella e file, misurato in pochi secondi. Doppio clic per aprire, Ctrl o Maiusc per sceglierne più di uno.",
+            "Lettura parallela con FindFirstFileExW, senza aprire i file. Dimensioni logiche: i collegamenti non sono seguiti, i file di OneDrive solo nel cloud valgono zero, gli hard link (WinSxS) sono contati per ogni nome.",
+        ],
+        columns: ["NOME", "DIMENSIONE", "MODIFICATO"],
+        free_of: ["liberi su", "Unità"],
+        measuring: "Misuro…",
+        measured: ["file misurati in", "s"],
+        denied: "cartelle che Windows non lascia leggere",
+        reading: "Leggo la cartella…",
+        empty: "Questa cartella è vuota.",
+        unreadable: "Non posso leggere questa cartella",
+        refresh: "Misura di nuovo",
+        up: "Cartella superiore",
+        open: "Apri",
+        show: "Mostra in Esplora file",
+        copy: "Copia",
+        cut: "Taglia",
+        paste: "Incolla qui",
+        rename: "Rinomina",
+        delete: "Elimina",
+        new_folder: "Nuova cartella",
+        selected: "Selezionati",
+        kept: "Windows, i programmi o il tuo account usano questa cartella: da qui non si sposta né si elimina. I programmi si tolgono dalla pagina Programmi.",
+        working: "Lavoro in corso…",
+        cloud: "Nel cloud",
+        link: "Collegamento",
+        delete_title: "Spostare nel Cestino?",
+        delete_text: "Puoi rimetterli a posto dal Cestino finché non lo svuoti. Se qualcosa è troppo grande per il Cestino, Windows te lo chiede prima di eliminarlo per sempre.",
+        delete_yes: "Sposta nel Cestino",
+        bad_name: "Windows non accetta questo nome.",
+        failed: "Non riuscito",
+        done: [
+            "Copiato",
+            "Spostato",
+            "Nel Cestino",
+            "Rinominato",
+            "Cartella creata",
+        ],
+    },
 };
 
 static EN: Tools = Tools {
@@ -557,6 +638,48 @@ static EN: Tools = Tools {
         restart: "Restart the PC to finish.",
         elsewhere: "Repair",
     },
+    storage: Storage {
+        subtitle: [
+            "See what takes up space. Double-click to enter a folder or open a file.",
+            "The size of every folder and file, measured in a few seconds. Double-click to open, Ctrl or Shift to pick more than one.",
+            "Parallel reading with FindFirstFileExW, without opening files. Logical sizes: links are not followed, OneDrive files only in the cloud count as zero, hard links (WinSxS) count once per name.",
+        ],
+        columns: ["NAME", "SIZE", "MODIFIED"],
+        free_of: ["free of", "Drive"],
+        measuring: "Measuring…",
+        measured: ["files measured in", "s"],
+        denied: "folders Windows doesn't let you read",
+        reading: "Reading the folder…",
+        empty: "This folder is empty.",
+        unreadable: "I can't read this folder",
+        refresh: "Measure again",
+        up: "Parent folder",
+        open: "Open",
+        show: "Show in File Explorer",
+        copy: "Copy",
+        cut: "Cut",
+        paste: "Paste here",
+        rename: "Rename",
+        delete: "Delete",
+        new_folder: "New folder",
+        selected: "Selected",
+        kept: "Windows, programs or your account use this folder: it can't be moved or deleted from here. Programs are removed from the Programs page.",
+        working: "Working…",
+        cloud: "In the cloud",
+        link: "Link",
+        delete_title: "Move to the Recycle Bin?",
+        delete_text: "You can put them back from the Recycle Bin until you empty it. If something is too big for the Recycle Bin, Windows asks before deleting it for good.",
+        delete_yes: "Move to the Recycle Bin",
+        bad_name: "Windows doesn't accept this name.",
+        failed: "Failed",
+        done: [
+            "Copied",
+            "Moved",
+            "In the Recycle Bin",
+            "Renamed",
+            "Folder made",
+        ],
+    },
 };
 
 #[cfg(test)]
@@ -573,6 +696,7 @@ mod tests {
                 services.start_text,
                 services.undo_text,
                 tools.repairs.subtitle,
+                tools.storage.subtitle,
             ]
             .into_iter()
             .chain(repairs)

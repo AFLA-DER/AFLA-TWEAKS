@@ -175,12 +175,12 @@ enum SearchPlace {
 }
 
 pub struct AflaApp {
-    page: Page,
+    pub(crate) page: Page,
     /// Samples the system; kept alive here, read through its subscription.
     _monitor: Entity<Monitor>,
     processes: Entity<ProcessesPage>,
     /// Receives Ctrl+K when nothing else has the keyboard.
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
     /// Clickable element under the mouse, for the red glow.
     pub(crate) hover: Hover,
     /// The floating menu is open (Floating mode only).
@@ -359,6 +359,7 @@ pub struct AflaApp {
     /// The Services page and its search box.
     pub(crate) services: crate::services_page::ServicesState,
     pub(crate) repairs: crate::repairs_page::RepairsState,
+    pub(crate) storage: crate::storage_page::StorageState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
@@ -1065,6 +1066,7 @@ impl AflaApp {
             startup_query,
             services: Default::default(),
             repairs: Default::default(),
+            storage: Default::default(),
             service_query,
             sched_panel: None,
             sched_fields,
@@ -1440,6 +1442,7 @@ impl AflaApp {
             Page::Optimize => self.refresh_tweaks(),
             Page::Services => self.services.asked = false,
             Page::Repairs => self.repairs.asked = false,
+            Page::Storage => self.storage.asked = false,
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
@@ -1462,6 +1465,7 @@ impl AflaApp {
         match self.page {
             Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
+            Page::Storage => crate::storage_page::dialog(self, ui, tr, cx),
             _ => None,
         }
     }
@@ -1691,6 +1695,11 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && self.page == Page::Storage && self.storage.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.optimize.close_dialog() {
             cx.notify();
             cx.stop_propagation();
@@ -1746,6 +1755,16 @@ impl AflaApp {
             self.top_open = None;
             self.floating_open = false;
             cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        // Not while a text field has the keyboard, nor under a panel.
+        if self.page == Page::Storage
+            && !self.page_covered()
+            && !self.search_open
+            && (self.focus.is_focused(window) || keys.key == "enter")
+            && crate::storage_page::key(self, keys, window, cx)
+        {
             cx.stop_propagation();
         }
     }
@@ -2685,6 +2704,7 @@ impl Render for AflaApp {
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
+                Page::Storage => crate::storage_page::render(self, &ui, s, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
             let content = reveal(

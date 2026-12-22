@@ -317,7 +317,7 @@ fn page_keywords(page: Page) -> &'static str {
         }
         Page::Tasks => "attivita pianificate scheduled tasks",
         Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
-        Page::Storage => "spazio disco storage disk cartelle folders grandi large",
+        Page::Storage => "spazio disco storage disk cartelle folders grandi large file files copia copy sposta move elimina delete rinomina rename esplora explorer unita drive",
         Page::Optimize => {
             "ottimizzazione optimization tweak prestazioni performance gaming gioco veloce fast"
         }
