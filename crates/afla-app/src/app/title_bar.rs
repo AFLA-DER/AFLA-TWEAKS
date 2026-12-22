@@ -291,6 +291,16 @@ impl AflaApp {
                 ui.m,
             ),
             TitleItem::Profile => self.profile_button(on_right, ui, tr, cx),
+            TitleItem::Settings => self.title_button(
+                "title-settings",
+                Some(item),
+                IconName::Settings,
+                self.page == Page::Settings && !self.page_covered(),
+                tr.settings_tooltip,
+                ui,
+                cx,
+                |this, _, cx| this.navigate(Page::Settings, cx),
+            ),
             // An empty space; it still moves the window, like the bar around it.
             space => div()
                 .id(ElementId::Name(space.name().into()))
@@ -1065,7 +1075,6 @@ impl AflaApp {
             TitleItem::Version,
             TitleItem::Search,
             TitleItem::Notifications,
-            TitleItem::Downloads,
         ]
         .into_iter()
         .filter(|item| !s.title_bar.is_visible(*item))
@@ -1078,8 +1087,7 @@ impl AflaApp {
                 TitleItem::Forward => "profile-menu-forward",
                 TitleItem::Version => "profile-menu-version",
                 TitleItem::Search => "profile-menu-search",
-                TitleItem::Notifications => "profile-menu-notifications",
-                _ => "profile-menu-downloads",
+                _ => "profile-menu-notifications",
             };
             self.menu_row(
                 key,
@@ -1109,11 +1117,10 @@ impl AflaApp {
                         this.title_panel = None;
                         this.toggle_search(false, window, cx);
                     }
-                    TitleItem::Notifications => {
+                    _ => {
                         this.title_panel = None;
                         this.show_notifications(cx);
                     }
-                    _ => this.title_panel = Some(TitlePanel::Downloads),
                 },
             )
         })
@@ -1234,15 +1241,28 @@ impl AflaApp {
                 tr,
                 cx,
             ));
-        let settings_row = self.menu_row(
-            "profile-menu-settings",
-            IconName::Settings,
-            tr.settings_tooltip.into(),
+        // The Downloads page: it has no entry in the menu.
+        let downloads = self.menu_row(
+            "profile-menu-downloads",
+            IconName::Download,
+            tr.downloads_tooltip.into(),
             None,
             ui,
             cx,
-            |this, _, cx| this.navigate(Page::Settings, cx),
+            |this, _, cx| this.navigate(Page::Downloads, cx),
         );
+        // Only without its button in the bar.
+        let settings_row = (!s.title_bar.is_visible(TitleItem::Settings)).then(|| {
+            self.menu_row(
+                "profile-menu-settings",
+                IconName::Settings,
+                tr.settings_tooltip.into(),
+                None,
+                ui,
+                cx,
+                |this, _, cx| this.navigate(Page::Settings, cx),
+            )
+        });
         // Wide enough for the three theme names next to "Theme".
         let panel = popover_panel(330., &p)
             .child(header)
@@ -1254,6 +1274,7 @@ impl AflaApp {
                     .border_color(p.border)
                     .child(edit)
                     .child(backup)
+                    .child(downloads)
                     .children(hidden),
             )
             .child(
@@ -1266,13 +1287,13 @@ impl AflaApp {
                     .child(mode)
                     .child(zoom),
             )
-            .child(
+            .children(settings_row.map(|row| {
                 v_flex()
                     .p_1()
                     .border_t_1()
                     .border_color(p.border)
-                    .child(settings_row),
-            );
+                    .child(row)
+            }));
         crate::motion::pop_in(panel, "profile-panel-in", -crate::motion::POP_SHIFT, ui.m)
     }
 
@@ -1408,14 +1429,14 @@ impl AflaApp {
     }
 
     /// Files dragged in from File Explorer have reached the window: notes the
-    /// picture among them, if any, for the drop layer. Not during the
-    /// first-run setup.
+    /// picture among them, if any, for the drop layer. During the first-run
+    /// setup only at the profile's step.
     ///
     /// The drag stops being GPUI's at once. While one of its drags is active,
     /// GPUI draws the whole window again on every move, with no cache: about
     /// 45 ms a frame here, and Windows moves the dragged image only between
     /// frames, so it stuttered (screen test of 21/12/2026). The drop then
-    /// comes as a plain mouse up, which the drop layer takes.
+    /// comes as a plain mouse up, which `picture_drop_listener` takes.
     pub(super) fn note_picture_drag(
         &mut self,
         picture: Option<std::path::PathBuf>,
@@ -1423,18 +1444,63 @@ impl AflaApp {
         cx: &mut Context<Self>,
     ) {
         cx.stop_active_drag(window);
-        let picture = picture.filter(|_| self.welcome.is_none());
+        let picture = picture.filter(|_| {
+            !self.legal_pending
+                && matches!(
+                    self.welcome,
+                    None | Some(super::welcome::WelcomeStep::Profile)
+                )
+        });
         if self.picture_drop != picture {
             self.picture_drop = picture;
             cx.notify();
         }
     }
 
+    /// Takes the picture dropped anywhere on the window and opens the profile
+    /// editor with it, as "Choose a picture" does (PRD §6.12 bis). Always
+    /// there: until 23/12/2026 the veil took the drop, and a quick one came
+    /// before the veil was drawn and was lost.
+    pub(super) fn picture_drop_listener(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let app = this.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let dropped = app.update(cx, |this, cx| {
+                        let Some(path) = this.picture_drop.take() else {
+                            return false;
+                        };
+                        if this.profile_draft.is_none() {
+                            this.open_profile_editor(window, cx);
+                        }
+                        this.use_profile_picture(path, cx);
+                        true
+                    });
+                    if dropped.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                });
+                window.on_mouse_event(move |event: &FileDropEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && matches!(event, FileDropEvent::Exited) {
+                        let _ = this.update(cx, |this, cx| {
+                            this.picture_drop = None;
+                            cx.notify();
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// While a picture is dragged over the window from File Explorer: a veil
-    /// over the whole app that takes it anywhere and opens the profile editor
-    /// with it, as "Choose a picture" does (PRD §6.12 bis). Before, only the
-    /// 30 px profile button took it, with no sign, under Windows' drag image:
-    /// the drop was missed (screen test of 21/12/2026).
+    /// over the whole app that says where it goes.
     pub(super) fn picture_drop_layer(
         &mut self,
         ui: &Ui,
@@ -1468,12 +1534,15 @@ impl AflaApp {
                     .text_center()
                     .child(tr.profile_drop_title),
             )
-            .child(
-                div()
-                    .text_color(p.muted)
-                    .text_center()
-                    .child(tr.profile_drop_hint),
-            );
+            // In the first-run setup the profile's step is already open.
+            .when(self.welcome.is_none(), |card| {
+                card.child(
+                    div()
+                        .text_color(p.muted)
+                        .text_center()
+                        .child(tr.profile_drop_hint),
+                )
+            });
         let layer = div()
             .id("picture-drop")
             .absolute()
@@ -1483,30 +1552,14 @@ impl AflaApp {
             .items_center()
             .justify_center()
             .bg(p.background.opacity(0.85))
-            // The drop: see `note_picture_drag`.
-            .on_mouse_up(
+            // A click: the drag ended without a word from Windows.
+            .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, window, cx| {
-                    if let Some(path) = this.picture_drop.take() {
-                        if this.profile_draft.is_none() {
-                            this.open_profile_editor(window, cx);
-                        }
-                        this.use_profile_picture(path, cx);
-                    }
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.picture_drop = None;
                     cx.notify();
                 }),
             )
-            .on_file_drop_exit(cx.listener(|this, _: &FileDropEvent, _, cx| {
-                this.picture_drop = None;
-                cx.notify();
-            }))
-            // A move with no button down: the drag ended without passing here.
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button.is_none() {
-                    this.picture_drop = None;
-                    cx.notify();
-                }
-            }))
             .child(card);
         // A fade only: it follows the pointer's arrival, nothing should move.
         Some(if m.off() {
@@ -2402,6 +2455,7 @@ fn item_look(item: TitleItem, tr: &'static Tr) -> (IconName, &'static str) {
         TitleItem::Notifications => (IconName::Bell, tr.notifications_tooltip),
         TitleItem::Downloads => (IconName::Download, tr.downloads_tooltip),
         TitleItem::Profile => (IconName::CircleUser, tr.profile_tooltip),
+        TitleItem::Settings => (IconName::Settings, tr.settings_tooltip),
         _ => (IconName::Space, tr.title_item_space),
     }
 }

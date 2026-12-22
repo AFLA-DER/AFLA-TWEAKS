@@ -152,9 +152,10 @@ impl Page {
         mode == UiMode::Pro || !self.pro_only()
     }
 
-    /// Settings opens from the gear button in the title bar, not from the menu.
+    /// Settings and Downloads open from the title bar (Settings' button, the
+    /// profile's menu), not from the menu.
     pub fn in_sidebar(self) -> bool {
-        self != Page::Settings
+        !matches!(self, Page::Settings | Page::Downloads)
     }
 
     pub fn info(self, language: Language, mode: UiMode) -> PageInfo {
@@ -316,11 +317,9 @@ mod tests {
         }
         // No section is empty in Base.
         for section in Section::ALL {
-            assert!(
-                Page::ALL
-                    .iter()
-                    .any(|page| page.section() == section && page.visible_in(UiMode::Base))
-            );
+            assert!(Page::ALL.iter().any(|page| {
+                page.section() == section && page.visible_in(UiMode::Base) && page.in_sidebar()
+            }));
         }
     }
 }

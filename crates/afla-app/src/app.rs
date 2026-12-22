@@ -1202,6 +1202,27 @@ impl AflaApp {
             app.search_input
                 .update(cx, |input, cx| input.set_value(query, window, cx));
         }
+        // Development builds only: AFLA_DEV_DROP=<file> drags that file over the
+        // window and drops it at once, before anything can be drawn.
+        if let Some(path) = dev_env("AFLA_DEV_DROP") {
+            cx.spawn_in(window, async move |_, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = cx.update(|window, cx| {
+                    let position = point(px(300.), px(500.));
+                    let paths =
+                        ExternalPaths([std::path::PathBuf::from(path)].into_iter().collect());
+                    for event in [
+                        FileDropEvent::Entered { position, paths },
+                        FileDropEvent::Submit { position },
+                    ] {
+                        window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
+                    }
+                });
+            })
+            .detach();
+        }
         // First launch: the setup opens after the opening animation.
         if let Some(step) = welcome::start_step() {
             app.welcome_go(step, true, window, cx);
@@ -3001,6 +3022,7 @@ impl Render for AflaApp {
                 }),
             )
             .child(self.ctrl_wheel_zoom(cx))
+            .child(self.picture_drop_listener(cx))
             .child(title_bar)
             .child(div().flex_1().min_h_0().flex().child(body))
             .when(resizing, |root| {

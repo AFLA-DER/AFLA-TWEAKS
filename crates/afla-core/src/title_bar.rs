@@ -20,8 +20,10 @@ pub enum TitleItem {
     Search,
     Notifications,
     Downloads,
-    /// The profile, with its menu: edit profile, backup, settings.
+    /// The profile, with its menu: edit profile, backup, downloads.
     Profile,
+    /// Opens the Settings page (since 0.3.0; without it, the profile's menu does).
+    Settings,
     /// Empty spaces, shown only when the user adds them.
     Space1,
     Space2,
@@ -31,7 +33,7 @@ pub enum TitleItem {
 
 /// How many entries the bar has, spaces included.
 /// (A Home button existed until 26/11/2026; saved "home" entries are dropped.)
-pub const TITLE_ITEMS: usize = 12;
+pub const TITLE_ITEMS: usize = 13;
 
 impl TitleItem {
     pub const ALL: [TitleItem; TITLE_ITEMS] = [
@@ -43,6 +45,7 @@ impl TitleItem {
         TitleItem::Notifications,
         TitleItem::Downloads,
         TitleItem::Profile,
+        TitleItem::Settings,
         TitleItem::Space1,
         TitleItem::Space2,
         TitleItem::Space3,
@@ -78,6 +81,7 @@ impl TitleItem {
             TitleItem::Notifications => "notifications",
             TitleItem::Downloads => "downloads",
             TitleItem::Profile => "profile",
+            TitleItem::Settings => "settings",
             TitleItem::Space1 => "space1",
             TitleItem::Space2 => "space2",
             TitleItem::Space3 => "space3",
@@ -128,8 +132,9 @@ impl Default for TitleBarLayout {
 }
 
 /// Repairs what was edited by hand or saved by another version: unknown and
-/// repeated entries are dropped (e.g. the old "settings" button), missing ones
-/// come back near their usual place, and the profile is always visible.
+/// repeated entries are dropped, missing ones come back near their usual place
+/// (Settings right after the profile, wherever that is), and the profile is
+/// always visible.
 impl From<Vec<TitleSlotJson>> for TitleBarLayout {
     fn from(list: Vec<TitleSlotJson>) -> Self {
         let mut slots: Vec<TitleSlot> = Vec::new();
@@ -145,8 +150,12 @@ impl From<Vec<TitleSlotJson>> for TitleBarLayout {
         }
         for (index, item) in TitleItem::ALL.into_iter().enumerate() {
             if !slots.iter().any(|slot| slot.item == item) {
+                let after_profile = slots
+                    .iter()
+                    .position(|slot| slot.item == TitleItem::Profile)
+                    .filter(|_| item == TitleItem::Settings);
                 slots.insert(
-                    index.min(slots.len()),
+                    after_profile.map_or(index.min(slots.len()), |profile| profile + 1),
                     TitleSlot {
                         item,
                         visible: item.visible_by_default(),
@@ -309,8 +318,48 @@ mod tests {
             vec![
                 TitleItem::Notifications,
                 TitleItem::Downloads,
-                TitleItem::Profile
+                TitleItem::Profile,
+                TitleItem::Settings
             ]
+        );
+    }
+
+    /// A bar saved before 0.3.0, with the profile first and a space in use.
+    #[test]
+    fn the_settings_button_arrives_right_after_the_profile() {
+        let names = [
+            "profile",
+            "menu",
+            "back",
+            "forward",
+            "version",
+            "space1",
+            "search",
+            "notifications",
+            "downloads",
+            "space2",
+            "space3",
+            "space4",
+        ];
+        let saved = names.map(|item| TitleSlotJson {
+            item: item.into(),
+            visible: !["version", "space2", "space3", "space4"].contains(&item),
+        });
+        let layout = TitleBarLayout::from(saved.to_vec());
+        assert_eq!(
+            layout.left(),
+            [
+                TitleItem::Profile,
+                TitleItem::Settings,
+                TitleItem::Menu,
+                TitleItem::Back,
+                TitleItem::Forward,
+                TitleItem::Space1,
+            ]
+        );
+        assert_eq!(
+            layout.right(),
+            [TitleItem::Notifications, TitleItem::Downloads]
         );
     }
 
@@ -329,8 +378,7 @@ mod tests {
 
     #[test]
     fn broken_and_old_lists_are_repaired() {
-        // An older version saved a "settings" button: it is dropped.
-        let json = r#"[{"item":"profile","visible":false},{"item":"settings"},{"item":"rocket"},{"item":"menu"},{"item":"menu"}]"#;
+        let json = r#"[{"item":"profile","visible":false},{"item":"rocket"},{"item":"menu"},{"item":"menu"}]"#;
         let layout: TitleBarLayout = serde_json::from_str(json).unwrap();
         for item in TitleItem::ALL {
             assert_eq!(
@@ -362,10 +410,10 @@ mod tests {
     fn moving_stops_at_the_ends_and_skips_unused_spaces() {
         let mut layout = TitleBarLayout::default();
         assert!(!layout.move_by(TitleItem::Menu, -1));
-        // The profile is the last listed entry: the hidden spaces after it don't count.
-        assert!(!layout.move_by(TitleItem::Profile, 1));
-        assert!(layout.move_by(TitleItem::Profile, -1));
-        assert_eq!(layout.right().last(), Some(&TitleItem::Downloads));
+        // Settings is the last listed entry: the hidden spaces after it don't count.
+        assert!(!layout.move_by(TitleItem::Settings, 1));
+        assert!(layout.move_by(TitleItem::Settings, -1));
+        assert_eq!(layout.right().last(), Some(&TitleItem::Profile));
         // Moving a button across the search box sends it to the other side.
         assert!(layout.move_by(TitleItem::Notifications, -1));
         assert!(layout.left().contains(&TitleItem::Notifications));
@@ -383,7 +431,8 @@ mod tests {
             vec![
                 TitleItem::Notifications,
                 TitleItem::Downloads,
-                TitleItem::Menu
+                TitleItem::Menu,
+                TitleItem::Settings
             ]
         );
         assert!(!layout.move_to(TitleItem::Version, TitleItem::Version));
