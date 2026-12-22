@@ -75,6 +75,99 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.3.0",
+        changes: &[
+            new(
+                IconName::Languages,
+                0,
+                t("Livello di spiegazione", "Explanation level"),
+                t(
+                    "In Impostazioni scegli tra semplice, normale e tecnico: cambia come l'app spiega ottimizzazioni, servizi, riparazioni, rete e driver.",
+                    "In Settings pick simple, normal or technical: it changes how the app explains optimizations, services, repairs, the network and drivers.",
+                ),
+            ),
+            new(
+                IconName::HardDrive,
+                1,
+                t("Spazio su disco", "Disk space"),
+                t(
+                    "Misura un disco intero e mostra il peso di cartelle e file. Da lì apri, copi, sposti, rinomini ed elimini. Le cartelle di Windows e dei programmi si vedono ma non si toccano.",
+                    "It measures a whole drive and shows how much folders and files weigh. From there you open, copy, move, rename and delete. The folders of Windows and of the programs are shown but can't be changed.",
+                ),
+            ),
+            new(
+                IconName::Gauge,
+                2,
+                t("Test della rete", "Network test"),
+                t(
+                    "Misura latenza, jitter, pacchetti persi, velocità e bufferbloat, trova il DNS più rapido e ti dice cosa migliorare. In Pro cambi il DNS da lì.",
+                    "It measures delay, jitter, lost packets, speed and bufferbloat, finds the quickest DNS and tells you what to improve. In Pro you change the DNS from there.",
+                ),
+            ),
+            new(
+                IconName::Wrench,
+                3,
+                t("Riparazioni", "Repairs"),
+                t(
+                    "Quattordici riparazioni per Windows, la rete e i dispositivi, da SFC e DISM a Bluetooth e audio. Ognuna dice prima che cosa si perde.",
+                    "Fourteen repairs for Windows, the network and devices, from SFC and DISM to Bluetooth and audio. Each one first says what you lose.",
+                ),
+            ),
+            new(
+                IconName::Cog,
+                0,
+                t("Servizi", "Services"),
+                t(
+                    "Tutti i servizi del PC con la descrizione di Windows, da ordinare e filtrare. In Pro li avvii, li fermi e cambi come partono.",
+                    "Every service of the PC with Windows' own description, to sort and filter. In Pro you start them, stop them and change how they start.",
+                ),
+            ),
+            new(
+                IconName::Cpu,
+                1,
+                t("Driver", "Drivers"),
+                t(
+                    "La pagina Hardware confronta i tuoi driver con quelli di Windows Update e con l'ultima versione di NVIDIA. In Pro li installi da lì.",
+                    "The Hardware page compares your drivers with Windows Update's and with NVIDIA's latest version. In Pro you install them from there.",
+                ),
+            ),
+            new(
+                IconName::SlidersHorizontal,
+                2,
+                t("Ottimizzazioni in categorie", "Optimizations in categories"),
+                t(
+                    "Sei categorie con il loro filtro e dodici ottimizzazioni nuove per scheda video, USB, energia e rete.",
+                    "Six categories with their own filter and twelve new optimizations for the graphics card, USB, power and the network.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Miglioramenti", "Improvements"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "Programmi riconosce come installate molte app che prima non trovava.",
+                        "Programs recognizes as installed many apps it didn't find before.",
+                    ),
+                    t(
+                        "L'elenco Installati si ordina per nome, origine, stato e peso; i componenti di Windows si possono nascondere o vedere da soli.",
+                        "The Installed list sorts by name, source, status and size; Windows components can be hidden or shown alone.",
+                    ),
+                    t(
+                        "La scheda Avvio mostra le icone delle app.",
+                        "The Startup tab shows the apps' icons.",
+                    ),
+                    t(
+                        "L'app cerca i suoi aggiornamenti una volta al giorno o a ogni avvio, e le note di ogni versione si leggono in Impostazioni.",
+                        "The app checks for its updates once a day or at every launch, and the notes of each version can be read in Settings.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Release {
         version: "0.2.1",
         changes: &[
             new(

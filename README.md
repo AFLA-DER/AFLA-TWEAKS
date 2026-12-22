@@ -19,7 +19,7 @@
 AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, frees space and applies tweaks you can undo with one click. It works offline and needs no account; it sends no usage data, and it goes online only after you say yes.
 
 > [!NOTE]
-> **Alpha.** In Base mode AFLA TWEAKS changes only the settings of your own Windows account. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window. Before each one the app saves the original values in an emergency kit, and with the first one of the day it creates a restore point if System Protection is on. The [0.2.0 release notes](docs/release-notes/0.2.0.md) list what's new and the known issues.
+> **Alpha.** In Base mode AFLA TWEAKS changes only the settings of your own Windows account. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window. Before each one the app saves the original values in an emergency kit, and with the first one of the day it creates a restore point if System Protection is on. Since 0.3.0 Pro can also change services and the DNS, run repairs and install drivers. The [0.3.0 release notes](docs/release-notes/0.3.0.md) list what's new and what has not been tested yet.
 
 <p align="center">
   <img src="assets/readme/en-home.png" width="100%" alt="The Home page in Pro mode: active optimizations (15 of 16), downloads, a notification about low disk space, the greeting and the search box.">
@@ -50,11 +50,11 @@ You pick a mode the first time you open the app, and you can switch whenever you
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. Download `AFLA-TWEAKS-0.2.1-setup.exe` from [Releases](../../releases/latest).
+1. Download `AFLA-TWEAKS-0.3.0-setup.exe` from [Releases](../../releases/latest).
 2. Check that its SHA-256 hash matches the one written in the release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.2.1-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.3.0-setup.exe -Algorithm SHA256
    ```
 
 3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.

@@ -19,7 +19,7 @@
 AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, libera spazio e applica ottimizzazioni che annulli con un clic. Funziona offline e non chiede account; non manda dati d'uso e va su internet solo dopo che hai detto sì.
 
 > [!NOTE]
-> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Le [note della 0.2.0](docs/release-notes/0.2.0.md) elencano le novità e i problemi noti.
+> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Dalla 0.3.0 Pro può anche cambiare servizi e DNS, avviare riparazioni e installare driver. Le [note della 0.3.0](docs/release-notes/0.3.0.md) elencano le novità e che cosa non è ancora stato provato.
 
 <p align="center">
   <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: ottimizzazioni attive (15 su 16), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">
@@ -50,11 +50,11 @@ Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Imp
 
 Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
-1. Scarica `AFLA-TWEAKS-0.2.1-setup.exe` dalla pagina [Releases](../../releases/latest).
+1. Scarica `AFLA-TWEAKS-0.3.0-setup.exe` dalla pagina [Releases](../../releases/latest).
 2. Controlla che la sua impronta SHA-256 coincida con quella scritta nella release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.2.1-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.3.0-setup.exe -Algorithm SHA256
    ```
 
 3. Apri il file. Non è ancora firmato, quindi Windows SmartScreen può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se l'impronta coincideva.

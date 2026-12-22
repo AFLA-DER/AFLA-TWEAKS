@@ -41,6 +41,44 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.3.0",
+        date: None,
+        title: text(
+            "Servizi, riparazioni, disco, rete e driver",
+            "Services, repairs, disk, network and drivers",
+        ),
+        changes: &[
+            text(
+                "Livello di spiegazione semplice, normale o tecnico per ottimizzazioni, servizi, riparazioni, rete e driver.",
+                "A simple, normal or technical explanation level for optimizations, services, repairs, the network and drivers.",
+            ),
+            text(
+                "Spazio su disco: misura un disco intero e apre, copia, sposta, rinomina ed elimina file e cartelle.",
+                "Disk space: measures a whole drive and opens, copies, moves, renames and deletes files and folders.",
+            ),
+            text(
+                "Pagine nuove Rete, Riparazioni e Servizi; in Pro la pagina Rete cambia anche il DNS.",
+                "New Network, Repairs and Services pages; in Pro the Network page also changes the DNS.",
+            ),
+            text(
+                "Controllo dei driver nella pagina Hardware; in Pro si installano da lì.",
+                "A driver check in the Hardware page; in Pro they are installed from there.",
+            ),
+            text(
+                "Ottimizzazioni in sei categorie, dodici nuove.",
+                "Optimizations in six categories, twelve of them new.",
+            ),
+            text(
+                "Programmi riconosce molte più app installate e le ordina per ogni colonna.",
+                "Programs recognizes many more installed apps and sorts them by every column.",
+            ),
+            text(
+                "Aggiornamenti dell'app cercati una volta al giorno o a ogni avvio; le note si leggono in Impostazioni.",
+                "App updates checked once a day or at every launch; the notes can be read in Settings.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.1",
         date: None,
         title: text("Cerca aggiornamenti", "Check for updates"),
@@ -243,8 +281,8 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Check for updates"
+            "Services, repairs, disk, network and drivers"
         );
-        assert_eq!(older().len(), 3);
+        assert_eq!(older().len(), 4);
     }
 }

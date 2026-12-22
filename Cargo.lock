@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "afla-app"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "afla-core",
  "afla-system",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "afla-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "afla-system"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "afla-core",
  "png 0.18.1",
