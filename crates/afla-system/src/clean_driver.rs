@@ -187,6 +187,14 @@ fn drop_entry(world: &mut impl World, state: &mut State) {
     }
 }
 
+/// It is over: nothing to remember, but a boot entry still to delete.
+/// Windows may refuse while it runs from that entry; `tidy` tries again.
+fn over(world: &mut impl World, state: &mut State) {
+    state.phase = Phase::Ready;
+    let left = state.entry.is_some().then_some(&*state);
+    let _ = world.save(left);
+}
+
 fn restart(world: &mut impl World, text: &str) {
     if world.ask(text) {
         let _ = world.run("shutdown.exe", &["/r", "/t", "0"]);
@@ -201,7 +209,7 @@ fn go_on(world: &mut impl World, state: &mut State, texts: &Texts) {
         (Phase::Armed, true) => remove(world, state, texts),
         // Safe mode didn't start: the old driver is still there.
         (Phase::Armed, false) => {
-            let _ = world.save(None);
+            over(world, state);
             world.tell(texts.no_safe_mode);
         }
         (Phase::Removed, false) => {
@@ -210,7 +218,7 @@ fn go_on(world: &mut impl World, state: &mut State, texts: &Texts) {
                 Ok(()) => texts.done.to_string(),
                 Err(error) => format!("{}\n\n{error}", texts.not_installed),
             };
-            let _ = world.save(None);
+            over(world, state);
             world.tell(&format!("{text}\n\n{}", texts.backup));
         }
         (Phase::Removed, true) => {
@@ -223,7 +231,7 @@ fn go_on(world: &mut impl World, state: &mut State, texts: &Texts) {
 
 fn remove(world: &mut impl World, state: &mut State, texts: &Texts) {
     if !world.ask(texts.remove) {
-        let _ = world.save(None);
+        over(world, state);
         restart(world, texts.unchanged);
         return;
     }
@@ -237,7 +245,7 @@ fn remove(world: &mut impl World, state: &mut State, texts: &Texts) {
         }
     }
     if failed.len() == state.packages.len() {
-        let _ = world.save(None);
+        over(world, state);
         restart(world, texts.not_removed);
         return;
     }
@@ -438,6 +446,12 @@ pub fn prepare(step: impl Fn(&'static str)) -> Result<bool, String> {
     if packages.is_empty() {
         return Err("no NVIDIA driver".into());
     }
+    if let Some(mut old) = load() {
+        drop_entry(&mut world, &mut old);
+        if old.entry.is_some() {
+            return Err("bcdedit /delete".into());
+        }
+    }
     step("nvidia_download");
     crate::drivers::nvidia_package()?;
     step("nvidia_backup");
@@ -495,14 +509,12 @@ fn forget() {
 /// When the resident starts: deletes a boot entry left behind and what an
 /// installation that never went on, or is over, no longer needs.
 pub fn tidy() {
-    match load() {
-        Some(mut state) if state.phase != Phase::Ready => {
-            if !safe_mode() {
-                drop_entry(&mut Pc, &mut state);
-            }
-        }
-        _ if program().exists() => forget(),
-        _ => {}
+    let mut state = load().unwrap_or_default();
+    if !safe_mode() {
+        drop_entry(&mut Pc, &mut state);
+    }
+    if state.phase == Phase::Ready && state.entry.is_none() && program().exists() {
+        forget();
     }
 }
 
@@ -682,6 +694,31 @@ mod tests {
         assert!(!pc.did("pnputil.exe") && !pc.did("caches") && !pc.did("reg.exe add"));
         assert!(pc.did("bcdedit.exe /delete") && pc.did("shutdown.exe /r"));
         assert_eq!(pc.saved, None);
+    }
+
+    #[test]
+    fn an_entry_windows_keeps_is_not_forgotten() {
+        let mut pc = Fake {
+            safe: true,
+            refuses: "remove?",
+            fails: "bcdedit.exe /delete",
+            ..Fake::default()
+        };
+        go_on(&mut pc, &mut state(Phase::Armed), &TEXTS);
+        assert!(!pc.did("pnputil.exe"));
+        let saved = pc.saved.unwrap();
+        assert_eq!(saved.phase, Phase::Ready);
+        assert_eq!(saved.entry.as_deref(), Some(ENTRY));
+    }
+
+    /// Reads this PC's packages and changes nothing; it needs an NVIDIA card.
+    #[test]
+    #[ignore]
+    fn finds_this_pcs_nvidia_packages() {
+        let listed = must(&mut Pc, "pnputil.exe", &["/enum-drivers", "/format", "xml"]).unwrap();
+        let packages = packages_in(&listed);
+        println!("{packages:?}");
+        assert!(!packages.is_empty());
     }
 
     #[test]
