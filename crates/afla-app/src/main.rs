@@ -283,7 +283,7 @@ fn serve(
 
 /// The saved settings, read without GPUI by the launcher: the defaults when
 /// the file is missing, unreadable or larger than SETTINGS_MAX.
-fn read_settings_capped(path: &Path) -> Settings {
+pub(crate) fn read_settings_capped(path: &Path) -> Settings {
     use std::io::Read as _;
     let mut text = String::new();
     let read = std::fs::File::open(path)
@@ -777,6 +777,13 @@ fn main() {
         if all_args.iter().any(|arg| arg == resident_probe::ARG) {
             std::process::exit(resident_probe::run(&all_args));
         }
+    }
+    // No window: the update check while the app is in the background (updates.rs).
+    if all_args
+        .iter()
+        .any(|arg| arg == afla_core::tray::UPDATE_CHECK_ARG)
+    {
+        std::process::exit(updates::background_check());
     }
     // No window: the cleanup that runs once the app has closed (cleanup_page.rs).
     if let Some(at) = all_args

@@ -34,7 +34,6 @@ pub enum Kind {
     /// Small improvements, listed together.
     Improved,
     /// Problems solved, listed together.
-    #[allow(dead_code)] // no version has fixes yet
     Fixed,
 }
 
@@ -75,6 +74,41 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
+    Release {
+        version: "0.2.1",
+        changes: &[
+            new(
+                IconName::RefreshCw,
+                0,
+                t("Cerca aggiornamenti", "Check for updates"),
+                t(
+                    "In Impostazioni › Info c'è un pulsante che chiede a GitHub se è uscita una versione nuova, anche se hai scelto gli aggiornamenti manuali. Con quelli automatici l'app cerca circa una volta al giorno anche quando resta solo l'icona.",
+                    "Settings › About has a button that asks GitHub whether a new version is out, even if you chose manual updates. With automatic ones the app also checks about once a day while only its icon is left.",
+                ),
+            ),
+            Change {
+                kind: Kind::Fixed,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Correzioni", "Fixes"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "Le note di una versione nuova si leggono nella lingua dell'app, senza codici.",
+                        "The notes of a new version read in the app's language, without codes.",
+                    ),
+                    t(
+                        "Al primo avvio l'app non cerca aggiornamenti prima che tu abbia scelto come riceverli.",
+                        "On the first start the app doesn't check for updates before you have chosen how to get them.",
+                    ),
+                    t(
+                        "Tolto il pulsante TikTok, che non portava da nessuna parte.",
+                        "The TikTok button, which led nowhere, is gone.",
+                    ),
+                ],
+            },
+        ],
+    },
     Release {
         version: "0.2.0",
         changes: &[

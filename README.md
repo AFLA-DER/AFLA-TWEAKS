@@ -50,11 +50,11 @@ You pick a mode the first time you open the app, and you can switch whenever you
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. Download `AFLA-TWEAKS-0.2.0-setup.exe` from [Releases](../../releases/latest).
+1. Download `AFLA-TWEAKS-0.2.1-setup.exe` from [Releases](../../releases/latest).
 2. Check that its SHA-256 hash matches the one written in the release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.2.0-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.2.1-setup.exe -Algorithm SHA256
    ```
 
 3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.

@@ -13,8 +13,6 @@ pub const DONATE: Option<&str> = Some("https://ko-fi.com/aflatweaks");
 pub const DISCORD: Option<&str> = Some("https://discord.gg/q7MpSYSnTU");
 /// The project website.
 pub const WEBSITE: Option<&str> = None;
-/// TikTok profile.
-pub const TIKTOK: Option<&str> = None;
 /// The project on GitHub, for "Star it on GitHub" (proposal in the design
 /// catalog).
 pub const GITHUB: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS");
@@ -40,7 +38,6 @@ mod tests {
             DONATE,
             DISCORD,
             WEBSITE,
-            TIKTOK,
             GITHUB,
             RELEASES_API,
             LICENSE,

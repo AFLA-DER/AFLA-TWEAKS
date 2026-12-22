@@ -41,6 +41,25 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.2.1",
+        date: None,
+        title: text("Cerca aggiornamenti", "Check for updates"),
+        changes: &[
+            text(
+                "Pulsante \"Cerca aggiornamenti\" in Impostazioni › Info, anche con gli aggiornamenti manuali.",
+                "A \"Check for updates\" button in Settings › About, with manual updates too.",
+            ),
+            text(
+                "Con gli aggiornamenti automatici l'app cerca circa una volta al giorno anche in sottofondo.",
+                "With automatic updates the app also checks about once a day in the background.",
+            ),
+            text(
+                "Le note di una versione nuova si leggono nella lingua dell'app, senza codici.",
+                "The notes of a new version read in the app's language, without codes.",
+            ),
+        ],
+    },
+    Release {
         version: "0.2.0",
         date: Some("2026-12-21"),
         title: text(
@@ -224,8 +243,8 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Optimizations with administrator rights"
+            "Check for updates"
         );
-        assert_eq!(older().len(), 2);
+        assert_eq!(older().len(), 3);
     }
 }

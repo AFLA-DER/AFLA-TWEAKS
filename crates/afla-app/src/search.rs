@@ -256,7 +256,7 @@ impl SettingAnchor {
                 "avvio startup automatico automatic windows accesso sign in login background sottofondo ridotta minimized esecuzione automatica chiudi chiusura close x finestra window area di notifica notification tray icona icon esci exit"
             }
             Self::Updates => {
-                "aggiornamenti updates automatici automatic manuali manual versione version github nuova new"
+                "aggiornamenti updates automatici automatic manuali manual versione version github nuova new cerca controlla check search"
             }
             Self::Reset => "ripristina reset predefinite defaults azzera",
         }

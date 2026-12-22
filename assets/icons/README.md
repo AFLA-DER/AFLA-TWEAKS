@@ -2,9 +2,8 @@
 
 Lucide (the icon set of gpui-kit) has no brand marks, so the community links use these:
 
-- `discord.svg`, `tiktok.svg`: from [Simple Icons](https://simpleicons.org) 13.0.0, icon data released under CC0 1.0.
-  The logos themselves are trademarks of Discord Inc. and TikTok / ByteDance; they are used only to label links to
-  the project's own pages on those services.
+- `discord.svg`: from [Simple Icons](https://simpleicons.org) 13.0.0, icon data released under CC0 1.0.
+  The logo itself is a trademark of Discord Inc.; it is used only to label the link to the project's own server.
 
 The app draws them in one color (the text color of the button), like every other icon.
 

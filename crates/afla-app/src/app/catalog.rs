@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{AflaApp, dev_env, emblem, home_logo};
-use crate::assets::{DISCORD_ICON, TIKTOK_ICON};
+use crate::assets::DISCORD_ICON;
 use crate::i18n::{Tr, tr};
 use crate::motion::{Motion, reveal};
 use crate::pages::Page;
@@ -1444,14 +1444,6 @@ fn icons(tr: &'static Tr, p: &Palette) -> AnyElement {
                 .text_color(p.text)
                 .into_any_element(),
             "Discord (Simple Icons)",
-        ))
-        .child(brand(
-            svg()
-                .path(TIKTOK_ICON)
-                .size(size_px(24.))
-                .text_color(p.text)
-                .into_any_element(),
-            "TikTok (Simple Icons)",
         ));
     card(p)
         .child(section_title(tr.catalog_icons))

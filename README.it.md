@@ -50,11 +50,11 @@ Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Imp
 
 Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
-1. Scarica `AFLA-TWEAKS-0.2.0-setup.exe` dalla pagina [Releases](../../releases/latest).
+1. Scarica `AFLA-TWEAKS-0.2.1-setup.exe` dalla pagina [Releases](../../releases/latest).
 2. Controlla che la sua impronta SHA-256 coincida con quella scritta nella release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.2.0-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.2.1-setup.exe -Algorithm SHA256
    ```
 
 3. Apri il file. Non è ancora firmato, quindi Windows SmartScreen può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se l'impronta coincideva.

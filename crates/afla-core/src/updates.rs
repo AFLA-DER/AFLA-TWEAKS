@@ -4,17 +4,50 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::settings::Language;
+
 /// How the user wants to hear about new versions. Chosen in the first-run
 /// setup and in Settings › About.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMode {
-    /// At launch the app asks GitHub for the latest version (the default, shown
-    /// and changeable in the first-run setup).
+    /// At launch and about once a day the app asks GitHub for the latest
+    /// version (the default, shown and changeable in the first-run setup).
     #[default]
     Automatic,
     /// The app never connects on its own.
     Manual,
+}
+
+/// How long automatic updates wait between two checks while the app stays in
+/// the background.
+pub const CHECK_EVERY_SECS: u64 = 24 * 60 * 60;
+
+/// The last check that got an answer, kept in `update-check.json`: the
+/// background check waits its turn and tells each version only once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CheckRecord {
+    /// When, in Unix seconds.
+    pub checked: u64,
+    /// The newest version the user was told about.
+    pub told: String,
+}
+
+impl CheckRecord {
+    pub fn from_json(text: &str) -> Self {
+        serde_json::from_str(text).unwrap_or_default()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Whether a day has passed; a time in the future (the clock was changed)
+    /// doesn't stop the checks.
+    pub fn due(&self, now: u64) -> bool {
+        now < self.checked || now - self.checked >= CHECK_EVERY_SECS
+    }
 }
 
 /// "v1.2.3" or "1.2.3" as numbers; anything after a '-' or '+' is ignored.
@@ -43,8 +76,8 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 }
 
 /// The latest release in a GitHub "latest release" answer: its version name
-/// ("tag_name"), its notes ("body", the text the author wrote, at most 6000
-/// characters) and its page ("html_url", kept only when it is a GitHub
+/// ("tag_name"), its notes ("body", the text the author wrote, at most
+/// 40000 characters; `notes_in` makes them readable) and its page ("html_url", kept only when it is a GitHub
 /// address: the update button opens it in the browser).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LatestRelease {
@@ -71,7 +104,7 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
             .unwrap_or_default()
             .trim()
             .chars()
-            .take(6000)
+            .take(40_000)
             .collect(),
         page: release
             .html_url
@@ -79,9 +112,158 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
     })
 }
 
+/// A line of the release notes, as the update window shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoteLine {
+    Heading(String),
+    Item(String),
+    Text(String),
+}
+
+/// The release notes in `language`, without Markdown and HTML marks. Notes
+/// with no section of their own for that language are given whole.
+pub fn notes_in(notes: &str, language: Language) -> Vec<NoteLine> {
+    let title = match language {
+        Language::It => "## Italiano",
+        Language::En => "## English",
+    };
+    let lines: Vec<&str> = notes
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .collect();
+    let section = match lines.iter().position(|line| line.eq_ignore_ascii_case(title)) {
+        Some(at) => {
+            let rest = &lines[at + 1..];
+            let end = rest.iter().position(|line| line.starts_with("## "));
+            &rest[..end.unwrap_or(rest.len())]
+        }
+        None => &lines[..],
+    };
+    let mut out = Vec::new();
+    let mut code = false;
+    for &line in section {
+        if line.starts_with("```") {
+            code = !code;
+            continue;
+        }
+        if code {
+            if !line.is_empty() {
+                out.push(NoteLine::Text(line.to_string()));
+            }
+            continue;
+        }
+        let heading = line.starts_with('#') || line.starts_with("<summary>");
+        let item = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+        let text = plain(item.unwrap_or(line.trim_start_matches('#')));
+        if text.is_empty() {
+            continue;
+        }
+        out.push(if heading {
+            NoteLine::Heading(text)
+        } else if item.is_some() {
+            NoteLine::Item(text)
+        } else {
+            NoteLine::Text(text)
+        });
+    }
+    out
+}
+
+/// `line` without HTML tags, bold and code marks; a link keeps its words.
+fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(['<', '[']) {
+        out.push_str(&rest[..at]);
+        let from = &rest[at..];
+        let after = &from[1..];
+        let skipped = if from.starts_with('<') {
+            after
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '/')
+                .then(|| from.find('>'))
+                .flatten()
+                .map(|end| &from[end + 1..])
+        } else {
+            after.split_once("](").and_then(|(words, target)| {
+                let end = target.find(')')?;
+                (!words.contains('[')).then(|| {
+                    out.push_str(words);
+                    &target[end + 1..]
+                })
+            })
+        };
+        rest = skipped.unwrap_or_else(|| {
+            out.push_str(&from[..1]);
+            after
+        });
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "").trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_background_check_waits_a_day() {
+        let record = CheckRecord {
+            checked: 1_000_000,
+            told: "0.2.0".into(),
+        };
+        assert!(!record.due(1_000_000 + CHECK_EVERY_SECS - 1));
+        assert!(record.due(1_000_000 + CHECK_EVERY_SECS));
+        assert!(record.due(999_999), "a clock set back must not stop it");
+        assert_eq!(CheckRecord::from_json(&record.to_json()), record);
+        assert!(CheckRecord::from_json("broken").due(1_000_000));
+    }
+
+    #[test]
+    fn the_notes_are_readable_and_in_one_language() {
+        let notes = "\u{feff}## Italiano\r\n\r\nCiao.\r\n### Novità\r\n<details>\r\n<summary><b>Una cosa</b></summary>\r\n\r\n- Il **kit** in `C:\\X`, su [Ko-fi](https://ko-fi.com/x).\r\n</details>\r\n```powershell\r\nGet-FileHash <file>\r\n```\r\n## English\r\n\r\nHello.";
+        assert_eq!(
+            notes_in(notes, Language::It),
+            [
+                NoteLine::Text("Ciao.".into()),
+                NoteLine::Heading("Novità".into()),
+                NoteLine::Heading("Una cosa".into()),
+                NoteLine::Item("Il kit in C:\\X, su Ko-fi.".into()),
+                NoteLine::Text("Get-FileHash <file>".into()),
+            ]
+        );
+        assert_eq!(
+            notes_in(notes, Language::En),
+            [NoteLine::Text("Hello.".into())]
+        );
+        // No sections: whole; marks that open nothing stay.
+        assert_eq!(
+            notes_in("a < b [x] <", Language::En),
+            [NoteLine::Text("a < b [x] <".into())]
+        );
+    }
+
+    /// The notes of every version in this repository, as the window shows them.
+    #[test]
+    fn the_published_notes_leave_no_marks() {
+        for notes in [
+            include_str!("../../../docs/release-notes/0.1.0.md"),
+            include_str!("../../../docs/release-notes/0.2.0.md"),
+            include_str!("../../../docs/release-notes/0.2.1.md"),
+        ] {
+            for language in [Language::It, Language::En] {
+                let lines = notes_in(notes, language);
+                assert!(lines.len() > 3);
+                for line in lines {
+                    let (NoteLine::Heading(text) | NoteLine::Item(text) | NoteLine::Text(text)) =
+                        line;
+                    for mark in ["<b>", "details", "summary", "**", "](", "```", "##"] {
+                        assert!(!text.contains(mark), "{mark} in {text}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn versions_are_read_with_or_without_v() {

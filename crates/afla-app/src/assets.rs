@@ -1,5 +1,5 @@
 //! Icons the app draws: the full Lucide set from gpui-kit, plus the brand marks
-//! of the community links (Discord, TikTok), which Lucide doesn't have.
+//! of the community links (Discord), which Lucide doesn't have.
 //! See assets/icons/README.md for where they come from.
 //!
 //! It also makes, on request, the drawings in the corner of a tweak's card (the
@@ -12,16 +12,11 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 pub const DISCORD_ICON: &str = "brand/discord.svg";
-pub const TIKTOK_ICON: &str = "brand/tiktok.svg";
 
-const BRAND_ICONS: [(&str, &[u8]); 2] = [
+const BRAND_ICONS: [(&str, &[u8]); 1] = [
     (
         DISCORD_ICON,
         include_bytes!("../../../assets/icons/discord.svg"),
-    ),
-    (
-        TIKTOK_ICON,
-        include_bytes!("../../../assets/icons/tiktok.svg"),
     ),
 ];
 
@@ -133,14 +128,13 @@ impl AssetSource for AppAssets {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppAssets, DISCORD_ICON, TIKTOK_ICON, crop_mask_path, halo_path};
+    use super::{AppAssets, DISCORD_ICON, crop_mask_path, halo_path};
     use gpui_kit::AssetSource as _;
 
     #[test]
     fn brand_icons_lucide_icons_and_corner_shapes_load() {
         for path in [
             DISCORD_ICON.to_string(),
-            TIKTOK_ICON.to_string(),
             "icons/search.svg".to_string(),
             halo_path(96.),
             crop_mask_path(true, 200),

@@ -20,7 +20,7 @@ use afla_core::cleanup::{CleanupItem, CleanupReport};
 use afla_core::settings::Language;
 use afla_core::tray::{
     Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OpenPage, Push, REPLACE_ARG,
-    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput, TrayTexts, USER_SID_ARG,
+    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput, TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG,
     decode_hello, decode_push, dev_env_value, encode_push, hello_matches, is_control_kind, now_us,
     start_plan, tooltip,
 };
@@ -1239,6 +1239,14 @@ const SESSION_END_WITHIN: Duration = Duration::from_secs(4);
 /// How long a stuck resident being replaced has to be gone.
 const REPLACED_WITHIN: Duration = Duration::from_secs(2);
 
+/// The first background update check waits for the start of the PC to settle.
+const UPDATE_CHECK_AFTER: Duration = Duration::from_secs(10 * 60);
+/// How often the check is started: it leaves at once unless automatic updates
+/// are on and a day has passed since the last one.
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Short sleeps, because a long one doesn't count the time the PC sleeps.
+const UPDATE_CHECK_TICK: Duration = Duration::from_secs(60);
+
 /// How a resident with the icon starts.
 pub struct ServeConfig {
     /// The window's account, when a window asked for this resident: it must
@@ -1300,6 +1308,8 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
     if config.open_window {
         core.dispatch(TrayInput::Open, now_us(), None);
     }
+    let checking = core.clone();
+    std::thread::spawn(move || checking.keep_updates_checked(admin, via_shell));
     let (ready, clicks, ending) = (core.clone(), core.clone(), core.clone());
     let end = crate::tray::run(
         &core.tooltip(),
@@ -1770,6 +1780,24 @@ impl Core {
             let due = lock(&self.clients).spare_due(now_us() / 1000);
             if due && !self.closing.load(Ordering::SeqCst) {
                 launch(TrayAction::LaunchSpare, now_us());
+            }
+        }
+    }
+
+    /// Starts the background update check now and then. A process of its own,
+    /// without this one's rights: the administrator part never connects.
+    fn keep_updates_checked(&self, elevated: bool, via_shell: bool) {
+        let mut since = Instant::now();
+        let mut wait = UPDATE_CHECK_AFTER;
+        while !self.closing.load(Ordering::SeqCst) {
+            std::thread::sleep(UPDATE_CHECK_TICK);
+            if since.elapsed() < wait || self.closing.load(Ordering::SeqCst) {
+                continue;
+            }
+            since = Instant::now();
+            wait = UPDATE_CHECK_EVERY;
+            if let Err(error) = start_window_exe(UPDATE_CHECK_ARG, elevated, via_shell) {
+                eprintln!("Resident: the update check did not start: {error}");
             }
         }
     }

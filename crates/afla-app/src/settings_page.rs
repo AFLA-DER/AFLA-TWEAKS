@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AflaApp, update_choice};
-use crate::assets::{DISCORD_ICON, TIKTOK_ICON};
+use crate::assets::DISCORD_ICON;
 use crate::i18n::Tr;
 use crate::links;
 use crate::pages::Page;
@@ -1029,6 +1029,70 @@ fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
             s,
             cx,
         ))
+        .child(update_search(ui, tr, cx))
+}
+
+/// "Check for updates": the button and how the last check went.
+fn update_search(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    use crate::updates::{Search, search_now, search_state};
+    let p = ui.p;
+    let (search, found) = search_state(cx);
+    let status = match (search, &found) {
+        (Search::Running, _) => tr.update_searching.to_string(),
+        (Search::Failed, _) => tr.update_search_failed.to_string(),
+        (_, Some(version)) => tr.notif_available_text.replace("{version}", version),
+        (Search::Done, None) => tr
+            .update_latest
+            .replace("{version}", env!("CARGO_PKG_VERSION")),
+        (Search::NotYet, None) => tr.update_search_desc.to_string(),
+    };
+    let control = if search == Search::Running {
+        badge(tr.update_searching_short, Tone::Neutral, &p).into_any_element()
+    } else if found.is_some() && search != Search::Failed {
+        button(
+            "update-see",
+            tr.update_see,
+            Some(IconName::Download),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                crate::updates::offer_again(cx);
+                this.show_update = true;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    } else {
+        button(
+            "update-search",
+            tr.update_search_now,
+            Some(IconName::RefreshCw),
+            ButtonKind::Secondary,
+            |_, _, cx| search_now(cx),
+            ui,
+            cx,
+        )
+    };
+    let color = if search == Search::Failed { p.red_text } else { p.muted };
+    // Like `row`, with a second line that says how the check went.
+    let text = label(tr.update_search, "", &p).child(
+        div()
+            .id("update-search-status")
+            .role(Role::Status)
+            .text_xs()
+            .text_color(color)
+            .child(status),
+    );
+    h_flex()
+        .flex_wrap()
+        .gap_4()
+        .justify_between()
+        .items_center()
+        .pt_4()
+        .border_t_1()
+        .border_color(p.border)
+        .child(text.flex_1().min_w(size_px(260.)))
+        .child(control)
 }
 
 /// Version, license and the project's pages; the reset of every setting.
@@ -1184,16 +1248,6 @@ fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp
                             tr.website,
                             Mark::Lucide(IconName::Globe),
                             links::WEBSITE,
-                            false,
-                            tr.link_soon,
-                            ui,
-                            cx,
-                        ))
-                        .child(link_button(
-                            "about-tiktok",
-                            "TikTok",
-                            Mark::Brand(TIKTOK_ICON),
-                            links::TIKTOK,
                             false,
                             tr.link_soon,
                             ui,

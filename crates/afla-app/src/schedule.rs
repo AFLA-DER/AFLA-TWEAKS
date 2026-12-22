@@ -260,7 +260,7 @@ pub fn windows_notice_now(cx: &mut App, title: String, text: String) {
 
 /// Writes the app's icon for Windows when it is missing, then shows the
 /// notification.
-fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str) {
+pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str) {
     if let Some(icon) = icon
         && !icon.exists()
     {

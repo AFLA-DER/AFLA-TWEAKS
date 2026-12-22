@@ -1,6 +1,7 @@
 //! Asks GitHub for the latest release, with the `curl.exe` that ships with
-//! Windows 10 and 11 (no network library in the app). Called only when the
-//! user chose automatic updates; it sends nothing but the request itself.
+//! Windows 10 and 11 (no network library in the app). Called only with
+//! automatic updates, or when the user clicks "Check now"; it sends nothing
+//! but the request itself.
 
 use std::process::Command;
 

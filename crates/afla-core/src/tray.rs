@@ -19,6 +19,8 @@ pub const RESIDENT_EXIT_ARG: &str = "--resident-exit";
 pub const MENU_ARG: &str = "--menu";
 /// The spare process: GPUI started, no window, until a click wakes it.
 pub const SPARE_ARG: &str = "--spare";
+/// The background update check: no window, never as administrator.
+pub const UPDATE_CHECK_ARG: &str = "--update-check";
 pub const USER_SID_ARG: &str = "--user-sid";
 pub const REPLACE_ARG: &str = "--replace";
 pub const LANG_ARG: &str = "--lang";
