@@ -325,7 +325,7 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Personalize => "personalizzazione personalization aspetto windows",
         Page::Debloat => "debloat app preinstallate bloatware rimuovi remove",
         Page::Network => {
-            "rete network internet wifi dns velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection"
+            "rete network internet wifi dns cambia change velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection"
         },
         Page::Programs => {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
@@ -416,6 +416,18 @@ fn tweak_keywords(id: TweakId) -> &'static str {
         TweakId::FastStartup => "avvio rapido fast startup spegnimento shutdown accensione boot",
         TweakId::LocalNames => {
             "llmnr multicast nomi names rete network sicurezza security dns locale local"
+        }
+        TweakId::NetworkThrottling => {
+            "networkthrottlingindex limite rete network throttling multimedia audio video velocita speed"
+        }
+        TweakId::TcpDelays => {
+            "nagle tcp ack nodelay tcpackfrequency rete network latenza latency ping giochi games"
+        }
+        TweakId::OverlayPlanes => {
+            "mpo multiplane overlay sfarfallio flicker schermo nero black screen dwm grafica graphics"
+        }
+        TweakId::Hibernation => {
+            "ibernazione hibernation hiberfil hiberfil.sys spazio disco disk space energia power batteria battery"
         }
     }
 }

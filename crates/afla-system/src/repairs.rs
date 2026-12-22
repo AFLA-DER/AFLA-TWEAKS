@@ -262,7 +262,7 @@ fn rebuild_index() -> Result<(), String> {
     }
 }
 
-fn flush_dns() -> Result<(), String> {
+pub(crate) fn flush_dns() -> Result<(), String> {
     run_to_end(&system32("ipconfig.exe"), None, &["/flushdns"], SHORT).map(|_| ())
 }
 

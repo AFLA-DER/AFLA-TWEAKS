@@ -15,6 +15,7 @@ use afla_core::settings::{ExplainLevel, Language, Settings, UiMode, ViewLayout};
 use afla_core::tweaks::{
     Effect, RegKind, Risk, TweakCategory, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
 };
+use afla_system::tweaks::here;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -203,6 +204,22 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Niente richieste di nomi alla rete locale",
                 "Windows non chiede più a tutti i PC della rete chi ha un certo nome (LLMNR): su una rete pubblica qualcuno può rispondere al posto di quello vero. Qualche vecchio dispositivo di casa può non trovarsi più per nome. Serve un riavvio.",
             ),
+            TweakId::NetworkThrottling => (
+                "Rete senza limiti durante audio e video",
+                "Mentre un programma riproduce audio o video, Windows limita i pacchetti di rete da elaborare. Così il limite non c'è più: può servire solo con connessioni molto veloci, e su PC lenti l'audio può gracchiare. Serve un riavvio.",
+            ),
+            TweakId::TcpDelays => (
+                "Risposte TCP senza attesa (Nagle)",
+                "Le schede di rete rispondono subito a ogni pacchetto TCP invece di raggrupparli. Può ridurre il ritardo nei giochi che usano TCP; la maggior parte usa UDP e non cambia. Aumenta un po' il traffico. Serve un riavvio.",
+            ),
+            TweakId::OverlayPlanes => (
+                "Piani di sovrapposizione spenti (MPO)",
+                "Serve solo se vedi sfarfallii, scatti o schermate nere sul desktop o nei video: è la correzione pubblicata da NVIDIA. Senza questi problemi lasciala spenta, perché può aumentare i consumi e il ritardo nei giochi in finestra. Sulle versioni recenti di Windows può non avere effetto. Serve un riavvio.",
+            ),
+            TweakId::Hibernation => (
+                "Ibernazione spenta",
+                "Elimina il file di ibernazione e libera alcuni GB sul disco di Windows. Spegne anche l'Avvio rapido. Su un portatile, quando la batteria finisce, il PC si spegne e il lavoro non salvato si perde.",
+            ),
         },
         Language::En => match id {
             TweakId::GameMode => (
@@ -341,6 +358,22 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "No name requests to the local network",
                 "Windows no longer asks every PC on the network who has a given name (LLMNR): on a public network someone can answer in place of the real one. Some old home devices may no longer be found by name. Needs a restart.",
             ),
+            TweakId::NetworkThrottling => (
+                "Network without limits during audio and video",
+                "While a program plays audio or video, Windows limits the network packets it processes. This removes the limit: it can only help on very fast connections, and on slow PCs the sound may crackle. Needs a restart.",
+            ),
+            TweakId::TcpDelays => (
+                "TCP answers without waiting (Nagle)",
+                "Network cards answer every TCP packet at once instead of grouping them. It can reduce delay in games that use TCP; most use UDP and don't change. It adds a little traffic. Needs a restart.",
+            ),
+            TweakId::OverlayPlanes => (
+                "Overlay planes off (MPO)",
+                "Useful only if you see flickering, stutters or black screens on the desktop or in videos: it is the fix NVIDIA published. Without these problems leave it off, because it can raise power use and delay in windowed games. On recent versions of Windows it may have no effect. Needs a restart.",
+            ),
+            TweakId::Hibernation => (
+                "Hibernation off",
+                "Deletes the hibernation file and frees a few GB on the Windows drive. It also turns off Fast startup. On a laptop, when the battery runs out, the PC turns off and unsaved work is lost.",
+            ),
         },
     }
 }
@@ -381,6 +414,10 @@ pub fn tweak_icon(id: TweakId) -> IconName {
         TweakId::PowerThrottling => IconName::Gauge,
         TweakId::FastStartup => IconName::Power,
         TweakId::LocalNames => IconName::Radio,
+        TweakId::NetworkThrottling => IconName::Gauge,
+        TweakId::TcpDelays => IconName::Timer,
+        TweakId::OverlayPlanes => IconName::Layers,
+        TweakId::Hibernation => IconName::Moon,
     }
 }
 
@@ -2123,7 +2160,7 @@ fn key_line(
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     // System settings are not registry values: shown as text.
-    let Some(tweak) = catalog(id).filter(|tweak| tweak.params.is_empty()) else {
+    let Some(tweak) = catalog(id).filter(|tweak| tweak.only_registry()) else {
         return div()
             .font_family(MONO)
             .text_xs()
@@ -2720,7 +2757,7 @@ fn writes_block(
 ) -> Div {
     let p = ui.p;
     let amber = p.risk[2];
-    let Some(tweak) = catalog(id).filter(|tweak| tweak.params.is_empty()) else {
+    let Some(tweak) = here(id).filter(|tweak| tweak.only_registry()) else {
         return v_flex()
             .gap_2()
             .child(eyebrow(tr.opt_writes, &p))

@@ -1,13 +1,17 @@
-//! Network (PRD §6.8): a test of the connection, the quickest DNS and what to
-//! do about the results. It only measures: nothing in Windows changes here.
+//! Network (PRD §6.8): a test of the connection, what to do about the results
+//! and the choice of the DNS, which the resident changes (Pro).
 
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use afla_core::network::{Advice, Link, Medium, Report, advice, bufferbloat_grade};
-use afla_core::settings::{InternetUse, Settings};
+use afla_core::log::LogTag;
+use afla_core::network::{
+    Advice, DnsChoice, DnsTime, Link, Medium, PUBLIC_DNS, Report, advice, bufferbloat_grade,
+};
+use afla_core::settings::{InternetUse, Settings, UiMode};
 use afla_core::tweaks::{TweakCategory, TweakFilter};
 use afla_system::network::{self, Phase, Step};
 use gpui_kit::assets::IconName;
@@ -15,11 +19,12 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::AflaApp;
+use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
 use crate::i18n::tools::tools;
 use crate::pages::Page;
 use crate::programs_page::{ask_once, consent_card};
+use crate::resident_link::TweakError;
 use crate::settings_store;
 use crate::theme::Palette;
 use crate::widgets::*;
@@ -40,6 +45,19 @@ pub struct NetworkState {
     report: Option<Report>,
     /// The last test got no answer at all.
     failed: bool,
+    /// The app changed the DNS and can put the servers from before back.
+    changed: bool,
+    /// The DNS to confirm.
+    ask: Option<DnsChoice>,
+    /// The resident is changing it.
+    busy: bool,
+}
+
+impl NetworkState {
+    /// Closes the question; false when it wasn't open.
+    pub fn close_dialog(&mut self) -> bool {
+        self.ask.take().is_some()
+    }
 }
 
 impl Drop for NetworkState {
@@ -52,11 +70,25 @@ impl Drop for NetworkState {
 
 fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.network.asked = true;
-    let task = cx.background_executor().spawn(async { network::link() });
+    let task = cx.background_executor().spawn(async {
+        let kit = afla_system::admin_tweaks::read_kit(&afla_system::recovery::kit_dir());
+        let changed = !afla_system::admin_tweaks::dns_originals(&kit).is_empty();
+        (network::link(), changed)
+    });
     cx.spawn(async move |this, cx| {
-        let link = task.await;
+        let (link, changed) = task.await;
         let _ = this.update(cx, |this, cx| {
-            this.network.link = Some(link);
+            let state = &mut this.network;
+            // Development builds only: AFLA_DEV_DNS=<name> asks about one.
+            if state.link.is_none() {
+                state.ask =
+                    crate::app::dev_env("AFLA_DEV_DNS").and_then(|name| DnsChoice::from_key(&name));
+            }
+            for dns in state.report.iter_mut().flat_map(|report| &mut report.dns) {
+                dns.in_use = link.dns.contains(&dns.address);
+            }
+            state.changed = changed;
+            state.link = Some(link);
             cx.notify();
         });
     })
@@ -110,6 +142,106 @@ fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
+/// Sends the change to the resident and tells how it went; `None` puts the
+/// servers from before back.
+fn change_dns(app: &mut AflaApp, choice: Option<DnsChoice>, cx: &mut Context<AflaApp>) {
+    if std::mem::replace(&mut app.network.busy, true) {
+        return;
+    }
+    if settings_store::settings(cx).backups.before_changes {
+        settings_store::auto_backup(cx);
+    }
+    let job = crate::resident_link::dns(cx, choice);
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        let result = job.answer.await.unwrap_or(Err(TweakError::NoResident));
+        let _ = this.update(cx, |this, cx| {
+            this.network.busy = false;
+            let texts = &tools(cx).network;
+            match result {
+                Ok(reply) => {
+                    let mut text = match choice {
+                        Some(choice) => format!("{}: {}", texts.done, choice_name(choice, cx)),
+                        None => texts.done_before.to_string(),
+                    };
+                    if reply["restore_point"].as_bool() == Some(false) {
+                        text.push_str(&format!(" ({})", tools(cx).services.no_point));
+                    }
+                    settings_store::set_notice_in(cx, LogTag::Windows, text, true);
+                }
+                Err(error) => {
+                    let text = match crate::resident_link::error_text(cx, error) {
+                        code if code == "dns_no_card" => texts.no_card.to_string(),
+                        code if code == "dns_not_used" => texts.not_used.to_string(),
+                        text => format!("DNS: {text}"),
+                    };
+                    settings_store::set_failure_in(cx, LogTag::Windows, text);
+                }
+            }
+            open(this, cx);
+        });
+    })
+    .detach();
+}
+
+fn choice_name(choice: DnsChoice, cx: &App) -> &'static str {
+    match choice {
+        DnsChoice::Automatic => tools(cx).network.automatic,
+        DnsChoice::Public(server) => server.name,
+    }
+}
+
+/// The question before the DNS changes.
+pub fn dialog(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let p = ui.p;
+    let texts = &tools(cx).network;
+    let choice = app.network.ask?;
+    let (title, what, text) = match choice {
+        DnsChoice::Automatic => (
+            texts.ask_automatic.to_string(),
+            None,
+            texts.ask_automatic_text,
+        ),
+        DnsChoice::Public(server) => (
+            format!("{} {}?", texts.ask_title, server.name),
+            PUBLIC_DNS
+                .iter()
+                .position(|known| *known == server)
+                .map(|at| format!("{} · {}", server.address, texts.services[at])),
+            texts.ask_text,
+        ),
+    };
+    let body = v_flex()
+        .gap_3()
+        .children(what.map(|what| div().text_sm().child(what)))
+        .child(body_text(text, &p));
+    Some(crate::app::ask(
+        Question {
+            id: "network-dns-ask",
+            icon: IconName::Globe,
+            title: title.into(),
+            yes: texts.ask_yes.into(),
+            kind: ButtonKind::Primary,
+        },
+        body,
+        |this| {
+            this.network.close_dialog();
+        },
+        move |this, cx| {
+            this.network.ask = None;
+            change_dns(this, Some(choice), cx);
+        },
+        ui,
+        tr,
+        cx,
+    ))
+}
+
 /// Optimization, with only the network ones listed.
 fn to_optimizations(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     settings_store::save_view(cx, |s| {
@@ -147,7 +279,10 @@ pub fn render(
     if let Some(report) = &app.network.report {
         blocks.push(results(report, ui, s, cx).into_any_element());
         blocks.push(tips(report, ui, s, cx).into_any_element());
-        blocks.push(dns(report, ui, s, cx).into_any_element());
+    }
+    // In Pro always: the way back must not need a working connection.
+    if s.mode == UiMode::Pro || app.network.report.is_some() {
+        blocks.push(dns(&app.network, ui, s, cx).into_any_element());
     }
     page("network", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
@@ -406,14 +541,42 @@ fn tip(icon: IconName, title: String, text: &'static str, p: &Palette) -> Div {
         )
 }
 
-fn dns(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+/// The servers to list: as the test sorted them, or the ones in use and the
+/// public ones without a time.
+fn dns_rows(report: Option<&Report>, in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
+    if let Some(report) = report {
+        return report.dns.clone();
+    }
+    let public = PUBLIC_DNS.iter().map(|server| server.address);
+    in_use
+        .iter()
+        .copied()
+        .chain(public.filter(|address| !in_use.contains(address)))
+        .map(|address| DnsTime {
+            address,
+            ms: None,
+            in_use: in_use.contains(&address),
+        })
+        .collect()
+}
+
+fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let texts = &tools(cx).network;
-    let slowest = report
-        .dns
-        .iter()
-        .filter_map(|dns| dns.ms)
-        .fold(1., f32::max);
+    let report = state.report.as_ref();
+    let pro = s.mode == UiMode::Pro;
+    let card_in_use = state
+        .link
+        .as_ref()
+        .is_some_and(|link| link.medium != Medium::Other);
+    let can_change = pro && card_in_use && !state.busy;
+    let in_use = state.link.as_ref().map_or(&[][..], |link| &link.dns);
+    let rows = dns_rows(report, in_use);
+    let slowest = rows.iter().filter_map(|dns| dns.ms).fold(1., f32::max);
+    let (title, text) = match report {
+        Some(_) => (texts.dns_title, s.explain.pick(texts.dns_text)),
+        None => (texts.dns_card, texts.dns_hint),
+    };
     let mut list = card(&p).gap_3().child(
         h_flex()
             .flex_wrap()
@@ -423,8 +586,8 @@ fn dns(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                 v_flex()
                     .flex_1()
                     .min_w(size_px(240.))
-                    .child(section_title(texts.dns_title))
-                    .child(body_text(s.explain.pick(texts.dns_text), &p)),
+                    .child(section_title(title))
+                    .child(body_text(text, &p)),
             )
             .child(button(
                 "network-settings",
@@ -436,12 +599,52 @@ fn dns(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                 cx,
             )),
     );
-    for (at, dns) in report.dns.iter().enumerate() {
+    for (at, dns) in rows.iter().enumerate() {
         let address = dns.address.to_string();
+        let known = PUBLIC_DNS
+            .iter()
+            .find(|server| server.address == dns.address);
+        // Not one the test found silent, nor the one already first.
+        let offered = known.filter(|_| {
+            can_change
+                && (report.is_none() || dns.ms.is_some())
+                && in_use.first() != Some(&dns.address)
+        });
+        let action = if pro {
+            offered.map(|server| {
+                small_button(
+                    format!("network-dns-{at}"),
+                    texts.use_it,
+                    Some(IconName::Check),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.network.ask = Some(DnsChoice::Public(*server));
+                        cx.notify();
+                    }),
+                    ui,
+                    cx,
+                )
+            })
+        } else {
+            let address = address.clone();
+            Some(small_button(
+                format!("network-dns-{at}"),
+                texts.copy,
+                Some(IconName::Copy),
+                ButtonKind::Ghost,
+                move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                },
+                ui,
+                cx,
+            ))
+        };
+        let time = report.map(|_| dns.ms.map_or(texts.no_answer.to_string(), milliseconds));
         list = list.child(
             h_flex()
                 .gap_4()
                 .items_center()
+                .min_h(size_px(48.))
                 .pt_3()
                 .border_t_1()
                 .border_color(p.border)
@@ -450,20 +653,18 @@ fn dns(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                         .w(size_px(150.))
                         .flex_shrink_0()
                         .child(dns.name().unwrap_or(texts.local_dns))
-                        .child(div().text_xs().text_color(p.dim).child(address.clone())),
+                        .child(div().text_xs().text_color(p.dim).child(address)),
                 )
-                .child(div().flex_1().child(usage_bar(
-                    dns.ms.unwrap_or(0.) / slowest * 100.,
-                    p.red,
-                    5.,
-                    &p,
-                )))
-                .child(
-                    div()
-                        .w(size_px(120.))
-                        .flex_shrink_0()
-                        .text_sm()
-                        .child(dns.ms.map_or(texts.no_answer.to_string(), milliseconds)),
+                .child(div().flex_1().when(report.is_some(), |bar| {
+                    bar.child(usage_bar(
+                        dns.ms.unwrap_or(0.) / slowest * 100.,
+                        p.red,
+                        5.,
+                        &p,
+                    ))
+                }))
+                .children(
+                    time.map(|time| div().w(size_px(120.)).flex_shrink_0().text_sm().child(time)),
                 )
                 .child(
                     h_flex()
@@ -477,25 +678,82 @@ fn dns(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                             tags.child(badge(texts.in_use, Tone::Neutral, &p))
                         }),
                 )
-                .child(small_button(
-                    format!("network-dns-{at}"),
-                    texts.copy,
-                    Some(IconName::Copy),
-                    ButtonKind::Ghost,
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
-                    },
-                    ui,
-                    cx,
-                )),
+                .child(
+                    h_flex()
+                        .min_w(size_px(80.))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .children(action),
+                ),
         );
     }
-    list
+    let note = if !pro {
+        Some(texts.dns_base)
+    } else if state.busy {
+        Some(texts.working)
+    } else if state.link.is_some() && !card_in_use {
+        Some(texts.dns_other)
+    } else {
+        None
+    };
+    list.children(note.map(|note| body_text(note, &p))).when(
+        can_change || (pro && state.changed && !state.busy),
+        |list| {
+            list.child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .justify_end()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .when(state.changed, |row| {
+                        row.child(button(
+                            "network-dns-before",
+                            texts.before,
+                            Some(IconName::RotateCcw),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| change_dns(this, None, cx)),
+                            ui,
+                            cx,
+                        ))
+                    })
+                    .when(can_change, |row| {
+                        row.child(button(
+                            "network-dns-automatic",
+                            texts.automatic,
+                            Some(IconName::Router),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.network.ask = Some(DnsChoice::Automatic);
+                                cx.notify();
+                            }),
+                            ui,
+                            cx,
+                        ))
+                    }),
+            )
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{grade, megabits, milliseconds};
+    use super::{Ipv4Addr, dns_rows, grade, megabits, milliseconds};
+
+    #[test]
+    fn without_a_test_the_dns_in_use_come_first_and_once() {
+        let router = Ipv4Addr::new(192, 168, 1, 1);
+        let rows = dns_rows(None, &[router, Ipv4Addr::new(9, 9, 9, 9)]);
+        let names: Vec<_> = rows.iter().map(|row| (row.name(), row.in_use)).collect();
+        assert_eq!(names[..2], [(None, true), (Some("Quad9"), true)]);
+        assert_eq!(rows.len(), 6);
+        assert!(
+            names[2..]
+                .iter()
+                .all(|(name, in_use)| name.is_some() && !in_use)
+        );
+    }
 
     #[test]
     fn numbers_read_as_the_rest_of_the_app_writes_them() {

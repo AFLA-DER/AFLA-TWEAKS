@@ -14,6 +14,7 @@ pub mod console;
 pub mod desktop;
 pub mod devices;
 pub mod display;
+pub mod dns;
 pub mod drivers;
 pub mod exe_info;
 pub mod install;

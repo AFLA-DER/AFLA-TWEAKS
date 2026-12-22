@@ -4,8 +4,10 @@
 
 use afla_core::emergency_kit::{EmergencyKit, KitAction, KitData, KitEntry, KitRoot};
 use afla_core::services::StartKind;
-use afla_core::tweaks::{CatalogTweak, RegOp, Root, SavedValue, TweakId, catalog};
+use afla_core::tweaks::{CatalogTweak, RegOp, Root, SavedValue, TweakId};
 use std::collections::HashMap;
+
+use crate::dns::{self, Family};
 
 /// Why an administrator tweak was not changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +35,7 @@ pub fn admin_tweak(key: &str) -> Option<&'static CatalogTweak> {
     TweakId::ALL
         .into_iter()
         .find(|id| id.key() == key)
-        .and_then(catalog)
+        .and_then(crate::tweaks::here)
         .filter(|tweak| tweak.needs_admin())
 }
 
@@ -162,12 +164,7 @@ fn service_key(name: &str) -> String {
 
 /// The kit entries for how a service started before a change: `Start` and
 /// `DelayedAutostart` as the registry held them.
-fn service_entries(
-    name: &str,
-    start: u32,
-    delayed: Option<u32>,
-    now_unix: u64,
-) -> Vec<KitEntry> {
+fn service_entries(name: &str, start: u32, delayed: Option<u32>, now_unix: u64) -> Vec<KitEntry> {
     let entry = |value: &str, action| KitEntry {
         tweak: service_key(name),
         root: KitRoot::System,
@@ -212,6 +209,52 @@ pub fn service_originals(kit: &EmergencyKit) -> HashMap<String, StartKind> {
         .collect()
 }
 
+/// The kit's name for a network card's DNS servers.
+const DNS_KEY: &str = "dns:";
+
+fn dns_entries(card: &str, before: &[Option<String>; 2], now_unix: u64) -> Vec<KitEntry> {
+    let entry = |(family, servers): (Family, &Option<String>)| KitEntry {
+        tweak: format!("{DNS_KEY}{card}"),
+        root: KitRoot::System,
+        path: dns::key(card, family),
+        name: dns::VALUE.to_string(),
+        action: servers
+            .clone()
+            .map_or(KitAction::DeleteValue, |servers| KitAction::Set {
+                original: KitData::Str(servers),
+            }),
+        changed_unix: now_unix,
+    };
+    Family::BOTH.into_iter().zip(before).map(entry).collect()
+}
+
+/// The DNS servers set by hand before AFLA TWEAKS changed them, IPv4 then
+/// IPv6, for each network card; empty: the router's.
+pub fn dns_originals(kit: &EmergencyKit) -> Vec<(String, [String; 2])> {
+    let mut found: Vec<(String, [String; 2])> = Vec::new();
+    for entry in &kit.entries {
+        let Some(card) = entry.tweak.strip_prefix(DNS_KEY) else {
+            continue;
+        };
+        let servers = match &entry.action {
+            KitAction::Set {
+                original: KitData::Str(servers),
+            } => servers.clone(),
+            _ => String::new(),
+        };
+        let at = found
+            .iter()
+            .position(|(known, _)| known == card)
+            .unwrap_or_else(|| {
+                found.push((card.to_string(), Default::default()));
+                found.len() - 1
+            });
+        let family = usize::from(entry.path == dns::key(card, Family::V6));
+        found[at].1[family] = servers;
+    }
+    found
+}
+
 /// The kit in `dir`; an empty one if there is none.
 pub fn read_kit(dir: &std::path::Path) -> EmergencyKit {
     std::fs::read_to_string(kit_file(dir))
@@ -224,7 +267,9 @@ pub use imp::{AdminTweaks, kit_file};
 mod imp {
     use super::*;
     use crate::recovery::{self, RestorePointOutcome};
+    use afla_core::network::{DnsChoice, Medium};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     /// `valori.json` in the kit folder.
     pub fn kit_file(dir: &std::path::Path) -> PathBuf {
@@ -243,6 +288,25 @@ mod imp {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs())
+    }
+
+    fn put_back(card: &str, servers: &[String; 2]) -> Result<(), String> {
+        dns::set(card, Family::V4, &servers[0])?;
+        dns::set(card, Family::V6, &servers[1])
+    }
+
+    /// Waits until Windows uses the chosen servers; it takes a moment.
+    fn in_use(choice: DnsChoice) -> Result<(), String> {
+        let DnsChoice::Public(server) = choice else {
+            return Ok(());
+        };
+        for _ in 0..20 {
+            if crate::network::link().dns.first() == Some(&server.address) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        Err("dns_not_used".into())
     }
 
     /// Only a service this PC has, never a driver (TRD §5.2).
@@ -308,6 +372,72 @@ mod imp {
             crate::services::set_start(&name, original).map_err(AdminError::Failed)?;
             kit.forget(&service_key(&name));
             recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)
+        }
+
+        /// Gives the connection in use the DNS servers of a known service, or
+        /// the router's: the day's restore point, the originals in the kit,
+        /// then the change. When Windows goes on using others (a Wi-Fi network
+        /// can have its own), everything goes back. Says whether there is a
+        /// restore point.
+        pub fn dns_set(&mut self, choice: &str, point: &str) -> Result<bool, AdminError> {
+            let choice = DnsChoice::from_key(choice).ok_or(AdminError::UnknownTweak)?;
+            let link = crate::network::link();
+            if link.medium == Medium::Other || link.adapter.is_empty() {
+                return Err(AdminError::Failed("dns_no_card".into()));
+            }
+            let card = link.adapter.as_str();
+            let read = |family| dns::fixed(card, family).map_err(AdminError::Failed);
+            let before = [read(Family::V4)?, read(Family::V6)?];
+            let point = self.restore_point_if_on(point)?;
+            let key = format!("{DNS_KEY}{card}");
+            let mut kit = self.read_kit();
+            let added = !kit.entries.iter().any(|entry| entry.tweak == key);
+            kit.record(dns_entries(card, &before, now_unix()))
+                .map_err(|error| AdminError::Failed(error.to_string()))?;
+            // No kit, no change.
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            let [v4, v6] = choice.servers();
+            let changed = dns::set(card, Family::V4, &v4)
+                // Only where IPv6 works: elsewhere Windows may refuse.
+                .and_then(|()| match link.dns6.is_empty() {
+                    true => Ok(()),
+                    false => dns::set(card, Family::V6, &v6),
+                })
+                .and_then(|()| in_use(choice));
+            let old = before.map(Option::unwrap_or_default);
+            let forget = match &changed {
+                // The originals again: nothing left to put back.
+                Ok(()) => {
+                    let now = Family::BOTH
+                        .map(|family| dns::fixed(card, family).ok().flatten().unwrap_or_default());
+                    dns_originals(&kit).contains(&(card.to_string(), now))
+                }
+                Err(_) => put_back(card, &old).is_ok() && added,
+            };
+            if forget {
+                kit.forget(&key);
+                recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            }
+            let _ = crate::repairs::flush_dns();
+            changed.map(|()| point).map_err(AdminError::Failed)
+        }
+
+        /// Puts back the DNS servers from before, on every card changed.
+        pub fn dns_restore(&mut self) -> Result<(), AdminError> {
+            let mut kit = self.read_kit();
+            let mut result = Ok(());
+            for (card, servers) in dns_originals(&kit) {
+                // Not one that is no longer in the PC: nothing to put back.
+                match put_back(&card, &servers) {
+                    Err(error) if crate::network::cards().contains(&card.to_lowercase()) => {
+                        result = Err(AdminError::Failed(error));
+                    }
+                    _ => kit.forget(&format!("{DNS_KEY}{card}")),
+                }
+            }
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            let _ = crate::repairs::flush_dns();
+            result
         }
 
         /// Is the tweak in its optimized state?
@@ -406,7 +536,8 @@ mod tests {
             ("wuauserv", 2, Some(1)),
             ("Fax", 3, Some(0)),
         ] {
-            kit.record(service_entries(name, start, delayed, 1)).unwrap();
+            kit.record(service_entries(name, start, delayed, 1))
+                .unwrap();
         }
         // A second change never takes the first original's place.
         kit.record(service_entries("Fax", 4, None, 2)).unwrap();
@@ -421,6 +552,41 @@ mod tests {
         );
         kit.forget(&service_key("Fax"));
         assert_eq!(service_originals(&kit).len(), 2);
+    }
+
+    #[test]
+    fn the_dns_servers_from_before_come_back_from_the_kit() {
+        const WIFI: &str = "{25e11b6e-98c1-4501-8c23-f19ee14bd7b9}";
+        let by_hand = [Some("1.1.1.1,1.0.0.1".to_string()), None];
+        let mut kit = EmergencyKit::default();
+        kit.record(dns_entries(WIFI, &by_hand, 1)).unwrap();
+        // A second change never takes the first original's place.
+        let later = [Some("9.9.9.9".to_string()), Some("2620:fe::fe".to_string())];
+        kit.record(dns_entries(WIFI, &later, 2)).unwrap();
+        // The router's: no value at all, or an empty one.
+        kit.record(dns_entries("{B}", &[Some(String::new()), None], 1))
+            .unwrap();
+        assert_eq!(
+            dns_originals(&kit),
+            [
+                (WIFI.into(), ["1.1.1.1,1.0.0.1".into(), String::new()]),
+                ("{B}".into(), Default::default()),
+            ]
+        );
+        let script = kit.script().unwrap();
+        assert!(script.contains(&format!(
+            r#"Services\Tcpip\Parameters\Interfaces\{WIFI}" /v "NameServer" /t REG_SZ /d "1.1.1.1,1.0.0.1""#
+        )), "{script}");
+        kit.forget(&format!("{DNS_KEY}{WIFI}"));
+        assert_eq!(dns_originals(&kit).len(), 1);
+    }
+
+    #[test]
+    fn only_known_names_change_the_dns() {
+        let mut admin = AdminTweaks::new(SID, std::env::temp_dir());
+        for wrong in ["", "6.6.6.6", "Cloudflare;"] {
+            assert_eq!(admin.dns_set(wrong, "x"), Err(AdminError::UnknownTweak));
+        }
     }
 
     #[test]

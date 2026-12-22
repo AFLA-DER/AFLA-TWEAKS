@@ -1468,6 +1468,7 @@ impl AflaApp {
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             Page::Storage => crate::storage_page::dialog(self, ui, tr, cx),
             Page::Hardware => crate::drivers_page::dialog(self, ui, tr, cx),
+            Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             _ => None,
         }
     }
@@ -1698,6 +1699,11 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.page == Page::Storage && self.storage.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Network && self.network.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;

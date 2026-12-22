@@ -4,16 +4,83 @@
 //! SystemParametersInfo). The `*_for` functions take a user SID and also write
 //! HKLM: only the resident, with the administrator, calls them.
 
-use afla_core::tweaks::{CatalogTweak, SavedValue, TweakId, catalog};
+use afla_core::tweaks::{CARD, CatalogTweak, RegOp, SavedValue, TweakId, catalog};
+use std::sync::Mutex;
 
 /// Registry key and value, or system setting, behind a tweak (shown in Pro mode).
 pub fn technical(id: TweakId) -> String {
     catalog(id).map(CatalogTweak::technical).unwrap_or_default()
 }
 
+/// The catalog's tweak with this PC's network cards in the paths that need
+/// one. While it is on they are the cards it was turned on for (the emergency
+/// kit's), so a card added later doesn't make it look off and undo finds
+/// every original. Without a card the paths stay as they are.
+/// It reads a file: not for something drawn all the time.
+pub fn here(id: TweakId) -> Option<&'static CatalogTweak> {
+    let tweak = catalog(id)?;
+    if !tweak.ops.iter().any(|op| op.path.contains(CARD)) {
+        return Some(tweak);
+    }
+    let kit = crate::admin_tweaks::read_kit(&crate::recovery::kit_dir());
+    let mut cards: Vec<String> = Vec::new();
+    for entry in kit.entries.iter().filter(|entry| entry.tweak == id.key()) {
+        let card = entry.path.rsplit('\\').next().unwrap_or_default();
+        if !cards.iter().any(|known| known == card) {
+            cards.push(card.to_string());
+        }
+    }
+    if cards.is_empty() {
+        cards = crate::network::cards();
+    }
+    Some(with_cards(tweak, cards))
+}
+
+/// The tweak's values once per card. The catalog is made of texts that last
+/// as long as the program, so each different list of cards is kept: there is
+/// one, and a new one only when a card comes or goes.
+fn with_cards(tweak: &'static CatalogTweak, cards: Vec<String>) -> &'static CatalogTweak {
+    type Known = (TweakId, Vec<String>, &'static CatalogTweak);
+    static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
+    if cards.is_empty() {
+        return tweak;
+    }
+    let mut known = KNOWN.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((.., placed)) = known
+        .iter()
+        .find(|(id, of, _)| *id == tweak.id && *of == cards)
+    {
+        return placed;
+    }
+    let mut ops = Vec::new();
+    for card in &cards {
+        ops.extend(tweak.ops.iter().map(|op| RegOp {
+            path: op.path.replace(CARD, card).leak(),
+            ..*op
+        }));
+    }
+    let placed: &'static CatalogTweak = Box::leak(Box::new(CatalogTweak {
+        ops: ops.leak(),
+        ..*tweak
+    }));
+    known.push((tweak.id, cards, placed));
+    placed
+}
+
+/// Turns hibernation on or off, with its file, as Windows documents it.
+#[cfg(windows)]
+fn set_hibernation(on: bool) -> Result<(), String> {
+    let exe = crate::drivers::system32("powercfg.exe");
+    let args = ["/hibernate", if on { "on" } else { "off" }];
+    let within = std::time::Duration::from_secs(120);
+    crate::cleanup::run_to_end(&exe, None, &args, within).map(|_| ())
+}
+
 /// Registry helpers shared with the installer (HKCU only).
 #[cfg(windows)]
-pub(crate) use imp::{delete_key, read_text, write_dword, write_dword_in, write_text};
+pub(crate) use imp::{
+    delete_key, read_text, read_text_in, write_dword, write_dword_in, write_text,
+};
 
 /// Opens Regedit on `root\path`: Regedit starts on the key saved as its last
 /// one, and `-m` opens a new copy even when one is already open. Windows asks
@@ -105,12 +172,13 @@ mod fallback {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use afla_core::tweaks::{RegKind, RegOp, Root, SystemParam};
+    use afla_core::tweaks::{RegKind, Root, SystemParam};
     use windows::Win32::Foundation::{
         ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HLOCAL, LocalFree, WIN32_ERROR,
     };
     use windows::Win32::System::Power::{
-        PowerGetActiveScheme, PowerReadACValueIndex, PowerSetActiveScheme, PowerWriteACValueIndex,
+        GetPwrCapabilities, PowerGetActiveScheme, PowerReadACValueIndex, PowerSetActiveScheme,
+        PowerWriteACValueIndex, SYSTEM_POWER_CAPABILITIES,
     };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WRITE, REG_DWORD,
@@ -507,7 +575,10 @@ mod imp {
     /// A tweak for another user's hive: never one with system settings,
     /// which SystemParametersInfo would change for the resident's own user.
     fn catalog_for(id: TweakId) -> Result<&'static CatalogTweak, String> {
-        match catalog(id) {
+        match here(id) {
+            Some(tweak) if tweak.ops.iter().any(|op| op.path.contains(CARD)) => {
+                Err("no network card".to_string())
+            }
             Some(tweak) if tweak.params.is_empty() => Ok(tweak),
             Some(_) => Err("system settings change only in the window".to_string()),
             None => Err("not a catalog tweak".to_string()),
@@ -526,7 +597,12 @@ mod imp {
 
     /// Like `apply`, for the user with this SID.
     pub fn apply_for(id: TweakId, sid: &str) -> Result<(), String> {
-        catalog_apply(catalog_for(id)?, UserHive::open(sid)?.0)
+        let (tweak, hive) = (catalog_for(id)?, UserHive::open(sid)?);
+        // First, while Windows still finds something to change.
+        if id == TweakId::Hibernation {
+            set_hibernation(false)?;
+        }
+        catalog_apply(tweak, hive.0)
     }
 
     /// Whether the tweak means something on this PC: the Office one only with
@@ -544,6 +620,11 @@ mod imp {
                 .any(|key| key_exists_in(HKEY_LOCAL_MACHINE, key) == Ok(true))
                     || is_applied(id) == Ok(true)
             }
+            // `is_applied` first: without hibernation Windows may say it can't.
+            TweakId::Hibernation => is_applied(id) == Ok(true) || can_hibernate(),
+            TweakId::TcpDelays => {
+                here(id).is_some_and(|tweak| !tweak.ops.iter().any(|op| op.path.contains(CARD)))
+            }
             // A setting this PC's power plans don't have (no Wi-Fi, some
             // laptops) can't be changed.
             TweakId::UsbSuspend | TweakId::PciePower | TweakId::DiskSleep | TweakId::WifiPower => {
@@ -553,10 +634,21 @@ mod imp {
         }
     }
 
+    /// Whether the hardware has the hibernation state (S4).
+    fn can_hibernate() -> bool {
+        let mut found = SYSTEM_POWER_CAPABILITIES::default();
+        // SAFETY: a plain structure Windows fills before returning.
+        let read = unsafe { GetPwrCapabilities(&mut found) };
+        read && found.SystemS4
+    }
+
     /// Like `restore`, for the user with this SID.
     pub fn restore_for(id: TweakId, sid: &str, saved: Option<&[SavedValue]>) -> Result<(), String> {
         let tweak = catalog_for(id)?;
         let hive = UserHive::open(sid)?;
+        if id == TweakId::Hibernation {
+            set_hibernation(true)?;
+        }
         if let Some(saved) = saved {
             catalog_put_back(tweak, hive.0, saved)?;
         }
@@ -665,14 +757,16 @@ mod imp {
     fn set_plugged_in(plan: GUID, group: u128, setting: u128, value: u32) -> Result<(), String> {
         let (group, setting) = (GUID::from_u128(group), GUID::from_u128(setting));
         // SAFETY: the GUIDs live until the call returns.
-        let status = unsafe {
-            PowerWriteACValueIndex(None, &plan, Some(&group), Some(&setting), value)
-        };
+        let status =
+            unsafe { PowerWriteACValueIndex(None, &plan, Some(&group), Some(&setting), value) };
         check(WIN32_ERROR(status.0), "power setting")?;
         // A changed plan works once it is made active again.
         if active_plan()? == plan {
             // SAFETY: as above.
-            check(unsafe { PowerSetActiveScheme(None, Some(&plan)) }, "power plan")?;
+            check(
+                unsafe { PowerSetActiveScheme(None, Some(&plan)) },
+                "power plan",
+            )?;
         }
         Ok(())
     }
@@ -748,7 +842,7 @@ mod imp {
     // ------------------------------------------------------------ Tweaks
 
     fn tweak(id: TweakId) -> Result<&'static CatalogTweak, String> {
-        catalog(id).ok_or_else(|| "unknown tweak".to_string())
+        here(id).ok_or_else(|| "unknown tweak".to_string())
     }
 
     /// True when the tweak is in its optimized state, whoever applied it.
@@ -796,6 +890,47 @@ mod tests {
 #[cfg(all(test, windows))]
 mod power_tests {
     use super::*;
+
+    #[test]
+    fn a_tweak_of_the_network_cards_has_its_values_once_per_card() {
+        let tweak = catalog(TweakId::TcpDelays).unwrap();
+        let cards = || vec!["{A}".to_string(), "{B}".to_string()];
+        let placed = with_cards(tweak, cards());
+        let places: Vec<_> = placed
+            .ops
+            .iter()
+            .map(|op| (op.path.rsplit('\\').next().unwrap(), op.name))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("{A}", "TcpAckFrequency"),
+                ("{A}", "TcpNoDelay"),
+                ("{B}", "TcpAckFrequency"),
+                ("{B}", "TcpNoDelay"),
+            ]
+        );
+        assert!(placed.needs_admin());
+        // The same cards give the same tweak: nothing is made twice.
+        assert!(std::ptr::eq(placed, with_cards(tweak, cards())));
+        assert!(std::ptr::eq(tweak, with_cards(tweak, Vec::new())));
+    }
+
+    /// Reads only: the four tweaks of 22/12/2026 on this PC.
+    #[test]
+    #[ignore]
+    fn prints_the_newest_tweaks() {
+        for id in [
+            TweakId::NetworkThrottling,
+            TweakId::TcpDelays,
+            TweakId::OverlayPlanes,
+            TweakId::Hibernation,
+        ] {
+            let (here, on) = (on_this_pc(id), is_applied(id));
+            println!("{id:?}: here {here}, on {on:?}\n  {}", technical(id));
+            println!("  {:?}", snapshot(id));
+        }
+    }
 
     /// Reads only: the settings of this PC's power plan.
     #[test]

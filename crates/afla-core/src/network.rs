@@ -1,7 +1,7 @@
 //! The connection test of the Network page (PRD §6.8): what the numbers mean
 //! and what to advise. Measuring is in `afla_system::network`.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// How the PC reaches the Internet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,6 +22,9 @@ pub struct Link {
     pub speed: u64,
     pub gateway: Option<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    pub dns6: Vec<Ipv6Addr>,
+    /// The network card, as Windows names it: `{GUID}`.
+    pub adapter: String,
 }
 
 /// The answers to a run of pings, in order; `None`: lost.
@@ -61,35 +64,108 @@ pub fn median(mut values: Vec<f32>) -> Option<f32> {
     values.get(values.len() / 2).copied()
 }
 
-/// A public DNS service, or the ones in use.
+/// A public DNS service, with the addresses its own site gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DnsServer {
     pub name: &'static str,
     pub address: Ipv4Addr,
+    /// Asked when the first doesn't answer.
+    pub second: Ipv4Addr,
+    pub v6: [Ipv6Addr; 2],
 }
 
 pub const PUBLIC_DNS: [DnsServer; 5] = [
     DnsServer {
         name: "Cloudflare",
         address: Ipv4Addr::new(1, 1, 1, 1),
+        second: Ipv4Addr::new(1, 0, 0, 1),
+        v6: [
+            Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111),
+            Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1001),
+        ],
     },
     DnsServer {
         name: "Google",
         address: Ipv4Addr::new(8, 8, 8, 8),
+        second: Ipv4Addr::new(8, 8, 4, 4),
+        v6: [
+            Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888),
+            Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8844),
+        ],
     },
     DnsServer {
         name: "Quad9",
         address: Ipv4Addr::new(9, 9, 9, 9),
+        second: Ipv4Addr::new(149, 112, 112, 112),
+        v6: [
+            Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0xfe),
+            Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0x9),
+        ],
     },
     DnsServer {
         name: "OpenDNS",
         address: Ipv4Addr::new(208, 67, 222, 222),
+        second: Ipv4Addr::new(208, 67, 220, 220),
+        v6: [
+            Ipv6Addr::new(0x2620, 0x119, 0x35, 0, 0, 0, 0, 0x35),
+            Ipv6Addr::new(0x2620, 0x119, 0x53, 0, 0, 0, 0, 0x53),
+        ],
     },
     DnsServer {
         name: "AdGuard",
         address: Ipv4Addr::new(94, 140, 14, 14),
+        second: Ipv4Addr::new(94, 140, 15, 15),
+        v6: [
+            Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad1, 0xff),
+            Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad2, 0xff),
+        ],
     },
 ];
+
+/// Which DNS servers the connection should use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsChoice {
+    /// The ones the router gives.
+    Automatic,
+    Public(DnsServer),
+}
+
+impl DnsChoice {
+    /// Its name between the window and the resident: never an address.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::Public(server) => server.name,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        if key == Self::Automatic.key() {
+            return Some(Self::Automatic);
+        }
+        let server = PUBLIC_DNS.iter().find(|server| server.name == key)?;
+        Some(Self::Public(*server))
+    }
+
+    /// The IPv4 and IPv6 servers as Windows wants them; empty: automatic.
+    pub fn servers(self) -> [String; 2] {
+        match self {
+            Self::Automatic => Default::default(),
+            Self::Public(server) => [
+                format!("{},{}", server.address, server.second),
+                format!("{},{}", server.v6[0], server.v6[1]),
+            ],
+        }
+    }
+}
+
+/// The name of the public service an address belongs to.
+pub fn dns_name(address: Ipv4Addr) -> Option<&'static str> {
+    PUBLIC_DNS
+        .iter()
+        .find(|server| server.address == address || server.second == address)
+        .map(|server| server.name)
+}
 
 /// How fast a DNS server answers; `None`: it doesn't.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,10 +179,7 @@ pub struct DnsTime {
 impl DnsTime {
     /// The service's name, if it is a known one.
     pub fn name(&self) -> Option<&'static str> {
-        PUBLIC_DNS
-            .iter()
-            .find(|server| server.address == self.address)
-            .map(|server| server.name)
+        dns_name(self.address)
     }
 }
 
@@ -250,6 +323,28 @@ pub fn advice(report: &Report) -> Vec<Advice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dns_choice_is_a_known_name_with_its_own_addresses() {
+        let mut choices = vec![DnsChoice::Automatic];
+        choices.extend(PUBLIC_DNS.map(DnsChoice::Public));
+        for choice in choices {
+            assert_eq!(DnsChoice::from_key(choice.key()), Some(choice));
+        }
+        for wrong in ["", "1.1.1.1", "cloudflare", "Cloudflare,6.6.6.6"] {
+            assert_eq!(DnsChoice::from_key(wrong), None);
+        }
+        let quad9 = DnsChoice::from_key("Quad9").unwrap();
+        assert_eq!(
+            quad9.servers(),
+            ["9.9.9.9,149.112.112.112", "2620:fe::fe,2620:fe::9"]
+        );
+        let adguard = DnsChoice::from_key("AdGuard").unwrap().servers();
+        assert_eq!(adguard[1], "2a10:50c0::ad1:ff,2a10:50c0::ad2:ff");
+        assert_eq!(DnsChoice::Automatic.servers(), ["", ""]);
+        assert_eq!(dns_name(Ipv4Addr::new(1, 0, 0, 1)), Some("Cloudflare"));
+        assert_eq!(dns_name(Ipv4Addr::new(192, 168, 1, 1)), None);
+    }
 
     fn pings(times: &[f32], lost: usize) -> Pings {
         let mut all: Vec<Option<f32>> = times.iter().copied().map(Some).collect();

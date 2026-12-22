@@ -18,6 +18,7 @@
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport};
 use afla_core::drivers::UpdateRef;
+use afla_core::network::DnsChoice;
 use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::Language;
@@ -176,6 +177,25 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                         .map_err(AdminError::Failed)
                     })
                     .map(|()| None),
+            };
+            working_on(None);
+            let body = match result {
+                Ok(point) => serde_json::json!({ "ok": true, "restore_point": point }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
+        // Only the name of a DNS service the app knows, never an address: the
+        // resident finds the network card by itself.
+        Some(kind @ ("dns_set" | "dns_restore")) => {
+            working_on(Some("dns"));
+            let result = if kind == "dns_set" {
+                let choice = request.get("dns").and_then(|dns| dns.as_str());
+                admin
+                    .dns_set(choice.unwrap_or_default(), &point("prima del DNS"))
+                    .map(Some)
+            } else {
+                admin.dns_restore().map(|()| None)
             };
             working_on(None);
             let body = match result {
@@ -356,6 +376,10 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "repair" => Repair::from_key(request.get("repair")?.as_str()?)?
             .key()
             .into(),
+        "dns_set" => DnsChoice::from_key(request.get("dns")?.as_str()?)?
+            .key()
+            .into(),
+        "dns_restore" => "restore".into(),
         "drivers_install" => request
             .get("updates")
             .and_then(|updates| updates.as_array())

@@ -79,10 +79,19 @@ pub enum TweakId {
     FastStartup,
     /// No local name requests to the whole network (LLMNR).
     LocalNames,
+    /// Network traffic is not held back while audio or video plays.
+    NetworkThrottling,
+    /// TCP answers at once instead of gathering small packets (Nagle, delayed
+    /// acknowledgments).
+    TcpDelays,
+    /// The desktop is drawn without overlay planes (MPO), against flickering.
+    OverlayPlanes,
+    /// No hibernation, and no file for it on the system drive.
+    Hibernation,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 34] = [
+    pub const ALL: [TweakId; 38] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -117,6 +126,10 @@ impl TweakId {
         TweakId::PowerThrottling,
         TweakId::FastStartup,
         TweakId::LocalNames,
+        TweakId::NetworkThrottling,
+        TweakId::TcpDelays,
+        TweakId::OverlayPlanes,
+        TweakId::Hibernation,
     ];
 
     pub fn key(self) -> &'static str {
@@ -155,6 +168,10 @@ impl TweakId {
             TweakId::PowerThrottling => "power_throttling",
             TweakId::FastStartup => "fast_startup",
             TweakId::LocalNames => "local_names",
+            TweakId::NetworkThrottling => "network_throttling",
+            TweakId::TcpDelays => "tcp_delays",
+            TweakId::OverlayPlanes => "overlay_planes",
+            TweakId::Hibernation => "hibernation",
         }
     }
 
@@ -164,6 +181,7 @@ impl TweakId {
             TweakId::GameMode
             | TweakId::GameDvr
             | TweakId::GpuScheduling
+            | TweakId::OverlayPlanes
             | TweakId::WindowAnimations
             | TweakId::Transparency => TweakCategory::Graphics,
             TweakId::PointerPrecision
@@ -174,8 +192,11 @@ impl TweakId {
             | TweakId::DiskSleep
             | TweakId::PowerThrottling
             | TweakId::FastStartup
+            | TweakId::Hibernation
             | TweakId::IndexOnBattery => TweakCategory::Power,
             TweakId::WifiPower
+            | TweakId::NetworkThrottling
+            | TweakId::TcpDelays
             | TweakId::UpdateSharing
             | TweakId::LocalNames
             | TweakId::RemoteAssistance => TweakCategory::Network,
@@ -374,11 +395,16 @@ const fn machine(path: &'static str, name: &'static str, on: u32, off: Option<u3
 const SEARCH_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Windows Search";
 const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
 
+/// Stands for a network card in a path: `afla_system::tweaks::here` puts the
+/// cards of this PC in its place.
+pub const CARD: &str = "{card}";
+const TCP_CARD: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{card}";
+
 /// The tweaks that need the administrator come first. Every value of those is
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
 /// off by deleting the value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 34] = [
+pub const CATALOG: [CatalogTweak; 38] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -529,7 +555,12 @@ pub const CATALOG: [CatalogTweak; 34] = [
         // Windows 11 turns Game Mode on unless the value says 0.
         ops: &[RegOp {
             absent_is_on: true,
-            ..dword(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, Some(0))
+            ..dword(
+                r"Software\Microsoft\GameBar",
+                "AutoGameModeEnabled",
+                1,
+                Some(0),
+            )
         }],
         params: &[],
         undo_deletes_key: None,
@@ -807,6 +838,67 @@ pub const CATALOG: [CatalogTweak; 34] = [
         params: &[],
         undo_deletes_key: None,
     },
+    CatalogTweak {
+        id: TweakId::NetworkThrottling,
+        risk: Risk::Medium,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // Microsoft KB 948066: 10 packets per millisecond unless changed,
+        // 0xFFFFFFFF for no limit.
+        ops: &[machine(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+            "NetworkThrottlingIndex",
+            u32::MAX,
+            Some(10),
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::TcpDelays,
+        risk: Risk::Medium,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // TcpAckFrequency: Microsoft KB 328890. TcpNoDelay has no Microsoft
+        // page for this key. Once per network card (`CARD`).
+        ops: &[
+            machine(TCP_CARD, "TcpAckFrequency", 1, None),
+            machine(TCP_CARD, "TcpNoDelay", 1, None),
+        ],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::OverlayPlanes,
+        risk: Risk::High,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // NVIDIA's own fix for flickering (answer 5157); undo deletes it.
+        ops: &[machine(
+            r"SOFTWARE\Microsoft\Windows\Dwm",
+            "OverlayTestMode",
+            5,
+            None,
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::Hibernation,
+        risk: Risk::High,
+        effect: Effect::Now,
+        pro_only: true,
+        // Only the state and the original: `powercfg /hibernate` makes the
+        // change, and it also deletes or creates the file.
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Power",
+            "HibernateEnabled",
+            0,
+            Some(1),
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
     // The power plan's own settings (Microsoft Learn, power policy settings).
     plugged_in(
         TweakId::UsbSuspend,
@@ -963,6 +1055,11 @@ impl CatalogTweak {
         })
     }
 
+    /// Its registry values are the whole change: they can be copied elsewhere.
+    pub fn only_registry(&self) -> bool {
+        self.params.is_empty() && self.id != TweakId::Hibernation
+    }
+
     /// Written by the resident with the administrator (Pro mode only).
     pub fn needs_admin(&self) -> bool {
         self.ops.iter().any(RegOp::needs_admin)
@@ -972,6 +1069,9 @@ impl CatalogTweak {
     /// `HKCU\…\Explorer\Advanced · Hidden = 1 (DWORD)`.
     pub fn technical(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
+        if self.id == TweakId::Hibernation {
+            parts.push("powercfg /hibernate off".into());
+        }
         let mut last_path = "";
         for op in self.ops {
             if op.path != last_path {
@@ -1653,7 +1753,7 @@ mod tests {
     #[test]
     fn administrator_tweaks_are_pro_only_and_at_least_medium() {
         let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
-        assert_eq!(admin.len(), 14);
+        assert_eq!(admin.len(), 18);
         for tweak in admin {
             assert!(tweak.pro_only, "{:?}", tweak.id);
             assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);

@@ -139,6 +139,22 @@ pub fn simple(id: TweakId, language: Language) -> &'static str {
             "Più al sicuro sulle reti Wi-Fi pubbliche. A casa, qualche vecchio apparecchio può non comparire più per nome.",
             "Safer on public Wi-Fi. At home, some old devices may no longer show up by name.",
         ),
+        TweakId::NetworkThrottling => (
+            "Internet non rallenta mentre ascolti musica o guardi un video. Quasi nessuno nota la differenza.",
+            "The Internet doesn't slow down while you listen to music or watch a video. Hardly anyone notices the difference.",
+        ),
+        TweakId::TcpDelays => (
+            "Il PC risponde subito alla rete. Aiuta solo in alcuni giochi online.",
+            "The PC answers the network at once. It helps only in some online games.",
+        ),
+        TweakId::OverlayPlanes => (
+            "Prova questa solo se lo schermo sfarfalla o diventa nero per un attimo.",
+            "Try this only if the screen flickers or goes black for a moment.",
+        ),
+        TweakId::Hibernation => (
+            "Libera spazio sul disco. Su un portatile salva sempre il lavoro prima che finisca la batteria.",
+            "Frees space on the disk. On a laptop, always save your work before the battery runs out.",
+        ),
     };
     match language {
         Language::It => it,

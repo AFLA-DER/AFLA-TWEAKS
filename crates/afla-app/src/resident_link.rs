@@ -281,6 +281,20 @@ pub fn service_run(cx: &App, name: &str, run: bool) -> Long {
     send_long(cx, "service_run", fields)
 }
 
+/// Asks the resident for other DNS servers on the connection in use, or for
+/// the ones from before (`None`).
+pub fn dns(cx: &App, choice: Option<afla_core::network::DnsChoice>) -> Long {
+    let point = format!("{} DNS", crate::i18n::tr(cx).restore_point_before);
+    match choice {
+        Some(choice) => send_long(
+            cx,
+            "dns_set",
+            serde_json::json!({ "dns": choice.key(), "restore_point": point }),
+        ),
+        None => send_long(cx, "dns_restore", serde_json::json!({})),
+    }
+}
+
 /// Asks the resident for a repair (`undo`: to put back what it replaced).
 /// Until it ends the resident does nothing else (`TweakError::Busy`).
 pub fn repair(cx: &App, repair: Repair, title: &str, undo: bool) -> Long {
@@ -607,6 +621,10 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             tr.admin_elsewhere_service,
             entry["what"].as_str().unwrap_or_default()
         ),
+        "dns_set" | "dns_restore" => crate::i18n::tools::tools(cx)
+            .network
+            .elsewhere
+            .to_string(),
         "repair" => {
             let key = entry["what"].as_str().unwrap_or_default();
             let texts = &crate::i18n::tools::tools(cx).repairs;

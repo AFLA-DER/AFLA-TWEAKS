@@ -4,7 +4,7 @@
 //! Nothing here needs the administrator, and nothing runs until asked.
 
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -347,6 +347,38 @@ fn ping_while(to: Ipv4Addr, pings: &mut Pings, more: impl Fn(&Pings) -> bool) {
     let _ = unsafe { IcmpCloseHandle(handle) };
 }
 
+/// The cable and Wi-Fi cards of this PC, connected or not, as `{GUID}`; not
+/// those that programs add (VPNs, virtual machines).
+#[cfg(windows)]
+pub fn cards() -> Vec<String> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2,
+        MIB_IF_TABLE2,
+    };
+    const HARDWARE: u8 = 1;
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    // SAFETY: Windows makes the table, read once and freed below.
+    let mut cards: Vec<String> = unsafe {
+        if GetIfTable2(&mut table).is_err() || table.is_null() {
+            return Vec::new();
+        }
+        let count = (*table).NumEntries as usize;
+        let rows =
+            std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), count);
+        let cards = rows
+            .iter()
+            .filter(|row| [IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211].contains(&row.Type))
+            .filter(|row| row.InterfaceAndOperStatusFlags._bitfield & HARDWARE != 0)
+            .map(|row| format!("{{{:?}}}", row.InterfaceGuid).to_lowercase())
+            .collect();
+        FreeMibTable(table.cast());
+        cards
+    };
+    // Always in the same order.
+    cards.sort();
+    cards
+}
+
 /// The connection Windows would use to reach the Internet now.
 #[cfg(windows)]
 pub fn link() -> Link {
@@ -355,7 +387,9 @@ pub fn link() -> Link {
         GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
         GetAdaptersAddresses, GetBestInterface, IP_ADAPTER_ADDRESSES_LH,
     };
-    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR, SOCKADDR_IN};
+    use windows::Win32::Networking::WinSock::{
+        AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
+    };
 
     let mut index = 0;
     // SAFETY: the number lives until the call returns.
@@ -368,7 +402,7 @@ pub fn link() -> Link {
         // SAFETY: the buffer has the size given and lives until the end.
         let status = unsafe {
             GetAdaptersAddresses(
-                AF_INET.0.into(),
+                AF_UNSPEC.0.into(),
                 GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST,
                 None,
                 Some(buffer.as_mut_ptr().cast()),
@@ -385,12 +419,20 @@ pub fn link() -> Link {
     if buffer.is_empty() {
         return Link::default();
     }
-    // SAFETY: only IPv4 addresses were asked for, and they live in the buffer.
+    // SAFETY: the family says which kind it is, and it lives in the buffer.
     let ipv4 = |address: *const SOCKADDR| {
         (!address.is_null())
             .then(|| unsafe { std::ptr::read_unaligned(address.cast::<SOCKADDR_IN>()) })
             .filter(|address| address.sin_family == AF_INET)
             .map(|address| Ipv4Addr::from(unsafe { address.sin_addr.S_un.S_addr }.to_ne_bytes()))
+    };
+    let ipv6 = |address: *const SOCKADDR| {
+        // SAFETY: as above; the family comes first in every kind.
+        (!address.is_null() && unsafe { (*address).sa_family } == AF_INET6)
+            .then(|| unsafe { std::ptr::read_unaligned(address.cast::<SOCKADDR_IN6>()) })
+            .map(|address| Ipv6Addr::from(unsafe { address.sin6_addr.u.Byte }))
+            // What Windows lists when a card has none (fec0:0:0:ffff::1).
+            .filter(|address| address.segments()[0] != 0xfec0)
     };
     let mut next: *const IP_ADAPTER_ADDRESSES_LH = buffer.as_ptr().cast();
     // SAFETY: a list Windows wrote in the buffer, ended by a null.
@@ -409,16 +451,21 @@ pub fn link() -> Link {
                 _ => Medium::Other,
             },
             speed: adapter.ReceiveLinkSpeed,
+            // SAFETY: as the name.
+            adapter: unsafe { adapter.AdapterName.to_string() }.unwrap_or_default(),
             ..Link::default()
         };
         // SAFETY: lists in the same buffer, ended by a null.
         unsafe {
-            if let Some(gateway) = adapter.FirstGatewayAddress.as_ref() {
-                found.gateway = ipv4(gateway.Address.lpSockaddr);
+            let mut gateway = adapter.FirstGatewayAddress;
+            while let Some(address) = gateway.as_ref() {
+                found.gateway = found.gateway.or(ipv4(address.Address.lpSockaddr));
+                gateway = address.Next;
             }
             let mut dns = adapter.FirstDnsServerAddress;
             while let Some(server) = dns.as_ref() {
                 found.dns.extend(ipv4(server.Address.lpSockaddr));
+                found.dns6.extend(ipv6(server.Address.lpSockaddr));
                 dns = server.Next;
             }
         }
