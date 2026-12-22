@@ -19,6 +19,7 @@ pub enum Page {
     Network,
     Programs,
     Diagnostics,
+    Repairs,
     Hardware,
     Backup,
     Logs,
@@ -47,7 +48,7 @@ pub struct PageInfo {
 }
 
 impl Page {
-    pub const ALL: [Page; 18] = [
+    pub const ALL: [Page; 19] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -62,6 +63,7 @@ impl Page {
         Page::Network,
         Page::Programs,
         Page::Diagnostics,
+        Page::Repairs,
         Page::Hardware,
         Page::Backup,
         Page::Logs,
@@ -84,6 +86,7 @@ impl Page {
             Page::Network => "network",
             Page::Programs => "programs",
             Page::Diagnostics => "diagnostics",
+            Page::Repairs => "repairs",
             Page::Hardware => "hardware",
             Page::Backup => "backup",
             Page::Logs => "logs",
@@ -98,7 +101,7 @@ impl Page {
             Page::Cleaner | Page::Storage | Page::Debloat => Section::Cleanup,
             Page::Optimize | Page::Power | Page::Personalize => Section::Optimize,
             Page::Network | Page::Programs => Section::Connect,
-            Page::Diagnostics => Section::Diagnostics,
+            Page::Diagnostics | Page::Repairs => Section::Diagnostics,
             Page::Backup | Page::Logs | Page::Settings => Section::App,
         }
     }
@@ -119,6 +122,7 @@ impl Page {
             Page::Network => IconName::Wifi,
             Page::Programs => IconName::Package,
             Page::Diagnostics => IconName::Stethoscope,
+            Page::Repairs => IconName::Wrench,
             Page::Hardware => IconName::Microchip,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
@@ -154,6 +158,10 @@ impl Page {
     pub fn menu_section(self, mode: UiMode) -> Section {
         if mode == UiMode::Base && !self.ready() {
             Section::Upcoming
+        } else if mode == UiMode::Base && self == Page::Repairs {
+            // The only page of Diagnostics in Base: a section more would cut
+            // the names in the top bar.
+            Section::System
         } else {
             self.section()
         }
@@ -170,6 +178,7 @@ impl Page {
                 | Page::Services
                 | Page::Optimize
                 | Page::Programs
+                | Page::Repairs
                 | Page::Backup
                 | Page::Logs
                 | Page::Settings
@@ -188,6 +197,7 @@ impl Page {
             | Page::Services
             | Page::Optimize
             | Page::Programs
+            | Page::Repairs
             | Page::Backup
             | Page::Logs
             | Page::Cleaner
@@ -376,6 +386,12 @@ impl Page {
                     "Storico degli errori risolti",
                 ],
             ),
+            Page::Repairs => p(
+                "Riparazioni",
+                "Rimette a posto Windows, la rete e i dispositivi",
+                "",
+                [""; 4],
+            ),
             Page::Hardware => p(
                 "Hardware",
                 "Componenti e driver",
@@ -553,6 +569,12 @@ impl Page {
                     "Guided repairs with SFC, DISM and CHKDSK",
                     "History of fixed errors",
                 ],
+            ),
+            Page::Repairs => p(
+                "Repairs",
+                "Puts Windows, the network and devices right",
+                "",
+                [""; 4],
             ),
             Page::Hardware => p(
                 "Hardware",

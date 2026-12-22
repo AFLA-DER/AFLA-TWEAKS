@@ -17,6 +17,7 @@
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport};
+use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::Language;
 use afla_core::tray::{
@@ -182,6 +183,21 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // Only the key of a repair of the catalog.
+        Some("repair") => {
+            let key = request.get("repair").and_then(|key| key.as_str());
+            let undo = request.get("undo").and_then(|undo| undo.as_bool()) == Some(true);
+            let result = match key.and_then(Repair::from_key) {
+                Some(repair) => {
+                    working_on(Some(repair.key()));
+                    let point = point(&format!("prima della riparazione {}", repair.key()));
+                    crate::repairs::run(admin, repair, undo, &point)
+                }
+                None => Err(AdminError::UnknownTweak),
+            };
+            working_on(None);
+            (crate::repairs::reply(result), false)
+        }
         // Only instance IDs, and only those that are phantoms when it runs
         // (`devices::remove` lists them again); at most `AT_ONCE`.
         Some("devices_remove") => {
@@ -280,6 +296,9 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .filter(|item| item.needs_admin())
             .map(|item| item.key())
             .collect::<Vec<_>>()
+            .into(),
+        "repair" => Repair::from_key(request.get("repair")?.as_str()?)?
+            .key()
             .into(),
         "devices_remove" => request
             .get("ids")

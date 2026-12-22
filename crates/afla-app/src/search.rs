@@ -328,6 +328,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Programs => {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
         }
+        Page::Repairs => {
+            "ripara riparazioni repair fix sfc dism wmi defender antivirus ricerca search icone icons cache microsoft store dns hosts tcp ip winsock schede di rete network adapters reset spooler stampa print bluetooth audio suono sound"
+        }
         Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
         Page::Hardware => {
             "hardware cpu gpu ram scheda video componenti components monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"

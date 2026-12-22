@@ -24,6 +24,7 @@ mod processes;
 mod profile;
 mod programs_bar;
 mod programs_page;
+mod repairs_page;
 mod resident_link;
 mod resident_probe;
 mod sched_fields;

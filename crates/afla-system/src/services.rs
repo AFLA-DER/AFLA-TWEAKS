@@ -158,6 +158,29 @@ pub fn start(name: &str) -> Result<(), String> {
     }
 }
 
+/// Stops a service and the running ones that need it, does `between`, then
+/// starts them all again, even if one was slow to stop.
+pub fn restart(name: &str, between: impl FnOnce()) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let needing = imp::dependents(name)?;
+        let stopped = imp::stop_all(name);
+        if stopped.is_ok() {
+            between();
+        }
+        let mut result = stopped.and_then(|()| start(name));
+        for other in needing.iter().rev() {
+            result = result.and(start(other));
+        }
+        result
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (name, between);
+        Ok(())
+    }
+}
+
 /// The running instances of a per-user service (`CDPUserSvc_1a2b3`) that
 /// belong to this process's session: another signed-in account's stay.
 pub fn running_user_instances(prefix: &str) -> Vec<String> {
@@ -429,7 +452,7 @@ mod imp {
     }
 
     /// The running services that need `name`, in the order to stop them.
-    fn dependents(name: &str) -> Result<Vec<String>, String> {
+    pub fn dependents(name: &str) -> Result<Vec<String>, String> {
         let scm = manager(SC_MANAGER_CONNECT)?;
         let service = open_for(&scm, name, SERVICE_ENUMERATE_DEPENDENTS)?;
         Ok(read_list(

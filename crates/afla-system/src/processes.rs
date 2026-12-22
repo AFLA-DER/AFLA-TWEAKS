@@ -120,7 +120,13 @@ pub fn show_in_folder(path: &Path) -> Result<(), ProcessError> {
 /// Closes Windows Explorer (desktop, taskbar, open folders) the way its own
 /// hidden "Exit Explorer" command does, then starts it again.
 pub fn restart_explorer() -> Result<(), ProcessError> {
-    imp::restart_explorer()
+    without_explorer(|| {})
+}
+
+/// The same, with `work` done while Explorer is closed: for the files it
+/// keeps open.
+pub fn without_explorer(work: impl FnOnce()) -> Result<(), ProcessError> {
+    imp::without_explorer(work)
 }
 
 /// Measures how busy each process keeps the graphics card, from the "GPU
@@ -323,7 +329,7 @@ mod imp {
             .map_err(|error| ProcessError::Failed(error.to_string()))
     }
 
-    pub fn restart_explorer() -> Result<(), ProcessError> {
+    pub fn without_explorer(work: impl FnOnce()) -> Result<(), ProcessError> {
         // The taskbar's window belongs to the shell. The message is the one
         // behind Explorer's hidden "Exit Explorer" command: it closes cleanly,
         // and Windows doesn't start it again by itself (we do, below).
@@ -344,6 +350,7 @@ mod imp {
                 }
             }
         }
+        work();
         Command::new(windows_dir().join("explorer.exe"))
             .spawn()
             .map(|_| ())
@@ -546,7 +553,7 @@ mod imp {
     pub fn show_in_folder(_: &Path) -> Result<(), ProcessError> {
         Err(unsupported())
     }
-    pub fn restart_explorer() -> Result<(), ProcessError> {
+    pub fn without_explorer(_: impl FnOnce()) -> Result<(), ProcessError> {
         Err(unsupported())
     }
 

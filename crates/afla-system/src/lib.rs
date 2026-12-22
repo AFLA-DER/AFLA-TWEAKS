@@ -20,6 +20,7 @@ pub mod leftovers;
 pub mod processes;
 pub mod protected;
 pub mod recovery;
+pub mod repairs;
 pub mod resident;
 pub mod schedule;
 pub mod services;

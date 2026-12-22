@@ -13,7 +13,7 @@ pub fn technical(id: TweakId) -> String {
 
 /// Registry helpers shared with the installer (HKCU only).
 #[cfg(windows)]
-pub(crate) use imp::{delete_key, read_text, write_dword, write_text};
+pub(crate) use imp::{delete_key, read_text, write_dword, write_dword_in, write_text};
 
 /// Opens Regedit on `root\path`: Regedit starts on the key saved as its last
 /// one, and `-m` opens a new copy even when one is already open. Windows asks

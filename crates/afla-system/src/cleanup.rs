@@ -404,7 +404,7 @@ fn delivery_cache_size() -> Result<Tally, String> {
 
 /// Runs one line of Windows PowerShell (the copy in System32) and returns
 /// what it wrote.
-fn powershell(line: &str) -> Result<String, String> {
+pub(crate) fn powershell(line: &str) -> Result<String, String> {
     let folder = crate::processes::windows_dir().join(r"System32\WindowsPowerShell\v1.0");
     // Only Windows' own modules: one the user's account could plant must
     // never load with the administrator.
@@ -423,9 +423,39 @@ fn powershell(line: &str) -> Result<String, String> {
     )
 }
 
+/// Runs a program of Windows for at most `RUN_WITHIN`; see `run_to_end`.
+fn quiet_run(exe: &Path, modules: Option<&Path>, args: &[&str]) -> Result<String, String> {
+    run_to_end(exe, modules, args, RUN_WITHIN)
+}
+
 /// Runs a program of Windows without a console window; an exit code other
 /// than 0 is an error with what it wrote.
-fn quiet_run(exe: &Path, modules: Option<&Path>, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_to_end(
+    exe: &Path,
+    modules: Option<&Path>,
+    args: &[&str],
+    within: std::time::Duration,
+) -> Result<String, String> {
+    let (code, text, error) = run_quietly(exe, modules, args, within)?;
+    if code == 0 {
+        return Ok(text);
+    }
+    let detail = if error.trim().is_empty() {
+        text.trim()
+    } else {
+        error.trim()
+    };
+    Err(detail.lines().next().unwrap_or("failed").to_string())
+}
+
+/// Runs a program of Windows without a console window: its exit code, what it
+/// wrote and what it wrote as an error.
+pub(crate) fn run_quietly(
+    exe: &Path,
+    modules: Option<&Path>,
+    args: &[&str],
+    within: std::time::Duration,
+) -> Result<(i32, String, String), String> {
     use std::io::Read;
     use std::process::Stdio;
     let mut command = std::process::Command::new(exe);
@@ -472,30 +502,23 @@ fn quiet_run(exe: &Path, modules: Option<&Path>, args: &[&str]) -> Result<String
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if since.elapsed() < RUN_WITHIN => {
+            Ok(None) if since.elapsed() < within => {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("no answer within {} s", RUN_WITHIN.as_secs()));
+                return Err(format!("no answer within {} s", within.as_secs()));
             }
             Err(error) => return Err(error.to_string()),
         }
     };
-    let text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
-    let error = err.join().unwrap_or_default();
-    if status.success() {
-        Ok(text)
-    } else {
-        let error = String::from_utf8_lossy(&error);
-        let detail = if error.trim().is_empty() {
-            text.trim()
-        } else {
-            error.trim()
-        };
-        Err(detail.lines().next().unwrap_or("failed").to_string())
-    }
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok((
+        status.code().unwrap_or(-1),
+        text(out.join().unwrap_or_default()),
+        text(err.join().unwrap_or_default()),
+    ))
 }
 
 /// Removes every folder under `root` that is empty, deepest first; the root

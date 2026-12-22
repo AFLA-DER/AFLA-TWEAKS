@@ -358,6 +358,7 @@ pub struct AflaApp {
     pub startup_query: Entity<InputState>,
     /// The Services page and its search box.
     pub(crate) services: crate::services_page::ServicesState,
+    pub(crate) repairs: crate::repairs_page::RepairsState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
@@ -1063,6 +1064,7 @@ impl AflaApp {
             installed_query,
             startup_query,
             services: Default::default(),
+            repairs: Default::default(),
             service_query,
             sched_panel: None,
             sched_fields,
@@ -1437,6 +1439,7 @@ impl AflaApp {
             Page::Hardware => self.hardware.refresh(),
             Page::Optimize => self.refresh_tweaks(),
             Page::Services => self.services.asked = false,
+            Page::Repairs => self.repairs.asked = false,
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
@@ -1458,6 +1461,7 @@ impl AflaApp {
     ) -> Option<AnyElement> {
         match self.page {
             Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
+            Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             _ => None,
         }
     }
@@ -1678,6 +1682,11 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.page == Page::Services && self.services.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Repairs && self.repairs.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2675,6 +2684,7 @@ impl Render for AflaApp {
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
+                Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
             let content = reveal(

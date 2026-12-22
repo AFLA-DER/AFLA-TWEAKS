@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use afla_core::log::LogTag;
+use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::{Language, UiMode};
 use afla_core::tray::Push;
@@ -278,6 +279,18 @@ pub fn service_start(cx: &App, name: &str, title: &str, start: Option<StartKind>
 pub fn service_run(cx: &App, name: &str, run: bool) -> Long {
     let fields = serde_json::json!({ "name": name, "run": run });
     send_long(cx, "service_run", fields)
+}
+
+/// Asks the resident for a repair (`undo`: to put back what it replaced).
+/// Until it ends the resident does nothing else (`TweakError::Busy`).
+pub fn repair(cx: &App, repair: Repair, title: &str, undo: bool) -> Long {
+    let point = format!("{} {title}", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({
+        "repair": repair.key(),
+        "undo": undo,
+        "restore_point": point,
+    });
+    send_job(cx, "repair", fields, true)
 }
 
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
@@ -567,6 +580,12 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             tr.admin_elsewhere_service,
             entry["what"].as_str().unwrap_or_default()
         ),
+        "repair" => {
+            let key = entry["what"].as_str().unwrap_or_default();
+            let texts = &crate::i18n::tools::tools(cx).repairs;
+            let title = Repair::from_key(key).map_or(key, |repair| texts.of(repair).title);
+            format!("{}: {title}", texts.elsewhere)
+        }
         other => other.to_string(),
     };
     let program = entry["client"].as_str().unwrap_or_default().to_string();

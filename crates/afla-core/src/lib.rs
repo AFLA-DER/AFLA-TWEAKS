@@ -18,6 +18,7 @@ pub mod log;
 pub mod notifications;
 pub mod processes;
 pub mod profile;
+pub mod repairs;
 pub mod schedule;
 pub mod search;
 pub mod services;
