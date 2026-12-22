@@ -882,6 +882,7 @@ mod tests {
                 sort: crate::storage::StorageSort::Name,
                 reversed: true,
                 drive: Some('D'),
+                extra: [Some('D'), None, None, None, None, None, None, None],
             },
             services: crate::services::ServicesView {
                 start: Some(crate::services::StartKind::Manual),

@@ -184,6 +184,20 @@ pub struct StorageView {
     pub reversed: bool,
     /// The letter of the drive on screen; none: Windows' own.
     pub drive: Option<char>,
+    /// The drives of the tabs opened with "+", next to one tab per drive.
+    pub extra: [Option<char>; 8],
+}
+
+/// The rows, `height` tall each, that a rectangle drawn from `from` to `to`
+/// touches (from the top of the first row).
+pub fn rows_touched(from: f32, to: f32, height: f32, count: usize) -> std::ops::Range<usize> {
+    let (top, bottom) = (from.min(to), from.max(to));
+    if height <= 0. || bottom < 0. {
+        return 0..0;
+    }
+    let first = (top.max(0.) / height) as usize;
+    let last = (bottom / height) as usize + 1;
+    first.min(count)..last.min(count)
 }
 
 /// The biggest and the newest first, names from A; `reversed` turns it over.
@@ -221,6 +235,12 @@ pub fn can_change(path: &Path, kept: &[(OsString, bool)]) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
+    // Another program can leave any text on the clipboard: only a plain path
+    // compares with the others (no "..", no \\?\, no wildcards).
+    let back = |part| matches!(part, std::path::Component::ParentDir);
+    if own.contains(['*', '?']) || path.components().any(back) {
+        return false;
+    }
     if parent.parent().is_none() {
         let name = path
             .file_name()
@@ -273,6 +293,19 @@ pub fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rectangle_takes_every_row_it_touches() {
+        assert_eq!(rows_touched(10., 95., 44., 9), 0..3);
+        // Drawn upwards, and from above the list.
+        assert_eq!(rows_touched(95., 50., 44., 9), 1..3);
+        assert_eq!(rows_touched(95., -30., 44., 9), 0..3);
+        // Past the last row, and only there.
+        assert_eq!(rows_touched(90., 900., 44., 3), 2..3);
+        assert!(rows_touched(500., 900., 44., 3).is_empty());
+        assert!(rows_touched(-20., -5., 44., 3).is_empty());
+        assert!(rows_touched(0., 10., 0., 3).is_empty());
+    }
 
     #[test]
     fn sizes_climb_and_go_away_with_the_folder() {
@@ -330,6 +363,7 @@ mod tests {
             sort,
             reversed,
             drive: None,
+            extra: [None; 8],
         };
         assert_eq!(
             names(view(StorageSort::Size, false)),
@@ -362,6 +396,10 @@ mod tests {
             (OsString::from(r"C:\Users\me\AppData\Local"), false),
         ];
         let can = |path: &str| can_change(Path::new(path), &kept);
+        // As another program could write them on the clipboard.
+        assert!(!can(r"C:\Giochi\..\Windows"));
+        assert!(!can(r"\\?\C:\Windows"));
+        assert!(!can(r"C:\Giochi\*"));
         for path in [
             r"C:\",
             r"C:\windows\system32",

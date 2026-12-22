@@ -5,7 +5,7 @@
 //! the drive is read.
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -319,6 +319,66 @@ pub fn drives() -> Vec<Drive> {
     drives
 }
 
+/// The folder a path written by hand leads to, and the file in it when it
+/// names one; `None` when there is none on a drive with a letter. Quotes,
+/// `%NAME%`, slashes and any upper or lower case are fine; links lead to
+/// where they point, since the measure doesn't follow them.
+pub fn resolve(text: &str) -> Option<(PathBuf, Option<OsString>)> {
+    let text = crate::startup::expand(text.trim().trim_matches('"').trim()).replace('/', "\\");
+    let mut start = text.chars();
+    if !(start.next()?.is_ascii_alphabetic() && start.next()? == ':') {
+        return None;
+    }
+    let path = match start.next() {
+        // "C:" alone would be the folder the program runs in.
+        None => PathBuf::from(format!("{text}\\")),
+        Some('\\') => PathBuf::from(text),
+        Some(_) => return None,
+    };
+    let real = path.canonicalize().ok()?;
+    let mut parts = real.components();
+    let path = match parts.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            // Windows answers \\?\C:\…
+            Prefix::VerbatimDisk(letter) => {
+                let mut path = PathBuf::from(format!("{}:\\", char::from(letter)));
+                path.extend(parts.filter(|part| matches!(part, Component::Normal(_))));
+                path
+            }
+            // A network folder with a letter stays with its letter.
+            _ => path,
+        },
+        _ => path,
+    };
+    if path.is_dir() {
+        return Some((path, None));
+    }
+    let name = path.file_name()?.to_os_string();
+    Some((path.parent()?.to_path_buf(), Some(name)))
+}
+
+/// Windows' own Properties window. On the window's thread, which keeps it.
+pub fn properties(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
+        use windows::core::HSTRING;
+        // SAFETY: the text outlives the call, which only reads it.
+        let shown = unsafe {
+            SHObjectProperties(None, SHOP_FILEPATH, &HSTRING::from(path.as_os_str()), None)
+        };
+        if shown.as_bool() {
+            return Ok(());
+        }
+        Err(std::io::Error::last_os_error().to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err("Windows only".into())
+    }
+}
+
 /// The folders the page never renames, moves or deletes, and whether what is
 /// inside is left alone too (`afla_core::storage::can_change`).
 pub fn kept_folders() -> Vec<(OsString, bool)> {
@@ -459,6 +519,39 @@ pub fn open(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_written_by_hand_finds_its_folder() {
+        let root = std::env::temp_dir().join(format!("afla-resolve-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Uno Due")).unwrap();
+        std::fs::write(root.join("Uno Due").join("Tre.txt"), "x").unwrap();
+        let (real, none) = resolve(&root.to_string_lossy()).unwrap();
+        assert_eq!(none, None);
+        let typed = root.join("uno due").to_string_lossy().replace('\\', "/");
+        // As the disk writes it, whatever was typed.
+        assert_eq!(
+            resolve(&format!(" \"{typed}\" ")),
+            Some((real.join("Uno Due"), None))
+        );
+        assert_eq!(
+            resolve(&format!("{typed}/TRE.txt")),
+            Some((real.join("Uno Due"), Some("Tre.txt".into())))
+        );
+        assert!(resolve("%SystemRoot%").unwrap().0.is_dir());
+        let drive: String = root.to_string_lossy().chars().take(2).collect();
+        assert_eq!(resolve(&drive).unwrap().0.parent(), None);
+        for wrong in [
+            "",
+            "Windows",
+            r"\\server\share",
+            "C:Windows",
+            r"C:\no such folder?",
+        ] {
+            assert_eq!(resolve(wrong), None, "{wrong}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn wait(scan: &Scan) -> Progress {
         loop {

@@ -30,8 +30,8 @@ use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, badge, body_text, button, card, choice_card,
     eyebrow, feature_line, flash_card, floating_panel, glow, icon_badge, icon_button, id2,
-    layout_choice, link_button, list_row, loading_balls, menu_row, notice_banner, page,
-    page_header, row_text, scroll_frame, search_box, section_title, segmented,
+    layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with, notice_banner,
+    page, page_header, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
     segmented_with_counts, segmented_with_fonts, size_px, small_button, star_button, text_field,
     text_px, usage_bar,
 };
@@ -71,6 +71,8 @@ pub struct Catalog {
     choice: usize,
     /// The box that shows the scrollbar.
     list_scroll: ScrollHandle,
+    /// The row that scrolls sideways.
+    strip_scroll: ScrollHandle,
     /// The search boxes drawn in "Control sizes".
     size_small: Entity<InputState>,
     size_large: Entity<InputState>,
@@ -312,6 +314,7 @@ impl Catalog {
             checks: [true, false],
             choice: 0,
             list_scroll: ScrollHandle::new(),
+            strip_scroll: ScrollHandle::new(),
             size_small,
             size_large,
             auto_replay: dev_env("AFLA_DEV_CATALOG_LEVEL").is_none(),
@@ -1848,6 +1851,15 @@ fn components(
             &lit(ui, "catalog-tray-settings"),
             cx,
         ))
+        .child(menu_row_with(
+            "catalog-tray-search",
+            IconName::Search,
+            tr.catalog_search,
+            Some("Ctrl + T".into()),
+            |_, _, _| {},
+            ui,
+            cx,
+        ))
         .child(menu_row(
             "catalog-tray-exit",
             IconName::Power,
@@ -1856,6 +1868,14 @@ fn components(
             ui,
             cx,
         ));
+
+    let mut strip = h_flex().id("catalog-strip").gap_2();
+    for index in 1..=30 {
+        let tab = badge(format!("Tab {index}"), Tone::Neutral, p);
+        strip = strip.child(tab.flex_shrink_0());
+    }
+    let none = Default::default();
+    let strip = scroll_strip("catalog-strip", strip, &c.strip_scroll, &none, ui, cx);
 
     // Check boxes and radio buttons as the pages draw them today, live.
     let (checks, picked) = (c.checks, c.choice);
@@ -2055,13 +2075,14 @@ fn components(
         .child(group("Tooltip (gpui-kit)", tooltips.into_any_element()))
         .child(eyebrow(tr.catalog_scrollbar, p))
         .child(group("scroll_frame", scrollbar.into_any_element()))
+        .child(group("scroll_strip", strip.into_any_element()))
         .child(eyebrow(tr.catalog_search, p))
         .child(proposed("search_box", search.into_any_element()))
         .child(eyebrow(tr.catalog_field, p))
         .child(proposed("text_field", field.into_any_element()))
         .child(eyebrow(tr.catalog_panel, p))
         .child(proposed(
-            "floating_panel · menu_row",
+            "floating_panel · menu_row · menu_row_with",
             tray.into_any_element(),
         ))
         .child(eyebrow(tr.catalog_checks, p))

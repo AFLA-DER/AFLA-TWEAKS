@@ -28,7 +28,7 @@ pub fn folder_of(place: Place) -> Result<PathBuf, String> {
 
 /// The same, in a folder given (the tests use a temporary one).
 pub fn create_in(target: &Path, name: &str, dir: &Path) -> Result<PathBuf, String> {
-    if !target.is_file() {
+    if !target.exists() {
         return Err(format!("{} not found", target.display()));
     }
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;

@@ -76,7 +76,14 @@ pub fn is_elevated() -> bool {
 /// `Ok(true)`: the new copy is starting, close this one. `Ok(false)`: the user
 /// said no in Windows' prompt.
 pub fn relaunch_as_admin() -> Result<bool, ProcessError> {
-    imp::relaunch_as_admin()
+    let exe = std::env::current_exe().map_err(|error| ProcessError::Failed(error.to_string()))?;
+    imp::run_as_admin(&exe)
+}
+
+/// Starts a program as administrator, after Windows' own prompt; `false`:
+/// the user said no. Off the window's thread: it waits for the answer.
+pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
+    imp::run_as_admin(program)
 }
 
 /// "Access denied" for a process that isn't one of Windows' core ones: without
@@ -404,14 +411,12 @@ mod imp {
         read.is_ok() && elevation.TokenIsElevated != 0
     }
 
-    pub fn relaunch_as_admin() -> Result<bool, ProcessError> {
-        let exe =
-            std::env::current_exe().map_err(|error| ProcessError::Failed(error.to_string()))?;
-        let exe: Vec<u16> = exe
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+    pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
+        let wide = |path: &Path| -> Vec<u16> {
+            path.as_os_str().encode_wide().chain([0]).collect()
+        };
+        let exe = wide(program);
+        let folder = wide(program.parent().unwrap_or(program));
         // "runas": Windows shows its own prompt.
         let result = unsafe {
             ShellExecuteW(
@@ -419,7 +424,7 @@ mod imp {
                 w!("runas"),
                 PCWSTR(exe.as_ptr()),
                 PCWSTR::null(),
-                PCWSTR::null(),
+                PCWSTR(folder.as_ptr()),
                 SW_SHOWNORMAL,
             )
         };
@@ -541,7 +546,7 @@ mod imp {
     pub fn is_elevated() -> bool {
         false
     }
-    pub fn relaunch_as_admin() -> Result<bool, ProcessError> {
+    pub fn run_as_admin(_: &Path) -> Result<bool, ProcessError> {
         Err(unsupported())
     }
     pub fn set_priority(_: u32, _: Option<&Path>, _: Priority) -> Result<(), ProcessError> {

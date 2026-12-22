@@ -1458,6 +1458,7 @@ impl AflaApp {
     /// The dialog of the open page, for the pages that have their own.
     fn page_dialog(
         &mut self,
+        window: &Window,
         ui: &Ui,
         tr: &'static crate::i18n::Tr,
         s: Settings,
@@ -1466,7 +1467,7 @@ impl AflaApp {
         match self.page {
             Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
-            Page::Storage => crate::storage_page::dialog(self, ui, tr, cx),
+            Page::Storage => crate::storage_page::dialog(self, window, ui, tr, cx),
             Page::Hardware => crate::drivers_page::dialog(self, ui, tr, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             _ => None,
@@ -2718,7 +2719,7 @@ impl Render for AflaApp {
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, s, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
-                Page::Storage => crate::storage_page::render(self, &ui, s, cx),
+                Page::Storage => crate::storage_page::render(self, window, &ui, s, cx),
                 Page::Network => crate::network_page::render(self, &ui, tr, s, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
@@ -2799,7 +2800,7 @@ impl Render for AflaApp {
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
         let optimize_dialog = crate::optimize_page::dialog(self, &ui, tr, s, cx)
-            .or_else(|| self.page_dialog(&ui, tr, s, cx));
+            .or_else(|| self.page_dialog(window, &ui, tr, s, cx));
         let backup_offer = self
             .backup_offer
             .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));

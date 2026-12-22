@@ -2042,6 +2042,19 @@ pub fn menu_row<T: HoverHost>(
     ui: &Ui,
     cx: &mut Context<T>,
 ) -> AnyElement {
+    menu_row_with(key, icon, label, None, on_click, ui, cx)
+}
+
+/// The same with a small note at its right end, such as its shortcut.
+pub fn menu_row_with<T: HoverHost>(
+    key: impl Into<SharedString>,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ui: &Ui,
+    cx: &mut Context<T>,
+) -> AnyElement {
     let p = ui.p;
     let key: SharedString = key.into();
     let element = h_flex()
@@ -2060,8 +2073,119 @@ pub fn menu_row<T: HoverHost>(
                 .size(size_px(16.))
                 .text_color(if ui.hover.is(&key) { p.red } else { p.muted }),
         )
-        .child(label.into());
+        .child(label.into())
+        .children(note.map(|note| {
+            div()
+                .ml_auto()
+                .pl_4()
+                .text_xs()
+                .text_color(p.dim)
+                .child(note)
+        }));
     glow(element, key, GlowKind::Control, Rest::on(p.surface), ui, cx)
+}
+
+/// What a [`scroll_strip`] must bring into view: one of its children.
+pub type Reveal = std::rc::Rc<std::cell::Cell<Option<usize>>>;
+
+/// A row that never wraps: when it is longer than its place it scrolls
+/// sideways, with the wheel or with an arrow at each end, and glides there.
+pub fn scroll_strip<T: HoverHost>(
+    key: &'static str,
+    row: Stateful<Div>,
+    handle: &ScrollHandle,
+    reveal: &Reveal,
+    ui: &Ui,
+    cx: &mut Context<T>,
+) -> Div {
+    let p = ui.p;
+    let longer = handle.max_offset().x > px(0.5);
+    let tr = crate::i18n::tr(cx);
+    let arrow = |left: bool, cx: &mut Context<T>| {
+        let offset = handle.offset().x;
+        let at_end = if left {
+            offset >= px(-0.5)
+        } else {
+            offset <= -handle.max_offset().x + px(0.5)
+        };
+        let to = handle.clone();
+        let click: ClickHandler = Box::new(move |_, window, cx| {
+            cx.stop_propagation();
+            // Most of what is in view, from where it is already going.
+            let step = to.bounds().size.width * 0.7;
+            let from = crate::smooth_scroll::heading(key, &to, Axis::Horizontal, cx);
+            let target = if left { from + step } else { from - step };
+            crate::smooth_scroll::glide_to(key, &to, Axis::Horizontal, target, window, cx);
+        });
+        icon_button(
+            format!("{key}-{}", if left { "left" } else { "right" }),
+            if left {
+                IconName::ChevronLeft
+            } else {
+                IconName::ChevronRight
+            },
+            if left {
+                tr.scroll_left
+            } else {
+                tr.scroll_right
+            },
+            26.,
+            p.surface,
+            (!at_end).then_some(click),
+            ui,
+            cx,
+        )
+    };
+    let left = longer.then(|| arrow(true, cx));
+    let right = longer.then(|| arrow(false, cx));
+    let (after, reveal) = (handle.clone(), reveal.clone());
+    h_flex()
+        .min_w_0()
+        .gap_1()
+        .items_center()
+        .children(left)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(crate::smooth_scroll::layer_along(
+                    key,
+                    handle,
+                    Axis::Horizontal,
+                ))
+                .child(row.w_full().overflow_x_scroll().track_scroll(handle))
+                .child(
+                    // Once the row is laid out: the arrows come or go, then
+                    // what was asked for glides into view.
+                    canvas(
+                        move |_, window, cx| {
+                            if (after.max_offset().x > px(0.5)) != longer {
+                                window.request_animation_frame();
+                                return;
+                            }
+                            let Some(item) = reveal.take().and_then(|at| after.bounds_for_item(at))
+                            else {
+                                return;
+                            };
+                            let (view, now) = (after.bounds(), after.offset().x);
+                            let target = if item.left() + now < view.left() {
+                                view.left() - item.left()
+                            } else if item.right() + now > view.right() {
+                                view.right() - item.right()
+                            } else {
+                                return;
+                            };
+                            let axis = Axis::Horizontal;
+                            crate::smooth_scroll::glide_to(key, &after, axis, target, window, cx);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_0(),
+                ),
+        )
+        .children(right)
 }
 
 /// A loading indicator ("Urto", chosen by the author on 1/12/2026): three

@@ -52,17 +52,22 @@ fn glide<'a>(cx: &'a mut App, key: &'static str) -> &'a mut Glide {
 /// area's frame before the area itself; it fills the frame, has no hitbox and
 /// draws nothing.
 pub fn layer(key: &'static str, handle: &ScrollHandle) -> impl IntoElement {
+    layer_along(key, handle, Axis::Vertical)
+}
+
+/// The same for an area that scrolls sideways.
+pub fn layer_along(key: &'static str, handle: &ScrollHandle, axis: Axis) -> impl IntoElement {
     let step_handle = handle.clone();
     let wheel_handle = handle.clone();
     canvas(
-        move |_, window, cx| step(key, &step_handle, window, cx),
+        move |_, window, cx| step(key, &step_handle, axis, window, cx),
         move |bounds, _, window, _| {
             let handle = wheel_handle.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 match phase {
                     DispatchPhase::Capture => {
                         let inside = bounds.contains(&event.position);
-                        glide(cx, key).before = inside.then(|| handle.offset().y);
+                        glide(cx, key).before = inside.then(|| handle.offset().along(axis));
                     }
                     DispatchPhase::Bubble => {
                         let Some(before) = glide(cx, key).before.take() else {
@@ -73,18 +78,18 @@ pub fn layer(key: &'static str, handle: &ScrollHandle) -> impl IntoElement {
                             return;
                         }
                         let after = handle.offset();
-                        let moved = f32::from(after.y - before);
+                        let moved = f32::from(after.along(axis) - before);
                         if moved == 0. {
                             return;
                         }
-                        let lowest = -f32::from(handle.max_offset().y).max(0.);
+                        let lowest = -f32::from(handle.max_offset().along(axis)).max(0.);
                         let glide = glide(cx, key);
                         let from = glide.target.unwrap_or(f32::from(before));
                         glide.target = Some((from + moved).clamp(lowest, 0.));
                         glide.set = Some(f32::from(before));
                         glide.last = Instant::now();
                         // The step is taken back; the glide makes it.
-                        handle.set_offset(point(after.x, before));
+                        handle.set_offset(after.apply_along(axis, |_| before));
                         window.refresh();
                     }
                 }
@@ -97,8 +102,38 @@ pub fn layer(key: &'static str, handle: &ScrollHandle) -> impl IntoElement {
     .size_full()
 }
 
+/// Glides the area to `target` (an offset: 0 at the start, negative after),
+/// or puts it there at once with smooth scrolling off.
+pub fn glide_to(
+    key: &'static str,
+    handle: &ScrollHandle,
+    axis: Axis,
+    target: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let lowest = -handle.max_offset().along(axis).max(px(0.));
+    let target = target.clamp(lowest, px(0.));
+    let offset = handle.offset();
+    if settings(cx).smooth_scroll {
+        let glide = glide(cx, key);
+        glide.target = Some(f32::from(target));
+        glide.set = Some(f32::from(offset.along(axis)));
+        glide.last = Instant::now();
+    } else {
+        handle.set_offset(offset.apply_along(axis, |_| target));
+    }
+    window.refresh();
+}
+
+/// Where the area is going, or where it is when it rests.
+pub fn heading(key: &'static str, handle: &ScrollHandle, axis: Axis, cx: &mut App) -> Pixels {
+    let target = glide(cx, key).target;
+    target.map_or(handle.offset().along(axis), px)
+}
+
 /// Before the area is laid out: one frame of the glide.
-fn step(key: &'static str, handle: &ScrollHandle, window: &mut Window, cx: &mut App) {
+fn step(key: &'static str, handle: &ScrollHandle, axis: Axis, window: &mut Window, cx: &mut App) {
     let glide = glide(cx, key);
     let Some(target) = glide.target else {
         return;
@@ -107,7 +142,7 @@ fn step(key: &'static str, handle: &ScrollHandle, window: &mut Window, cx: &mut 
     let seconds = (now - glide.last).as_secs_f32().min(0.05);
     glide.last = now;
     let offset = handle.offset();
-    let current = f32::from(offset.y);
+    let current = f32::from(offset.along(axis));
     if glide.set.is_some_and(|set| (current - set).abs() > 0.5) {
         // Moved by something else: that wins.
         glide.target = None;
@@ -122,7 +157,7 @@ fn step(key: &'static str, handle: &ScrollHandle, window: &mut Window, cx: &mut 
         glide.set = Some(next);
         window.request_animation_frame();
     }
-    handle.set_offset(point(offset.x, px(next)));
+    handle.set_offset(offset.apply_along(axis, |_| px(next)));
 }
 
 /// One frame of a glide `seconds` long: where it gets from `current` toward

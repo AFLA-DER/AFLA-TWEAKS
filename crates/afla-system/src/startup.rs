@@ -113,7 +113,7 @@ pub fn icon(entry: &StartupEntry) -> Option<Vec<u8>> {
 }
 
 /// Replaces `%NAME%` with the environment variable.
-fn expand(text: &str) -> String {
+pub(crate) fn expand(text: &str) -> String {
     let mut out = String::new();
     let mut parts = text.split('%');
     out.push_str(parts.next().unwrap_or_default());

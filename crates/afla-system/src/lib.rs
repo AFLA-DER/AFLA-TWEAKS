@@ -17,6 +17,7 @@ pub mod display;
 pub mod dns;
 pub mod drivers;
 pub mod exe_info;
+pub mod file_clipboard;
 pub mod install;
 pub mod installed;
 pub mod leftovers;
