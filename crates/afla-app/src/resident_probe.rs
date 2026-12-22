@@ -25,14 +25,15 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
     let started = Instant::now();
-    let resident::Started { mut client, pid, .. } =
-        match resident::attach(&sid, admin, None, Language::It) {
-            Ok(started) => started,
-            Err(error) => {
-                println!("start failed: {error:?}");
-                return 1;
-            }
-        };
+    let resident::Started {
+        mut client, pid, ..
+    } = match resident::attach(&sid, admin, None, Language::It) {
+        Ok(started) => started,
+        Err(error) => {
+            println!("start failed: {error:?}");
+            return 1;
+        }
+    };
     let hello = client.request("hello");
     println!(
         "resident pid {pid}; first answer at {} ms",

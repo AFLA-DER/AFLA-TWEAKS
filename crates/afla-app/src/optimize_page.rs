@@ -13,7 +13,8 @@ use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{ExplainLevel, Language, Settings, UiMode, ViewLayout};
 use afla_core::tweaks::{
-    Effect, RegKind, Risk, TweakCategory, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
+    Effect, RegKind, Risk, TweakCategory, TweakFilter, TweakId, TweakJournal, catalog, powershell,
+    reg_file,
 };
 use afla_system::tweaks::here;
 use gpui_kit::assets::IconName;
@@ -808,14 +809,19 @@ pub fn render(
     let filter = view.filter_in(mode);
     // A search that lands on another group shows every group again.
     if let Some(target) = app.optimize.scroll_to
-        && view.category.is_some_and(|category| category != target.category())
+        && view
+            .category
+            .is_some_and(|category| category != target.category())
     {
         cx.defer(|cx| settings_store::save_view(cx, |s| s.optimize.category = None));
     }
     let every = rows;
     let rows: Vec<Row> = every
         .iter()
-        .filter(|row| view.category.is_none_or(|category| row.id.category() == category))
+        .filter(|row| {
+            view.category
+                .is_none_or(|category| row.id.category() == category)
+        })
         .cloned()
         .collect();
     let layout = s.optimize_layout;

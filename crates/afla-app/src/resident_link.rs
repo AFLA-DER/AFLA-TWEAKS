@@ -10,8 +10,8 @@
 //! When Pro can't start, a notice over the app says why (PRD §6.1).
 
 use std::rc::Rc;
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use afla_core::log::LogTag;
@@ -30,8 +30,8 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::i18n::Tr;
 use crate::pages::Page;
-use crate::tray_requests::{self, Ask};
 use crate::settings_store::{self, AdminSwitch, AppSettings, settings};
+use crate::tray_requests::{self, Ask};
 use crate::widgets::*;
 
 /// How often the thread checks that the resident still answers.
@@ -70,7 +70,10 @@ enum Command {
     Language(Language),
     /// The events connection `generation` ended; `exit`: after the
     /// resident's exit, which ends the window too.
-    EventsEnded { generation: u64, exit: bool },
+    EventsEnded {
+        generation: u64,
+        exit: bool,
+    },
 }
 
 /// What the link's threads tell the window.
@@ -621,10 +624,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             tr.admin_elsewhere_service,
             entry["what"].as_str().unwrap_or_default()
         ),
-        "dns_set" | "dns_restore" => crate::i18n::tools::tools(cx)
-            .network
-            .elsewhere
-            .to_string(),
+        "dns_set" | "dns_restore" => crate::i18n::tools::tools(cx).network.elsewhere.to_string(),
         "repair" => {
             let key = entry["what"].as_str().unwrap_or_default();
             let texts = &crate::i18n::tools::tools(cx).repairs;
@@ -750,7 +750,8 @@ fn run(
     let mut pending: Option<Command> = None;
     let mut mode = UiMode::Base;
     // The administrator's log as it is now: only later changes are told.
-    let mut seen = std::fs::metadata(afla_system::recovery::admin_log_path()).map_or(0, |m| m.len());
+    let mut seen =
+        std::fs::metadata(afla_system::recovery::admin_log_path()).map_or(0, |m| m.len());
     loop {
         if client.is_some() != connected {
             connected = client.is_some();
@@ -968,7 +969,11 @@ impl ProtectionAsk {
     fn named(&self) -> Vec<afla_core::tweaks::TweakId> {
         let mut named: Vec<_> = self.covered().iter().map(|switch| switch.id).collect();
         let first = self.queue.first().and_then(|switch| switch.batch);
-        for &id in first.and_then(|batch| self.waiting.get(&batch)).into_iter().flatten() {
+        for &id in first
+            .and_then(|batch| self.waiting.get(&batch))
+            .into_iter()
+            .flatten()
+        {
             if !named.contains(&id) {
                 named.push(id);
             }
@@ -1028,7 +1033,12 @@ impl ProtectionAsk {
             .into_iter()
             .partition(|switch| switch.batch == first.batch);
         self.queue = rest;
-        sent.extend(covered.into_iter().skip(1).filter_map(|switch| self.stop(switch)));
+        sent.extend(
+            covered
+                .into_iter()
+                .skip(1)
+                .filter_map(|switch| self.stop(switch)),
+        );
         sent
     }
 
@@ -1347,8 +1357,14 @@ mod language_tests {
 
     #[test]
     fn the_tooltip_follows_the_apps_language() {
-        assert_eq!(language_fields(Language::It), serde_json::json!({ "language": "it" }));
-        assert_eq!(language_fields(Language::En), serde_json::json!({ "language": "en" }));
+        assert_eq!(
+            language_fields(Language::It),
+            serde_json::json!({ "language": "it" })
+        );
+        assert_eq!(
+            language_fields(Language::En),
+            serde_json::json!({ "language": "en" })
+        );
     }
 }
 
@@ -1437,7 +1453,10 @@ mod protection_tests {
     }
 
     fn ids(switches: &[AdminSwitch]) -> Vec<(TweakId, Option<u32>)> {
-        switches.iter().map(|switch| (switch.id, switch.batch)).collect()
+        switches
+            .iter()
+            .map(|switch| (switch.id, switch.batch))
+            .collect()
     }
 
     fn sent(list: &[(AdminSwitch, Protection)]) -> Vec<(TweakId, Option<u32>, Protection)> {
@@ -1499,7 +1518,10 @@ mod protection_tests {
         // once for all, never sent again on their own.
         assert!(ask.stop(switch(1, Some(7))).is_none());
         assert!(ask.stop(switch(2, Some(7))).is_none());
-        assert_eq!(ids(&ask.covered()), ids(&[switch(1, Some(7)), switch(2, Some(7))]));
+        assert_eq!(
+            ids(&ask.covered()),
+            ids(&[switch(1, Some(7)), switch(2, Some(7))])
+        );
     }
 
     #[test]
@@ -1551,7 +1573,10 @@ mod protection_tests {
         let list = ask.choose(Some(Protection::Skip), 9);
         assert_eq!(
             sent(&list),
-            vec![(a.id, Some(1), Protection::Skip), (c.id, Some(1), Protection::Skip)]
+            vec![
+                (a.id, Some(1), Protection::Skip),
+                (c.id, Some(1), Protection::Skip)
+            ]
         );
         // Another batch keeps its own question, with only its own tweaks.
         ask.answered(other);

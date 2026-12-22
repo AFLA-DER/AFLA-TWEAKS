@@ -908,9 +908,15 @@ pub(crate) fn without_dotnet_hooks(command: &mut Command) -> &mut Command {
 /// Whether an environment variable is one `without_dotnet_hooks` leaves out.
 fn is_dotnet_hook(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
-    ["COR_", "COMPLUS_", "DOTNET_", "CORECLR_", "APPDOMAIN_MANAGER_"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    [
+        "COR_",
+        "COMPLUS_",
+        "DOTNET_",
+        "CORECLR_",
+        "APPDOMAIN_MANAGER_",
+    ]
+    .iter()
+    .any(|prefix| name.starts_with(prefix))
 }
 
 fn succeeds(command: &mut Command) -> bool {

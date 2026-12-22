@@ -24,13 +24,13 @@ use afla_core::services::StartKind;
 use afla_core::settings::Language;
 use afla_core::tray::{
     Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OpenPage, Push, REPLACE_ARG,
-    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput, TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG,
-    decode_hello, decode_push, dev_env_value, encode_push, hello_matches, is_control_kind, now_us,
-    start_plan, tooltip,
+    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput,
+    TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG, decode_hello, decode_push, dev_env_value,
+    encode_push, hello_matches, is_control_kind, now_us, start_plan, tooltip,
 };
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -712,7 +712,9 @@ struct Connection {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Serves the held name for ever. A client this program trusts, while fewer
@@ -809,7 +811,8 @@ impl Client {
     fn open_at(name: &str) -> Result<Self, OpenError> {
         let pipe = imp::open_client(name)?;
         // A server that already hung up (at its connection cap) is no squatter.
-        let server = imp::server_pid(&pipe).map_err(|error| OpenError::Failed(error.to_string()))?;
+        let server =
+            imp::server_pid(&pipe).map_err(|error| OpenError::Failed(error.to_string()))?;
         if !imp::is_trusted_server(server) {
             return Err(OpenError::Untrusted);
         }
@@ -899,7 +902,10 @@ impl Events {
             while !stop.load(Ordering::SeqCst) {
                 line.clear();
                 // Any error ends it: `stop` cancelling the read is one.
-                if !lines.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+                if !lines
+                    .read_until(b'\n', &mut line)
+                    .is_ok_and(|read| read > 0)
+                {
                     break;
                 }
                 // A malformed line is skipped.
@@ -1069,7 +1075,11 @@ fn quote_arg(text: &str) -> String {
             backslashes += 1;
             continue;
         }
-        let count = if c == '"' { backslashes * 2 + 1 } else { backslashes };
+        let count = if c == '"' {
+            backslashes * 2 + 1
+        } else {
+            backslashes
+        };
         quoted.push_str(&"\\".repeat(count));
         quoted.push(c);
         backslashes = 0;
@@ -1889,7 +1899,10 @@ impl Core {
     fn wait_ended(&self) {
         let mut slot = lock(&self.icon);
         while !slot.closed {
-            slot = self.ended.wait(slot).unwrap_or_else(PoisonError::into_inner);
+            slot = self
+                .ended
+                .wait(slot)
+                .unwrap_or_else(PoisonError::into_inner);
         }
     }
 
@@ -1924,7 +1937,11 @@ impl Core {
             let mut clients = lock(&self.clients);
             let window = clients.window_conns().last().copied();
             let show = Push::ShowWindow { page: order.page };
-            let menu = |x, y| Push::ShowMenu { x, y, at_us: order.at_us };
+            let menu = |x, y| Push::ShowMenu {
+                x,
+                y,
+                at_us: order.at_us,
+            };
             let (pid, conn, push) = match clients.on_input(order.input, order.at_us / 1000) {
                 TrayAction::Nothing | TrayAction::LaunchSpare => continue,
                 TrayAction::ShowWindow { pid } => (pid, window, show),
@@ -2213,7 +2230,11 @@ impl Core {
             {
                 let clients = lock(&self.clients);
                 let events = lock(&self.events);
-                let told = if windows { clients.window_conns() } else { Vec::new() };
+                let told = if windows {
+                    clients.window_conns()
+                } else {
+                    Vec::new()
+                };
                 for conn in told.into_iter().chain(clients.spare_conn()) {
                     if let Some(inbox) = events.get(&conn) {
                         let line = line.clone();
@@ -2516,7 +2537,8 @@ mod imp {
                 return None;
             }
             let nt = std::ptr::read_unaligned(
-                base.offset(dos.e_lfanew as isize).cast::<IMAGE_NT_HEADERS64>(),
+                base.offset(dos.e_lfanew as isize)
+                    .cast::<IMAGE_NT_HEADERS64>(),
             );
             (nt.Signature == IMAGE_NT_SIGNATURE)
                 .then_some((nt.FileHeader.TimeDateStamp, nt.OptionalHeader.SizeOfImage))
@@ -3188,9 +3210,13 @@ mod tests {
         });
         let mut items = Vec::new();
         let answer = client
-            .await_answer(beat, super::WORK_WITHIN, &mut |beat: &super::serde_json::Value| {
-                items.push(beat["item"].as_str().unwrap_or_default().to_string());
-            })
+            .await_answer(
+                beat,
+                super::WORK_WITHIN,
+                &mut |beat: &super::serde_json::Value| {
+                    items.push(beat["item"].as_str().unwrap_or_default().to_string());
+                },
+            )
             .unwrap();
         drop(writing.join());
         assert_eq!(answer["ok"], true);
@@ -3210,7 +3236,6 @@ mod tests {
         assert!(since.elapsed() >= beat * super::MISSED_BEATS);
         assert!(since.elapsed() < Duration::from_secs(2));
     }
-
 }
 
 #[cfg(test)]
@@ -3624,7 +3649,11 @@ mod serve_rule_tests {
             (true, None, 7, true),
         ];
         for (trusted, server, pid, expected) in cases {
-            assert_eq!(may_end(trusted, server, pid), expected, "{trusted} {server:?} {pid}");
+            assert_eq!(
+                may_end(trusted, server, pid),
+                expected,
+                "{trusted} {server:?} {pid}"
+            );
         }
     }
 
@@ -3632,21 +3661,33 @@ mod serve_rule_tests {
     fn open_window_takes_no_page_or_settings_only() {
         assert_eq!(open_page(&json!({ "kind": "open_window" })), Some(None));
         assert_eq!(open_page(&json!({ "page": null })), Some(None));
-        assert_eq!(open_page(&json!({ "page": "settings" })), Some(Some(OpenPage::Settings)));
+        assert_eq!(
+            open_page(&json!({ "page": "settings" })),
+            Some(Some(OpenPage::Settings))
+        );
         assert_eq!(open_page(&json!({ "page": "x" })), None);
         assert_eq!(open_page(&json!({ "page": 3 })), None);
     }
 
     #[test]
     fn a_dev_click_is_an_open_or_a_menu_with_its_point() {
-        assert_eq!(dev_click(&json!({ "input": "open" })), Some(TrayInput::Open));
+        assert_eq!(
+            dev_click(&json!({ "input": "open" })),
+            Some(TrayInput::Open)
+        );
         assert_eq!(
             dev_click(&json!({ "input": "menu", "x": -5, "y": 1060 })),
             Some(TrayInput::Menu { x: -5, y: 1060 })
         );
         assert_eq!(dev_click(&json!({ "input": "menu", "x": 1 })), None);
-        assert_eq!(dev_click(&json!({ "input": "menu", "x": 1, "y": 5_000_000_000i64 })), None);
-        assert_eq!(dev_click(&json!({ "input": "hover", "x": 1, "y": 1 })), None);
+        assert_eq!(
+            dev_click(&json!({ "input": "menu", "x": 1, "y": 5_000_000_000i64 })),
+            None
+        );
+        assert_eq!(
+            dev_click(&json!({ "input": "hover", "x": 1, "y": 1 })),
+            None
+        );
         assert_eq!(dev_click(&json!({})), None);
     }
 
@@ -3657,7 +3698,15 @@ mod serve_rule_tests {
             image: String::new(),
         };
         let line = line.to_string();
-        (Job { id, line, client, reply }, answer)
+        (
+            Job {
+                id,
+                line,
+                client,
+                reply,
+            },
+            answer,
+        )
     }
 
     #[test]
@@ -3699,7 +3748,10 @@ mod serve_rule_tests {
         work_loop(&work, inbox, || handled += 1, |_| unreachable!());
         assert_eq!(handled, 0);
         let reply: serde_json::Value = serde_json::from_str(&answer.recv().unwrap()).unwrap();
-        assert_eq!(reply, json!({ "v": 1, "id": 3, "ok": false, "err": "exiting" }));
+        assert_eq!(
+            reply,
+            json!({ "v": 1, "id": 3, "ok": false, "err": "exiting" })
+        );
     }
 
     #[test]
@@ -3809,7 +3861,12 @@ mod serve_tests {
 
     /// Answers every job with ok.
     fn answer_ok(work: Arc<Work>, inbox: Receiver<Job>) {
-        work_loop(&work, inbox, || {}, |job| finish(json!({ "ok": true }), job.id));
+        work_loop(
+            &work,
+            inbox,
+            || {},
+            |job| finish(json!({ "ok": true }), job.id),
+        );
     }
 
     fn connect(name: &str) -> Client {
@@ -3874,7 +3931,10 @@ mod serve_tests {
     fn control_requests_are_answered_while_the_worker_hangs() {
         let served = serve(false, false, hang);
         let mut busy = connect(&served.name);
-        send(&mut busy, json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" }));
+        send(
+            &mut busy,
+            json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" }),
+        );
         let mut other = connect(&served.name);
         let since = Instant::now();
         let hello = ask(&mut other, json!({ "v": 1, "kind": "hello" }));
@@ -3886,8 +3946,14 @@ mod serve_tests {
         assert_eq!(hello["admin"], false);
         assert_eq!(hello["pid"], std::process::id());
         assert_eq!(hello["window_pid"], 0);
-        assert_eq!(ask(&mut other, json!({ "v": 1, "kind": "ping" }))["ok"], true);
-        assert_eq!(ask(&mut other, json!({ "v": 1, "kind": "stats" }))["ok"], true);
+        assert_eq!(
+            ask(&mut other, json!({ "v": 1, "kind": "ping" }))["ok"],
+            true
+        );
+        assert_eq!(
+            ask(&mut other, json!({ "v": 1, "kind": "stats" }))["ok"],
+            true
+        );
         assert!(since.elapsed() < Duration::from_secs(1));
     }
 
@@ -3895,7 +3961,10 @@ mod serve_tests {
     fn a_queued_admin_request_gets_beats() {
         let served = serve(false, false, hang);
         let mut client = connect(&served.name);
-        send(&mut client, json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" }));
+        send(
+            &mut client,
+            json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" }),
+        );
         for _ in 0..3 {
             let beat = read(&mut client, Duration::from_secs(1));
             assert_eq!(beat["working"], true);
@@ -3925,7 +3994,10 @@ mod serve_tests {
     fn a_push_to_a_window_that_hung_up_goes_back_once() {
         let served = serve(false, false, answer_ok);
         let events = subscribe_at(&served.name).unwrap();
-        assert_eq!(lock(&served.core.clients).window_pid(), Some(std::process::id()));
+        assert_eq!(
+            lock(&served.core.clients).window_pid(),
+            Some(std::process::id())
+        );
         // The window closes its end; the resident learns it only by writing.
         events.stop();
         served.core.click(TrayInput::Open, now_us());
@@ -3941,7 +4013,10 @@ mod serve_tests {
     fn subscribe_records_the_pipes_client_pid_not_the_one_it_claims() {
         let served = serve(false, false, answer_ok);
         let mut window = connect(&served.name);
-        let reply = ask(&mut window, json!({ "v": 1, "kind": "subscribe", "pid": 4242 }));
+        let reply = ask(
+            &mut window,
+            json!({ "v": 1, "kind": "subscribe", "pid": 4242 }),
+        );
         assert_eq!(reply["ok"], true);
         let own = std::process::id();
         assert_eq!(lock(&served.core.clients).window_pid(), Some(own));
@@ -3985,8 +4060,14 @@ mod serve_tests {
         let spare = pushes(subscribe_as(&served.name, "spare").unwrap());
         let window = pushes(subscribe_at(&served.name).unwrap());
         let mut client = connect(&served.name);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "quit" }))["ok"], true);
-        assert_eq!(spare.recv_timeout(Duration::from_secs(1)).unwrap(), Push::Exit);
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "quit" }))["ok"],
+            true
+        );
+        assert_eq!(
+            spare.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Push::Exit
+        );
         assert!(window.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
@@ -4083,8 +4164,14 @@ mod serve_tests {
             );
         });
         let mut client = connect(&served.name);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "hello" }))["ok"], true);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "ping" }))["ok"], true);
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "hello" }))["ok"],
+            true
+        );
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "ping" }))["ok"],
+            true
+        );
         let job = json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" });
         let reply = ask(&mut client, job.clone());
         assert_eq!(reply, json!({ "v": 1, "id": 3, "ok": true }));
@@ -4127,7 +4214,10 @@ mod serve_tests {
         assert_eq!(ask(&mut client, hover)["err"], "bad_request");
         let launches = debug.launches.clone();
         assert!(soon(Duration::from_secs(1), || !lock(&launches).is_empty()));
-        assert_eq!(*lock(&debug.launches), [TrayAction::LaunchMenu { x: 3, y: 4 }]);
+        assert_eq!(
+            *lock(&debug.launches),
+            [TrayAction::LaunchMenu { x: 3, y: 4 }]
+        );
         assert!(lock(&release.launches).is_empty());
     }
 
@@ -4148,12 +4238,20 @@ mod serve_tests {
         let icon = FakeIcon::default();
         served.core.set_icon(Box::new(icon.clone()));
         let mut client = connect(&served.name);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "exit" }))["ok"], true);
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "exit" }))["ok"],
+            true
+        );
         let closes = icon.closes.clone();
-        assert!(soon(Duration::from_secs(2), || closes.load(Ordering::SeqCst) > 0));
+        assert!(soon(Duration::from_secs(2), || closes
+            .load(Ordering::SeqCst)
+            > 0));
         served.core.wait_ended();
         served.core.shutdown(Ending::Exit);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "quit" }))["ok"], true);
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "quit" }))["ok"],
+            true
+        );
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(icon.closes.load(Ordering::SeqCst), 1);
         let job = json!({ "v": 1, "kind": "tweak_state", "tweak_id": "x" });
@@ -4170,9 +4268,15 @@ mod serve_tests {
         let first = pushes(subscribe_at(&served.name).unwrap());
         let second = pushes(subscribe_at(&served.name).unwrap());
         let mut client = connect(&served.name);
-        assert_eq!(ask(&mut client, json!({ "v": 1, "kind": "exit" }))["ok"], true);
+        assert_eq!(
+            ask(&mut client, json!({ "v": 1, "kind": "exit" }))["ok"],
+            true
+        );
         for window in [first, second] {
-            assert_eq!(window.recv_timeout(Duration::from_secs(1)).unwrap(), Push::Exit);
+            assert_eq!(
+                window.recv_timeout(Duration::from_secs(1)).unwrap(),
+                Push::Exit
+            );
         }
     }
 
@@ -4259,7 +4363,8 @@ mod attach_tests {
         }
 
         fn launch(&mut self, elevated: bool, replace: Option<u32>) -> Result<(), StartError> {
-            self.log.push(format!("launch admin={elevated} replace={replace:?}"));
+            self.log
+                .push(format!("launch admin={elevated} replace={replace:?}"));
             self.launch_error.clone().map_or(Ok(()), Err)
         }
 
@@ -4306,8 +4411,7 @@ mod attach_tests {
 
     #[test]
     fn a_switch_quits_the_old_resident_after_the_launch() {
-        let mut world =
-            Fake::finding(vec![Ok(Some(hello(1, false))), Ok(Some(hello(2, true)))]);
+        let mut world = Fake::finding(vec![Ok(Some(hello(1, false))), Ok(Some(hello(2, true)))]);
         let (conn, found) = run_start(&mut world, &ctx(true, false)).unwrap();
         assert_eq!((conn, found.pid, found.admin), (2, 2, true));
         assert_eq!(
@@ -4342,13 +4446,17 @@ mod attach_tests {
 
     #[test]
     fn a_failed_task_falls_back_once_to_windows_in_its_place() {
-        let mut world =
-            Fake::finding(vec![Ok(Some(hello(1, false))), Ok(Some(hello(2, true)))]);
+        let mut world = Fake::finding(vec![Ok(Some(hello(1, false))), Ok(Some(hello(2, true)))]);
         world.task_error = Some("task missing".into());
         run_start(&mut world, &ctx(true, true)).unwrap();
         assert_eq!(
             world.log,
-            ["run_task", "launch admin=true replace=None", "quit 1", "wait 1"]
+            [
+                "run_task",
+                "launch admin=true replace=None",
+                "quit 1",
+                "wait 1"
+            ]
         );
     }
 
@@ -4429,7 +4537,10 @@ mod attach_tests {
         );
         // No installed app: the copy itself; development builds and any
         // other program: their own file.
-        assert_eq!(window_exe_for(current, true, None, false), PathBuf::from(current));
+        assert_eq!(
+            window_exe_for(current, true, None, false),
+            PathBuf::from(current)
+        );
         assert_eq!(
             window_exe_for(current, true, Some(installed), true),
             PathBuf::from(current)
@@ -4443,10 +4554,16 @@ mod attach_tests {
     #[test]
     fn only_the_launchers_window_says_it_started_at_sign_in() {
         let window = TrayAction::LaunchWindow;
-        assert_eq!(click_parameters(window, 7, true).as_deref(), Some("--signed-in"));
+        assert_eq!(
+            click_parameters(window, 7, true).as_deref(),
+            Some("--signed-in")
+        );
         assert_eq!(click_parameters(window, 7, false).as_deref(), Some(""));
         let menu = TrayAction::LaunchMenu { x: -5, y: 9 };
-        assert_eq!(click_parameters(menu, 7, true).as_deref(), Some("--menu -5 9 7"));
+        assert_eq!(
+            click_parameters(menu, 7, true).as_deref(),
+            Some("--menu -5 9 7")
+        );
         let spare = TrayAction::LaunchSpare;
         assert_eq!(click_parameters(spare, 7, true).as_deref(), Some("--spare"));
         assert_eq!(click_parameters(TrayAction::Nothing, 7, true), None);

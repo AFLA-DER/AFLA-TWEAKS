@@ -122,7 +122,12 @@ mod tests {
 mod count_tests {
     #[test]
     fn a_dot_every_three_digits() {
-        for (value, text) in [(0, "0"), (999, "999"), (1_000, "1.000"), (1_112_470, "1.112.470")] {
+        for (value, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1.000"),
+            (1_112_470, "1.112.470"),
+        ] {
             assert_eq!(super::count(value), text);
         }
     }

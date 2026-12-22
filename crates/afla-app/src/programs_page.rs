@@ -736,7 +736,12 @@ fn consent_texts(
 }
 
 /// Opens the permission box by itself the first time, once per run.
-pub(crate) fn ask_once(app: &mut AflaApp, what: InternetUse, s: Settings, cx: &mut Context<AflaApp>) {
+pub(crate) fn ask_once(
+    app: &mut AflaApp,
+    what: InternetUse,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) {
     let key = match what {
         InternetUse::Programs => "programs",
         InternetUse::Icons => "icons",

@@ -702,14 +702,16 @@ impl AflaApp {
             cx.notify();
         });
         // Once per launch: little free space on the Windows drive is worth a notification.
-        let disks = cx.background_executor().spawn(async { afla_system::disks() });
+        let disks = cx
+            .background_executor()
+            .spawn(async { afla_system::disks() });
         cx.spawn(async move |_, cx| {
             let snapshot = afla_core::SystemSnapshot {
                 disks: disks.await,
                 ..Default::default()
             };
-            let low = afla_core::health::Health::of(&snapshot)
-                == afla_core::health::Health::LowDiskSpace;
+            let low =
+                afla_core::health::Health::of(&snapshot) == afla_core::health::Health::LowDiskSpace;
             if let Some(disk) = snapshot.system_disk().filter(|_| low) {
                 let drive = disk.mount.trim_end_matches('\\').to_string();
                 let free = disk.available_bytes;

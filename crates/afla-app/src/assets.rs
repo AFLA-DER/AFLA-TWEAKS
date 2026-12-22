@@ -13,12 +13,10 @@ use gpui_kit::{AssetSource, Result, SharedString};
 
 pub const DISCORD_ICON: &str = "brand/discord.svg";
 
-const BRAND_ICONS: [(&str, &[u8]); 1] = [
-    (
-        DISCORD_ICON,
-        include_bytes!("../../../assets/icons/discord.svg"),
-    ),
-];
+const BRAND_ICONS: [(&str, &[u8]); 1] = [(
+    DISCORD_ICON,
+    include_bytes!("../../../assets/icons/discord.svg"),
+)];
 
 /// Size of the corner drawings (px), anchored at the card's bottom-left corner.
 pub const CORNER_SIZE: u32 = 220;

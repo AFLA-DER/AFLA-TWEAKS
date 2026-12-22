@@ -412,9 +412,8 @@ mod imp {
     }
 
     pub fn run_as_admin(program: &Path) -> Result<bool, ProcessError> {
-        let wide = |path: &Path| -> Vec<u16> {
-            path.as_os_str().encode_wide().chain([0]).collect()
-        };
+        let wide =
+            |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
         let exe = wide(program);
         let folder = wide(program.parent().unwrap_or(program));
         // "runas": Windows shows its own prompt.

@@ -181,9 +181,8 @@ mod imp {
         AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE,
         GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW,
-        GetWindowLongW,
-        GetWindowThreadProcessId, HICON, IMAGE_ICON, IsIconic, IsWindowVisible, KillTimer,
-        LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
+        GetWindowLongW, GetWindowThreadProcessId, HICON, IMAGE_ICON, IsIconic, IsWindowVisible,
+        KillTimer, LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
         RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SetForegroundWindow,
         SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_APP, WM_DESTROY,
         WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
@@ -255,7 +254,11 @@ mod imp {
     impl State {
         /// The icon's data for the shell, with the tooltip as it is now.
         fn data(&self, window: HWND) -> NOTIFYICONDATAW {
-            let tip = self.shared.tip.lock().unwrap_or_else(PoisonError::into_inner);
+            let tip = self
+                .shared
+                .tip
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: window,
@@ -329,7 +332,14 @@ mod imp {
         fn load_icon(&self, window: HWND, px: i32) {
             let name = PCWSTR(ICON_RESOURCE as *const u16);
             let loaded = unsafe {
-                LoadImageW(Some(self.instance), name, IMAGE_ICON, px, px, LR_DEFAULTCOLOR)
+                LoadImageW(
+                    Some(self.instance),
+                    name,
+                    IMAGE_ICON,
+                    px,
+                    px,
+                    LR_DEFAULTCOLOR,
+                )
             };
             let Ok(icon) = loaded else {
                 return;
@@ -575,7 +585,9 @@ mod imp {
             let _ = DestroyWindow(window);
         }
         destroy_icon(state.icon.get());
-        broken.or_else(|| state.end.take()).unwrap_or(TrayEnd::Closed)
+        broken
+            .or_else(|| state.end.take())
+            .unwrap_or(TrayEnd::Closed)
     }
 
     pub fn monitor_at(x: i32, y: i32) -> Option<Monitor> {
@@ -757,7 +769,11 @@ mod tests {
         assert!(field[units.len()..].iter().all(|unit| *unit == 0));
         // Longer than the shell's room: cut, and the last unit stays NUL.
         let field = tip_field(&[u16::from(b'x'); 200]);
-        assert!(field[..TIP_MAX_UNITS].iter().all(|unit| *unit == u16::from(b'x')));
+        assert!(
+            field[..TIP_MAX_UNITS]
+                .iter()
+                .all(|unit| *unit == u16::from(b'x'))
+        );
         assert_eq!(field[TIP_MAX_UNITS], 0);
     }
 
@@ -823,7 +839,11 @@ mod tests {
 
     #[test]
     fn a_thread_without_windows_is_never_in_front() {
-        assert!(!std::thread::spawn(foreground_is_this_thread).join().unwrap());
+        assert!(
+            !std::thread::spawn(foreground_is_this_thread)
+                .join()
+                .unwrap()
+        );
     }
 
     #[cfg(windows)]

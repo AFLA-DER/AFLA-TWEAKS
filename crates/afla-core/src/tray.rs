@@ -95,10 +95,16 @@ pub enum Role {
     ResidentExit,
     /// The menu at a point in physical pixels; `at_us`: when the click
     /// happened, in microseconds since the Unix epoch.
-    Menu { x: i32, y: i32, at_us: Option<u64> },
+    Menu {
+        x: i32,
+        y: i32,
+        at_us: Option<u64>,
+    },
     /// Waits, with GPUI started, until the resident hands it a click.
     Spare,
-    DevTrayClick { input: TrayInput },
+    DevTrayClick {
+        input: TrayInput,
+    },
     DevResidentStats,
     /// Tray arguments that make no sense: the process exits with code 2.
     Invalid,
@@ -623,8 +629,14 @@ pub enum OpenPage {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Push {
     /// Physical pixels; `at_us`: the click, in microseconds since the Unix epoch.
-    ShowMenu { x: i32, y: i32, at_us: u64 },
-    ShowWindow { page: Option<OpenPage> },
+    ShowMenu {
+        x: i32,
+        y: i32,
+        at_us: u64,
+    },
+    ShowWindow {
+        page: Option<OpenPage>,
+    },
     Exit,
 }
 
@@ -687,16 +699,33 @@ pub fn decode_hello(line: &str) -> Option<HelloInfo> {
 pub enum TrayAction {
     Nothing,
     /// Push show_window to the window of `pid`.
-    ShowWindow { pid: u32 },
+    ShowWindow {
+        pid: u32,
+    },
     LaunchWindow,
     /// Push show_menu to the window of `pid`.
-    ShowMenu { pid: u32, x: i32, y: i32 },
+    ShowMenu {
+        pid: u32,
+        x: i32,
+        y: i32,
+    },
     /// Start the menu's own process.
-    LaunchMenu { x: i32, y: i32 },
+    LaunchMenu {
+        x: i32,
+        y: i32,
+    },
     /// Push show_window to the spare of `pid` on `conn`: it becomes the window.
-    SpareWindow { conn: u64, pid: u32 },
+    SpareWindow {
+        conn: u64,
+        pid: u32,
+    },
     /// Push show_menu to the spare of `pid` on `conn`: it becomes the menu.
-    SpareMenu { conn: u64, pid: u32, x: i32, y: i32 },
+    SpareMenu {
+        conn: u64,
+        pid: u32,
+        x: i32,
+        y: i32,
+    },
     /// Start a spare (`Clients::spare_due`); never the answer to a click.
     LaunchSpare,
 }
@@ -891,9 +920,7 @@ impl Clients {
             }
             TrayInput::Menu { x, y } => match self.window_pid() {
                 Some(pid) => TrayAction::ShowMenu { pid, x, y },
-                None if within(self.menu_launched_at, now_ms, MENU_GRACE_MS) => {
-                    TrayAction::Nothing
-                }
+                None if within(self.menu_launched_at, now_ms, MENU_GRACE_MS) => TrayAction::Nothing,
                 None => {
                     self.menu_launched_at = Some(now_ms);
                     match self.wake_spare(now_ms) {
@@ -1004,7 +1031,9 @@ mod tests {
             })
         );
         assert_eq!(
-            role_of(&format!("--resident-serve --user-sid {SID} --replace 1234 --lang en")),
+            role_of(&format!(
+                "--resident-serve --user-sid {SID} --replace 1234 --lang en"
+            )),
             Some(Role::ResidentServe {
                 user_sid: Some(SID.to_string()),
                 replace: Some(1234),
@@ -1048,7 +1077,10 @@ mod tests {
             menu(10, 20, Some(1_734_000_000_000_000))
         );
         assert_eq!(role_of("--menu -1920 1060"), menu(-1920, 1060, None));
-        assert_eq!(role_of("--menu 100000 -100000"), menu(100_000, -100_000, None));
+        assert_eq!(
+            role_of("--menu 100000 -100000"),
+            menu(100_000, -100_000, None)
+        );
         assert_eq!(role_of("--menu 10"), Some(Role::Invalid));
         assert_eq!(role_of("--menu"), Some(Role::Invalid));
         assert_eq!(role_of("--menu 200000 0"), Some(Role::Invalid));
@@ -1071,7 +1103,10 @@ mod tests {
         );
         assert_eq!(role_of("--dev-tray-click hover 1 2"), Some(Role::Invalid));
         assert_eq!(role_of("--dev-tray-click menu 1"), Some(Role::Invalid));
-        assert_eq!(role_of("--dev-resident-stats"), Some(Role::DevResidentStats));
+        assert_eq!(
+            role_of("--dev-resident-stats"),
+            Some(Role::DevResidentStats)
+        );
     }
 
     #[test]
@@ -1110,13 +1145,19 @@ mod tests {
                 language: Some(Language::En),
             })
         );
-        assert_eq!(role_of("--resident --dev-env AFLA_DEV_X=1"), Some(Role::Resident));
+        assert_eq!(
+            role_of("--resident --dev-env AFLA_DEV_X=1"),
+            Some(Role::Resident)
+        );
     }
 
     #[test]
     fn two_roles_are_invalid() {
         assert_eq!(role_of("--resident --menu 1 2"), Some(Role::Invalid));
-        assert_eq!(role_of("--resident-serve --resident-task"), Some(Role::Invalid));
+        assert_eq!(
+            role_of("--resident-serve --resident-task"),
+            Some(Role::Invalid)
+        );
         assert_eq!(role_of("--resident --startup"), Some(Role::Invalid));
     }
 
@@ -1170,7 +1211,10 @@ mod tests {
         assert_eq!(tooltip_units(&"a".repeat(200)).len(), TIP_MAX_UNITS);
         let straddling = format!("{}\u{1F600}b", "a".repeat(126));
         assert_eq!(tooltip_units(&straddling).len(), 126);
-        assert_eq!(tooltip_units("a\0b"), vec![u16::from(b'a'), u16::from(b'b')]);
+        assert_eq!(
+            tooltip_units("a\0b"),
+            vec![u16::from(b'a'), u16::from(b'b')]
+        );
     }
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RectPx {
@@ -1240,7 +1284,10 @@ mod tests {
         let (scale, margin, panel) = (1.5, 16., (260., 150.));
         let (origin, size) = popup_bounds((2700, 1590), &monitor, panel, margin, scale);
         let (x, y) = menu_origin((2700, 1590), (390, 225), monitor.work);
-        assert_eq!(origin, (x as f32 / scale - margin, y as f32 / scale - margin));
+        assert_eq!(
+            origin,
+            (x as f32 / scale - margin, y as f32 / scale - margin)
+        );
         assert_eq!(origin, (1644., 866.));
         assert_eq!(size, (292., 182.));
         // A second monitor at 150% right of the main one, and one left of it.
@@ -1293,7 +1340,10 @@ mod tests {
             CloseDecision::KeepResident { show_hint: false }
         );
         for hint in [false, true] {
-            assert_eq!(close_decision(Background, false, hint), CloseDecision::ExitAll);
+            assert_eq!(
+                close_decision(Background, false, hint),
+                CloseDecision::ExitAll
+            );
             for ready in [false, true] {
                 assert_eq!(close_decision(Exit, ready, hint), CloseDecision::ExitAll);
             }
@@ -1313,12 +1363,21 @@ mod tests {
         use LauncherPlan::*;
         for task in [false, true] {
             assert_eq!(launcher_plan(UiMode::Base, task, true), Serve);
-            assert_eq!(launcher_plan(UiMode::Base, task, false), ServeThenOpenWindow);
+            assert_eq!(
+                launcher_plan(UiMode::Base, task, false),
+                ServeThenOpenWindow
+            );
         }
         assert_eq!(launcher_plan(UiMode::Pro, true, true), RunTask);
-        assert_eq!(launcher_plan(UiMode::Pro, true, false), RunTaskThenOpenWindow);
+        assert_eq!(
+            launcher_plan(UiMode::Pro, true, false),
+            RunTaskThenOpenWindow
+        );
         assert_eq!(launcher_plan(UiMode::Pro, false, true), Serve);
-        assert_eq!(launcher_plan(UiMode::Pro, false, false), ServeThenOpenWindow);
+        assert_eq!(
+            launcher_plan(UiMode::Pro, false, false),
+            ServeThenOpenWindow
+        );
     }
 
     fn hello(admin: bool, build: &str, pid: u32) -> HelloInfo {
@@ -1400,9 +1459,18 @@ mod tests {
             replace: Some(50),
             ..ctx(want_admin, true, true)
         };
-        assert_eq!(start_plan(&same(true), &retry(true)), [LaunchElevated, AwaitHello]);
-        assert_eq!(start_plan(&Found::Nothing, &retry(true)), [LaunchElevated, AwaitHello]);
-        assert_eq!(start_plan(&same(false), &retry(false)), [LaunchPlain, AwaitHello]);
+        assert_eq!(
+            start_plan(&same(true), &retry(true)),
+            [LaunchElevated, AwaitHello]
+        );
+        assert_eq!(
+            start_plan(&Found::Nothing, &retry(true)),
+            [LaunchElevated, AwaitHello]
+        );
+        assert_eq!(
+            start_plan(&same(false), &retry(false)),
+            [LaunchPlain, AwaitHello]
+        );
         // An untrusted holder of the name.
         assert_eq!(
             start_plan(&Found::Untrusted, &ctx(true, true, true)),
@@ -1481,14 +1549,20 @@ mod tests {
         }
         let line = encode_push(&Push::ShowWindow { page: None });
         assert!(line.contains(r#""page":null"#), "{line}");
-        assert!(line.contains(r#""v":1"#) && line.contains(r#""id":0"#), "{line}");
+        assert!(
+            line.contains(r#""v":1"#) && line.contains(r#""id":0"#),
+            "{line}"
+        );
         assert_eq!(
             decode_push(r#"{"v":1,"id":0,"kind":"show_window","page":"settings"}"#),
             Some(Push::ShowWindow {
                 page: Some(OpenPage::Settings),
             })
         );
-        let padded = format!(r#"{{"v":1,"id":0,"kind":"exit","pad":"{}"}}"#, "x".repeat(MAX_LINE));
+        let padded = format!(
+            r#"{{"v":1,"id":0,"kind":"exit","pad":"{}"}}"#,
+            "x".repeat(MAX_LINE)
+        );
         for bad in [
             padded.as_str(),
             r#"{"v":2,"id":0,"kind":"exit"}"#,
@@ -1590,7 +1664,10 @@ mod tests {
     #[test]
     fn the_last_window_to_subscribe_gets_the_clicks() {
         let mut clients = Clients::new();
-        let (first, second) = (clients.try_connect().unwrap(), clients.try_connect().unwrap());
+        let (first, second) = (
+            clients.try_connect().unwrap(),
+            clients.try_connect().unwrap(),
+        );
         assert_eq!(clients.window_pid(), None);
         clients.subscribed(first, 100);
         assert_eq!(clients.window_pid(), Some(100));
@@ -1610,9 +1687,15 @@ mod tests {
     fn open_shows_the_window_or_launches_one_once() {
         let mut clients = Clients::new();
         let t = 1_000_000;
-        assert_eq!(clients.on_input(TrayInput::Open, t), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, t),
+            TrayAction::LaunchWindow
+        );
         // Waiting for that window.
-        assert_eq!(clients.on_input(TrayInput::Open, t + 600), TrayAction::Nothing);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, t + 600),
+            TrayAction::Nothing
+        );
         assert_eq!(
             clients.on_input(TrayInput::Open, t + WINDOW_GRACE_MS - 1),
             TrayAction::Nothing
@@ -1630,7 +1713,10 @@ mod tests {
             TrayAction::ShowWindow { pid: 300 }
         );
         // A double click acts once.
-        assert_eq!(clients.on_input(TrayInput::Open, t + 300), TrayAction::Nothing);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, t + 300),
+            TrayAction::Nothing
+        );
         assert_eq!(
             clients.on_input(TrayInput::Open, t + OPEN_DEBOUNCE_MS),
             TrayAction::ShowWindow { pid: 300 }
@@ -1644,11 +1730,17 @@ mod tests {
     #[test]
     fn a_subscribe_ends_the_wait_for_a_launched_window() {
         let mut clients = Clients::new();
-        assert_eq!(clients.on_input(TrayInput::Open, 0), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 0),
+            TrayAction::LaunchWindow
+        );
         let conn = clients.try_connect().unwrap();
         clients.subscribed(conn, 300);
         clients.disconnected(conn);
-        assert_eq!(clients.on_input(TrayInput::Open, 1000), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 1000),
+            TrayAction::LaunchWindow
+        );
     }
 
     #[test]
@@ -1662,7 +1754,10 @@ mod tests {
             TrayAction::ShowWindow { pid: 300 }
         );
         clients.disconnected(conn);
-        assert_eq!(clients.on_input(TrayInput::Open, t), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, t),
+            TrayAction::LaunchWindow
+        );
 
         let conn = clients.try_connect().unwrap();
         clients.subscribed(conn, 400);
@@ -1686,8 +1781,14 @@ mod tests {
     fn a_right_click_without_a_window_starts_one_menu() {
         let mut clients = Clients::new();
         let menu = TrayInput::Menu { x: 10, y: 20 };
-        assert_eq!(clients.on_input(menu, 0), TrayAction::LaunchMenu { x: 10, y: 20 });
-        assert_eq!(clients.on_input(menu, MENU_GRACE_MS - 1), TrayAction::Nothing);
+        assert_eq!(
+            clients.on_input(menu, 0),
+            TrayAction::LaunchMenu { x: 10, y: 20 }
+        );
+        assert_eq!(
+            clients.on_input(menu, MENU_GRACE_MS - 1),
+            TrayAction::Nothing
+        );
         assert_eq!(
             clients.on_input(menu, MENU_GRACE_MS),
             TrayAction::LaunchMenu { x: 10, y: 20 }
@@ -1697,8 +1798,14 @@ mod tests {
     #[test]
     fn a_clock_that_went_back_ends_the_waits() {
         let mut clients = Clients::new();
-        assert_eq!(clients.on_input(TrayInput::Open, 10_000), TrayAction::LaunchWindow);
-        assert_eq!(clients.on_input(TrayInput::Open, 9_000), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 10_000),
+            TrayAction::LaunchWindow
+        );
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 9_000),
+            TrayAction::LaunchWindow
+        );
     }
 
     /// A Clients with a spare of pid 77 waiting; its connection.
@@ -1735,7 +1842,10 @@ mod tests {
         let spare = with_spare(&mut clients);
         assert_eq!(
             clients.on_input(TrayInput::Open, 5000),
-            TrayAction::SpareWindow { conn: spare, pid: 77 }
+            TrayAction::SpareWindow {
+                conn: spare,
+                pid: 77
+            }
         );
         // A double click acts once, then the window is on its way.
         assert_eq!(clients.on_input(TrayInput::Open, 5100), TrayAction::Nothing);
@@ -1748,9 +1858,19 @@ mod tests {
         with_spare(&mut clients);
         let window = clients.try_connect().unwrap();
         clients.subscribed(window, 300);
-        assert_eq!(clients.on_input(TrayInput::Open, 0), TrayAction::ShowWindow { pid: 300 });
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 0),
+            TrayAction::ShowWindow { pid: 300 }
+        );
         let menu = TrayInput::Menu { x: 1, y: 2 };
-        assert_eq!(clients.on_input(menu, 0), TrayAction::ShowMenu { pid: 300, x: 1, y: 2 });
+        assert_eq!(
+            clients.on_input(menu, 0),
+            TrayAction::ShowMenu {
+                pid: 300,
+                x: 1,
+                y: 2
+            }
+        );
         assert_eq!(clients.spare_pid(), Some(77));
     }
 
@@ -1773,18 +1893,30 @@ mod tests {
         let spare = with_spare(&mut clients);
         assert_eq!(
             clients.on_input(TrayInput::Open, 5000),
-            TrayAction::SpareWindow { conn: spare, pid: 77 }
+            TrayAction::SpareWindow {
+                conn: spare,
+                pid: 77
+            }
         );
         // The push did not arrive: the same click again starts a window.
         clients.disconnected(spare);
-        assert_eq!(clients.on_input(TrayInput::Open, 5000), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, 5000),
+            TrayAction::LaunchWindow
+        );
 
         let spare = with_spare(&mut clients);
         let menu = TrayInput::Menu { x: 1, y: 2 };
         let t = 5000 + WINDOW_GRACE_MS;
-        assert!(matches!(clients.on_input(menu, t), TrayAction::SpareMenu { .. }));
+        assert!(matches!(
+            clients.on_input(menu, t),
+            TrayAction::SpareMenu { .. }
+        ));
         clients.disconnected(spare);
-        assert_eq!(clients.on_input(menu, t), TrayAction::LaunchMenu { x: 1, y: 2 });
+        assert_eq!(
+            clients.on_input(menu, t),
+            TrayAction::LaunchMenu { x: 1, y: 2 }
+        );
     }
 
     #[test]
@@ -1792,10 +1924,16 @@ mod tests {
         let mut clients = Clients::new();
         let spare = with_spare(&mut clients);
         let menu = TrayInput::Menu { x: 1, y: 2 };
-        assert!(matches!(clients.on_input(menu, 1000), TrayAction::SpareMenu { .. }));
+        assert!(matches!(
+            clients.on_input(menu, 1000),
+            TrayAction::SpareMenu { .. }
+        ));
         // Its menu closed unused; a later right click starts a menu.
         let t = 1000 + MENU_GRACE_MS;
-        assert_eq!(clients.on_input(menu, t), TrayAction::LaunchMenu { x: 1, y: 2 });
+        assert_eq!(
+            clients.on_input(menu, t),
+            TrayAction::LaunchMenu { x: 1, y: 2 }
+        );
         // The spare's process ends: the new menu is still waited for.
         clients.disconnected(spare);
         assert_eq!(clients.on_input(menu, t + 1), TrayAction::Nothing);
@@ -1828,7 +1966,10 @@ mod tests {
     fn no_spare_starts_while_a_window_is_open_or_on_its_way() {
         let mut clients = Clients::new();
         let t = 1_000_000;
-        assert_eq!(clients.on_input(TrayInput::Open, t), TrayAction::LaunchWindow);
+        assert_eq!(
+            clients.on_input(TrayInput::Open, t),
+            TrayAction::LaunchWindow
+        );
         assert!(!clients.spare_due(t));
         assert!(!clients.spare_due(t + SPARE_DELAY_MS));
         let window = clients.try_connect().unwrap();

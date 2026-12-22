@@ -221,8 +221,8 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{
         CDS_NORESET, CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW,
-        DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW,
-        DM_DISPLAYFREQUENCY, DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
+        DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, DM_DISPLAYFREQUENCY,
+        DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
         ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW, EnumDisplaySettingsW,
     };
     use windows::core::PCWSTR;
@@ -549,9 +549,19 @@ mod imp {
                 {
                     return BOOL(1);
                 }
-                let now = (rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+                let now = (
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                );
                 let work = info.rcWork;
-                let area = (work.left, work.top, work.right - work.left, work.bottom - work.top);
+                let area = (
+                    work.left,
+                    work.top,
+                    work.right - work.left,
+                    work.bottom - work.top,
+                );
                 let (x, y, width, height) = super::fit_rect(now, area);
                 if (x, y, width, height) != now {
                     let _ = SetWindowPos(
@@ -575,9 +585,9 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{adapters, fit_own_windows, keep_mode, monitors, put_back, rate_at, set_mode};
-#[cfg(windows)]
 use imp::wait_a_moment;
+#[cfg(windows)]
+pub use imp::{adapters, fit_own_windows, keep_mode, monitors, put_back, rate_at, set_mode};
 
 /// A window (x, y, width, height) moved and, if it is bigger, shrunk to lie
 /// whole in `area`: after a smaller resolution no part of the app is left
@@ -689,7 +699,13 @@ mod tests {
             height: 1440,
             current_hz: current,
             rates: rates.to_vec(),
-            resolutions: vec![(2560, 1440), (1920, 1200), (1920, 1080), (1280, 720), (1024, 768)],
+            resolutions: vec![
+                (2560, 1440),
+                (1920, 1200),
+                (1920, 1080),
+                (1280, 720),
+                (1024, 768),
+            ],
         }
     }
 
@@ -707,9 +723,15 @@ mod tests {
     fn a_window_too_big_or_off_the_screen_is_brought_inside_it() {
         let screen = (1920, 0, 1280, 680);
         // Bigger than the screen: shrunk and moved to its corner.
-        assert_eq!(fit_rect((1950, 40, 1600, 900), screen), (1920, 0, 1280, 680));
+        assert_eq!(
+            fit_rect((1950, 40, 1600, 900), screen),
+            (1920, 0, 1280, 680)
+        );
         // Fits but hangs off the right and bottom: moved back in.
-        assert_eq!(fit_rect((2900, 500, 600, 400), screen), (2600, 280, 600, 400));
+        assert_eq!(
+            fit_rect((2900, 500, 600, 400), screen),
+            (2600, 280, 600, 400)
+        );
         // Already inside: unchanged.
         assert_eq!(fit_rect((2000, 50, 800, 500), screen), (2000, 50, 800, 500));
     }

@@ -33,10 +33,10 @@ mod sched_fields;
 mod schedule;
 mod search;
 mod selftest;
+mod services_page;
 mod settings_page;
 mod settings_store;
 mod smooth_scroll;
-mod services_page;
 mod startup_page;
 mod storage_page;
 mod switch;
@@ -357,8 +357,7 @@ fn after_task(sid: &str, language: Language, open_window: bool) -> i32 {
             && hello.build == build
         {
             let fields = serde_json::json!({ "language": language });
-            if let Err(error) = resident::control(sid, "settings_changed", fields, CONTROL_WITHIN)
-            {
+            if let Err(error) = resident::control(sid, "settings_changed", fields, CONTROL_WITHIN) {
                 eprintln!("Launcher: the resident did not take the language: {error:?}");
             }
             break;
@@ -416,7 +415,10 @@ fn dev_resident_stats() -> i32 {
             )
         }
         other => {
-            println!("no resident: {:?}", other.map(|found| found.map(|(_, hello)| hello)));
+            println!(
+                "no resident: {:?}",
+                other.map(|found| found.map(|(_, hello)| hello))
+            );
             return 1;
         }
     }
@@ -885,7 +887,10 @@ mod tests {
             ..Settings::default()
         };
         std::fs::write(&path, pro.to_json()).unwrap();
-        assert_eq!(read_settings_capped(&path), Settings::from_json(&pro.to_json()));
+        assert_eq!(
+            read_settings_capped(&path),
+            Settings::from_json(&pro.to_json())
+        );
         assert_eq!(read_settings_capped(&path).mode, UiMode::Pro);
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(read_settings_capped(&path), Settings::default());
@@ -894,7 +899,10 @@ mod tests {
         big.push_str(&" ".repeat(SETTINGS_MAX as usize));
         std::fs::write(&path, big).unwrap();
         assert_eq!(read_settings_capped(&path), Settings::default());
-        assert_eq!(read_settings_capped(&dir.join("missing.json")), Settings::default());
+        assert_eq!(
+            read_settings_capped(&dir.join("missing.json")),
+            Settings::default()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

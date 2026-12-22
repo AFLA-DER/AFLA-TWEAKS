@@ -940,9 +940,8 @@ mod power_tests {
 
     #[test]
     fn cards_that_left_the_pc_give_way_to_the_new_ones() {
-        let list = |cards: &[&str]| -> Vec<String> {
-            cards.iter().map(|card| card.to_string()).collect()
-        };
+        let list =
+            |cards: &[&str]| -> Vec<String> { cards.iter().map(|card| card.to_string()).collect() };
         let known = |card: &str| card != "{gone}";
         // On: the kit's cards, even with a new one in the PC.
         let on = cards_to_use(list(&["{a}"]), known, list(&["{a}", "{b}"]));

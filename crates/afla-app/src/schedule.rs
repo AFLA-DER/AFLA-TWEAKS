@@ -522,7 +522,8 @@ fn keeps_logon_check(start_with_windows: bool, start_in_background: bool) -> boo
 /// The Run value of "Start with Windows", or none when it is off: the
 /// launcher, which reads "Start in background" from the settings itself.
 fn startup_command(s: &Settings, exe: &str) -> Option<String> {
-    s.start_with_windows.then(|| afla_core::tray::autostart_command(exe))
+    s.start_with_windows
+        .then(|| afla_core::tray::autostart_command(exe))
 }
 
 /// Makes the user's Run key match "Start with Windows". Called when it or "in

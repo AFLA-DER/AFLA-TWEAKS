@@ -323,8 +323,7 @@ mod imp {
         let mut buffer = [0u16; 260];
         // SAFETY: Windows writes at most the buffer's length.
         let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
-        (length > 0 && length < buffer.len())
-            .then(|| String::from_utf16_lossy(&buffer[..length]))
+        (length > 0 && length < buffer.len()).then(|| String::from_utf16_lossy(&buffer[..length]))
     }
 
     /// An owner the folder can be trusted with: Administrators or SYSTEM.
@@ -561,7 +560,10 @@ mod tests {
         // Owner Administrators, and nothing inherited from the folder above.
         let aces = sddl.strip_prefix("O:BAD:P").unwrap();
         let aces: Vec<&str> = aces.trim_matches(['(', ')']).split(")(").collect();
-        assert_eq!(aces, ["A;OICI;FA;;;SY", "A;OICI;FA;;;BA", "A;OICI;0x1200a9;;;BU"]);
+        assert_eq!(
+            aces,
+            ["A;OICI;FA;;;SY", "A;OICI;FA;;;BA", "A;OICI;0x1200a9;;;BU"]
+        );
         // Users: no right to write, delete, or change permissions or owner.
         let users = aces[2].strip_prefix("A;OICI;0x").unwrap();
         let users = u32::from_str_radix(users.strip_suffix(";;;BU").unwrap(), 16).unwrap();
@@ -590,6 +592,8 @@ mod tests {
         assert!(!trusted("S-1-5-32-545")); // Users
         assert!(!trusted("S-1-5-21-1-2-3-1001")); // an account
         // TrustedInstaller
-        assert!(!trusted("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"));
+        assert!(!trusted(
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+        ));
     }
 }

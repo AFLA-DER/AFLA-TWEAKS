@@ -397,7 +397,9 @@ pub fn apply_preset(cx: &mut App, name: &str) {
         return;
     };
     // A preset changes the look, never the Internet permissions (PRD §6.8).
-    update(cx, |settings| *settings = keep_personal(settings, preset.settings));
+    update(cx, |settings| {
+        *settings = keep_personal(settings, preset.settings)
+    });
     let tr = tr(cx);
     set_notice(cx, format!("{}: {}", tr.preset_applied, preset.name), true);
 }
@@ -645,7 +647,9 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
             let added = list.merge(bundle.presets);
             let _ = save_presets(cx, list);
             // A restore never gives back an Internet permission the user took away (PRD §6.8).
-            update(cx, |settings| *settings = restored_settings(settings, bundle.settings));
+            update(cx, |settings| {
+                *settings = restored_settings(settings, bundle.settings)
+            });
             let mut switched = 0;
             for state in &bundle.tweaks {
                 if afla_system::tweaks::on_this_pc(state.id)
@@ -1296,7 +1300,9 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
     let added = list.merge(bundle.presets);
     let _ = save_presets(cx, list);
     // A restore never gives back an Internet permission the user took away (PRD §6.8).
-    update(cx, |settings| *settings = restored_settings(settings, bundle.settings));
+    update(cx, |settings| {
+        *settings = restored_settings(settings, bundle.settings)
+    });
     let mut errors = Vec::new();
     let mut switched = 0;
     let mut explorer = false;
@@ -1368,8 +1374,7 @@ fn checked_bundle(cx: &App, path: &Path) -> Result<BackupBundle, String> {
     let tr = tr(cx);
     let bundle = parsed_backup(tr, std::fs::read_to_string(path))?;
     let blocked = admin_to_switch(&bundle.tweaks, |id| {
-        afla_system::tweaks::on_this_pc(id)
-            .then(|| afla_system::tweaks::is_applied(id))
+        afla_system::tweaks::on_this_pc(id).then(|| afla_system::tweaks::is_applied(id))
     });
     if blocked.is_empty() {
         return Ok(bundle);
@@ -1595,7 +1600,8 @@ mod tests {
             let parts = ["Uno: negato".to_string(), "Due: negato".to_string()];
             assert_eq!(
                 restore_failed_reason(tr.inst_restore_failed, &parts),
-                tr.inst_restore_failed.replace("{error}", "Uno: negato · Due: negato")
+                tr.inst_restore_failed
+                    .replace("{error}", "Uno: negato · Due: negato")
             );
             assert!(tr.inst_restore_failed.contains("{error}"));
         }
@@ -1608,7 +1614,10 @@ mod tests {
                 Err(tr.inst_restore_failed.replace("{error}", detail))
             };
             let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "file missing");
-            assert_eq!(parsed_backup(tr, Err(missing)).map(|_| ()), failed("file missing"));
+            assert_eq!(
+                parsed_backup(tr, Err(missing)).map(|_| ()),
+                failed("file missing")
+            );
             assert_eq!(
                 parsed_backup(tr, Ok("not a backup".into())).map(|_| ()),
                 failed(tr.not_a_backup)

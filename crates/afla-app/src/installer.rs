@@ -124,7 +124,10 @@ fn elevated_step(mode: Mode, protected: bool, delete_kit: bool, kit: bool) -> Op
 #[derive(Clone, Debug, PartialEq)]
 enum PointState {
     Checking,
-    Found { name: String, created: String },
+    Found {
+        name: String,
+        created: String,
+    },
     NoPoint,
     /// Windows lists restore points only to an administrator.
     Unreadable,
@@ -263,32 +266,32 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 .detach();
             }
             Installer {
-            mode,
-            step: Step::Form,
-            // Over an installed copy the same folder is proposed.
-            folder: existing
-                .clone()
-                .or_else(install::default_folder)
-                .unwrap_or_default(),
-            existing,
-            protected,
-            accepted: false,
-            unlocks: 0,
-            unlocked_at: None,
-            nudges: 0,
-            nudged_at: None,
-            clean: false,
-            delete_data: false,
-            download,
-            delete_download: true,
-            kit,
-            delete_kit: false,
-            point: PointState::Checking,
-            restore,
-            backups,
-            refused: false,
-            hover: Hover::default(),
-            scroll: ScrollHandle::new(),
+                mode,
+                step: Step::Form,
+                // Over an installed copy the same folder is proposed.
+                folder: existing
+                    .clone()
+                    .or_else(install::default_folder)
+                    .unwrap_or_default(),
+                existing,
+                protected,
+                accepted: false,
+                unlocks: 0,
+                unlocked_at: None,
+                nudges: 0,
+                nudged_at: None,
+                clean: false,
+                delete_data: false,
+                download,
+                delete_download: true,
+                kit,
+                delete_kit: false,
+                point: PointState::Checking,
+                restore,
+                backups,
+                refused: false,
+                hover: Hover::default(),
+                scroll: ScrollHandle::new(),
             }
         })
     })
@@ -401,7 +404,9 @@ impl Installer {
             }
             // The windows are gone; the resident with the icon outlives them.
             // Off the window's thread: it waits for the resident to end.
-            cx.background_executor().spawn(async { end_resident() }).await;
+            cx.background_executor()
+                .spawn(async { end_resident() })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if install::other_copies().is_empty() {
                     this.work(cx);
@@ -422,9 +427,12 @@ impl Installer {
         // ticked, go first, with the administrator (Windows asks once more):
         // a "No" there leaves everything as it was. Off the window's thread:
         // waiting there for Windows' answer pumps messages and GPUI breaks.
-        if let Some(with_kit) =
-            elevated_step(self.mode, self.protected, self.delete_kit, self.kit.is_some())
-        {
+        if let Some(with_kit) = elevated_step(
+            self.mode,
+            self.protected,
+            self.delete_kit,
+            self.kit.is_some(),
+        ) {
             // The kit keeps the originals the app restores from: the chosen
             // backup goes back before it, so a failed restore leaves the app
             // installed with its kit.
@@ -1193,8 +1201,8 @@ fn choice_row(
 #[cfg(test)]
 mod tests {
     use super::{Mode, PointState, elevated_step, kept_restore, kit_warning, removes_app};
-    use afla_system::recovery::RestorePoint;
     use crate::settings_store::BackupFile;
+    use afla_system::recovery::RestorePoint;
     use std::path::PathBuf;
 
     fn backup(path: &str) -> BackupFile {
@@ -1248,8 +1256,14 @@ mod tests {
     #[test]
     fn windows_asks_once_for_the_copy_and_the_kit_together() {
         assert_eq!(elevated_step(Mode::Uninstall, false, false, true), None);
-        assert_eq!(elevated_step(Mode::Uninstall, true, false, true), Some(false));
-        assert_eq!(elevated_step(Mode::Uninstall, false, true, true), Some(true));
+        assert_eq!(
+            elevated_step(Mode::Uninstall, true, false, true),
+            Some(false)
+        );
+        assert_eq!(
+            elevated_step(Mode::Uninstall, false, true, true),
+            Some(true)
+        );
         assert_eq!(elevated_step(Mode::Uninstall, true, true, true), Some(true));
         // Ticked, but no kit left: nothing to delete.
         assert_eq!(elevated_step(Mode::Uninstall, false, true, false), None);

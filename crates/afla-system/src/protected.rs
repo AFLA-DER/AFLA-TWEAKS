@@ -40,8 +40,7 @@ const KIT_LEFT_EXIT: i32 = 2;
 pub fn copy_path() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        program_files_from(&imp::program_files_dir()?)
-            .map(|base| copy_in(&base))
+        program_files_from(&imp::program_files_dir()?).map(|base| copy_in(&base))
     }
     #[cfg(not(windows))]
     None
@@ -461,8 +460,13 @@ fn pids_named(names: &[&str]) -> Vec<u32> {
             let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
             while more {
                 let file = &entry.szExeFile;
-                let name = String::from_utf16_lossy(&file[..file.iter().position(|&c| c == 0).unwrap_or(file.len())]);
-                if names.iter().any(|wanted| wanted.eq_ignore_ascii_case(&name)) {
+                let name = String::from_utf16_lossy(
+                    &file[..file.iter().position(|&c| c == 0).unwrap_or(file.len())],
+                );
+                if names
+                    .iter()
+                    .any(|wanted| wanted.eq_ignore_ascii_case(&name))
+                {
                     pids.push(entry.th32ProcessID);
                 }
                 more = Process32NextW(snapshot, &mut entry).is_ok();
@@ -588,7 +592,10 @@ mod tests {
             program_files_from("C:\\Program Files\0"),
             Some(PathBuf::from(r"C:\Program Files"))
         );
-        assert_eq!(program_files_from(r"D:\Programmi"), Some(PathBuf::from(r"D:\Programmi")));
+        assert_eq!(
+            program_files_from(r"D:\Programmi"),
+            Some(PathBuf::from(r"D:\Programmi"))
+        );
         assert_eq!(program_files_from(r"%SystemDrive%\Program Files"), None);
         assert_eq!(program_files_from(r"C:\%USERPROFILE%"), None);
         assert_eq!(program_files_from(r"\\server\share\Program Files"), None);

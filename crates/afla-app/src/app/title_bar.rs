@@ -755,7 +755,12 @@ impl AflaApp {
             Some(progress) => div()
                 .relative()
                 .child(button)
-                .child(download_meter("downloads-meter", progress, METER_INSIDE, ui))
+                .child(download_meter(
+                    "downloads-meter",
+                    progress,
+                    METER_INSIDE,
+                    ui,
+                ))
                 .into_any_element(),
             None => button,
         }
@@ -866,12 +871,7 @@ impl AflaApp {
     }
 
     /// The panel of a new resolution or rate waiting for "Keep", if any.
-    fn keep_popover(
-        &self,
-        ui: &Ui,
-        tr: &'static Tr,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn keep_popover(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Option<AnyElement> {
         let keep = self.hardware_keep_panel(ui, tr, cx)?;
         Some(popover_panel(380., &ui.p).child(keep).into_any_element())
     }
@@ -957,7 +957,12 @@ impl AflaApp {
                 .relative()
                 .child(button)
                 .child(download_arrow(ui))
-                .child(download_meter("profile-download-meter", progress, METER_AROUND, ui))
+                .child(download_meter(
+                    "profile-download-meter",
+                    progress,
+                    METER_AROUND,
+                    ui,
+                ))
                 .into_any_element(),
             None => button,
         }
@@ -2625,11 +2630,7 @@ impl RenderOnce for Modal {
     }
 }
 
-fn modal_layout(
-    backdrop_id: &'static str,
-    panel: Stateful<Div>,
-    on_close: ClickHandler,
-) -> Div {
+fn modal_layout(backdrop_id: &'static str, panel: Stateful<Div>, on_close: ClickHandler) -> Div {
     div()
         .absolute()
         .top_0()
@@ -2689,12 +2690,7 @@ pub(super) const METER_INSIDE: f32 = 3.;
 /// Around the round profile picture, 2 px out.
 pub(super) const METER_AROUND: f32 = -2.;
 
-pub(super) fn download_meter(
-    id: &'static str,
-    progress: f32,
-    inset: f32,
-    ui: &Ui,
-) -> AnyElement {
+pub(super) fn download_meter(id: &'static str, progress: f32, inset: f32, ui: &Ui) -> AnyElement {
     let p = ui.p;
     let share = progress.clamp(0.02, 1.);
     let track = p.border_strong;

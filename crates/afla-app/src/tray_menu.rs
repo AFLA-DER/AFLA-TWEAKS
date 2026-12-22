@@ -201,7 +201,9 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         crate::app::dev_env("AFLA_DEV_MENU_AUTOCLOSE_MS").and_then(|text| text.parse().ok())
     {
         cx.spawn(async move |cx| {
-            cx.background_executor().timer(Duration::from_millis(ms)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(ms))
+                .await;
             cx.update(|cx| close(handle, cx));
         })
         .detach();
@@ -226,7 +228,9 @@ pub fn hwnd(window: &Window) -> Option<isize> {
 
 /// Closes a menu; one already closed is left alone.
 fn close(handle: AnyWindowHandle, cx: &mut App) {
-    handle.update(cx, |_, window, _| window.remove_window()).ok();
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .ok();
 }
 
 fn close_old(old: Option<AnyWindowHandle>, cx: &mut App) {
@@ -239,11 +243,7 @@ fn close_old(old: Option<AnyWindowHandle>, cx: &mut App) {
 /// names, else the main one.
 fn fallback_display(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
     crate::dev_display(cx)
-        .and_then(|id| {
-            cx.displays()
-                .into_iter()
-                .find(|display| display.id() == id)
-        })
+        .and_then(|id| cx.displays().into_iter().find(|display| display.id() == id))
         .or_else(|| cx.primary_display())
 }
 
@@ -343,7 +343,10 @@ fn elapsed_ms(at_us: u64, now_us: u64) -> f64 {
 /// One timing line on standard error, `tray-menu phase <name> <ms> ms`, with
 /// the time from the click (`at_us`) to `now_us`.
 pub(crate) fn log_phase(phase: &str, at_us: u64, now_us: u64) {
-    timing_line(&format!("tray-menu phase {phase} {:.1} ms", elapsed_ms(at_us, now_us)));
+    timing_line(&format!(
+        "tray-menu phase {phase} {:.1} ms",
+        elapsed_ms(at_us, now_us)
+    ));
 }
 
 /// A timing line on standard error and, in development builds with
@@ -475,7 +478,12 @@ impl Render for TrayMenu {
         let actions = self.actions.clone();
         // Exactly MENU_ROWS rows, the number the window is sized for.
         let rows: [_; MENU_ROWS] = [
-            ("tray-open", IconName::AppWindow, tr.tray_open, &actions.open),
+            (
+                "tray-open",
+                IconName::AppWindow,
+                tr.tray_open,
+                &actions.open,
+            ),
             (
                 "tray-settings",
                 IconName::Settings,
@@ -532,7 +540,12 @@ mod tests {
             // The card's shadow only, its colors kept: no red glow.
             let card = p.card_shadow();
             assert_eq!(shadows.len(), card.len(), "{theme:?}");
-            assert!(shadows.iter().zip(&card).all(|(menu, card)| menu.color == card.color));
+            assert!(
+                shadows
+                    .iter()
+                    .zip(&card)
+                    .all(|(menu, card)| menu.color == card.color)
+            );
             for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
                 let shift = f32::from(shadow.offset.x)
                     .abs()

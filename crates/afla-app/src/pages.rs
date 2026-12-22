@@ -353,12 +353,7 @@ impl Page {
                     "Reinstallazione quando possibile",
                 ],
             ),
-            Page::Network => p(
-                "Rete",
-                "Test di velocità, stabilità e DNS",
-                "",
-                [""; 4],
-            ),
+            Page::Network => p("Rete", "Test di velocità, stabilità e DNS", "", [""; 4]),
             Page::Programs => p(
                 "Programmi",
                 "Cerca, installa e aggiorna programmi con WinGet",
@@ -387,12 +382,7 @@ impl Page {
                 "",
                 [""; 4],
             ),
-            Page::Hardware => p(
-                "Hardware",
-                "Monitor e driver",
-                "",
-                [""; 4],
-            ),
+            Page::Hardware => p("Hardware", "Monitor e driver", "", [""; 4]),
         }
     }
 
@@ -472,12 +462,7 @@ impl Page {
                     "The files left, with the reason",
                 ],
             ),
-            Page::Storage => p(
-                "Disk space",
-                "See what takes up space",
-                "",
-                [""; 4],
-            ),
+            Page::Storage => p("Disk space", "See what takes up space", "", [""; 4]),
             Page::Optimize => p(
                 "Optimization",
                 "Safe, reversible tweaks",
@@ -522,12 +507,7 @@ impl Page {
                     "Reinstall when supported",
                 ],
             ),
-            Page::Network => p(
-                "Network",
-                "Speed, steadiness and DNS test",
-                "",
-                [""; 4],
-            ),
+            Page::Network => p("Network", "Speed, steadiness and DNS test", "", [""; 4]),
             Page::Programs => p(
                 "Programs",
                 "Search, install and update programs with WinGet",
@@ -556,12 +536,7 @@ impl Page {
                 "",
                 [""; 4],
             ),
-            Page::Hardware => p(
-                "Hardware",
-                "Monitors and drivers",
-                "",
-                [""; 4],
-            ),
+            Page::Hardware => p("Hardware", "Monitors and drivers", "", [""; 4]),
         }
     }
 }
