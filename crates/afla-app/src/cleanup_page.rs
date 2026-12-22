@@ -274,6 +274,7 @@ fn error_text(error: TweakError) -> String {
     match error {
         TweakError::NoResident => "no resident with the administrator".to_string(),
         TweakError::ProtectionOff => "System Protection is off".to_string(),
+        TweakError::Busy => "a repair is running".to_string(),
         TweakError::Failed(detail) => detail,
     }
 }

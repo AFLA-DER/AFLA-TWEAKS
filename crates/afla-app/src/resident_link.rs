@@ -11,9 +11,11 @@
 
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use afla_core::log::LogTag;
+use afla_core::services::StartKind;
 use afla_core::settings::{Language, UiMode};
 use afla_core::tray::Push;
 use afla_system::resident::{self, Client, StartError, serde_json};
@@ -105,7 +107,45 @@ pub enum TweakError {
     NoResident,
     /// System Protection is off: ask the user before going on.
     ProtectionOff,
+    /// A repair is running: the resident does one thing at a time, and this
+    /// one can take most of an hour.
+    Busy,
     Failed(String),
+}
+
+/// A repair is running (see `Occupied`).
+static OCCUPIED: AtomicBool = AtomicBool::new(false);
+
+/// Held by a repair's request until it is answered or lost: meanwhile every
+/// other request is answered `Busy` at once instead of waiting behind it.
+struct Occupied;
+
+impl Occupied {
+    fn take() -> Self {
+        OCCUPIED.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Occupied {
+    fn drop(&mut self) {
+        OCCUPIED.store(false, Ordering::SeqCst);
+    }
+}
+
+fn occupied() -> bool {
+    OCCUPIED.load(Ordering::SeqCst)
+}
+
+/// The error as the user reads it.
+pub fn error_text(cx: &App, error: TweakError) -> String {
+    let tr = crate::i18n::tr(cx);
+    match error {
+        TweakError::NoResident => tr.opt_needs_admin.to_string(),
+        TweakError::ProtectionOff => tr.protection_title.to_string(),
+        TweakError::Busy => tr.resident_busy.to_string(),
+        TweakError::Failed(text) => text,
+    }
 }
 
 struct TweakRequest {
@@ -136,6 +176,10 @@ pub fn tweak(
         ),
         reply,
     };
+    if occupied() {
+        let _ = request.reply.send(Err(TweakError::Busy));
+        return answer;
+    }
     let sent = match cx.try_global::<ResidentLink>() {
         Some(link) => link.commands.send(Command::Tweak(request)),
         None => Err(mpsc::SendError(Command::Tweak(request))),
@@ -177,13 +221,16 @@ fn tweak_result(answer: &serde_json::Value) -> Result<bool, TweakError> {
     }
 }
 
-/// A request that can take minutes: a cleanup or removing devices.
+/// A request that can take minutes: a cleanup, removing devices, a repair.
 struct CleanupRequest {
     kind: &'static str,
     fields: serde_json::Value,
     reply: futures::channel::oneshot::Sender<Result<serde_json::Value, TweakError>>,
     /// The item the resident is on, from its beats.
     progress: async_mpsc::UnboundedSender<String>,
+    /// A repair: it may take longer, and one that a lost resident never
+    /// answered is not done again by itself.
+    repair: Option<Occupied>,
 }
 
 /// The answer to a long request, and the items the resident works on as it
@@ -213,14 +260,46 @@ pub fn remove_devices(cx: &App, ids: Vec<String>) -> Long {
     )
 }
 
+/// Asks the resident to change how a service starts (`start`), or to put its
+/// original back (`None`).
+pub fn service_start(cx: &App, name: &str, title: &str, start: Option<StartKind>) -> Long {
+    let point = format!("{} {title}", crate::i18n::tr(cx).restore_point_before);
+    match start {
+        Some(start) => send_long(
+            cx,
+            "service_set",
+            serde_json::json!({ "name": name, "start": start.key(), "restore_point": point }),
+        ),
+        None => send_long(cx, "service_restore", serde_json::json!({ "name": name })),
+    }
+}
+
+/// Asks the resident to start or stop a service now.
+pub fn service_run(cx: &App, name: &str, run: bool) -> Long {
+    let fields = serde_json::json!({ "name": name, "run": run });
+    send_long(cx, "service_run", fields)
+}
+
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
+    send_job(cx, kind, fields, false)
+}
+
+fn send_job(cx: &App, kind: &'static str, fields: serde_json::Value, repair: bool) -> Long {
     let (reply, answer) = futures::channel::oneshot::channel();
     let (progress, items) = async_mpsc::unbounded();
+    if occupied() {
+        let _ = reply.send(Err(TweakError::Busy));
+        return Long {
+            answer,
+            progress: items,
+        };
+    }
     let request = CleanupRequest {
         kind,
         fields,
         reply,
         progress,
+        repair: repair.then(Occupied::take),
     };
     let sent = match cx.try_global::<ResidentLink>() {
         Some(link) => link.commands.send(Command::Cleanup(request)),
@@ -243,7 +322,7 @@ fn send(client: &mut Client, command: Command) -> Result<(), Box<(Command, Strin
         Command::Tweak(request) => {
             let (kind, mut fields) = tweak_request(&request);
             fields["from"] = session().into();
-            match client.request_watching(kind, fields, |_| {}) {
+            match client.request_watching(kind, fields, resident::WORK_WITHIN, |_| {}) {
                 Ok(answer) => {
                     let _ = request.reply.send(tweak_result(&answer));
                     Ok(())
@@ -255,7 +334,11 @@ fn send(client: &mut Client, command: Command) -> Result<(), Box<(Command, Strin
             let progress = request.progress.clone();
             let mut fields = request.fields.clone();
             fields["from"] = session().into();
-            let answer = client.request_watching(request.kind, fields, |beat| {
+            let within = match request.repair {
+                Some(_) => resident::REPAIR_WITHIN,
+                None => resident::WORK_WITHIN,
+            };
+            let answer = client.request_watching(request.kind, fields, within, |beat| {
                 if let Some(item) = beat["item"].as_str() {
                     let _ = progress.unbounded_send(item.to_string());
                 }
@@ -479,6 +562,11 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         }
         "cleanup_run" => tr.admin_elsewhere_cleanup.to_string(),
         "devices_remove" => tr.admin_elsewhere_devices.to_string(),
+        "service_set" | "service_restore" | "service_run" => format!(
+            "{}: {}",
+            tr.admin_elsewhere_service,
+            entry["what"].as_str().unwrap_or_default()
+        ),
         other => other.to_string(),
     };
     let program = entry["client"].as_str().unwrap_or_default().to_string();
@@ -667,7 +755,12 @@ fn run(
                 let (command, error) = *lost;
                 // Stuck or gone mid-request: a late answer would be read as
                 // the next one's, so the resident is treated as lost.
-                pending = Some(command);
+                match command {
+                    Command::Cleanup(request) if request.repair.is_some() => {
+                        let _ = request.reply.send(Err(TweakError::Failed(error.clone())));
+                    }
+                    command => pending = Some(command),
+                }
                 note_stuck(&mut stuck, current.take());
                 let_go(&mut client, &mut events);
                 if mode == UiMode::Pro {

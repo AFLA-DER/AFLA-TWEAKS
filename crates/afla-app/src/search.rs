@@ -312,7 +312,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
         }
-        Page::Services => "servizi services windows",
+        Page::Services => {
+            "servizi services windows avvio automatico manuale disattivato ritardato startup automatic manual disabled delayed ferma avvia stop start spooler svchost"
+        }
         Page::Tasks => "attivita pianificate scheduled tasks",
         Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
         Page::Storage => "spazio disco storage disk cartelle folders grandi large",

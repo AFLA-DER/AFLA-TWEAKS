@@ -356,6 +356,9 @@ pub struct AflaApp {
     pub installed_query: Entity<InputState>,
     /// Programs âº Startup: the search among the startup entries (PRD Â§6.4).
     pub startup_query: Entity<InputState>,
+    /// The Services page and its search box.
+    pub(crate) services: crate::services_page::ServicesState,
+    pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
     /// The fields typed in "Automatic updates" and "Laterâ¦" (sched_fields.rs).
@@ -626,6 +629,15 @@ impl AflaApp {
         // The installed programs filter as the user types.
         let installed_query =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr.programs_search_installed));
+        let services_texts = &crate::i18n::tools::tools(cx).services;
+        let service_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(services_texts.search));
+        let service_query_subscription =
+            cx.subscribe(&service_query, |_: &mut Self, _, event: &InputEvent, cx| {
+                if let InputEvent::Change = event {
+                    cx.notify();
+                }
+            });
         let startup_query = cx.new(|cx| InputState::new(window, cx).placeholder(tr.startup_search));
         let startup_query_subscription =
             cx.subscribe(&startup_query, |_: &mut Self, _, event: &InputEvent, cx| {
@@ -1050,6 +1062,8 @@ impl AflaApp {
             program_query,
             installed_query,
             startup_query,
+            services: Default::default(),
+            service_query,
             sched_panel: None,
             sched_fields,
             synced_startup: None,
@@ -1079,6 +1093,7 @@ impl AflaApp {
                 program_query_subscription,
                 installed_query_subscription,
                 startup_query_subscription,
+                service_query_subscription,
                 backup_input_subscription,
                 log_query_subscription,
             ]
@@ -1421,6 +1436,7 @@ impl AflaApp {
             Page::Backup => self.backups = list_backups(),
             Page::Hardware => self.hardware.refresh(),
             Page::Optimize => self.refresh_tweaks(),
+            Page::Services => self.services.asked = false,
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
@@ -1430,6 +1446,20 @@ impl AflaApp {
         }
         cx.set_global(settings_store::AppNotice(None));
         cx.notify();
+    }
+
+    /// The dialog of the open page, for the pages that have their own.
+    fn page_dialog(
+        &mut self,
+        ui: &Ui,
+        tr: &'static crate::i18n::Tr,
+        s: Settings,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match self.page {
+            Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
+            _ => None,
+        }
     }
 
     pub fn refresh_backups(&mut self) {
@@ -1643,6 +1673,11 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.programs.close_terms() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Services && self.services.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2639,6 +2674,7 @@ impl Render for AflaApp {
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, cx),
+                Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 page => coming_soon::render(page, &ui, tr, s),
             };
             let content = reveal(
@@ -2717,7 +2753,8 @@ impl Render for AflaApp {
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
-        let optimize_dialog = crate::optimize_page::dialog(self, &ui, tr, s, cx);
+        let optimize_dialog = crate::optimize_page::dialog(self, &ui, tr, s, cx)
+            .or_else(|| self.page_dialog(&ui, tr, s, cx));
         let backup_offer = self
             .backup_offer
             .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));

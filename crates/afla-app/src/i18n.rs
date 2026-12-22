@@ -8,6 +8,7 @@ use gpui_kit::App;
 use crate::settings_store::settings;
 
 mod levels;
+pub mod tools;
 pub mod tweaks;
 
 #[derive(Clone, Copy)]
@@ -382,6 +383,9 @@ pub struct Tr {
     pub admin_elsewhere_text: &'static str,
     pub admin_elsewhere_cleanup: &'static str,
     pub admin_elsewhere_devices: &'static str,
+    pub admin_elsewhere_service: &'static str,
+    /// A repair is running and the resident can't do anything else.
+    pub resident_busy: &'static str,
     pub notif_tweak_failed_text: &'static str,
     pub notif_profile_saved: &'static str,
     pub notif_profile_saved_text: &'static str,
@@ -1633,6 +1637,8 @@ pub static IT: Tr = Tr {
     admin_elsewhere_text: "{what}. Chiesta da {program}. Se non l'hai chiesta tu, controlla i programmi aperti.",
     admin_elsewhere_cleanup: "Pulizia con l'amministratore",
     admin_elsewhere_devices: "Rimozione dei dispositivi fantasma",
+    admin_elsewhere_service: "Servizio modificato",
+    resident_busy: "È in corso una riparazione: riprova quando è finita.",
     notif_tweak_failed_text: "Non è stato possibile cambiare {name}. In modalità Pro trovi il codice dell'errore.",
     notif_profile_saved: "Profilo aggiornato",
     notif_profile_saved_text: "Nome e immagine sono salvati su questo PC.",
@@ -3110,6 +3116,8 @@ pub static EN: Tr = Tr {
     admin_elsewhere_text: "{what}. Asked by {program}. If you did not ask for it, check the programs that are open.",
     admin_elsewhere_cleanup: "Cleanup with administrator",
     admin_elsewhere_devices: "Removal of phantom devices",
+    admin_elsewhere_service: "Service changed",
+    resident_busy: "A repair is running: try again when it is done.",
     notif_tweak_failed_text: "{name} couldn't be changed. Pro mode shows the error code.",
     notif_profile_saved: "Profile updated",
     notif_profile_saved_text: "Name and picture are saved on this PC.",

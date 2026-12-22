@@ -167,6 +167,7 @@ impl Page {
                 | Page::Hardware
                 | Page::Cleaner
                 | Page::Processes
+                | Page::Services
                 | Page::Optimize
                 | Page::Programs
                 | Page::Backup
@@ -178,12 +179,13 @@ impl Page {
     pub fn planned_version(self) -> &'static str {
         match self {
             Page::Monitor | Page::Storage | Page::Hardware => "0.3",
-            Page::Services | Page::Tasks => "0.4",
+            Page::Tasks => "0.4",
             Page::Power => "0.5",
             Page::Personalize | Page::Debloat => "0.6",
             Page::Network | Page::Diagnostics => "0.8",
             Page::Dashboard
             | Page::Processes
+            | Page::Services
             | Page::Optimize
             | Page::Programs
             | Page::Backup

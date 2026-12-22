@@ -917,8 +917,26 @@ pub fn table_rail<D: gpui_kit::component::table::TableDelegate>(
         .into_any_element()
 }
 
+/// A long list that draws only the rows in view, with the scrollbar with
+/// arrows. It fills the height left in its column.
+pub fn fast_list(
+    key: &'static str,
+    rows: UniformList,
+    scroll: &UniformListScrollHandle,
+) -> AnyElement {
+    let base = scroll.0.borrow().base_handle.clone();
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(rows.track_scroll(scroll).size_full().pr(px(SCROLL_ARROW)))
+        .child(ScrollRail::new(key, &base))
+        .into_any_element()
+}
+
 /// Height of the arrow at each end of a scrollbar (px), as wide as the track.
-const SCROLL_ARROW: f32 = 16.;
+pub const SCROLL_ARROW: f32 = 16.;
 /// How far one click on a scrollbar arrow moves the content (px).
 const SCROLL_STEP: f32 = 48.;
 
@@ -1266,6 +1284,27 @@ pub fn sort_title(name: SharedString, sorted: Option<bool>, right: bool, p: &Pal
 /// A click on column `clicked`, the table being sorted by `(column,
 /// descending)`: a new column starts from the highest, the same column turns
 /// around, and so on in a loop.
+/// A column title that sorts when clicked (see [`sort_title`]).
+pub fn sort_button(
+    key: &'static str,
+    text: &'static str,
+    sorted: Option<bool>,
+    right: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    p: &Palette,
+) -> Stateful<Div> {
+    let lit = p.red_text;
+    sort_title(text.into(), sorted, right, p)
+        .w_auto()
+        .id(key)
+        .role(Role::Button)
+        .aria_label(text)
+        .cursor_pointer()
+        .text_color(if sorted.is_some() { p.text } else { p.dim })
+        .hover(move |title| title.text_color(lit))
+        .on_click(on_click)
+}
+
 pub fn sort_clicked((column, descending): (usize, bool), clicked: usize) -> (usize, bool) {
     (clicked, clicked != column || !descending)
 }

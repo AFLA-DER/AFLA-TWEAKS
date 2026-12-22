@@ -3,7 +3,9 @@
 //! the change (PRD §6.6, TRD §7). The window never calls this module.
 
 use afla_core::emergency_kit::{EmergencyKit, KitAction, KitData, KitEntry, KitRoot};
+use afla_core::services::StartKind;
 use afla_core::tweaks::{CatalogTweak, RegOp, Root, SavedValue, TweakId, catalog};
+use std::collections::HashMap;
 
 /// Why an administrator tweak was not changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +155,70 @@ fn forget_failed_apply(kit: &mut EmergencyKit, key: &str, added: bool, restored:
     true
 }
 
+/// The kit's name for a service's start type.
+fn service_key(name: &str) -> String {
+    format!("service:{name}")
+}
+
+/// The kit entries for how a service started before a change: `Start` and
+/// `DelayedAutostart` as the registry held them.
+fn service_entries(
+    name: &str,
+    start: u32,
+    delayed: Option<u32>,
+    now_unix: u64,
+) -> Vec<KitEntry> {
+    let entry = |value: &str, action| KitEntry {
+        tweak: service_key(name),
+        root: KitRoot::System,
+        path: format!(r"CurrentControlSet\Services\{name}"),
+        name: value.to_string(),
+        action,
+        changed_unix: now_unix,
+    };
+    let set = |number| KitAction::Set {
+        original: KitData::Dword(number),
+    };
+    vec![
+        entry("Start", set(start)),
+        entry(
+            "DelayedAutostart",
+            delayed.map_or(KitAction::DeleteValue, set),
+        ),
+    ]
+}
+
+/// How the services AFLA TWEAKS changed started before, by name.
+pub fn service_originals(kit: &EmergencyKit) -> HashMap<String, StartKind> {
+    let number = |name: &str, value: &str| {
+        kit.entries
+            .iter()
+            .find(|entry| entry.tweak == service_key(name) && entry.name == value)
+            .and_then(|entry| match entry.action {
+                KitAction::Set {
+                    original: KitData::Dword(number),
+                } => Some(number),
+                _ => None,
+            })
+    };
+    kit.entries
+        .iter()
+        .filter_map(|entry| entry.tweak.strip_prefix("service:"))
+        .filter_map(|name| {
+            let delayed = number(name, "DelayedAutostart") == Some(1);
+            let kind = StartKind::from_registry(number(name, "Start")?, delayed)?;
+            Some((name.to_string(), kind))
+        })
+        .collect()
+}
+
+/// The kit in `dir`; an empty one if there is none.
+pub fn read_kit(dir: &std::path::Path) -> EmergencyKit {
+    std::fs::read_to_string(kit_file(dir))
+        .map(|text| EmergencyKit::from_json(&text))
+        .unwrap_or_default()
+}
+
 pub use imp::{AdminTweaks, kit_file};
 
 mod imp {
@@ -179,6 +245,11 @@ mod imp {
             .map_or(0, |d| d.as_secs())
     }
 
+    /// Only a service this PC has, never a driver (TRD §5.2).
+    fn known_service(name: &str) -> Result<String, AdminError> {
+        crate::services::known(name).ok_or(AdminError::UnknownTweak)
+    }
+
     impl AdminTweaks {
         pub fn new(sid: &str, kit_dir: PathBuf) -> Self {
             Self {
@@ -189,9 +260,54 @@ mod imp {
         }
 
         fn read_kit(&self) -> EmergencyKit {
-            std::fs::read_to_string(kit_file(&self.kit_dir))
-                .map(|text| EmergencyKit::from_json(&text))
-                .unwrap_or_default()
+            read_kit(&self.kit_dir)
+        }
+
+        /// Changes how a service starts: the day's restore point, its
+        /// original in the kit, then the change. Says whether there is a
+        /// restore point.
+        pub fn service_set(
+            &mut self,
+            name: &str,
+            kind: StartKind,
+            point: &str,
+        ) -> Result<bool, AdminError> {
+            let name = known_service(name)?;
+            let (start, delayed) = crate::services::start_values(&name)
+                .ok_or_else(|| AdminError::Failed(format!("{name}: no start type")))?;
+            let point = self.restore_point_if_on(point)?;
+            let key = service_key(&name);
+            let mut kit = self.read_kit();
+            let added = !kit.entries.iter().any(|entry| entry.tweak == key);
+            kit.record(service_entries(&name, start, delayed, now_unix()))
+                .map_err(|error| AdminError::Failed(error.to_string()))?;
+            // No kit, no change.
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            let changed = crate::services::set_start(&name, kind);
+            // Nothing to put back: it failed and is as before, or this is the
+            // original again.
+            let untouched = crate::services::start_values(&name) == Some((start, delayed));
+            let forget = match &changed {
+                Ok(()) => service_originals(&kit).get(&name) == Some(&kind),
+                Err(_) => added && untouched,
+            };
+            if forget {
+                kit.forget(&key);
+                recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)?;
+            }
+            changed.map(|()| point).map_err(AdminError::Failed)
+        }
+
+        /// Puts back how a service started before AFLA TWEAKS changed it.
+        pub fn service_restore(&mut self, name: &str) -> Result<(), AdminError> {
+            let name = known_service(name)?;
+            let mut kit = self.read_kit();
+            let original = *service_originals(&kit)
+                .get(&name)
+                .ok_or_else(|| AdminError::Failed(format!("{name}: no original")))?;
+            crate::services::set_start(&name, original).map_err(AdminError::Failed)?;
+            kit.forget(&service_key(&name));
+            recovery::write_kit_to(&self.kit_dir, &kit).map_err(AdminError::Failed)
         }
 
         /// Is the tweak in its optimized state?
@@ -281,6 +397,31 @@ mod tests {
     use super::*;
 
     const SID: &str = "S-1-5-21-1-2-3-1001";
+
+    #[test]
+    fn a_services_original_comes_back_from_the_kit() {
+        let mut kit = EmergencyKit::default();
+        for (name, start, delayed) in [
+            ("Spooler", 2, None),
+            ("wuauserv", 2, Some(1)),
+            ("Fax", 3, Some(0)),
+        ] {
+            kit.record(service_entries(name, start, delayed, 1)).unwrap();
+        }
+        // A second change never takes the first original's place.
+        kit.record(service_entries("Fax", 4, None, 2)).unwrap();
+        let originals = service_originals(&kit);
+        assert_eq!(originals["Spooler"], StartKind::Automatic);
+        assert_eq!(originals["wuauserv"], StartKind::Delayed);
+        assert_eq!(originals["Fax"], StartKind::Manual);
+        assert!(
+            kit.script()
+                .unwrap()
+                .contains(r#"AFLA_SYS\%CSN%\Services\Spooler" /v "Start" /t REG_DWORD /d 2"#)
+        );
+        kit.forget(&service_key("Fax"));
+        assert_eq!(service_originals(&kit).len(), 2);
+    }
 
     #[test]
     fn only_admin_tweaks_are_accepted() {

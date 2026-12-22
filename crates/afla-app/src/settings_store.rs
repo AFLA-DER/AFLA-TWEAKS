@@ -1004,6 +1004,7 @@ fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakE
             return;
         }
         Err(TweakError::NoResident) => Err(tr.opt_needs_admin.to_string()),
+        Err(TweakError::Busy) => Err(tr.resident_busy.to_string()),
         Err(TweakError::Failed(error)) => Err(error),
     };
     if report_tweak(cx, id, on, was_on, result)

@@ -43,7 +43,7 @@ use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Tone, Ui, badge, body_text,
     card, choice_card, eyebrow, glow, page_header, section_title, size_px, small_button,
-    sort_title,
+    sort_button,
 };
 use crate::widgets::{
     ClickHandler, MONO, button, check_mark, icon_button, layout_choice, segmented,
@@ -2491,7 +2491,7 @@ fn installed_card(
         ));
     }
     let layout = s.programs.installed_layout;
-    panel = panel.child(columns(s, ui, tr, cx));
+    panel = panel.child(columns(s, ui, tr));
     let mut items = match layout {
         ViewLayout::List => v_flex().gap_1(),
         ViewLayout::Grid => crate::widgets::fitting_grid(
@@ -2612,7 +2612,7 @@ fn version_action(
 
 /// The list's column names, each sorts it; a second click turns the order
 /// around. In the other layouts the names stand side by side. The choice is kept.
-fn columns(s: Settings, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
     let p = ui.p;
     let list = s.programs.installed_layout == ViewLayout::List;
     let mut row = h_flex()
@@ -2651,21 +2651,20 @@ fn columns(s: Settings, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> 
         let on = s.programs.installed_sort == by;
         // Size starts from the biggest, the others from the top of the alphabet.
         let descending = (by == InstalledSort::Size) != s.programs.installed_reversed;
-        let title = sort_title(text.into(), on.then_some(descending), width.is_some(), &p)
-            .w_auto()
-            .id(key)
-            .role(Role::Button)
-            .aria_label(text)
-            .cursor_pointer()
-            .text_color(if on { p.text } else { p.dim })
-            .hover(|label| label.text_color(p.red_text))
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+        let title = sort_button(
+            key,
+            text,
+            on.then_some(descending),
+            width.is_some(),
+            move |_, _, cx| {
                 settings_store::save_view(cx, |s| {
                     let same = s.programs.installed_sort == by;
                     s.programs.installed_reversed = same && !s.programs.installed_reversed;
                     s.programs.installed_sort = by;
                 });
-            }));
+            },
+            &p,
+        );
         row = row.child(match width {
             _ if !list => h_flex().child(title),
             None => h_flex().flex_1().child(title),

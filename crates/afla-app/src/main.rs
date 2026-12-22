@@ -33,6 +33,7 @@ mod selftest;
 mod settings_page;
 mod settings_store;
 mod smooth_scroll;
+mod services_page;
 mod startup_page;
 mod switch;
 mod theme;

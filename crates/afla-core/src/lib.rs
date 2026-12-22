@@ -20,6 +20,7 @@ pub mod processes;
 pub mod profile;
 pub mod schedule;
 pub mod search;
+pub mod services;
 pub mod settings;
 pub mod slider;
 pub mod startup;

@@ -17,6 +17,7 @@
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport};
+use afla_core::services::StartKind;
 use afla_core::settings::Language;
 use afla_core::tray::{
     Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OpenPage, Push, REPLACE_ARG,
@@ -149,6 +150,38 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             working_on(None);
             (body, false)
         }
+        // Only the name of a service this PC has (`services::known`), never a
+        // driver's, and one of the four start types.
+        Some(kind @ ("service_set" | "service_restore" | "service_run")) => {
+            let text = |field: &str| request.get(field).and_then(|t| t.as_str());
+            let name = text("name").unwrap_or_default();
+            working_on(Some("service"));
+            let result = match kind {
+                "service_set" => match text("start").and_then(StartKind::from_key) {
+                    Some(start) => admin
+                        .service_set(name, start, &point(&format!("prima di {name}")))
+                        .map(Some),
+                    None => Err(AdminError::Failed("unknown start type".into())),
+                },
+                "service_restore" => admin.service_restore(name).map(|()| None),
+                _ => crate::services::runnable(name)
+                    .ok_or(AdminError::UnknownTweak)
+                    .and_then(|name| {
+                        match request.get("run").and_then(|run| run.as_bool()) {
+                            Some(true) => crate::services::start(&name),
+                            _ => crate::services::stop_all(&name),
+                        }
+                        .map_err(AdminError::Failed)
+                    })
+                    .map(|()| None),
+            };
+            working_on(None);
+            let body = match result {
+                Ok(point) => serde_json::json!({ "ok": true, "restore_point": point }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
         // Only instance IDs, and only those that are phantoms when it runs
         // (`devices::remove` lists them again); at most `AT_ONCE`.
         Some("devices_remove") => {
@@ -253,6 +286,27 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|ids| ids.as_array())
             .map_or(0, Vec::len)
             .into(),
+        "service_set" | "service_restore" | "service_run" => {
+            let field = |name: &str| request.get(name)?.as_str().map(str::to_string);
+            let change = match request.get("run").and_then(|run| run.as_bool()) {
+                Some(true) => Some("start".to_string()),
+                Some(false) => Some("stop".to_string()),
+                None => field("start"),
+            };
+            // A name as Windows allows it: at most 256 characters.
+            let name: String = field("name")?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect();
+            match change {
+                Some(change) => {
+                    let change: String = change.chars().take(16).collect();
+                    format!("{name} ({change})").into()
+                }
+                None => name.into(),
+            }
+        }
         _ => return None,
     };
     let text = |value: Option<&serde_json::Value>| {
@@ -352,6 +406,10 @@ pub fn new_token() -> String {
 /// for ever. No cleanup or removal comes near it.
 pub const WORK_WITHIN: Duration = Duration::from_secs(15 * 60);
 
+/// The same for a repair of Windows or a driver: a scan of Windows' files on
+/// a slow disk, or a download from Windows Update, can take most of an hour.
+pub const REPAIR_WITHIN: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// The window's side of the pipe.
 pub struct Client {
     pipe: std::fs::File,
@@ -372,32 +430,34 @@ impl Client {
         kind: &str,
         fields: serde_json::Value,
     ) -> std::io::Result<serde_json::Value> {
-        self.request_watching(kind, fields, |_| {})
+        self.request_watching(kind, fields, WORK_WITHIN, |_| {})
     }
 
     /// Sends one request and waits for its answer as long as the resident
     /// shows it still works: each beat goes to `on_beat` (with the item it is
     /// on). `MISSED_BEATS` beats missed in a row, or a request longer than
-    /// `WORK_WITHIN`, and it fails as `TimedOut`: the resident is stuck, and
+    /// `within`, and it fails as `TimedOut`: the resident is stuck, and
     /// the connection must be dropped (a late answer would be read as the
     /// next request's).
     pub fn request_watching(
         &mut self,
         kind: &str,
         mut fields: serde_json::Value,
+        within: Duration,
         mut on_beat: impl FnMut(&serde_json::Value),
     ) -> std::io::Result<serde_json::Value> {
         fields["v"] = 1.into();
         fields["kind"] = kind.into();
         let line = fields.to_string();
         writeln!(self.pipe, "{line}")?;
-        self.await_answer(BEAT, &mut on_beat)
+        self.await_answer(BEAT, within, &mut on_beat)
     }
 
     /// Reads beats until the answer comes (see `request_watching`).
     fn await_answer(
         &mut self,
         beat: Duration,
+        within: Duration,
         on_beat: &mut impl FnMut(&serde_json::Value),
     ) -> std::io::Result<serde_json::Value> {
         let since = Instant::now();
@@ -427,10 +487,10 @@ impl Client {
             }
             missed = 0;
             on_beat(&reply);
-            if since.elapsed() > WORK_WITHIN {
+            if since.elapsed() > within {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    format!("still working after {} minutes", WORK_WITHIN.as_secs() / 60),
+                    format!("still working after {} minutes", within.as_secs() / 60),
                 ));
             }
         }
@@ -3011,7 +3071,7 @@ mod tests {
         });
         let mut items = Vec::new();
         let answer = client
-            .await_answer(beat, &mut |beat: &super::serde_json::Value| {
+            .await_answer(beat, super::WORK_WITHIN, &mut |beat: &super::serde_json::Value| {
                 items.push(beat["item"].as_str().unwrap_or_default().to_string());
             })
             .unwrap();
@@ -3025,7 +3085,9 @@ mod tests {
         let (mut client, _writer) = client_and_writer();
         let beat = Duration::from_millis(50);
         let since = Instant::now();
-        let error = client.await_answer(beat, &mut |_| {}).unwrap_err();
+        let error = client
+            .await_answer(beat, super::WORK_WITHIN, &mut |_| {})
+            .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
         // Not after one or two missed beats: after the third.
         assert!(since.elapsed() >= beat * super::MISSED_BEATS);

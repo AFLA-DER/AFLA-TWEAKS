@@ -41,6 +41,19 @@ pub fn shell_icon_png(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+/// Who made a program or library, from its version information.
+pub fn company(path: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_impl::version_strings(path).1
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Reads the icon, description and company of an executable. Never fails: missing
 /// pieces are `None`. Call it from a background thread.
 pub fn read_exe_info(path: &Path) -> ExeInfo {

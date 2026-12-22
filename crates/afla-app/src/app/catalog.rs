@@ -1351,7 +1351,9 @@ const ICONS: &[IconName] = &[
     IconName::RotateCw,
     IconName::Save,
     IconName::ScreenShareOff,
+    IconName::Play,
     IconName::Search,
+    IconName::Square,
     IconName::SearchX,
     IconName::Settings,
     IconName::Share2,
@@ -3703,7 +3705,11 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 12] = [
+        const NOT_COMPONENTS: [&str; 14] = [
+            // The clickable `sort_title`, which the catalog shows, and the frame
+            // of a long list.
+            "sort_button",
+            "fast_list",
             "pressed",
             // Drawn by tweak_card_view, which the catalog shows.
             "switch_over",

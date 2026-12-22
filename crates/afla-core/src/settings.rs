@@ -610,6 +610,8 @@ pub struct Settings {
     pub processes: ProcessView,
     /// The Programs page: whether it shows the programs' icons.
     pub programs: ProgramsView,
+    /// The Services page: its filters and order (since 0.3.0).
+    pub services: crate::services::ServicesView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
     pub optimize_layout: ViewLayout,
     /// The Optimization page's filter and badge names (since 9/12/2026).
@@ -662,6 +664,7 @@ impl Default for Settings {
             shortcuts: Shortcuts::default(),
             processes: ProcessView::default(),
             programs: ProgramsView::default(),
+            services: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice::default(),
@@ -868,6 +871,11 @@ mod tests {
             processes: ProcessView {
                 filter: crate::processes::ProcessFilter::NotWindows,
                 ..ProcessView::default()
+            },
+            services: crate::services::ServicesView {
+                start: Some(crate::services::StartKind::Manual),
+                reversed: true,
+                ..Default::default()
             },
             programs: ProgramsView {
                 icons: true,
