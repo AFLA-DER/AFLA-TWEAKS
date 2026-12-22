@@ -12,57 +12,18 @@ pub(crate) const ORIGINALS: &str = "attivita.json";
 
 /// Whether the tasks the app changed were on before.
 pub fn originals(dir: &Path) -> TaskOriginals {
-    std::fs::read_to_string(dir.join(ORIGINALS))
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    crate::recovery::originals(dir, ORIGINALS)
 }
 
-/// Turns a task on or off (`None`: as it was before the app). The original is
-/// on disk before the change, and leaves it when the task is as before.
-/// `state` and `set` are Windows, or a test's stand-in.
-fn change(
-    dir: &Path,
-    path: &str,
-    on: Option<bool>,
-    state: impl Fn() -> Result<bool, String>,
-    set: impl Fn(bool) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut kept = originals(dir);
-    let write = |kept: &TaskOriginals| {
-        crate::recovery::secure_folder(dir)?;
-        let text = serde_json::to_string_pretty(kept).map_err(|error| error.to_string())?;
-        crate::atomic_file::write(&dir.join(ORIGINALS), text.as_bytes())
-            .map_err(|error| format!("{ORIGINALS}: {error}"))
-    };
-    let before = state()?;
-    let on = match on {
-        Some(on) => on,
-        None => *kept
-            .get(path)
-            .ok_or_else(|| format!("{path}: no original"))?,
-    };
-    if !kept.contains_key(path) {
-        kept.insert(path.to_string(), before);
-        write(&kept)?;
-    }
-    let changed = set(on);
-    let now = if changed.is_ok() { on } else { before };
-    if kept.get(path) == Some(&now) {
-        kept.remove(path);
-        write(&kept)?;
-    }
-    changed
-}
-
-/// `change` on Windows' own Task Scheduler.
+/// Turns a task on or off (`None`: as it was before the app).
 pub fn set_enabled(dir: &Path, path: &str, on: Option<bool>) -> Result<(), String> {
-    change(
+    crate::recovery::change(
         dir,
+        ORIGINALS,
         path,
         on,
         || enabled(path),
-        |on| imp::set_enabled(path, on),
+        |on| imp::set_enabled(path, *on),
     )
 }
 
@@ -334,27 +295,31 @@ mod tests {
         let dir = Folder(std::env::temp_dir().join(format!("afla-tasks-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0).unwrap();
         let on = Cell::new(true);
-        let set = |to| {
-            on.set(to);
+        let change =
+            |dir: &Path, path: &str, to, state: &dyn Fn() -> _, set: &dyn Fn(&bool) -> _| {
+                crate::recovery::change(dir, ORIGINALS, path, to, state, set)
+            };
+        let set = |to: &bool| {
+            on.set(*to);
             Ok(())
         };
         let state = || Ok(on.get());
-        if change(&dir.0, r"\a", Some(false), state, set).is_err() {
+        if change(&dir.0, r"\a", Some(false), &state, &set).is_err() {
             assert!(on.get(), "changed without its original on disk");
             return;
         }
         assert_eq!(originals(&dir.0).get(r"\a"), Some(&true));
         assert!(!on.get());
         // A second change keeps the first original.
-        change(&dir.0, r"\a", Some(false), state, set).unwrap();
+        change(&dir.0, r"\a", Some(false), &state, &set).unwrap();
         assert_eq!(originals(&dir.0).get(r"\a"), Some(&true));
         // Back as before: nothing left to put back.
-        change(&dir.0, r"\a", None, state, set).unwrap();
+        change(&dir.0, r"\a", None, &state, &set).unwrap();
         assert!(on.get() && originals(&dir.0).is_empty());
-        assert!(change(&dir.0, r"\a", None, state, set).is_err());
+        assert!(change(&dir.0, r"\a", None, &state, &set).is_err());
         // A failed change leaves nothing to put back.
-        let refused = |_| Err("refused".to_string());
-        assert!(change(&dir.0, r"\a", Some(false), state, refused).is_err());
+        let refused = |_: &bool| Err("refused".to_string());
+        assert!(change(&dir.0, r"\a", Some(false), &state, &refused).is_err());
         assert!(originals(&dir.0).is_empty());
     }
 

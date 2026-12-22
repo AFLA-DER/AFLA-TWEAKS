@@ -332,6 +332,8 @@ pub fn security_event(cx: &App, record: u64, source: &str) -> Long {
 pub enum LogAction {
     /// Empties it, after a copy.
     Clear,
+    /// Its settings as they were before the app.
+    Restore,
     Set(bool),
     MaxBytes(u64),
 }
@@ -339,6 +341,7 @@ pub enum LogAction {
 pub fn event_log(cx: &App, log: &str, action: LogAction) -> Long {
     let (kind, fields) = match action {
         LogAction::Clear => ("log_clear", serde_json::json!({ "log": log })),
+        LogAction::Restore => ("log_restore", serde_json::json!({ "log": log })),
         LogAction::Set(on) => ("log_set", serde_json::json!({ "log": log, "on": on })),
         LogAction::MaxBytes(max) => (
             "log_set",
@@ -693,7 +696,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             crate::i18n::tasks::ELSEWHERE[language as usize],
             entry["what"].as_str().unwrap_or_default()
         ),
-        "log_clear" | "log_set" => format!(
+        "log_clear" | "log_set" | "log_restore" => format!(
             "{}: {}",
             crate::i18n::diagnostics::ELSEWHERE[language as usize],
             entry["what"].as_str().unwrap_or_default()

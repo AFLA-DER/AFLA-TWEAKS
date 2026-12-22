@@ -3,7 +3,73 @@
 //! turning one on or off need the administrator, so the resident does it.
 
 #[cfg(windows)]
-pub use imp::{clear, detail, export, log_info, logs, read, reliability, set_log};
+pub use imp::{clear, detail, export, log_info, logs, read, reliability};
+
+/// The file with the logs' original settings, in the kit's folder.
+pub(crate) const ORIGINALS: &str = "registri.json";
+
+/// What of a log the app can change.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogSettings {
+    pub on: bool,
+    pub max_bytes: u64,
+}
+
+/// The settings of the logs the app changed, as they were before.
+pub fn originals(kit_dir: &std::path::Path) -> std::collections::BTreeMap<String, LogSettings> {
+    crate::recovery::originals(kit_dir, ORIGINALS)
+}
+
+fn settings(name: &str) -> Result<LogSettings, String> {
+    log_info(name)
+        .map(|log| LogSettings {
+            on: log.enabled,
+            max_bytes: log.max_bytes,
+        })
+        .ok_or_else(|| format!("{name}: not found"))
+}
+
+/// Turns a log on or off, or changes how big it can grow, its settings first
+/// kept in the kit.
+pub fn set_log(
+    kit_dir: &std::path::Path,
+    name: &str,
+    on: Option<bool>,
+    max_bytes: Option<u64>,
+) -> Result<(), String> {
+    // Windows' own limits: steps of 64 KB, from 1 MB to 4 GB here.
+    let fits = |bytes: u64| (1 << 20..=4 << 30).contains(&bytes) && bytes.is_multiple_of(64 << 10);
+    if (on.is_none() && max_bytes.is_none()) || !max_bytes.is_none_or(fits) {
+        return Err("not allowed".into());
+    }
+    let now = settings(name)?;
+    let to = LogSettings {
+        on: on.unwrap_or(now.on),
+        max_bytes: max_bytes.unwrap_or(now.max_bytes),
+    };
+    write_settings(kit_dir, name, Some(to))
+}
+
+/// Puts a log's settings back as they were before the app.
+pub fn restore_log(kit_dir: &std::path::Path, name: &str) -> Result<(), String> {
+    write_settings(kit_dir, name, None)
+}
+
+fn write_settings(
+    kit_dir: &std::path::Path,
+    name: &str,
+    to: Option<LogSettings>,
+) -> Result<(), String> {
+    imp::may_change(name)?;
+    crate::recovery::change(
+        kit_dir,
+        ORIGINALS,
+        name,
+        to,
+        || settings(name),
+        |to| imp::write_log(name, to),
+    )
+}
 
 /// The copies of the logs the app emptied, in the kit's folder: everyone
 /// reads them, only administrators change them.
@@ -49,7 +115,7 @@ mod imp {
     }
 
     /// A handle of the event functions, closed when dropped.
-    struct Handle(EVT_HANDLE);
+    pub(super) struct Handle(EVT_HANDLE);
 
     impl Drop for Handle {
         fn drop(&mut self) {
@@ -443,7 +509,7 @@ mod imp {
 
     /// Only a log this PC has; never the security one, which says who did
     /// what on the PC.
-    fn may_change(name: &str) -> Result<Handle, String> {
+    pub(super) fn may_change(name: &str) -> Result<Handle, String> {
         if name.eq_ignore_ascii_case(SECURITY) {
             return Err("the security log is only read".into());
         }
@@ -465,40 +531,32 @@ mod imp {
         .map_err(text_of)
     }
 
-    /// Turns a log on or off, or changes how big it can grow. Windows' own
-    /// five stay on.
-    pub fn set_log(name: &str, on: Option<bool>, max_bytes: Option<u64>) -> Result<(), String> {
+    /// Writes what is different from now. Windows' own five stay on.
+    pub(super) fn write_log(name: &str, to: &super::LogSettings) -> Result<(), String> {
         let config = may_change(name)?;
-        let write = |which, value: EVT_VARIANT| {
+        let write = |which, value, kind: EVT_VARIANT_TYPE| {
+            let value = EVT_VARIANT {
+                Anonymous: value,
+                Count: 0,
+                Type: kind.0 as u32,
+            };
             // SAFETY: the value has the type this setting wants.
             unsafe { EvtSetChannelConfigProperty(config.0, which, 0, &value) }.map_err(text_of)
         };
-        if let Some(on) = on {
+        if setting(&config, EvtChannelConfigEnabled) != Some(to.on.into()) {
             if setting(&config, EvtChannelConfigClassicEventlog) == Some(1) {
                 return Err("this log stays on".into());
             }
-            let value = EVT_VARIANT {
-                Anonymous: EVT_VARIANT_0 {
-                    BooleanVal: on.into(),
-                },
-                Count: 0,
-                Type: EvtVarTypeBoolean.0 as u32,
+            let on = EVT_VARIANT_0 {
+                BooleanVal: to.on.into(),
             };
-            write(EvtChannelConfigEnabled, value)?;
+            write(EvtChannelConfigEnabled, on, EvtVarTypeBoolean)?;
         }
-        if let Some(max_bytes) = max_bytes {
-            // Windows' own limits: steps of 64 KB, from 1 MB to 4 GB here.
-            if !(1 << 20..=4 << 30).contains(&max_bytes) || max_bytes % (64 << 10) != 0 {
-                return Err("size not allowed".into());
-            }
-            let value = EVT_VARIANT {
-                Anonymous: EVT_VARIANT_0 {
-                    UInt64Val: max_bytes,
-                },
-                Count: 0,
-                Type: EvtVarTypeUInt64.0 as u32,
+        if setting(&config, EvtChannelLoggingConfigMaxSize) != Some(to.max_bytes) {
+            let size = EVT_VARIANT_0 {
+                UInt64Val: to.max_bytes,
             };
-            write(EvtChannelLoggingConfigMaxSize, value)?;
+            write(EvtChannelLoggingConfigMaxSize, size, EvtVarTypeUInt64)?;
         }
         // SAFETY: an open configuration of this log.
         unsafe { EvtSaveChannelConfig(config.0, 0) }.map_err(text_of)
@@ -673,8 +731,9 @@ mod tests {
         let nowhere = std::path::Path::new("nowhere.evtx");
         assert!(clear("security", nowhere).is_err());
         assert!(clear("no such log", nowhere).is_err());
-        assert!(set_log("Security", None, Some(1 << 20)).is_err());
-        assert!(set_log("no such log", Some(true), None).is_err());
+        let kit = std::env::temp_dir().join("afla-no-kit");
+        assert!(set_log(&kit, "Security", None, Some(1 << 20)).is_err());
+        assert!(set_log(&kit, "no such log", Some(true), None).is_err());
     }
 
     /// Read-only, by hand: how long it takes on this PC; counts only.

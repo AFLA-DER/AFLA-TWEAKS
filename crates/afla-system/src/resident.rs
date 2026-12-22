@@ -228,7 +228,7 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
         }
         // Only a log this PC has, never the security one; the copy goes where
         // the app keeps them, not where the message says.
-        Some(kind @ ("log_clear" | "log_set")) => {
+        Some(kind @ ("log_clear" | "log_set" | "log_restore")) => {
             let log = request.get("log").and_then(|log| log.as_str());
             let log = log.unwrap_or_default();
             let mut copy = None;
@@ -240,10 +240,12 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                     })
                     .and_then(|()| crate::events::clear(log, &path))
                     .inspect(|()| copy = Some(path.display().to_string()))
+            } else if kind == "log_restore" {
+                crate::events::restore_log(&admin.kit_dir, log)
             } else {
                 let on = request.get("on").and_then(|on| on.as_bool());
                 let max = request.get("max_bytes").and_then(|max| max.as_u64());
-                crate::events::set_log(log, on, max)
+                crate::events::set_log(&admin.kit_dir, log, on, max)
             };
             let body = match result {
                 Ok(()) => serde_json::json!({ "ok": true, "copy": copy }),
@@ -482,7 +484,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|ids| ids.as_array())
             .map_or(0, Vec::len)
             .into(),
-        "log_clear" | "log_set" => {
+        "log_clear" | "log_set" | "log_restore" => {
             let log: String = request
                 .get("log")?
                 .as_str()?
@@ -493,6 +495,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             let size = request.get("max_bytes").and_then(|max| max.as_u64());
             let change = match (kind, request.get("on").and_then(|on| on.as_bool()), size) {
                 ("log_clear", ..) => "clear".to_string(),
+                ("log_restore", ..) => "as before".to_string(),
                 (_, Some(true), _) => "on".to_string(),
                 (_, Some(false), _) => "off".to_string(),
                 (_, _, size) => format!("{} bytes", size.unwrap_or(0)),
@@ -3285,6 +3288,10 @@ mod audit_tests {
             r#"{"kind":"task_restore","path":"\\no such task"}"#,
             r#"{"kind":"task_run","path":"\\no such task","run":true}"#,
             r#"{"kind":"log_set","log":"no such log","on":true}"#,
+            r#"{"kind":"log_set","log":"System"}"#,
+            r#"{"kind":"log_set","log":"System","max_bytes":5}"#,
+            r#"{"kind":"log_restore","log":"System"}"#,
+            r#"{"kind":"log_restore","log":"Security"}"#,
             r#"{"kind":"log_set","log":"Security","max_bytes":1048576}"#,
             r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
         ] {

@@ -3,6 +3,7 @@
 //! runs only in Pro, before a system change.
 
 use afla_core::emergency_kit::{EmergencyKit, readme};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Folder name of the kit, at the root of the Windows drive.
@@ -201,19 +202,68 @@ pub fn write_kit_to(dir: &Path, kit: &EmergencyKit) -> Result<(), String> {
     write("LEGGIMI.txt", readme().as_bytes())
 }
 
-/// The kit's own files: the ones [`write_kit_to`] writes, and the tasks'.
-const KIT_FILES: [&str; 4] = [
+/// What the things in `file`, in the kit's folder, were like before the app.
+pub(crate) fn originals<T: serde::de::DeserializeOwned>(
+    dir: &Path,
+    file: &str,
+) -> BTreeMap<String, T> {
+    std::fs::read_to_string(dir.join(file))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Changes one thing of Windows to `to` (`None`: as it was before the app).
+/// The original is on disk before the change, and leaves it when the thing is
+/// as before. `state` and `set` are Windows, or a test's stand-in.
+pub(crate) fn change<T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + Clone>(
+    dir: &Path,
+    file: &str,
+    key: &str,
+    to: Option<T>,
+    state: impl Fn() -> Result<T, String>,
+    set: impl Fn(&T) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut kept = originals(dir, file);
+    let write = |kept: &BTreeMap<String, T>| {
+        secure_folder(dir)?;
+        let text = serde_json::to_string_pretty(kept).map_err(|error| error.to_string())?;
+        crate::atomic_file::write(&dir.join(file), text.as_bytes())
+            .map_err(|error| format!("{file}: {error}"))
+    };
+    let before = state()?;
+    let to = match to {
+        Some(to) => to,
+        None => (kept.get(key).cloned()).ok_or_else(|| format!("{key}: no original"))?,
+    };
+    if !kept.contains_key(key) {
+        kept.insert(key.to_string(), before.clone());
+        write(&kept)?;
+    }
+    let changed = set(&to);
+    let now = if changed.is_ok() { to } else { before };
+    if kept.get(key) == Some(&now) {
+        kept.remove(key);
+        write(&kept)?;
+    }
+    changed
+}
+
+/// The kit's own files: the ones [`write_kit_to`] writes, the tasks'
+/// and the event logs'.
+const KIT_FILES: [&str; 5] = [
     "valori.json",
     "ripristina.cmd",
     "LEGGIMI.txt",
     crate::tasks::ORIGINALS,
+    crate::events::ORIGINALS,
 ];
 
 /// The kit as the uninstaller sees it (PRD §6.13): readable without the
 /// administrator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KitState {
-    /// The system changes the kit still puts back.
+    /// The system changes the kit still has the original values of.
     pub changes: usize,
     /// The size of the kit's own files.
     pub bytes: u64,
@@ -224,8 +274,9 @@ pub struct KitState {
 pub fn kit_state() -> Option<KitState> {
     let dir = kit_dir();
     let text = std::fs::read_to_string(dir.join(KIT_FILES[0])).unwrap_or_default();
-    let changes =
-        EmergencyKit::from_json(&text).entries.len() + crate::tasks::originals(&dir).len();
+    let changes = EmergencyKit::from_json(&text).entries.len()
+        + crate::tasks::originals(&dir).len()
+        + crate::events::originals(&dir).len();
     let bytes = KIT_FILES
         .iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok())

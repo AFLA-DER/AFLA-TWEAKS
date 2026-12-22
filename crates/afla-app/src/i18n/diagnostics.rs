@@ -107,6 +107,10 @@ pub const SECURITY_PRO: Both = [
     "Il registro Sicurezza lo leggono solo gli amministratori: passa alla modalità Pro per vederlo.",
     "Only administrators can read the Security log: switch to Pro mode to see it.",
 ];
+pub const EMPTY_SECURITY: Both = [
+    "Nessun evento con questi filtri. In questo registro quasi tutto è di livello Informazioni: accendilo per vederlo.",
+    "No events with these filters. In this log almost everything is at the Information level: turn it on to see it.",
+];
 pub const FOUND: Both = ["eventi", "events"];
 pub const NEWEST: Both = [
     "Sono i più recenti: ce ne sono altri.",
@@ -165,6 +169,7 @@ pub const CLEAR_TEXT: Both = [
     "Tutti gli eventi di \"{name}\" spariscono da Windows. Prima l'app ne salva una copia, che puoi riaprire da qui con \"Apri file .evtx\". Gli eventi non tornano nel registro.",
     "Every event of \"{name}\" disappears from Windows. The app saves a copy first, which you can open here with \"Open .evtx file\". The events don't go back into the log.",
 ];
+pub const RESTORE: Both = ["Rimetti com'era", "Put it back"];
 pub const CLEARED: Both = [
     "Registro svuotato. La copia è in",
     "Log cleared. The copy is in",

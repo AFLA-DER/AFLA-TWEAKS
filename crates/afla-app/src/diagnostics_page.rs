@@ -72,8 +72,8 @@ pub struct DiagnosticsState {
     /// What `shown` answers: worked out again only when it changes.
     shown_for: Option<(String, bool)>,
     open: Option<usize>,
-    /// The open event's record and what Windows said of it.
-    detail: Option<(u64, Result<EventDetail, String>)>,
+    /// The open event's log and record, and what Windows said of it.
+    detail: Option<((String, u64), Result<EventDetail, String>)>,
     xml: bool,
 
     views: Option<Vec<SavedView>>,
@@ -85,6 +85,8 @@ pub struct DiagnosticsState {
     logs_shown: Vec<usize>,
     /// The log whose properties are open.
     properties: Option<LogInfo>,
+    /// The app changed them: they can go back as before.
+    changed: bool,
     clearing: bool,
     busy: bool,
 
@@ -210,6 +212,7 @@ fn read_events(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     }
     state.shown_for = None;
     state.open = None;
+    state.detail = None;
     state.asked = Some(asked.clone());
     let security = asked.source == LogChoice::Security.source();
     if security && s.mode == UiMode::Base {
@@ -264,6 +267,11 @@ fn read_events(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
+/// A record's number is its own only inside its log.
+fn place_of(event: &Event) -> (String, u64) {
+    (event.log.clone(), event.record)
+}
+
 /// Reads what only the open event shows, once.
 fn read_detail(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let state = &mut app.diagnostics;
@@ -273,14 +281,14 @@ fn read_detail(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     ) else {
         return;
     };
-    let record = event.record;
-    if state.detail.as_ref().is_some_and(|(of, _)| *of == record) {
+    let place = place_of(event);
+    if state.detail.as_ref().is_some_and(|(of, _)| *of == place) {
         return;
     }
     let (source, event) = (asked.source.clone(), event.clone());
-    state.detail = Some((record, Ok(EventDetail::default())));
+    state.detail = Some((place.clone(), Ok(EventDetail::default())));
     let job = (source == LogChoice::Security.source())
-        .then(|| crate::resident_link::security_event(cx, record, &event.source));
+        .then(|| crate::resident_link::security_event(cx, event.record, &event.source));
     let here = cx.background_executor().clone();
     cx.spawn(async move |this, cx| {
         let found = match job {
@@ -296,7 +304,7 @@ fn read_detail(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |this, cx| {
             let found = found.map_err(|error| crate::resident_link::error_text(cx, error));
             if let Some((of, detail)) = &mut this.diagnostics.detail
-                && *of == record
+                && *of == place
             {
                 *detail = found;
                 cx.notify();
@@ -508,9 +516,16 @@ fn open_file(at: usize, cx: &mut Context<AflaApp>) {
 
 fn show_properties(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if let Some(Source::Log(name)) = app.diagnostics.asked.as_ref().map(|asked| &asked.source) {
-        app.diagnostics.properties = afla_system::events::log_info(name);
+        let name = name.clone();
+        read_properties(app, &name);
         cx.notify();
     }
+}
+
+fn read_properties(app: &mut AflaApp, name: &str) {
+    let kit = afla_system::recovery::kit_dir();
+    app.diagnostics.properties = afla_system::events::log_info(name);
+    app.diagnostics.changed = afla_system::events::originals(&kit).contains_key(name);
 }
 
 /// Sends a change of the log whose properties are open.
@@ -545,7 +560,7 @@ fn change_log(app: &mut AflaApp, action: LogAction, cx: &mut Context<AflaApp>) {
                 }
             }
             if this.diagnostics.properties.is_some() {
-                this.diagnostics.properties = afla_system::events::log_info(&name);
+                read_properties(this, &name);
             }
             this.diagnostics.logs = None;
             this.diagnostics.asked = None;
@@ -1288,6 +1303,7 @@ fn events(
         let text = match &state.events {
             None => text::READING[at].to_string(),
             Some(Err(error)) => error.clone(),
+            Some(Ok(_)) if secret => text::EMPTY_SECURITY[at].to_string(),
             Some(Ok(_)) => text::EMPTY[at].to_string(),
         };
         body_text(text, &p)
@@ -1406,7 +1422,7 @@ pub fn dialog(
             log.name.clone(),
             IconName::Settings2,
             640.,
-            properties(&log, ui, s, cx),
+            properties(&log, state.changed, ui, s, cx),
         )
     } else if state.choosing {
         (
@@ -1625,8 +1641,8 @@ fn event_body(
     let state = &app.diagnostics;
     let empty = EventDetail::default();
     let (detail, error) = match &state.detail {
-        Some((of, Ok(detail))) if *of == event.record => (detail, None),
-        Some((of, Err(error))) if *of == event.record => (&empty, Some(error.clone())),
+        Some((of, Ok(detail))) if *of == place_of(event) => (detail, None),
+        Some((of, Err(error))) if *of == place_of(event) => (&empty, Some(error.clone())),
         _ => (&empty, None),
     };
     let message = if event.message.is_empty() {
@@ -1861,7 +1877,13 @@ fn log_row(
     )
 }
 
-fn properties(log: &LogInfo, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Vec<AnyElement> {
+fn properties(
+    log: &LogInfo,
+    changed: bool,
+    ui: &Ui,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Vec<AnyElement> {
     let p = ui.p;
     let at = s.language as usize;
     let mut now = log.bytes.map(afla_core::format::bytes).unwrap_or_default();
@@ -1956,6 +1978,20 @@ fn properties(log: &LogInfo, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
     rows.push(
         h_flex()
             .justify_end()
+            .gap_2()
+            .children(changed.then(|| {
+                button(
+                    "log-restore",
+                    text::RESTORE[at],
+                    Some(IconName::RotateCcw),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        change_log(this, LogAction::Restore, cx)
+                    }),
+                    ui,
+                    cx,
+                )
+            }))
             .child(button(
                 "log-clear-ask",
                 text::CLEAR[at],
