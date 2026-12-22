@@ -19,7 +19,7 @@
 AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, libera spazio e applica ottimizzazioni che annulli con un clic. Funziona offline e non chiede account; non manda dati d'uso e va su internet solo dopo che hai detto sì.
 
 > [!NOTE]
-> **Alpha.** In modalità Base AFLA TWEAKS cambia solo le impostazioni del tuo account di Windows. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Dalla 0.3.0 Pro può anche cambiare servizi e DNS, avviare riparazioni e installare driver. Le [note della 0.3.0](docs/release-notes/0.3.0.md) elencano le novità e che cosa non è ancora stato provato.
+> **Alpha.** In modalità Base AFLA TWEAKS cambia solo ciò che Windows lascia cambiare al tuo account senza amministratore: le tue impostazioni e i piani di energia, che sono gli stessi per tutto il PC. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Dalla 0.3.0 Pro può anche cambiare servizi, attività pianificate e DNS, svuotare i registri eventi, avviare riparazioni e installare driver. Le [note della 0.3.0](docs/release-notes/0.3.0.md) elencano le novità e che cosa non è ancora stato provato.
 
 <p align="center">
   <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: ottimizzazioni attive (15 su 16), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">
@@ -29,7 +29,7 @@ AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, liber
 
 Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Impostazioni › Aspetto.
 
-**Base** è pensata per chi inizia: pagine semplici, ogni opzione spiegata con parole chiare. **Pro** è per gli esperti e mostra ogni dettaglio tecnico, come la chiave e il valore di registro sotto ogni ottimizzazione, più due menu in più, Panoramica e Diagnostica.
+**Base** è pensata per chi inizia: pagine semplici, ogni opzione spiegata con parole chiare. **Pro** è per gli esperti e mostra ogni dettaglio tecnico, come la chiave e il valore di registro sotto ogni tweak, e tre menu in più: Servizi, Attività pianificate e Log.
 
 <p align="center">
   <img src="assets/readme/it-base-vs-pro.svg" width="100%" alt="La pagina Ottimizzazione in modalità Base e in modalità Pro, con un divisore che scorre tra le due. Pro aggiunge i menu Panoramica e Diagnostica e mostra il valore di registro sotto ogni ottimizzazione.">

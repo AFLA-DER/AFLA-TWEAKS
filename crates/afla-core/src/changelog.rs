@@ -44,8 +44,8 @@ pub const RELEASES: &[Release] = &[
         version: "0.3.0",
         date: None,
         title: text(
-            "Servizi, riparazioni, disco, rete e driver",
-            "Services, repairs, disk, network and drivers",
+            "Undici pagine nuove o rifatte: tutti i menu funzionano",
+            "Eleven new or rebuilt pages: every menu works",
         ),
         changes: &[
             text(
@@ -61,39 +61,44 @@ pub const RELEASES: &[Release] = &[
                 "New Network, Repairs and Services pages; in Pro the Network page also changes the DNS.",
             ),
             text(
-                "Controllo dei driver nella pagina Hardware; in Pro si installano da lì.",
-                "A driver check in the Hardware page; in Pro they are installed from there.",
+                "Pagina Driver: controllo dei driver, e in Pro si installano da lì.",
+                "Drivers page: a driver check, and in Pro they are installed from there.",
             ),
             text(
-                "Ottimizzazioni in sei categorie, dodici nuove.",
-                "Optimizations in six categories, twelve of them new.",
+                "Ottimizzazione si chiama Tweak: sei categorie e tredici voci nuove.",
+                "Optimization is now called Tweaks: six categories and thirteen new entries.",
             ),
             text(
                 "Programmi riconosce molte più app installate e le ordina per ogni colonna.",
                 "Programs recognizes many more installed apps and sorts them by every column.",
             ),
             text(
-                "Aggiornamenti dell'app cercati una volta al giorno o a ogni avvio; le note si leggono in Impostazioni.",
-                "App updates checked once a day or at every launch; the notes can be read in Settings.",
-            ),
-        ],
-    },
-    Release {
-        version: "0.2.1",
-        date: None,
-        title: text("Cerca aggiornamenti", "Check for updates"),
-        changes: &[
-            text(
-                "Pulsante \"Cerca aggiornamenti\" in Impostazioni › Info, anche con gli aggiornamenti manuali.",
-                "A \"Check for updates\" button in Settings › About, with manual updates too.",
+                "Aggiornamenti dell'app cercati una volta al giorno, a ogni avvio o con il pulsante \"Cerca aggiornamenti\"; le note si leggono in Impostazioni, nella lingua dell'app.",
+                "App updates checked once a day, at every launch or with the \"Check for updates\" button; the notes can be read in Settings, in the app's language.",
             ),
             text(
-                "Con gli aggiornamenti automatici l'app cerca circa una volta al giorno anche in sottofondo.",
-                "With automatic updates the app also checks about once a day in the background.",
+                "Pagina Download: coda dei programmi da riordinare, mettere in pausa e riprovare.",
+                "Downloads page: a queue of programs to reorder, pause and try again.",
             ),
             text(
-                "Le note di una versione nuova si leggono nella lingua dell'app, senza codici.",
-                "The notes of a new version read in the app's language, without codes.",
+                "Monitor live: grafici, frequenze, temperature e consumi, con minimi, medi e massimi nel tempo che scegli.",
+                "Live monitor: graphs, frequencies, temperatures and power, with lowest, average and highest over the time you choose.",
+            ),
+            text(
+                "Energia: i piani di Windows con ogni loro impostazione, e due piani consigliati per fisso e portatile.",
+                "Power: Windows' plans with every setting they have, and two suggested plans for desktops and laptops.",
+            ),
+            text(
+                "Personalizzazione: sfondo, rettangolo di selezione, opzioni dei file ed effetti visivi.",
+                "Personalization: background, selection rectangle, file options and visual effects.",
+            ),
+            text(
+                "Attività pianificate: cosa parte da solo sul PC; in Pro si accendono, si spengono e si avviano.",
+                "Scheduled tasks: what runs by itself on the PC; in Pro they are turned on, turned off and started.",
+            ),
+            text(
+                "Diagnostica: l'affidabilità giorno per giorno e tutti i registri eventi di Windows.",
+                "Diagnostics: reliability day by day and all of Windows' event logs.",
             ),
         ],
     },
@@ -281,8 +286,8 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Services, repairs, disk, network and drivers"
+            "Eleven new or rebuilt pages: every menu works"
         );
-        assert_eq!(older().len(), 4);
+        assert_eq!(older().len(), 3);
     }
 }

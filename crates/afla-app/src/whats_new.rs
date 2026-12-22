@@ -78,6 +78,60 @@ pub const HISTORY: &[Release] = &[
         version: "0.3.0",
         changes: &[
             new(
+                IconName::Activity,
+                0,
+                t("Monitor live", "Live monitor"),
+                t(
+                    "Uso, frequenze, temperature e consumi di processore, scheda video, memoria, dischi e rete, con i grafici. Scegli per quanto misurare e leggi minimi, medi e massimi.",
+                    "Use, frequencies, temperatures and power of processor, graphics card, memory, drives and network, with graphs. Choose how long to measure and read lowest, average and highest.",
+                ),
+            ),
+            new(
+                IconName::BatteryCharging,
+                1,
+                t("Energia", "Power"),
+                t(
+                    "I tuoi piani di Windows con ogni impostazione, anche quelle nascoste, e due piani consigliati: uno per il fisso e uno per il portatile, con il processore al 99% per scaldare meno.",
+                    "Your Windows plans with every setting, hidden ones too, and two suggested plans: one for desktops and one for laptops, with the processor at 99% to run cooler.",
+                ),
+            ),
+            new(
+                IconName::Palette,
+                2,
+                t("Personalizzazione", "Personalization"),
+                t(
+                    "Sfondo per ogni schermo, colori del rettangolo di selezione, estensioni dei file, icone del desktop ed effetti visivi. Ogni modifica si annulla.",
+                    "A background for each screen, the selection rectangle's colors, file extensions, desktop icons and visual effects. Every change can be undone.",
+                ),
+            ),
+            new(
+                IconName::Stethoscope,
+                3,
+                t("Diagnostica", "Diagnostics"),
+                t(
+                    "L'affidabilità del PC giorno per giorno e tutti i registri eventi di Windows, con filtri, viste salvate e una spiegazione semplice degli errori più comuni.",
+                    "The PC's reliability day by day and all of Windows' event logs, with filters, saved views and a plain explanation of the most common errors.",
+                ),
+            ),
+            new(
+                IconName::CalendarClock,
+                0,
+                t("Attività pianificate", "Scheduled tasks"),
+                t(
+                    "Che cosa parte da solo sul PC, quando, e com'è andata l'ultima volta. In Pro accendi, spegni e avvii ogni attività, e torni a com'era.",
+                    "What runs by itself on the PC, when, and how it went the last time. In Pro you turn each task on or off, start it, and go back to how it was.",
+                ),
+            ),
+            new(
+                IconName::Download,
+                1,
+                t("Download", "Downloads"),
+                t(
+                    "La coda dei programmi da installare: cambi l'ordine, metti in pausa, riprovi. In Pro scegli anche il limite di velocità.",
+                    "The queue of programs to install: change the order, pause, try again. In Pro you also pick the speed limit.",
+                ),
+            ),
+            new(
                 IconName::Languages,
                 0,
                 t("Livello di spiegazione", "Explanation level"),
@@ -127,17 +181,17 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Driver", "Drivers"),
                 t(
-                    "La pagina Hardware confronta i tuoi driver con quelli di Windows Update e con l'ultima versione di NVIDIA. In Pro li installi da lì.",
-                    "The Hardware page compares your drivers with Windows Update's and with NVIDIA's latest version. In Pro you install them from there.",
+                    "La pagina Driver confronta i tuoi driver con quelli di Windows Update e con l'ultima versione di NVIDIA. In Pro li installi da lì.",
+                    "The Drivers page compares your drivers with Windows Update's and with NVIDIA's latest version. In Pro you install them from there.",
                 ),
             ),
             new(
                 IconName::SlidersHorizontal,
                 2,
-                t("Ottimizzazioni in categorie", "Optimizations in categories"),
+                t("Tweak in categorie", "Tweaks in categories"),
                 t(
-                    "Sei categorie con il loro filtro e dodici ottimizzazioni nuove per scheda video, USB, energia e rete.",
-                    "Six categories with their own filter and twelve new optimizations for the graphics card, USB, power and the network.",
+                    "Ottimizzazione ora si chiama Tweak: sei categorie con il loro filtro e tredici voci nuove per scheda video, USB, energia, rete e aspetto.",
+                    "Optimization is now called Tweaks: six categories with their own filter and thirteen new entries for the graphics card, USB, power, the network and looks.",
                 ),
             ),
             Change {
@@ -160,25 +214,11 @@ pub const HISTORY: &[Release] = &[
                         "The Startup tab shows the apps' icons.",
                     ),
                     t(
-                        "L'app cerca i suoi aggiornamenti una volta al giorno o a ogni avvio, e le note di ogni versione si leggono in Impostazioni.",
-                        "The app checks for its updates once a day or at every launch, and the notes of each version can be read in Settings.",
+                        "L'app cerca i suoi aggiornamenti una volta al giorno, a ogni avvio o con il pulsante in Impostazioni › Info. Le note di ogni versione si leggono in Impostazioni.",
+                        "The app checks for its updates once a day, at every launch or with the button in Settings › About. The notes of each version can be read in Settings.",
                     ),
                 ],
             },
-        ],
-    },
-    Release {
-        version: "0.2.1",
-        changes: &[
-            new(
-                IconName::RefreshCw,
-                0,
-                t("Cerca aggiornamenti", "Check for updates"),
-                t(
-                    "In Impostazioni › Info c'è un pulsante che chiede a GitHub se è uscita una versione nuova, anche se hai scelto gli aggiornamenti manuali. Con quelli automatici l'app cerca circa una volta al giorno anche quando resta solo l'icona.",
-                    "Settings › About has a button that asks GitHub whether a new version is out, even if you chose manual updates. With automatic ones the app also checks about once a day while only its icon is left.",
-                ),
-            ),
             Change {
                 kind: Kind::Fixed,
                 icon: IconName::CheckCheck,
@@ -186,6 +226,14 @@ pub const HISTORY: &[Release] = &[
                 title: t("Correzioni", "Fixes"),
                 text: t("", ""),
                 points: &[
+                    t(
+                        "Programmi mostra il peso dei giochi di Steam e di molti altri programmi che prima non lo avevano.",
+                        "Programs shows the size of Steam games and of many other programs that had none.",
+                    ),
+                    t(
+                        "Il test della rete non misura due volte il DNS che stai già usando.",
+                        "The network test no longer measures the DNS you already use twice.",
+                    ),
                     t(
                         "Le note di una versione nuova si leggono nella lingua dell'app, senza codici.",
                         "The notes of a new version read in the app's language, without codes.",

@@ -19,7 +19,7 @@
 AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, frees space and applies tweaks you can undo with one click. It works offline and needs no account; it sends no usage data, and it goes online only after you say yes.
 
 > [!NOTE]
-> **Alpha.** In Base mode AFLA TWEAKS changes only the settings of your own Windows account. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window. Before each one the app saves the original values in an emergency kit, and with the first one of the day it creates a restore point if System Protection is on. Since 0.3.0 Pro can also change services and the DNS, run repairs and install drivers. The [0.3.0 release notes](docs/release-notes/0.3.0.md) list what's new and what has not been tested yet.
+> **Alpha.** In Base mode AFLA TWEAKS changes only what Windows lets your account change without an administrator: your own settings, and the power plans, which are the same for the whole PC. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window. Before each one the app saves the original values in an emergency kit, and with the first one of the day it creates a restore point if System Protection is on. Since 0.3.0 Pro can also change services, scheduled tasks and the DNS, clear event logs, run repairs and install drivers. The [0.3.0 release notes](docs/release-notes/0.3.0.md) list what's new and what has not been tested yet.
 
 <p align="center">
   <img src="assets/readme/en-home.png" width="100%" alt="The Home page in Pro mode: active optimizations (15 of 16), downloads, a notification about low disk space, the greeting and the search box.">
@@ -29,7 +29,7 @@ AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, fr
 
 You pick a mode the first time you open the app, and you can switch whenever you like in Settings › Appearance.
 
-**Base** is made for new users: simple pages, every option explained in plain words. **Pro** is for experts and shows every technical detail, such as the registry key and value under each optimization, plus two extra menus, Overview and Diagnostics.
+**Base** is made for new users: simple pages, every option explained in plain words. **Pro** is for experts and shows every technical detail, such as the registry key and value under each tweak, plus three extra menus: Services, Scheduled tasks and Logs.
 
 <p align="center">
   <img src="assets/readme/en-base-vs-pro.svg" width="100%" alt="The Optimization page in Base mode and in Pro mode, with a divider that moves between them. Pro adds the Overview and Diagnostics menus and shows the registry value under each optimization.">
