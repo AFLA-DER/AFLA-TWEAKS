@@ -107,6 +107,38 @@ pub fn simple(id: TweakId, language: Language) -> &'static str {
             "La ricerca non sa dove ti trovi.",
             "Search doesn't know where you are.",
         ),
+        TweakId::GpuScheduling => (
+            "La scheda video si organizza da sola. In qualche gioco i comandi rispondono prima.",
+            "The graphics card organizes itself. In some games the controls respond sooner.",
+        ),
+        TweakId::UsbSuspend => (
+            "Mouse, tastiera e cuffie non si addormentano più quando il PC è attaccato alla presa.",
+            "Mouse, keyboard and headset no longer fall asleep while the PC is plugged in.",
+        ),
+        TweakId::PciePower => (
+            "Scheda video e disco restano svegli quando il PC è attaccato alla presa.",
+            "Graphics card and disk stay awake while the PC is plugged in.",
+        ),
+        TweakId::DiskSleep => (
+            "I dischi non si fermano da soli, così non aspetti quando apri un file.",
+            "Disks don't stop by themselves, so you don't wait when you open a file.",
+        ),
+        TweakId::WifiPower => (
+            "Il Wi-Fi va al massimo quando il PC è attaccato alla presa.",
+            "Wi-Fi runs at its best while the PC is plugged in.",
+        ),
+        TweakId::PowerThrottling => (
+            "Anche i programmi che non stai guardando vanno alla massima velocità. Sui portatili consuma più batteria.",
+            "Programs you are not looking at run at full speed too. On laptops it uses more battery.",
+        ),
+        TweakId::FastStartup => (
+            "Quando spegni il PC, si spegne davvero. Aiuta se qualcosa non funziona dopo l'accensione.",
+            "When you turn the PC off, it really turns off. It helps if something doesn't work after turning it on.",
+        ),
+        TweakId::LocalNames => (
+            "Più al sicuro sulle reti Wi-Fi pubbliche. A casa, qualche vecchio apparecchio può non comparire più per nome.",
+            "Safer on public Wi-Fi. At home, some old devices may no longer show up by name.",
+        ),
     };
     match language {
         Language::It => it,

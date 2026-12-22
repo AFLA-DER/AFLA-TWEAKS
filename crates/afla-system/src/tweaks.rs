@@ -106,7 +106,12 @@ mod fallback {
 mod imp {
     use super::*;
     use afla_core::tweaks::{RegKind, RegOp, Root, SystemParam};
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+    use windows::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HLOCAL, LocalFree, WIN32_ERROR,
+    };
+    use windows::Win32::System::Power::{
+        PowerGetActiveScheme, PowerReadACValueIndex, PowerSetActiveScheme, PowerWriteACValueIndex,
+    };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ, KEY_WRITE, REG_DWORD,
         REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteKeyW,
@@ -117,7 +122,7 @@ mod imp {
         SPI_SETMENUSHOWDELAY, SPI_SETMOUSE, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     };
-    use windows::core::{HSTRING, PCWSTR};
+    use windows::core::{GUID, HSTRING, PCWSTR};
 
     // ------------------------------------------------------------ Registry
 
@@ -539,6 +544,11 @@ mod imp {
                 .any(|key| key_exists_in(HKEY_LOCAL_MACHINE, key) == Ok(true))
                     || is_applied(id) == Ok(true)
             }
+            // A setting this PC's power plans don't have (no Wi-Fi, some
+            // laptops) can't be changed.
+            TweakId::UsbSuspend | TweakId::PciePower | TweakId::DiskSleep | TweakId::WifiPower => {
+                is_applied(id).is_ok()
+            }
             _ => true,
         }
     }
@@ -628,6 +638,45 @@ mod imp {
         Ok(values)
     }
 
+    /// The power plan in use.
+    fn active_plan() -> Result<GUID, String> {
+        let mut plan: *mut GUID = std::ptr::null_mut();
+        // SAFETY: Windows allocates the GUID, read once and freed below.
+        unsafe {
+            check(PowerGetActiveScheme(None, &mut plan), "power plan")?;
+            let found = *plan;
+            LocalFree(Some(HLOCAL(plan.cast())));
+            Ok(found)
+        }
+    }
+
+    /// A plan's value for when the PC is plugged in.
+    fn plugged_in(plan: GUID, group: u128, setting: u128) -> Result<u32, String> {
+        let (group, setting) = (GUID::from_u128(group), GUID::from_u128(setting));
+        let mut value = 0u32;
+        // SAFETY: the GUIDs and the number live until the call returns.
+        let status = unsafe {
+            PowerReadACValueIndex(None, Some(&plan), Some(&group), Some(&setting), &mut value)
+        };
+        check(status, "power setting")?;
+        Ok(value)
+    }
+
+    fn set_plugged_in(plan: GUID, group: u128, setting: u128, value: u32) -> Result<(), String> {
+        let (group, setting) = (GUID::from_u128(group), GUID::from_u128(setting));
+        // SAFETY: the GUIDs live until the call returns.
+        let status = unsafe {
+            PowerWriteACValueIndex(None, &plan, Some(&group), Some(&setting), value)
+        };
+        check(WIN32_ERROR(status.0), "power setting")?;
+        // A changed plan works once it is made active again.
+        if active_plan()? == plan {
+            // SAFETY: as above.
+            check(unsafe { PowerSetActiveScheme(None, Some(&plan)) }, "power plan")?;
+        }
+        Ok(())
+    }
+
     fn read_param(param: &SystemParam) -> Result<SavedValue, String> {
         Ok(match param {
             SystemParam::MenuShowDelay { .. } => SavedValue::Number {
@@ -637,6 +686,13 @@ mod imp {
                 value: i64::from(window_animation()?),
             },
             SystemParam::Mouse { .. } => SavedValue::Mouse { values: mouse()? },
+            SystemParam::PluggedIn { group, setting, .. } => {
+                let plan = active_plan()?;
+                SavedValue::Power {
+                    value: plugged_in(plan, *group, *setting)?,
+                    plan: format!("{:032x}", plan.to_u128()),
+                }
+            }
         })
     }
 
@@ -650,6 +706,13 @@ mod imp {
                 set_window_animation(if on { none } else { off })
             }
             SystemParam::Mouse { on: flat, off } => set_mouse(if on { flat } else { off }),
+            SystemParam::PluggedIn {
+                group,
+                setting,
+                on: awake,
+                off,
+                ..
+            } => set_plugged_in(active_plan()?, group, setting, if on { awake } else { off }),
         }
     }
 
@@ -662,6 +725,10 @@ mod imp {
                 set_window_animation((*value).clamp(0, 1) as i32)
             }
             (SystemParam::Mouse { .. }, SavedValue::Mouse { values }) => set_mouse(*values),
+            (SystemParam::PluggedIn { group, setting, .. }, SavedValue::Power { plan, value }) => {
+                let plan = u128::from_str_radix(plan, 16).map_err(|_| MISMATCH.to_string())?;
+                set_plugged_in(GUID::from_u128(plan), *group, *setting, *value)
+            }
             _ => Err(MISMATCH.to_string()),
         }
     }
@@ -722,6 +789,23 @@ mod tests {
         for id in TweakId::ALL {
             is_applied(id).unwrap();
             assert!(!snapshot(id).unwrap().is_empty());
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod power_tests {
+    use super::*;
+
+    /// Reads only: the settings of this PC's power plan.
+    #[test]
+    #[ignore]
+    fn prints_the_plan_settings() {
+        for tweak in afla_core::tweaks::CATALOG
+            .iter()
+            .filter(|tweak| !tweak.params.is_empty())
+        {
+            println!("{:?}: {:?}", tweak.id, snapshot(tweak.id));
         }
     }
 }

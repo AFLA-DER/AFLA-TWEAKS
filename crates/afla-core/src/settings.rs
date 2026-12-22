@@ -113,6 +113,8 @@ pub enum ViewLayout {
 pub struct OptimizeView {
     /// Which optimizations the page lists.
     pub filter: crate::tweaks::TweakFilter,
+    /// Only one group of them (none: every group; since 0.3.0).
+    pub category: Option<crate::tweaks::TweakCategory>,
     /// The badges under each optimization show their names, not only their
     /// icons: on by default in Base mode, off in Pro mode.
     pub labels_base: bool,
@@ -126,6 +128,7 @@ impl Default for OptimizeView {
     fn default() -> Self {
         Self {
             filter: crate::tweaks::TweakFilter::All,
+            category: None,
             labels_base: true,
             labels_pro: false,
             apply_level: 0,

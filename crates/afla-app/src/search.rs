@@ -396,6 +396,22 @@ fn tweak_keywords(id: TweakId) -> &'static str {
             "indicizzazione indexing chiavette usb rimovibili removable dischi drives ricerca"
         }
         TweakId::SearchLocation => "ricerca search posizione location privacy",
+        TweakId::GpuScheduling => {
+            "scheda video gpu hags programmazione scheduling accelerazione hardware giochi games grafica graphics"
+        }
+        TweakId::UsbSuspend => {
+            "usb sospensione selettiva selective suspend mouse tastiera keyboard cuffie headset energia power"
+        }
+        TweakId::PciePower => "pci express pcie aspm link energia power scheda video gpu ssd nvme",
+        TweakId::DiskSleep => "disco disk hard drive hdd sospensione sleep energia power",
+        TweakId::WifiPower => "wifi wireless rete network energia power latenza latency ping",
+        TweakId::PowerThrottling => {
+            "power throttling energia power secondo piano background processore cpu ecoqos"
+        }
+        TweakId::FastStartup => "avvio rapido fast startup spegnimento shutdown accensione boot",
+        TweakId::LocalNames => {
+            "llmnr multicast nomi names rete network sicurezza security dns locale local"
+        }
     }
 }
 

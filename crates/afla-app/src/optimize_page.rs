@@ -13,7 +13,7 @@ use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{ExplainLevel, Language, Settings, UiMode, ViewLayout};
 use afla_core::tweaks::{
-    Effect, RegKind, Risk, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
+    Effect, RegKind, Risk, TweakCategory, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
@@ -171,6 +171,38 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Ricerca senza posizione",
                 "La ricerca di Windows non usa la posizione del PC nei risultati.",
             ),
+            TweakId::GpuScheduling => (
+                "Programmazione GPU con accelerazione hardware",
+                "La scheda video gestisce da sola la propria memoria: può ridurre il ritardo nei giochi. Funziona solo se la scheda e il driver la supportano. È lo stesso interruttore di Impostazioni › Schermo › Grafica. Serve un riavvio.",
+            ),
+            TweakId::UsbSuspend => (
+                "USB sempre attive",
+                "Con il PC in corrente, Windows non sospende più mouse, tastiere, cuffie e altri dispositivi USB per risparmiare energia. Risolve scatti e disconnessioni. A batteria non cambia nulla.",
+            ),
+            TweakId::PciePower => (
+                "Scheda video e SSD senza risparmio energetico",
+                "Con il PC in corrente, il collegamento PCI Express non va più a riposo: risposta più pronta, un po' di consumo in più. A batteria non cambia nulla.",
+            ),
+            TweakId::DiskSleep => (
+                "Dischi sempre pronti",
+                "Con il PC in corrente, i dischi meccanici non si fermano dopo 20 minuti: niente attesa quando li riapri. Con i soli SSD la differenza non si nota.",
+            ),
+            TweakId::WifiPower => (
+                "Wi-Fi alla massima potenza",
+                "Con il PC in corrente, la scheda Wi-Fi non risparmia energia: connessione più stabile e meno ritardo. A batteria non cambia nulla.",
+            ),
+            TweakId::PowerThrottling => (
+                "Programmi in secondo piano senza freni",
+                "Windows non rallenta più i programmi in secondo piano per risparmiare energia. Utile su un PC fisso; su un portatile la batteria dura meno. Serve un riavvio.",
+            ),
+            TweakId::FastStartup => (
+                "Avvio rapido spento",
+                "Quando spegni, il PC si spegne davvero e riparte da zero: risolve driver e aggiornamenti che restano a metà. L'accensione può durare qualche secondo in più.",
+            ),
+            TweakId::LocalNames => (
+                "Niente richieste di nomi alla rete locale",
+                "Windows non chiede più a tutti i PC della rete chi ha un certo nome (LLMNR): su una rete pubblica qualcuno può rispondere al posto di quello vero. Qualche vecchio dispositivo di casa può non trovarsi più per nome. Serve un riavvio.",
+            ),
         },
         Language::En => match id {
             TweakId::GameMode => (
@@ -277,6 +309,38 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Search without location",
                 "Windows Search does not use the PC's location in its results.",
             ),
+            TweakId::GpuScheduling => (
+                "Hardware-accelerated GPU scheduling",
+                "The graphics card manages its own memory: it can reduce delay in games. It works only if the card and the driver support it. It is the same switch as Settings › Display › Graphics. Needs a restart.",
+            ),
+            TweakId::UsbSuspend => (
+                "USB always awake",
+                "While the PC is plugged in, Windows no longer suspends mice, keyboards, headsets and other USB devices to save power. It fixes stutters and disconnections. On battery nothing changes.",
+            ),
+            TweakId::PciePower => (
+                "Graphics card and SSD without power saving",
+                "While the PC is plugged in, the PCI Express link no longer rests: quicker response, slightly more power used. On battery nothing changes.",
+            ),
+            TweakId::DiskSleep => (
+                "Disks always ready",
+                "While the PC is plugged in, hard drives no longer stop after 20 minutes: no wait when you open them again. With SSDs only you won't notice a difference.",
+            ),
+            TweakId::WifiPower => (
+                "Wi-Fi at full power",
+                "While the PC is plugged in, the Wi-Fi card doesn't save power: steadier connection and less delay. On battery nothing changes.",
+            ),
+            TweakId::PowerThrottling => (
+                "Background programs at full speed",
+                "Windows no longer slows down background programs to save power. Useful on a desktop; on a laptop the battery lasts less. Needs a restart.",
+            ),
+            TweakId::FastStartup => (
+                "Fast startup off",
+                "When you shut down, the PC really shuts down and starts from scratch: it fixes drivers and updates left halfway. Turning on may take a few seconds more.",
+            ),
+            TweakId::LocalNames => (
+                "No name requests to the local network",
+                "Windows no longer asks every PC on the network who has a given name (LLMNR): on a public network someone can answer in place of the real one. Some old home devices may no longer be found by name. Needs a restart.",
+            ),
         },
     }
 }
@@ -309,6 +373,14 @@ pub fn tweak_icon(id: TweakId) -> IconName {
         TweakId::IndexOnBattery => IconName::BatteryLow,
         TweakId::RemovableIndexing => IconName::Usb,
         TweakId::SearchLocation => IconName::MapPinOff,
+        TweakId::GpuScheduling => IconName::Gpu,
+        TweakId::UsbSuspend => IconName::Usb,
+        TweakId::PciePower => IconName::CircuitBoard,
+        TweakId::DiskSleep => IconName::HardDrive,
+        TweakId::WifiPower => IconName::Wifi,
+        TweakId::PowerThrottling => IconName::Gauge,
+        TweakId::FastStartup => IconName::Power,
+        TweakId::LocalNames => IconName::Radio,
     }
 }
 
@@ -462,29 +534,17 @@ fn on_counts(rows: &[Row]) -> (usize, usize) {
 
 /// Section of the page an optimization sits in (`Tr::opt_sections`).
 fn section_of(id: TweakId) -> usize {
-    match id {
-        TweakId::GameMode
-        | TweakId::GameDvr
-        | TweakId::PointerPrecision
-        | TweakId::AccessibilityHotkeys
-        | TweakId::CallDucking => 0,
-        TweakId::StartupDelay
-        | TweakId::MenuDelay
-        | TweakId::WindowAnimations
-        | TweakId::Transparency
-        | TweakId::AeroShake
-        | TweakId::ClassicContextMenu => 1,
-        TweakId::AdsSuggestions
-        | TweakId::SearchHighlights
-        | TweakId::ActivityHistory
-        | TweakId::OfficeTelemetry
-        | TweakId::RemoteAssistance => 2,
-        TweakId::FileExtensions
-        | TweakId::HiddenFiles
-        | TweakId::StorageSense
-        | TweakId::LongPaths => 3,
-        TweakId::SearchLocation | TweakId::IndexOnBattery | TweakId::RemovableIndexing => 4,
-        TweakId::DeferFeatureUpdates | TweakId::ActiveHours | TweakId::UpdateSharing => 5,
+    id.category() as usize
+}
+
+pub fn category_icon(category: TweakCategory) -> IconName {
+    match category {
+        TweakCategory::Graphics => IconName::Gamepad2,
+        TweakCategory::Hardware => IconName::Mouse,
+        TweakCategory::Power => IconName::Zap,
+        TweakCategory::Network => IconName::Globe,
+        TweakCategory::Windows => IconName::AppWindow,
+        TweakCategory::Privacy => IconName::Shield,
     }
 }
 
@@ -709,10 +769,22 @@ pub fn render(
         cx.defer(move |cx| settings_store::note_changed_elsewhere(cx, &changed));
     }
     let filter = view.filter_in(mode);
+    // A search that lands on another group shows every group again.
+    if let Some(target) = app.optimize.scroll_to
+        && view.category.is_some_and(|category| category != target.category())
+    {
+        cx.defer(|cx| settings_store::save_view(cx, |s| s.optimize.category = None));
+    }
+    let every = rows;
+    let rows: Vec<Row> = every
+        .iter()
+        .filter(|row| view.category.is_none_or(|category| row.id.category() == category))
+        .cloned()
+        .collect();
     let layout = s.optimize_layout;
 
     // Also when only administrator tweaks were applied (they are not in the journal).
-    let restore_all = rows.iter().any(Row::by_afla).then(|| {
+    let restore_all = every.iter().any(Row::by_afla).then(|| {
         button(
             "tweaks-restore-all",
             tr.opt_restore_all,
@@ -743,9 +815,9 @@ pub fn render(
                 .children(restore_all),
         )
         .child(notice_banner(notice(cx), &p))
-        .child(apply_panel(app, &rows, &journal, s, tr, ui, cx));
+        .child(apply_panel(app, &every, &journal, s, tr, ui, cx));
 
-    let bar = sticky_bar(app, &rows, filter, layout, s, tr, ui, cx);
+    let bar = sticky_bar(app, &rows, &every, filter, layout, s, tr, ui, cx);
 
     // A search that lands on an optimization shows it whatever the filter.
     let highlighted = |row: &Row| app.highlight.as_deref() == Some(highlight_key(row.id).as_str());
@@ -809,6 +881,11 @@ pub fn render(
             .px(size_px(6.))
             .gap(size_px(10.))
             .items_center()
+            .child(
+                Icon::new(category_icon(TweakCategory::ALL[section]))
+                    .size(size_px(15.))
+                    .text_color(p.red_text),
+            )
             .child(eyebrow(name, &p))
             .child(
                 div()
@@ -1194,6 +1271,7 @@ fn apply_panel(
 fn sticky_bar(
     app: &AflaApp,
     rows: &[Row],
+    every: &[Row],
     filter: TweakFilter,
     layout: ViewLayout,
     s: Settings,
@@ -1335,6 +1413,28 @@ fn sticky_bar(
         cx,
     );
 
+    let mut groups = vec![(
+        None,
+        SharedString::from(tr.opt_every_category),
+        IconName::LayoutGrid,
+        every.len(),
+    )];
+    for (category, name) in TweakCategory::ALL.into_iter().zip(tr.opt_sections) {
+        let count = every
+            .iter()
+            .filter(|row| row.id.category() == category)
+            .count();
+        groups.push((Some(category), name.into(), category_icon(category), count));
+    }
+    let groups = segmented_with_counts(
+        "opt-category",
+        groups,
+        s.optimize.category,
+        ui,
+        cx,
+        |category, cx| settings_store::save_view(cx, |s| s.optimize.category = category),
+    );
+
     h_flex()
         .w_full()
         .flex_wrap()
@@ -1342,6 +1442,7 @@ fn sticky_bar(
         .gap(size_px(10.))
         .py(size_px(10.))
         .bg(p.background)
+        .child(h_flex().w_full().child(groups))
         .child(filters)
         .child(div().flex_1())
         .children(pending)
@@ -2928,37 +3029,37 @@ mod tests {
         // One optimization in each of the six sections, in order.
         let rows = [
             row(TweakId::GameMode, Ok(true), false),
-            row(TweakId::StartupDelay, Ok(false), false),
-            row(TweakId::AdsSuggestions, Ok(true), true),
+            row(TweakId::PointerPrecision, Ok(false), false),
+            row(TweakId::IndexOnBattery, Ok(true), true),
+            row(TweakId::UpdateSharing, Ok(false), false),
             row(TweakId::FileExtensions, Ok(false), false),
-            row(TweakId::IndexOnBattery, Ok(false), false),
-            row(TweakId::ActiveHours, Ok(true), false),
+            row(TweakId::SearchLocation, Ok(true), false),
         ];
         let block = |rows: &[Row], filter, target| scroll_block(rows, filter, UiMode::Pro, target);
         // After the top and the filter bar, the fifth section.
         assert_eq!(
-            block(&rows, TweakFilter::All, TweakId::IndexOnBattery),
+            block(&rows, TweakFilter::All, TweakId::FileExtensions),
             Some(6)
         );
         assert_eq!(block(&rows, TweakFilter::All, TweakId::GameMode), Some(2));
         // The sections the filter empties are not drawn; the target's own is,
         // even if the filter alone would hide it.
         assert_eq!(
-            block(&rows, TweakFilter::ByAfla, TweakId::IndexOnBattery),
+            block(&rows, TweakFilter::ByAfla, TweakId::FileExtensions),
             Some(3)
         );
         assert_eq!(
-            block(&rows, TweakFilter::Reverted, TweakId::IndexOnBattery),
+            block(&rows, TweakFilter::Reverted, TweakId::FileExtensions),
             Some(2)
         );
         // A section with no optimization in this mode is not drawn either.
         let fewer: Vec<Row> = rows
             .iter()
-            .filter(|row| row.id != TweakId::StartupDelay)
+            .filter(|row| row.id != TweakId::PointerPrecision)
             .cloned()
             .collect();
         assert_eq!(
-            block(&fewer, TweakFilter::All, TweakId::IndexOnBattery),
+            block(&fewer, TweakFilter::All, TweakId::FileExtensions),
             Some(5)
         );
         // Not on the page (a Pro one in Base mode): no scrolling.

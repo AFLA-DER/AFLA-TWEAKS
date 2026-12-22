@@ -63,10 +63,26 @@ pub enum TweakId {
     RemovableIndexing,
     /// Search does not use the location.
     SearchLocation,
+    /// Hardware-accelerated GPU scheduling on.
+    GpuScheduling,
+    /// USB devices are never suspended while plugged in.
+    UsbSuspend,
+    /// The PCI Express link stays awake while plugged in.
+    PciePower,
+    /// Disks never stop by themselves while plugged in.
+    DiskSleep,
+    /// The Wi-Fi card at full power while plugged in.
+    WifiPower,
+    /// Windows no longer slows down background programs.
+    PowerThrottling,
+    /// Shutting down really shuts down (no Fast startup).
+    FastStartup,
+    /// No local name requests to the whole network (LLMNR).
+    LocalNames,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 26] = [
+    pub const ALL: [TweakId; 34] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -93,6 +109,14 @@ impl TweakId {
         TweakId::IndexOnBattery,
         TweakId::RemovableIndexing,
         TweakId::SearchLocation,
+        TweakId::GpuScheduling,
+        TweakId::UsbSuspend,
+        TweakId::PciePower,
+        TweakId::DiskSleep,
+        TweakId::WifiPower,
+        TweakId::PowerThrottling,
+        TweakId::FastStartup,
+        TweakId::LocalNames,
     ];
 
     pub fn key(self) -> &'static str {
@@ -123,6 +147,54 @@ impl TweakId {
             TweakId::IndexOnBattery => "index_on_battery",
             TweakId::RemovableIndexing => "removable_indexing",
             TweakId::SearchLocation => "search_location",
+            TweakId::GpuScheduling => "gpu_scheduling",
+            TweakId::UsbSuspend => "usb_suspend",
+            TweakId::PciePower => "pcie_power",
+            TweakId::DiskSleep => "disk_sleep",
+            TweakId::WifiPower => "wifi_power",
+            TweakId::PowerThrottling => "power_throttling",
+            TweakId::FastStartup => "fast_startup",
+            TweakId::LocalNames => "local_names",
+        }
+    }
+
+    /// The group of the page it is in.
+    pub fn category(self) -> TweakCategory {
+        match self {
+            TweakId::GameMode
+            | TweakId::GameDvr
+            | TweakId::GpuScheduling
+            | TweakId::WindowAnimations
+            | TweakId::Transparency => TweakCategory::Graphics,
+            TweakId::PointerPrecision
+            | TweakId::AccessibilityHotkeys
+            | TweakId::CallDucking
+            | TweakId::UsbSuspend => TweakCategory::Hardware,
+            TweakId::PciePower
+            | TweakId::DiskSleep
+            | TweakId::PowerThrottling
+            | TweakId::FastStartup
+            | TweakId::IndexOnBattery => TweakCategory::Power,
+            TweakId::WifiPower
+            | TweakId::UpdateSharing
+            | TweakId::LocalNames
+            | TweakId::RemoteAssistance => TweakCategory::Network,
+            TweakId::StartupDelay
+            | TweakId::MenuDelay
+            | TweakId::AeroShake
+            | TweakId::ClassicContextMenu
+            | TweakId::FileExtensions
+            | TweakId::HiddenFiles
+            | TweakId::LongPaths
+            | TweakId::StorageSense
+            | TweakId::RemovableIndexing
+            | TweakId::DeferFeatureUpdates
+            | TweakId::ActiveHours => TweakCategory::Windows,
+            TweakId::AdsSuggestions
+            | TweakId::SearchHighlights
+            | TweakId::ActivityHistory
+            | TweakId::OfficeTelemetry
+            | TweakId::SearchLocation => TweakCategory::Privacy,
         }
     }
 
@@ -140,6 +212,34 @@ impl TweakId {
     pub fn pro_only(self) -> bool {
         catalog(self).is_some_and(|tweak| tweak.pro_only)
     }
+}
+
+/// The groups of the Optimization page, in its order (the author's request
+/// of 22/12/2026).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TweakCategory {
+    /// Games, graphics card and window effects.
+    Graphics,
+    /// Mouse, keyboard, audio and USB.
+    Hardware,
+    Power,
+    Network,
+    /// Menus, File Explorer, search and updates.
+    Windows,
+    Privacy,
+}
+
+impl TweakCategory {
+    /// In the order of the enum.
+    pub const ALL: [Self; 6] = [
+        Self::Graphics,
+        Self::Hardware,
+        Self::Power,
+        Self::Network,
+        Self::Windows,
+        Self::Privacy,
+    ];
 }
 
 // ---------------------------------------------------------------- Catalog
@@ -189,6 +289,16 @@ pub enum SystemParam {
     /// SPI_SETMOUSE: two thresholds and the acceleration; on while the
     /// acceleration is the one of `on`.
     Mouse { on: [i32; 3], off: [i32; 3] },
+    /// A setting of the power plan in use, only for when the PC is plugged in
+    /// (on battery nothing changes). Saved as `SavedValue::Power`.
+    PluggedIn {
+        /// As `powercfg` names it, for the technical line.
+        name: &'static str,
+        group: u128,
+        setting: u128,
+        on: u32,
+        off: u32,
+    },
 }
 
 /// A tweak made only of registry writes, run by one generic engine.
@@ -268,7 +378,7 @@ const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
 /// off by deleting the value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 26] = [
+pub const CATALOG: [CatalogTweak; 34] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -637,7 +747,124 @@ pub const CATALOG: [CatalogTweak; 26] = [
         params: &[],
         undo_deletes_key: None,
     },
+    CatalogTweak {
+        id: TweakId::GpuScheduling,
+        risk: Risk::Medium,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // The switch of Settings › Display › Graphics: 2 on, 1 off.
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+            "HwSchMode",
+            2,
+            Some(1),
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::PowerThrottling,
+        risk: Risk::Medium,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // The policy "Turn off Power Throttling" (Power.admx) writes here.
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling",
+            "PowerThrottlingOff",
+            1,
+            None,
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::FastStartup,
+        risk: Risk::Medium,
+        effect: Effect::Now,
+        pro_only: true,
+        // The switch of Control Panel › Power Options; Windows' choice is 1.
+        ops: &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Power",
+            "HiberbootEnabled",
+            0,
+            Some(1),
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::LocalNames,
+        risk: Risk::Medium,
+        effect: Effect::NextRestart,
+        pro_only: true,
+        // The policy "Turn off multicast name resolution" (DnsClient.admx).
+        ops: &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient",
+            "EnableMulticast",
+            0,
+            None,
+        )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    // The power plan's own settings (Microsoft Learn, power policy settings).
+    plugged_in(
+        TweakId::UsbSuspend,
+        &[SystemParam::PluggedIn {
+            name: "USB selective suspend",
+            group: 0x2a737441_1930_4402_8d77_b2bebba308a3,
+            setting: 0x48e6b7a6_50f5_4782_a5d4_53bb8f07e226,
+            on: 0,
+            off: 1,
+        }],
+    ),
+    plugged_in(
+        TweakId::PciePower,
+        &[SystemParam::PluggedIn {
+            name: "PCI Express link state power management",
+            group: 0x501a4d13_42af_4429_9fd1_a8218c268e20,
+            setting: 0xee12f906_d277_404b_b6da_e5fa1a576df5,
+            on: 0,
+            off: 1,
+        }],
+    ),
+    plugged_in(
+        TweakId::DiskSleep,
+        &[SystemParam::PluggedIn {
+            name: "Turn off hard disk after",
+            group: 0x0012ee47_9041_4b5d_9b77_535fba8b1442,
+            setting: 0x6738e2c4_e8a5_4a42_b16a_e040e769756e,
+            on: 0,
+            // Windows' own choice: 20 minutes.
+            off: 1200,
+        }],
+    ),
+    plugged_in(
+        TweakId::WifiPower,
+        &[SystemParam::PluggedIn {
+            name: "Wireless adapter power saving mode",
+            group: 0x19cbb8fa_5279_450e_9fac_8a3d5fedd0c1,
+            setting: 0x12bbebe6_58d6_4636_95bb_3217ef867c1a,
+            on: 0,
+            // Low power saving, the closest to Windows' own choice.
+            off: 1,
+        }],
+    ),
 ];
+
+/// A tweak that is one setting of the power plan: no administrator (Windows
+/// lets every user change the plan), and only while plugged in.
+const fn plugged_in(id: TweakId, params: &'static [SystemParam]) -> CatalogTweak {
+    CatalogTweak {
+        id,
+        risk: Risk::Low,
+        effect: Effect::Now,
+        pro_only: false,
+        ops: &[],
+        params,
+        undo_deletes_key: None,
+    }
+}
 
 /// The description of a tweak, for the engine in `afla_system::tweaks`.
 pub fn catalog(id: TweakId) -> Option<&'static CatalogTweak> {
@@ -684,6 +911,7 @@ impl SystemParam {
                 *value == i64::from(*on)
             }
             (SystemParam::Mouse { on, .. }, SavedValue::Mouse { values }) => values[2] == on[2],
+            (SystemParam::PluggedIn { on, .. }, SavedValue::Power { value, .. }) => value == on,
             _ => false,
         }
     }
@@ -695,6 +923,9 @@ impl SystemParam {
             SystemParam::MinAnimate { on, .. } => format!("SPI_SETANIMATION · iMinAnimate = {on}"),
             SystemParam::Mouse { on, .. } => {
                 format!("SPI_SETMOUSE = {}, {}, {}", on[0], on[1], on[2])
+            }
+            SystemParam::PluggedIn { name, on, .. } => {
+                format!("PowerWriteACValueIndex · {name} = {on}")
             }
         }
     }
@@ -764,10 +995,11 @@ impl CatalogTweak {
                 RegKind::Str(value) => format!("{name} = \"{value}\" (REG_SZ)"),
             });
         }
-        if !self.params.is_empty() {
+        let power = |param: &SystemParam| matches!(param, SystemParam::PluggedIn { .. });
+        if self.params.iter().any(|param| !power(param)) {
             parts.push("SystemParametersInfo".to_string());
-            parts.extend(self.params.iter().map(SystemParam::technical));
         }
+        parts.extend(self.params.iter().map(SystemParam::technical));
         if let Some(key) = self.undo_deletes_key {
             parts.push(format!(r"undo: delete HKCU\{key} if it was not there"));
         }
@@ -925,6 +1157,9 @@ pub enum SavedValue {
     Number { value: i64 },
     /// The three mouse acceleration values.
     Mouse { values: [i32; 3] },
+    /// A setting of a power plan, and which plan it was read from: undo
+    /// writes there even if another plan is in use by then.
+    Power { plan: String, value: u32 },
     /// A registry text; `None` means the value did not exist.
     Str { value: Option<String> },
     /// Whether a registry key existed before the tweak created it.
@@ -1418,7 +1653,7 @@ mod tests {
     #[test]
     fn administrator_tweaks_are_pro_only_and_at_least_medium() {
         let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
-        assert_eq!(admin.len(), 10);
+        assert_eq!(admin.len(), 14);
         for tweak in admin {
             assert!(tweak.pro_only, "{:?}", tweak.id);
             assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);
@@ -1517,5 +1752,34 @@ mod tests {
     #[test]
     fn broken_file_gives_empty_journal() {
         assert_eq!(TweakJournal::from_json("{"), TweakJournal::default());
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::*;
+
+    #[test]
+    fn every_category_has_its_place_and_some_tweaks() {
+        for (place, category) in TweakCategory::ALL.into_iter().enumerate() {
+            assert_eq!(category as usize, place);
+            let count = TweakId::ALL
+                .iter()
+                .filter(|id| id.category() == category)
+                .count();
+            assert!(count >= 4, "{category:?}: {count}");
+        }
+    }
+
+    #[test]
+    fn a_plan_setting_is_on_only_with_its_own_value() {
+        let param = catalog(TweakId::DiskSleep).unwrap().params[0];
+        let saved = |value| SavedValue::Power {
+            plan: "0".into(),
+            value,
+        };
+        assert!(param.is_on(&saved(0)));
+        assert!(!param.is_on(&saved(1200)));
+        assert!(!param.is_on(&SavedValue::Number { value: 0 }));
     }
 }
