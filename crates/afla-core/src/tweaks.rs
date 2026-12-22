@@ -88,10 +88,12 @@ pub enum TweakId {
     OverlayPlanes,
     /// No hibernation, and no file for it on the system drive.
     Hibernation,
+    /// The arrow on the icons of shortcuts hidden, for every user.
+    ShortcutArrow,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 38] = [
+    pub const ALL: [TweakId; 39] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -130,6 +132,7 @@ impl TweakId {
         TweakId::TcpDelays,
         TweakId::OverlayPlanes,
         TweakId::Hibernation,
+        TweakId::ShortcutArrow,
     ];
 
     pub fn key(self) -> &'static str {
@@ -172,6 +175,7 @@ impl TweakId {
             TweakId::TcpDelays => "tcp_delays",
             TweakId::OverlayPlanes => "overlay_planes",
             TweakId::Hibernation => "hibernation",
+            TweakId::ShortcutArrow => "shortcut_arrow",
         }
     }
 
@@ -206,6 +210,7 @@ impl TweakId {
             | TweakId::ClassicContextMenu
             | TweakId::FileExtensions
             | TweakId::HiddenFiles
+            | TweakId::ShortcutArrow
             | TweakId::LongPaths
             | TweakId::StorageSense
             | TweakId::RemovableIndexing
@@ -404,7 +409,7 @@ const TCP_CARD: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Inte
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
 /// off by deleting the value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 38] = [
+pub const CATALOG: [CatalogTweak; 39] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -895,6 +900,23 @@ pub const CATALOG: [CatalogTweak; 38] = [
             0,
             Some(1),
         )],
+        params: &[],
+        undo_deletes_key: None,
+    },
+    CatalogTweak {
+        id: TweakId::ShortcutArrow,
+        risk: Risk::Medium,
+        effect: Effect::ExplorerRestart,
+        pro_only: true,
+        // Icon 29 is the arrow over a shortcut; the 50th of shell32 is empty.
+        ops: &[RegOp {
+            root: Root::Machine,
+            path: r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons",
+            name: "29",
+            on: RegKind::Str(r"%windir%\System32\shell32.dll,-50"),
+            off: None,
+            absent_is_on: false,
+        }],
         params: &[],
         undo_deletes_key: None,
     },
@@ -1752,7 +1774,7 @@ mod tests {
     #[test]
     fn administrator_tweaks_are_pro_only_and_at_least_medium() {
         let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
-        assert_eq!(admin.len(), 18);
+        assert_eq!(admin.len(), 19);
         for tweak in admin {
             assert!(tweak.pro_only, "{:?}", tweak.id);
             assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);

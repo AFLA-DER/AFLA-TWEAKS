@@ -155,6 +155,10 @@ pub fn simple(id: TweakId, language: Language) -> &'static str {
             "Libera spazio sul disco. Su un portatile salva sempre il lavoro prima che finisca la batteria.",
             "Frees space on the disk. On a laptop, always save your work before the battery runs out.",
         ),
+        TweakId::ShortcutArrow => (
+            "Toglie la freccia dai collegamenti. Non è consigliato: non li distingui più dai file veri.",
+            "Removes the arrow from shortcuts. Not recommended: you can't tell them from real files.",
+        ),
     };
     match language {
         Language::It => it,

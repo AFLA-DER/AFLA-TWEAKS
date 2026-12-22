@@ -201,8 +201,13 @@ pub fn write_kit_to(dir: &Path, kit: &EmergencyKit) -> Result<(), String> {
     write("LEGGIMI.txt", readme().as_bytes())
 }
 
-/// The kit's own files, the ones [`write_kit_to`] writes.
-const KIT_FILES: [&str; 3] = ["valori.json", "ripristina.cmd", "LEGGIMI.txt"];
+/// The kit's own files: the ones [`write_kit_to`] writes, and the tasks'.
+const KIT_FILES: [&str; 4] = [
+    "valori.json",
+    "ripristina.cmd",
+    "LEGGIMI.txt",
+    crate::tasks::ORIGINALS,
+];
 
 /// The kit as the uninstaller sees it (PRD §6.13): readable without the
 /// administrator.
@@ -218,8 +223,9 @@ pub struct KitState {
 /// to put back.
 pub fn kit_state() -> Option<KitState> {
     let dir = kit_dir();
-    let text = std::fs::read_to_string(dir.join(KIT_FILES[0])).ok()?;
-    let changes = EmergencyKit::from_json(&text).entries.len();
+    let text = std::fs::read_to_string(dir.join(KIT_FILES[0])).unwrap_or_default();
+    let changes =
+        EmergencyKit::from_json(&text).entries.len() + crate::tasks::originals(&dir).len();
     let bytes = KIT_FILES
         .iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
@@ -229,8 +235,8 @@ pub fn kit_state() -> Option<KitState> {
 }
 
 /// Deletes the kit's own files from [`kit_dir`], then the folder if nothing
-/// else is in it. The log of the administrator's changes stays, and with it
-/// the folder. Needs the administrator (the folder is theirs).
+/// else is in it. The log of the administrator's changes and the copies of
+/// the event logs stay, and with them the folder. Needs the administrator (the folder is theirs).
 pub fn remove_kit() -> Result<(), String> {
     let dir = kit_dir();
     for name in KIT_FILES {

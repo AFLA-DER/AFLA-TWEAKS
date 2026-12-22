@@ -18,6 +18,7 @@
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport};
 use afla_core::drivers::UpdateRef;
+use afla_core::events::LogChoice;
 use afla_core::network::DnsChoice;
 use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
@@ -182,6 +183,96 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             let body = match result {
                 Ok(point) => serde_json::json!({ "ok": true, "restore_point": point }),
                 Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
+        // The security log, which only administrators read: the question is
+        // made here from its fields, never taken as a text.
+        Some("security_events") => {
+            let field = |name: &str| request.get(name).cloned().unwrap_or_default();
+            let question = (|| {
+                afla_core::events::query(
+                    serde_json::from_value(field("levels")).ok()?,
+                    serde_json::from_value(field("period")).ok()?,
+                    field("ids").as_str()?,
+                )
+            })();
+            let count = field("count").as_u64().unwrap_or(0).min(8_000) as usize;
+            let log = LogChoice::Security.source();
+            let result = question
+                .ok_or_else(|| "incomplete request".to_string())
+                .and_then(|question| crate::events::read(&log, &question, count));
+            let body = match result {
+                Ok(events) => serde_json::json!({ "ok": true, "events": events }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        Some("security_event") => {
+            let event = afla_core::events::Event {
+                record: request.get("record").and_then(|r| r.as_u64()).unwrap_or(0),
+                source: (request.get("source").and_then(|s| s.as_str()))
+                    .unwrap_or_default()
+                    .to_string(),
+                ..Default::default()
+            };
+            let body = match crate::events::detail(&LogChoice::Security.source(), &event) {
+                Ok(detail) => serde_json::json!({ "ok": true, "detail": detail }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // Only a log this PC has, never the security one; the copy goes where
+        // the app keeps them, not where the message says.
+        Some(kind @ ("log_clear" | "log_set")) => {
+            let log = request.get("log").and_then(|log| log.as_str());
+            let log = log.unwrap_or_default();
+            let mut copy = None;
+            let result = if kind == "log_clear" {
+                let path = crate::events::copy_path(&admin.kit_dir, log, now_ms() / 1000);
+                crate::recovery::secure_folder(&admin.kit_dir)
+                    .and_then(|()| {
+                        crate::recovery::secure_folder(&admin.kit_dir.join(crate::events::COPIES))
+                    })
+                    .and_then(|()| crate::events::clear(log, &path))
+                    .inspect(|()| copy = Some(path.display().to_string()))
+            } else {
+                let on = request.get("on").and_then(|on| on.as_bool());
+                let max = request.get("max_bytes").and_then(|max| max.as_u64());
+                crate::events::set_log(log, on, max)
+            };
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true, "copy": copy }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // Only the path of a task Windows has: nothing else of the message
+        // reaches Task Scheduler.
+        Some(kind @ ("task_set" | "task_restore" | "task_run")) => {
+            let path = request.get("path").and_then(|path| path.as_str());
+            let path = path.unwrap_or_default();
+            let flag = |name: &str| request.get(name).and_then(|flag| flag.as_bool());
+            let result = match (kind, flag("on"), flag("run")) {
+                ("task_set", Some(on), _) => {
+                    crate::tasks::set_enabled(&admin.kit_dir, path, Some(on))
+                }
+                ("task_restore", ..) => crate::tasks::set_enabled(&admin.kit_dir, path, None),
+                ("task_run", _, Some(true)) => crate::tasks::run(path),
+                ("task_run", _, Some(false)) => crate::tasks::stop(path),
+                _ => Err("incomplete request".into()),
+            };
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
             };
             (body, false)
         }
@@ -391,6 +482,41 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|ids| ids.as_array())
             .map_or(0, Vec::len)
             .into(),
+        "log_clear" | "log_set" => {
+            let log: String = request
+                .get("log")?
+                .as_str()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect();
+            let size = request.get("max_bytes").and_then(|max| max.as_u64());
+            let change = match (kind, request.get("on").and_then(|on| on.as_bool()), size) {
+                ("log_clear", ..) => "clear".to_string(),
+                (_, Some(true), _) => "on".to_string(),
+                (_, Some(false), _) => "off".to_string(),
+                (_, _, size) => format!("{} bytes", size.unwrap_or(0)),
+            };
+            format!("{log} ({change})").into()
+        }
+        "task_set" | "task_restore" | "task_run" => {
+            let path: String = request
+                .get("path")?
+                .as_str()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect();
+            let flag = |name: &str| request.get(name).and_then(|flag| flag.as_bool());
+            let change = match (flag("on"), flag("run")) {
+                (Some(true), _) => " (on)",
+                (Some(false), _) => " (off)",
+                (_, Some(true)) => " (start)",
+                (_, Some(false)) => " (stop)",
+                _ => "",
+            };
+            format!("{path}{change}").into()
+        }
         "service_set" | "service_restore" | "service_run" => {
             let field = |name: &str| request.get(name)?.as_str().map(str::to_string);
             let change = match request.get("run").and_then(|run| run.as_bool()) {
@@ -3125,6 +3251,49 @@ mod audit_tests {
         assert!(line(r#"{"kind":"ping"}"#, "{}").is_none());
         // An id outside the catalog changed nothing.
         assert!(line(r#"{"kind":"apply_tweak","tweak_id":"nope"}"#, "{}").is_none());
+    }
+
+    #[test]
+    fn tasks_and_logs_say_what_changed() {
+        let what = |request: &str| line(request, r#"{"ok":true}"#).unwrap()["what"].clone();
+        assert_eq!(
+            what(r#"{"kind":"task_set","path":"\\A","on":false}"#),
+            r"\A (off)"
+        );
+        assert_eq!(
+            what(r#"{"kind":"task_run","path":"\\A","run":true}"#),
+            r"\A (start)"
+        );
+        assert_eq!(what(r#"{"kind":"task_restore","path":"\\A"}"#), r"\A");
+        assert_eq!(
+            what(r#"{"kind":"log_clear","log":"System"}"#),
+            "System (clear)"
+        );
+        assert_eq!(what(r#"{"kind":"log_set","log":"X","on":true}"#), "X (on)");
+        assert!(line(r#"{"kind":"security_events"}"#, "{}").is_none());
+    }
+
+    /// Nothing changes: each is refused before Windows is asked, or for a
+    /// name Windows doesn't have.
+    #[test]
+    fn incomplete_or_unknown_tasks_and_logs_are_refused() {
+        let kit = std::env::temp_dir().join(format!("afla-refused-{}", std::process::id()));
+        let mut admin = super::AdminTweaks::new("S-1-5-21-0", kit.clone());
+        for request in [
+            r#"{"kind":"task_set","path":"\\no such task"}"#,
+            r#"{"kind":"task_set","path":"\\no such task","on":false}"#,
+            r#"{"kind":"task_restore","path":"\\no such task"}"#,
+            r#"{"kind":"task_run","path":"\\no such task","run":true}"#,
+            r#"{"kind":"log_set","log":"no such log","on":true}"#,
+            r#"{"kind":"log_set","log":"Security","max_bytes":1048576}"#,
+            r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
+        ] {
+            let (reply, ending) = super::answer(1, request, &mut admin);
+            let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["ok"], false, "{request}");
+            assert!(!ending);
+        }
+        assert!(!kit.exists());
     }
 
     #[test]

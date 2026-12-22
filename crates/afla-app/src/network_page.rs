@@ -10,6 +10,7 @@ use std::time::Duration;
 use afla_core::log::LogTag;
 use afla_core::network::{
     Advice, DnsChoice, DnsTime, Link, Medium, PUBLIC_DNS, Report, advice, bufferbloat_grade,
+    dns_in_use, dns_to_compare,
 };
 use afla_core::settings::{InternetUse, Settings, UiMode};
 use afla_core::tweaks::{TweakCategory, TweakFilter};
@@ -85,7 +86,7 @@ fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     crate::app::dev_env("AFLA_DEV_DNS").and_then(|name| DnsChoice::from_key(&name));
             }
             for dns in state.report.iter_mut().flat_map(|report| &mut report.dns) {
-                dns.in_use = link.dns.contains(&dns.address);
+                dns.in_use = dns_in_use(dns.address, &link.dns);
             }
             state.changed = changed;
             state.link = Some(link);
@@ -547,15 +548,12 @@ fn dns_rows(report: Option<&Report>, in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
     if let Some(report) = report {
         return report.dns.clone();
     }
-    let public = PUBLIC_DNS.iter().map(|server| server.address);
-    in_use
-        .iter()
-        .copied()
-        .chain(public.filter(|address| !in_use.contains(address)))
+    dns_to_compare(in_use)
+        .into_iter()
         .map(|address| DnsTime {
             address,
             ms: None,
-            in_use: in_use.contains(&address),
+            in_use: dns_in_use(address, in_use),
         })
         .collect()
 }
@@ -604,12 +602,9 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         let known = PUBLIC_DNS
             .iter()
             .find(|server| server.address == dns.address);
-        // Not one the test found silent, nor the one already first.
-        let offered = known.filter(|_| {
-            can_change
-                && (report.is_none() || dns.ms.is_some())
-                && in_use.first() != Some(&dns.address)
-        });
+        // Not one the test found silent, nor the one in use.
+        let offered =
+            known.filter(|_| can_change && (report.is_none() || dns.ms.is_some()) && !dns.in_use);
         let action = if pro {
             offered.map(|server| {
                 small_button(

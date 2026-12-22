@@ -79,9 +79,9 @@ $cases = New-Object System.Collections.Generic.List[object]
 function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
     $cases.Add([pscustomobject]@{ Name = $name; Data = $data; Vars = $vars })
 }
-$pages = 'dashboard', 'monitor', 'processes', 'startup', 'services', 'tasks', 'cleaner',
-    'storage', 'optimize', 'power', 'personalize', 'debloat', 'network', 'programs',
-    'diagnostics', 'hardware', 'backup', 'logs', 'settings'
+$pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
+    'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'downloads',
+    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'account', 'home', 'downloads', 'backup', 'shortcuts', 'accessibility',
     'permissions', 'about'
@@ -125,7 +125,7 @@ Add-Case 'base menu' $base @{ AFLA_DEV_PAGE = 'optimize' }
 Add-Case 'base home' $base @{ AFLA_DEV_PAGE = 'dashboard' }
 Add-Case 'base floating menu' $base @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_MENU_OPEN = '1' }
 Add-Case 'base top menu' $baseTop @{ AFLA_DEV_PAGE = 'optimize' }
-Add-Case 'base top menu, coming soon open' $baseTop @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TOP_OPEN = 'upcoming' }
+Add-Case 'base top menu, a section open' $baseTop @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TOP_OPEN = 'problems' }
 Add-Case 'base top icons' $baseRail @{ AFLA_DEV_PAGE = 'optimize' }
 # The hidden design catalog, in each preview theme and with the biggest text.
 foreach ($theme in 'dark', 'oled', 'light') {
@@ -145,6 +145,8 @@ foreach ($case in $cases) {
     $env:AFLA_DEV_DATA_DIR = $case.Data
     # The second screen: the author works on the first (their request, 1/12/2026).
     $env:AFLA_DEV_DISPLAY = '2'
+    # No administrator request and no console over the author's work.
+    $env:AFLA_DEV_NO_RESIDENT = '1'
     $env:AFLA_DEV_WINDOW_SIZE = '1280x800'
     foreach ($key in $case.Vars.Keys) { Set-Item -Path "env:$key" -Value $case.Vars[$key] }
     Remove-Item (Join-Path $case.Data 'window.json') -ErrorAction SilentlyContinue

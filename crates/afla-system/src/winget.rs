@@ -120,7 +120,8 @@ pub fn installed() -> Result<Vec<InstalledPackage>, WingetError> {
 /// Installs or updates `id` with WinGet (`silent`: no installer windows),
 /// telling `on_event` what WinGet shows: the download's percent and sizes,
 /// and when it works with no known end. Windows may ask for administrator
-/// rights, for installers that need them. Blocks until WinGet ends.
+/// rights, for installers that need them. Blocks until WinGet ends, or until
+/// `stop`: only while it downloads, never with an installer at work.
 ///
 /// WinGet draws its progress only in a console (into a pipe it prints none:
 /// the bar used to sit at 0% for the whole download), so it runs in a hidden
@@ -129,6 +130,7 @@ pub fn install(
     kind: InstallKind,
     id: &str,
     silent: bool,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     mut on_event: impl FnMut(InstallEvent),
 ) -> Result<(), WingetError> {
     let mut args = install_args(kind, id, silent);
@@ -146,7 +148,9 @@ pub fn install(
         .chain(args.iter().map(|arg| quoted(arg)))
         .collect::<Vec<_>>()
         .join(" ");
-    let code = match crate::console::run(&command_line, |piece| reader.feed(piece, &mut on_event)) {
+    let code = match crate::console::run(&command_line, stop, |piece| {
+        reader.feed(piece, &mut on_event)
+    }) {
         Ok(code) => code,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(WingetError::Missing);
@@ -258,6 +262,7 @@ mod tests {
             InstallKind::Install,
             "AFLA.Smoke.DoesNotExist",
             true,
+            Default::default(),
             |event| events.push(event),
         );
         let Err(WingetError::Failed(message)) = result else {

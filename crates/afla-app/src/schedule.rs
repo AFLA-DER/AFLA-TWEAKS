@@ -57,7 +57,6 @@ impl Global for MinimizedStart {}
 #[derive(Clone, Debug)]
 pub struct SchedDraft {
     pub auto: AutoUpdates,
-    pub speed: SpeedLimit,
     pub excluded: Vec<String>,
     /// The list to add a program to "never by themselves" is open.
     pub adding: bool,
@@ -618,9 +617,9 @@ impl AflaApp {
         // Whole hours show as hours.
         let before = auto.notice_before.unwrap_or(30);
         let hours = before >= 60 && before.is_multiple_of(60);
+        self.speed_draft = file(cx).speed;
         self.sched_panel = Some(SchedDraft {
             auto,
-            speed: file(cx).speed,
             excluded: file(cx).excluded.clone(),
             adding: false,
             notice_on: auto.notice_before.is_some(),
@@ -648,34 +647,64 @@ impl AflaApp {
             }
         });
         sync_tasks(cx);
+        self.save_speed(None, cx);
+        let saved = crate::i18n::tr(cx).sched_saved;
+        settings_store::set_notice(cx, saved, true);
+        cx.notify();
+    }
+
+    /// Whether the speed limit being set differs from the one in force.
+    pub(crate) fn speed_changed(&self, cx: &App) -> bool {
+        cap(self.speed_draft) != cap(file(cx).speed)
+    }
+
+    /// Saves the speed limit; with `done`, says so when it worked. Windows is
+    /// asked (with administrator rights) only when the cap itself changes; the
+    /// file keeps what Windows took.
+    pub(crate) fn save_speed(&mut self, done: Option<&'static str>, cx: &mut Context<Self>) {
         let tr = crate::i18n::tr(cx);
-        // Windows is asked (with administrator rights) only when the cap itself
-        // changes; the file keeps what Windows took.
-        let cap = |speed: SpeedLimit| speed.on.then(|| speed.kilobytes_per_second());
-        if cap(draft.speed) != cap(before.speed) && touches_windows() {
-            let wanted = cap(draft.speed);
-            let speed = draft.speed;
+        let speed = self.speed_draft;
+        if self.speed_changed(cx) && touches_windows() {
+            let wanted = cap(speed);
             let work = cx
                 .background_executor()
                 .spawn(async move { afla_system::schedule::set_download_cap(wanted) });
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |this, cx| {
                 let result = work.await;
-                cx.update(|cx| match result {
-                    Ok(()) => update_file(cx, |file| file.speed = speed),
-                    Err(error) => settings_store::set_notice(
-                        cx,
-                        tr.sched_limit_failed.replace("{error}", &error),
-                        false,
-                    ),
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(()) => {
+                            update_file(cx, |file| file.speed = speed);
+                            if let Some(done) = done {
+                                settings_store::set_notice(cx, done, true);
+                            }
+                        }
+                        Err(error) => {
+                            this.speed_draft = file(cx).speed;
+                            settings_store::set_notice(
+                                cx,
+                                tr.sched_limit_failed.replace("{error}", &error),
+                                false,
+                            );
+                        }
+                    }
+                    cx.notify();
                 });
             })
             .detach();
         } else {
-            update_file(cx, |file| file.speed = draft.speed);
+            update_file(cx, |file| file.speed = speed);
+            if let Some(done) = done {
+                settings_store::set_notice(cx, done, true);
+            }
         }
-        settings_store::set_notice(cx, tr.sched_saved, true);
         cx.notify();
     }
+}
+
+/// The cap as Windows takes it; `None`: no limit.
+fn cap(speed: SpeedLimit) -> Option<u32> {
+    speed.on.then(|| speed.kilobytes_per_second())
 }
 
 fn edit(app: &mut AflaApp, change: impl FnOnce(&mut SchedDraft), cx: &mut Context<AflaApp>) {
@@ -1191,7 +1220,7 @@ pub fn panel(
             .child(never_block),
     );
     if s.mode == UiMode::Pro {
-        body = body.child(speed_block(app, &draft, ui, tr, cx));
+        body = body.child(speed_block(app, ui, tr, cx));
     }
     let next = if !auto.enabled {
         tr.sched_off.to_string()
@@ -1266,15 +1295,11 @@ pub fn panel(
 }
 
 /// Pro: the download speed limit, its value and what Windows does with it.
-fn speed_block(
-    app: &AflaApp,
-    draft: &SchedDraft,
-    ui: &Ui,
-    tr: &'static Tr,
-    cx: &mut Context<AflaApp>,
-) -> Div {
+/// Shown in "Automatic updates", in Downloads and in Settings; the last two
+/// add their own "Apply" (`speed_card`).
+fn speed_block(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let speed = draft.speed;
+    let speed = app.speed_draft;
     let mut block = v_flex()
         .gap_3()
         .p_3()
@@ -1305,7 +1330,10 @@ fn speed_block(
                 .child(switch(
                     "sched-limit",
                     speed.on,
-                    |this, _, cx| edit(this, |draft| draft.speed.on = !draft.speed.on, cx),
+                    |this, _, cx| {
+                        this.speed_draft.on = !this.speed_draft.on;
+                        cx.notify();
+                    },
                     ui,
                     cx,
                 )),
@@ -1320,16 +1348,11 @@ fn speed_block(
                     30.,
                     p.surface,
                     Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        edit(
-                            this,
-                            |draft| {
-                                draft.speed.mbps = (i32::from(draft.speed.mbps) + by).clamp(
-                                    i32::from(SpeedLimit::MIN_MBPS),
-                                    i32::from(SpeedLimit::MAX_MBPS),
-                                ) as u16
-                            },
-                            cx,
-                        )
+                        this.speed_draft.mbps = (i32::from(this.speed_draft.mbps) + by).clamp(
+                            i32::from(SpeedLimit::MIN_MBPS),
+                            i32::from(SpeedLimit::MAX_MBPS),
+                        ) as u16;
+                        cx.notify();
                     }))),
                     ui,
                     cx,
@@ -1385,6 +1408,37 @@ impl AflaApp {
         });
         self.navigate(crate::pages::Page::Programs, cx);
     }
+}
+
+/// The speed limit with its own "Apply"; in Base, where it is.
+pub(crate) fn speed_card(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    use crate::i18n::downloads as text;
+    let at = crate::i18n::at(cx);
+    if s.mode == UiMode::Base {
+        return crate::widgets::feature_line(text::SPEED_PRO[at], &ui.p);
+    }
+    let block = speed_block(app, ui, tr, cx);
+    if !app.speed_changed(cx) {
+        return block;
+    }
+    block.child(h_flex().justify_end().child(button(
+        "speed-apply",
+        text::APPLY[at],
+        Some(IconName::Check),
+        ButtonKind::Primary,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            crate::sched_fields::take_typed_speed(this, cx);
+            this.save_speed(Some(text::SPEED_SAVED[at]), cx);
+        }),
+        ui,
+        cx,
+    )))
 }
 
 #[cfg(test)]

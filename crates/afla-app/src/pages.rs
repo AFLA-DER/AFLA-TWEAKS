@@ -1,4 +1,4 @@
-//! Every section of the app, including the ones still to be built.
+//! Every section of the app.
 
 use afla_core::settings::{Language, UiMode};
 use gpui_kit::assets::IconName;
@@ -8,65 +8,71 @@ pub enum Page {
     Dashboard,
     Monitor,
     Processes,
-    Services,
-    Tasks,
-    Cleaner,
-    Storage,
     Optimize,
     Power,
     Personalize,
-    Debloat,
-    Network,
+    Services,
+    Tasks,
     Programs,
+    Downloads,
+    Cleaner,
+    Storage,
+    /// The monitors: their refresh rate and resolution.
+    Hardware,
+    Drivers,
+    Network,
     Diagnostics,
     Repairs,
-    Hardware,
     Backup,
     Logs,
+    /// What is still to come.
+    Roadmap,
     Settings,
 }
 
+/// The groups of the menu, in its order (redone on 22/12/2026, when the
+/// author asked for clearer ones). At most seven: more would cut the names in
+/// the bar at the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Overview,
-    System,
-    Cleanup,
-    Optimize,
-    Connect,
-    Diagnostics,
+    Windows,
+    Programs,
+    Disk,
+    Devices,
+    Problems,
     App,
-    /// Base mode only: the pages still to come (see `Page::menu_section`).
-    Upcoming,
 }
 
 pub struct PageInfo {
     pub title: &'static str,
     /// One line for tiles and the dashboard.
     pub short: &'static str,
-    pub description: &'static str,
-    pub features: [&'static str; 4],
 }
 
 impl Page {
-    pub const ALL: [Page; 19] = [
+    /// In the order of the menu.
+    pub const ALL: [Page; 21] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
-        Page::Services,
-        Page::Tasks,
-        Page::Cleaner,
-        Page::Storage,
         Page::Optimize,
         Page::Power,
         Page::Personalize,
-        Page::Debloat,
-        Page::Network,
+        Page::Services,
+        Page::Tasks,
         Page::Programs,
+        Page::Downloads,
+        Page::Cleaner,
+        Page::Storage,
+        Page::Hardware,
+        Page::Drivers,
+        Page::Network,
         Page::Diagnostics,
         Page::Repairs,
-        Page::Hardware,
         Page::Backup,
         Page::Logs,
+        Page::Roadmap,
         Page::Settings,
     ];
 
@@ -82,27 +88,31 @@ impl Page {
             Page::Optimize => "optimize",
             Page::Power => "power",
             Page::Personalize => "personalize",
-            Page::Debloat => "debloat",
             Page::Network => "network",
             Page::Programs => "programs",
+            Page::Downloads => "downloads",
             Page::Diagnostics => "diagnostics",
             Page::Repairs => "repairs",
             Page::Hardware => "hardware",
+            Page::Drivers => "drivers",
             Page::Backup => "backup",
             Page::Logs => "logs",
+            Page::Roadmap => "roadmap",
             Page::Settings => "settings",
         }
     }
 
     pub fn section(self) -> Section {
         match self {
-            Page::Dashboard | Page::Monitor | Page::Hardware => Section::Overview,
-            Page::Processes | Page::Services | Page::Tasks => Section::System,
-            Page::Cleaner | Page::Storage | Page::Debloat => Section::Cleanup,
-            Page::Optimize | Page::Power | Page::Personalize => Section::Optimize,
-            Page::Network | Page::Programs => Section::Connect,
-            Page::Diagnostics | Page::Repairs => Section::Diagnostics,
-            Page::Backup | Page::Logs | Page::Settings => Section::App,
+            Page::Dashboard | Page::Monitor | Page::Processes => Section::Overview,
+            Page::Optimize | Page::Power | Page::Personalize | Page::Services | Page::Tasks => {
+                Section::Windows
+            }
+            Page::Programs | Page::Downloads => Section::Programs,
+            Page::Cleaner | Page::Storage => Section::Disk,
+            Page::Hardware | Page::Drivers | Page::Network => Section::Devices,
+            Page::Diagnostics | Page::Repairs => Section::Problems,
+            Page::Backup | Page::Logs | Page::Roadmap | Page::Settings => Section::App,
         }
     }
 
@@ -118,29 +128,24 @@ impl Page {
             Page::Optimize => IconName::Zap,
             Page::Power => IconName::BatteryCharging,
             Page::Personalize => IconName::Palette,
-            Page::Debloat => IconName::PackageX,
             Page::Network => IconName::Wifi,
             Page::Programs => IconName::Package,
+            Page::Downloads => IconName::Download,
             Page::Diagnostics => IconName::Stethoscope,
             Page::Repairs => IconName::Wrench,
-            Page::Hardware => IconName::Microchip,
+            Page::Hardware => IconName::Monitor,
+            Page::Drivers => IconName::Microchip,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
+            Page::Roadmap => IconName::Map,
             Page::Settings => IconName::Settings,
         }
     }
 
-    /// Technical sections shown only in Pro mode.
+    /// Shown only in Pro: what changes the system with the administrator, and
+    /// the technical log.
     pub fn pro_only(self) -> bool {
-        matches!(
-            self,
-            Page::Monitor
-                | Page::Services
-                | Page::Tasks
-                | Page::Debloat
-                | Page::Diagnostics
-                | Page::Logs
-        )
+        matches!(self, Page::Services | Page::Tasks | Page::Logs)
     }
 
     pub fn visible_in(self, mode: UiMode) -> bool {
@@ -152,430 +157,133 @@ impl Page {
         self != Page::Settings
     }
 
-    /// The menu section that lists it. In Base mode the pages still to come
-    /// are gathered under "Coming soon", at the end (the user's choice,
-    /// 28/11/2026); in Pro each stays in its own section.
-    pub fn menu_section(self, mode: UiMode) -> Section {
-        if mode == UiMode::Base && !self.ready() {
-            Section::Upcoming
-        } else if mode == UiMode::Base && self == Page::Repairs {
-            // The only page of Diagnostics in Base: a section more would cut
-            // the names in the top bar.
-            Section::System
-        } else {
-            self.section()
-        }
-    }
-
-    /// Pages that already work in this version.
-    pub fn ready(self) -> bool {
-        matches!(
-            self,
-            Page::Dashboard
-                | Page::Hardware
-                | Page::Cleaner
-                | Page::Storage
-                | Page::Processes
-                | Page::Services
-                | Page::Optimize
-                | Page::Network
-                | Page::Programs
-                | Page::Repairs
-                | Page::Backup
-                | Page::Logs
-                | Page::Settings
-        )
-    }
-
-    pub fn planned_version(self) -> &'static str {
-        match self {
-            Page::Monitor => "0.4",
-            Page::Tasks => "0.4",
-            Page::Power => "0.5",
-            Page::Personalize | Page::Debloat => "0.6",
-            Page::Diagnostics => "0.8",
-            Page::Dashboard
-            | Page::Processes
-            | Page::Hardware
-            | Page::Services
-            | Page::Optimize
-            | Page::Network
-            | Page::Programs
-            | Page::Repairs
-            | Page::Backup
-            | Page::Logs
-            | Page::Cleaner
-            | Page::Storage
-            | Page::Settings => "0.0.1",
-        }
-    }
-
     pub fn info(self, language: Language, mode: UiMode) -> PageInfo {
-        match language {
-            Language::It => self.info_it(mode),
-            Language::En => self.info_en(mode),
-        }
-    }
-
-    fn info_it(self, mode: UiMode) -> PageInfo {
-        let p = |title, short, description, features| PageInfo {
-            title,
-            short,
-            description,
-            features,
+        let pro = mode == UiMode::Pro;
+        let (it, en) = match self {
+            Page::Dashboard => (
+                ("Home", "Il tuo PC a colpo d'occhio, a modo tuo"),
+                ("Home", "Your PC at a glance, your way"),
+            ),
+            Page::Monitor => (
+                ("Monitor live", "Uso, frequenze e temperature adesso"),
+                ("Live monitor", "Usage, clocks and temperatures now"),
+            ),
+            Page::Processes if pro => (
+                ("Processi", "Cosa sta usando il PC adesso"),
+                ("Processes", "What's using your PC right now"),
+            ),
+            Page::Processes => (
+                ("App in esecuzione", "Cosa sta usando il PC adesso"),
+                ("Running apps", "What's using your PC right now"),
+            ),
+            Page::Optimize => (
+                ("Tweak", "Ritocchi sicuri e reversibili"),
+                ("Tweaks", "Safe, reversible tweaks"),
+            ),
+            Page::Power => (
+                ("Energia", "Piani energetici, processore e sospensione"),
+                ("Power", "Power plans, processor and sleep"),
+            ),
+            Page::Personalize => (
+                ("Personalizzazione", "Sfondo, selezione, file ed effetti"),
+                ("Personalization", "Wallpaper, selection, files and effects"),
+            ),
+            Page::Services => (
+                ("Servizi", "Servizi di Windows"),
+                ("Services", "Windows services"),
+            ),
+            Page::Tasks => (
+                ("Attività pianificate", "Cosa parte da solo in background"),
+                ("Scheduled tasks", "What runs by itself in the background"),
+            ),
+            Page::Programs => (
+                ("Programmi", "Cerca, installa, aggiorna e togli programmi"),
+                ("Programs", "Find, install, update and remove programs"),
+            ),
+            Page::Downloads => (
+                ("Download", "Coda, ordine e velocità"),
+                ("Downloads", "Queue, order and speed"),
+            ),
+            Page::Cleaner => (
+                ("Pulizia", "Libera spazio in sicurezza"),
+                ("Cleanup", "Free up space safely"),
+            ),
+            Page::Storage => (
+                ("Spazio su disco", "Cosa occupa spazio, e i tuoi file"),
+                ("Disk space", "See what takes up space"),
+            ),
+            Page::Hardware => (
+                ("Schermo", "Frequenza e risoluzione"),
+                ("Display", "Refresh rate and resolution"),
+            ),
+            Page::Drivers => (
+                ("Driver", "Versioni, aggiornamenti e installazione"),
+                ("Drivers", "Versions, updates and installation"),
+            ),
+            Page::Network => (
+                ("Rete", "Test di velocità, stabilità e DNS"),
+                ("Network", "Speed, steadiness and DNS test"),
+            ),
+            Page::Diagnostics => (
+                ("Diagnostica", "Affidabilità ed eventi di Windows"),
+                ("Diagnostics", "Windows' reliability and events"),
+            ),
+            Page::Repairs => (
+                (
+                    "Riparazioni",
+                    "Rimette a posto Windows, la rete e i dispositivi",
+                ),
+                ("Repairs", "Puts Windows, the network and devices right"),
+            ),
+            Page::Backup => (
+                ("Backup", "Salva e ripristina impostazioni e preset"),
+                ("Backup", "Save and restore settings and presets"),
+            ),
+            Page::Logs => (
+                ("Logs", "Tutto quello che l'app ha fatto, con l'ora"),
+                ("Logs", "Everything the app did, with the time"),
+            ),
+            Page::Roadmap => (
+                ("In arrivo", "Cosa deve ancora arrivare nell'app"),
+                ("Coming next", "What is still to come to the app"),
+            ),
+            Page::Settings => (
+                ("Impostazioni", "Tema, lingua, modalità e animazioni"),
+                ("Settings", "Theme, language, mode and animations"),
+            ),
         };
-        match self {
-            Page::Dashboard => p(
-                "Home",
-                "Il tuo PC a colpo d'occhio, a modo tuo",
-                "",
-                [""; 4],
-            ),
-            Page::Processes => p(
-                if mode == UiMode::Pro {
-                    "Processi"
-                } else {
-                    "App in esecuzione"
-                },
-                "Cosa sta usando il PC adesso",
-                "",
-                [""; 4],
-            ),
-            Page::Settings => p(
-                "Impostazioni",
-                "Tema, lingua, modalità e animazioni",
-                "",
-                [""; 4],
-            ),
-            Page::Backup => p(
-                "Backup",
-                "Salva e ripristina impostazioni e preset",
-                "",
-                [""; 4],
-            ),
-            Page::Logs => p(
-                "Logs",
-                "Tutto quello che l'app ha fatto, con l'ora",
-                "",
-                [""; 4],
-            ),
-            Page::Monitor => p(
-                "Monitor live",
-                "Grafici dettagliati in tempo reale",
-                "Tutti i sensori del PC su grafici in tempo reale, per capire cosa succede mentre giochi o lavori.",
-                [
-                    "Grafici per ogni core del processore",
-                    "Temperature di CPU, GPU e SSD (con driver opzionale)",
-                    "Attività dei dischi e velocità di rete",
-                    "Storico delle sessioni esportabile",
-                ],
-            ),
-            Page::Services => p(
-                "Servizi",
-                "Servizi di Windows",
-                "Tutti i servizi di Windows con stato, tipo di avvio e descrizione. Ogni modifica chiede conferma e si può annullare.",
-                [
-                    "Stato, tipo di avvio e account di ogni servizio",
-                    "Avvio, arresto e cambio del tipo di avvio",
-                    "Servizi sconosciuti messi in evidenza",
-                    "Ripristino dei valori originali",
-                ],
-            ),
-            Page::Tasks => p(
-                "Attività pianificate",
-                "Cosa parte da solo in background",
-                "Le attività che Windows e i programmi eseguono automaticamente, con orari, condizioni e programma eseguito.",
-                [
-                    "Elenco completo con prossima esecuzione",
-                    "Percorso e firma del programma eseguito",
-                    "Attivazione e disattivazione reversibili",
-                    "Filtro per attività di terze parti",
-                ],
-            ),
-            Page::Cleaner => p(
-                "Pulizia",
-                "Libera spazio in sicurezza",
-                "Trova file temporanei e cache. Prima vedi quanto spazio liberi, poi decidi: i tuoi file personali non vengono mai toccati.",
-                [
-                    "Tutti i file temporanei del tuo account",
-                    "Cache delle miniature di Esplora file",
-                    "Spazio da liberare mostrato prima di eliminare",
-                    "I file rimasti, con la ragione",
-                ],
-            ),
-            Page::Storage => p(
-                "Spazio su disco",
-                "Cosa occupa spazio, e i tuoi file",
-                "",
-                [""; 4],
-            ),
-            Page::Optimize => p(
-                "Ottimizzazione",
-                "Ritocchi sicuri e reversibili",
-                "Ritocchi sicuri a Windows per giochi e uso quotidiano. Ognuno salva il valore originale e si annulla con un clic.",
-                [
-                    "Profili Gaming, Lavoro e Generale",
-                    "Benefici e rischi spiegati per ogni modifica",
-                    "Misura delle prestazioni prima e dopo",
-                    "Ripristino completo in qualsiasi momento",
-                ],
-            ),
-            Page::Power => p(
-                "Energia",
-                "Profili energetici su misura",
-                "Gestisci i piani energetici di Windows e passa al volo tra prestazioni massime e risparmio.",
-                [
-                    "Profili Gaming, Lavoro e Risparmio",
-                    "Parametri del processore modificabili",
-                    "Passaggio rapido tra profili",
-                    "Backup e ripristino dei piani",
-                ],
-            ),
-            Page::Personalize => p(
-                "Personalizzazione",
-                "Windows come piace a te",
-                "Barra delle applicazioni, menu Start, Esplora file, menu contestuale, effetti visivi e privacy, in un unico posto.",
-                [
-                    "Barra delle applicazioni e menu Start",
-                    "Esplora file e menu contestuale",
-                    "Animazioni ed effetti visivi",
-                    "Notifiche e impostazioni privacy",
-                ],
-            ),
-            Page::Debloat => p(
-                "Debloat",
-                "Rimuovi le app preinstallate",
-                "Rimuovi le app preinstallate che non usi e le funzionalità superflue di Windows, con profili pronti.",
-                [
-                    "App preinstallate e funzionalità opzionali",
-                    "Profili di debloat pronti all'uso",
-                    "Rimozione dei residui",
-                    "Reinstallazione quando possibile",
-                ],
-            ),
-            Page::Network => p("Rete", "Test di velocità, stabilità e DNS", "", [""; 4]),
-            Page::Programs => p(
-                "Programmi",
-                "Cerca, installa e aggiorna programmi con WinGet",
-                "Cerca nel catalogo di WinGet, il gestore di pacchetti ufficiale di Windows, poi installa e aggiorna i programmi che scegli. La disinstallazione arriva in un prossimo aggiornamento.",
-                [
-                    "Ricerca nel catalogo WinGet",
-                    "Aggiornamento di tutte le app in un clic",
-                    "Disinstallazione completa",
-                    "Storico delle operazioni",
-                ],
-            ),
-            Page::Diagnostics => p(
-                "Diagnostica",
-                "Errori, crash e riparazioni",
-                "Eventi di sistema, crash e schermate blu, errori dei driver e riparazioni guidate di Windows.",
-                [
-                    "Visualizzatore eventi semplificato",
-                    "Analisi di crash e schermate blu",
-                    "Riparazioni guidate con SFC, DISM e CHKDSK",
-                    "Storico degli errori risolti",
-                ],
-            ),
-            Page::Repairs => p(
-                "Riparazioni",
-                "Rimette a posto Windows, la rete e i dispositivi",
-                "",
-                [""; 4],
-            ),
-            Page::Hardware => p("Hardware", "Monitor e driver", "", [""; 4]),
-        }
-    }
-
-    fn info_en(self, mode: UiMode) -> PageInfo {
-        let p = |title, short, description, features| PageInfo {
-            title,
-            short,
-            description,
-            features,
+        let (title, short) = match language {
+            Language::It => it,
+            Language::En => en,
         };
-        match self {
-            Page::Dashboard => p("Home", "Your PC at a glance, your way", "", [""; 4]),
-            Page::Processes => p(
-                if mode == UiMode::Pro {
-                    "Processes"
-                } else {
-                    "Running apps"
-                },
-                "What's using your PC right now",
-                "",
-                [""; 4],
-            ),
-            Page::Settings => p(
-                "Settings",
-                "Theme, language, mode and animations",
-                "",
-                [""; 4],
-            ),
-            Page::Backup => p(
-                "Backup",
-                "Save and restore settings and presets",
-                "",
-                [""; 4],
-            ),
-            Page::Logs => p("Logs", "Everything the app did, with the time", "", [""; 4]),
-            Page::Monitor => p(
-                "Live monitor",
-                "Detailed real-time charts",
-                "Every sensor of your PC on real-time charts, to see what happens while you play or work.",
-                [
-                    "A chart for every processor core",
-                    "CPU, GPU and SSD temperatures (optional driver)",
-                    "Disk activity and network speed",
-                    "Exportable session history",
-                ],
-            ),
-            Page::Services => p(
-                "Services",
-                "Windows services",
-                "Every Windows service with status, startup type and description. Every change asks for confirmation and can be undone.",
-                [
-                    "Status, startup type and account of each service",
-                    "Start, stop and change the startup type",
-                    "Unknown services highlighted",
-                    "Restore original values",
-                ],
-            ),
-            Page::Tasks => p(
-                "Scheduled tasks",
-                "What runs by itself in the background",
-                "The tasks Windows and your programs run automatically, with schedules, conditions and the program they launch.",
-                [
-                    "Full list with next run time",
-                    "Path and signature of the launched program",
-                    "Reversible enabling and disabling",
-                    "Filter for third-party tasks",
-                ],
-            ),
-            Page::Cleaner => p(
-                "Cleanup",
-                "Free up space safely",
-                "Find temporary files and caches. First see how much space you free, then decide: your personal files are never touched.",
-                [
-                    "All your account's temporary files",
-                    "File Explorer's thumbnail cache",
-                    "Space to free shown before deleting",
-                    "The files left, with the reason",
-                ],
-            ),
-            Page::Storage => p("Disk space", "See what takes up space", "", [""; 4]),
-            Page::Optimize => p(
-                "Optimization",
-                "Safe, reversible tweaks",
-                "Safe Windows tweaks for games and everyday use. Each one saves the original value and undoes in one click.",
-                [
-                    "Gaming, Work and General profiles",
-                    "Benefits and risks explained for every change",
-                    "Performance measured before and after",
-                    "Full restore at any time",
-                ],
-            ),
-            Page::Power => p(
-                "Power",
-                "Tailored power profiles",
-                "Manage Windows power plans and switch instantly between maximum performance and saving battery.",
-                [
-                    "Gaming, Work and Power saver profiles",
-                    "Editable processor settings",
-                    "Quick profile switching",
-                    "Back up and restore plans",
-                ],
-            ),
-            Page::Personalize => p(
-                "Personalization",
-                "Windows the way you like it",
-                "Taskbar, Start menu, File Explorer, context menu, visual effects and privacy, all in one place.",
-                [
-                    "Taskbar and Start menu",
-                    "File Explorer and context menu",
-                    "Animations and visual effects",
-                    "Notifications and privacy settings",
-                ],
-            ),
-            Page::Debloat => p(
-                "Debloat",
-                "Remove preinstalled apps",
-                "Remove preinstalled apps you don't use and unneeded Windows features, with ready-made profiles.",
-                [
-                    "Preinstalled apps and optional features",
-                    "Ready-to-use debloat profiles",
-                    "Leftover cleanup",
-                    "Reinstall when supported",
-                ],
-            ),
-            Page::Network => p("Network", "Speed, steadiness and DNS test", "", [""; 4]),
-            Page::Programs => p(
-                "Programs",
-                "Search, install and update programs with WinGet",
-                "Search the catalog of WinGet, the official Windows package manager, then install and update the programs you pick. Uninstalling comes in a next update.",
-                [
-                    "Search the WinGet catalog",
-                    "Update every app in one click",
-                    "Complete uninstall",
-                    "Operation history",
-                ],
-            ),
-            Page::Diagnostics => p(
-                "Diagnostics",
-                "Errors, crashes and repairs",
-                "System events, crashes and blue screens, driver errors and guided Windows repairs.",
-                [
-                    "Simplified Event Viewer",
-                    "Crash and blue screen analysis",
-                    "Guided repairs with SFC, DISM and CHKDSK",
-                    "History of fixed errors",
-                ],
-            ),
-            Page::Repairs => p(
-                "Repairs",
-                "Puts Windows, the network and devices right",
-                "",
-                [""; 4],
-            ),
-            Page::Hardware => p("Hardware", "Monitors and drivers", "", [""; 4]),
-        }
+        PageInfo { title, short }
     }
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 7] = [
         Section::Overview,
-        Section::System,
-        Section::Cleanup,
-        Section::Optimize,
-        Section::Connect,
-        Section::Diagnostics,
+        Section::Windows,
+        Section::Programs,
+        Section::Disk,
+        Section::Devices,
+        Section::Problems,
         Section::App,
-        Section::Upcoming,
     ];
 
     pub fn label(self, tr: &crate::i18n::Tr) -> &'static str {
-        match self {
-            Section::Overview => tr.sec_overview,
-            Section::System => tr.sec_system,
-            Section::Cleanup => tr.sec_cleanup,
-            Section::Optimize => tr.sec_optimize,
-            Section::Connect => tr.sec_connect,
-            Section::Diagnostics => tr.sec_diagnostics,
-            Section::App => tr.sec_app,
-            Section::Upcoming => tr.sec_upcoming,
-        }
+        tr.sections[self as usize]
     }
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Overview => "overview",
-            Section::System => "system",
-            Section::Cleanup => "cleanup",
-            Section::Optimize => "optimize",
-            Section::Connect => "connect",
-            Section::Diagnostics => "diagnostics",
+            Section::Windows => "windows",
+            Section::Programs => "programs",
+            Section::Disk => "disk",
+            Section::Devices => "devices",
+            Section::Problems => "problems",
             Section::App => "app",
-            Section::Upcoming => "upcoming",
         }
     }
 
@@ -583,13 +291,12 @@ impl Section {
     pub fn icon(self) -> IconName {
         match self {
             Section::Overview => IconName::Gauge,
-            Section::System => IconName::Cpu,
-            Section::Cleanup => IconName::BrushCleaning,
-            Section::Optimize => IconName::Zap,
-            Section::Connect => IconName::Globe,
-            Section::Diagnostics => IconName::Stethoscope,
+            Section::Windows => IconName::Zap,
+            Section::Programs => IconName::Package,
+            Section::Disk => IconName::HardDrive,
+            Section::Devices => IconName::Cpu,
+            Section::Problems => IconName::Stethoscope,
             Section::App => IconName::Layers,
-            Section::Upcoming => IconName::Clock,
         }
     }
 }
@@ -599,13 +306,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base_mode_gathers_the_pages_to_come() {
+    fn the_menu_lists_every_page_once_section_by_section() {
+        let mut order: Vec<Section> = Page::ALL.map(Page::section).to_vec();
+        order.dedup();
+        assert_eq!(order, Section::ALL);
         for page in Page::ALL {
-            let base = page.menu_section(UiMode::Base);
-            assert_eq!(base == Section::Upcoming, !page.ready(), "{page:?}");
-            // Pro keeps every page in its own section.
-            assert_eq!(page.menu_section(UiMode::Pro), page.section(), "{page:?}");
+            let same = Page::ALL.iter().filter(|other| other.id() == page.id());
+            assert_eq!(same.count(), 1, "{page:?}");
         }
-        assert!(Page::ALL.iter().any(|page| !page.ready()));
+        // No section is empty in Base.
+        for section in Section::ALL {
+            assert!(
+                Page::ALL
+                    .iter()
+                    .any(|page| page.section() == section && page.visible_in(UiMode::Base))
+            );
+        }
     }
 }

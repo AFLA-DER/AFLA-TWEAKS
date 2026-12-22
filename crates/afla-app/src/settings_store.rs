@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
 use afla_core::log::LogTag;
+use afla_core::originals::{Original, Originals};
 use afla_core::settings::{AnimationLevel, Settings, UiMode};
 use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
@@ -709,7 +710,7 @@ pub fn delete_backup(cx: &mut App, path: &Path) {
     }
 }
 
-fn documents_dir() -> PathBuf {
+pub fn documents_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(|home| PathBuf::from(home).join("Documents"))
         .unwrap_or_else(|| PathBuf::from("."))
@@ -770,6 +771,43 @@ pub fn import_from_file(cx: &mut App) {
 /// Original values of the Windows tweaks applied by AFLA TWEAKS.
 pub struct AppTweaks(pub TweakJournal);
 impl Global for AppTweaks {}
+
+/// How the values of the Power and Personalization pages were before the app
+/// changed them (`originali.json`). One change at a time: two that read and
+/// write the file together would lose an original.
+static ORIGINALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn originals_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("originali.json"))
+}
+
+pub fn originals() -> Originals {
+    read(originals_path())
+        .map(|text| Originals::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn edit_originals(edit: impl FnOnce(&mut Originals)) -> Result<(), String> {
+    let _one = ORIGINALS.lock().unwrap_or_else(|held| held.into_inner());
+    let path = originals_path().ok_or("no data folder")?;
+    let mut all = originals();
+    edit(&mut all);
+    write(&path, &all.to_json()).map_err(|error| error.to_string())
+}
+
+/// Changes a value of Windows from `before` to `now` with `change`. No
+/// original on disk, no change; it goes once the value is as before.
+pub fn change_with_original(
+    key: &str,
+    before: Option<Original>,
+    now: Option<Original>,
+    change: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    edit_originals(|all| all.before(key, before.clone()))?;
+    let changed = change();
+    let holds = if changed.is_ok() { now } else { before };
+    changed.and(edit_originals(|all| all.after(key, &holds)))
+}
 
 fn tweaks_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("tweaks.json"))

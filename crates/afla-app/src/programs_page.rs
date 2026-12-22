@@ -430,13 +430,13 @@ impl Live {
 /// Installs and updates the programs in the queue, one at a time (WinGet runs
 /// one install at once), each off the window's thread. Every result goes to
 /// the log; at the end WinGet is asked again what is installed.
-fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if app.programs.installing {
         return;
     }
     app.programs.installing = true;
     cx.spawn(async move |this, cx| {
-        while let Some(job) = cx.update(downloads::start_next) {
+        while let Some((job, stop)) = cx.update(downloads::start_next) {
             let progress = Arc::new(Mutex::new(Live::default()));
             let shared = progress.clone();
             let (id, kind, silent) = (job.id.clone(), job.kind, job.silent);
@@ -476,9 +476,10 @@ fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             } else {
                 false
             };
+            let stopped = stop.clone();
             let task = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                afla_system::winget::install(kind, &id, silent, |event| {
+                afla_system::winget::install(kind, &id, silent, stop, |event| {
                     if let Ok(mut live) = shared.lock() {
                         live.read(event, started.elapsed().as_secs_f64());
                     }
@@ -500,6 +501,15 @@ fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             });
             let mut result = task.await;
             drop(watcher);
+            // The user stopped the download: not an error, nothing installed.
+            if stopped.load(std::sync::atomic::Ordering::Relaxed) && result.is_err() {
+                cx.update(|cx| {
+                    downloads::cancelled(cx, &job.id);
+                    let text = crate::i18n::downloads::CANCELLED[crate::i18n::at(cx)];
+                    crate::logs::info(cx, LogTag::Install, text.replace("{name}", &job.name));
+                });
+                continue;
+            }
             if listed && result.is_err() {
                 let (id, name) = (job.id.clone(), job.name.clone());
                 let gone = cx
@@ -954,7 +964,7 @@ pub fn search(app: &mut AflaApp, text: String, now: bool, cx: &mut Context<AflaA
 
 /// "Show icons" on or off (kept in the settings). Turned on, the icons of the
 /// apps on show are fetched.
-fn toggle_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn toggle_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     settings_store::update(cx, |s| s.programs.icons = !s.programs.icons);
     if settings(cx).programs.icons {
         want_recommended_icons(app, cx);
@@ -1700,6 +1710,28 @@ fn winget_missing(tr: &'static Tr, p: &Palette) -> Div {
         .child(body_text(tr.programs_winget_missing, p))
 }
 
+/// Pro: silent, with the installers' windows, or program by program.
+pub(crate) fn install_mode_choice(
+    key: &'static str,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    segmented(
+        key,
+        vec![
+            (InstallMode::Silent, tr.install_silent.into()),
+            (InstallMode::Interactive, tr.install_interactive.into()),
+            (InstallMode::PerProgram, tr.install_per_program.into()),
+        ],
+        s.programs.install_mode,
+        ui,
+        cx,
+        |mode, cx| settings_store::save_view(cx, |s| s.programs.install_mode = mode),
+    )
+}
+
 /// Pro mode, "Order and mode" over the bar of the chosen programs: how they
 /// install (silent, with their installers, or program by program: the user's
 /// choice, 28/11/2026; Base always installs silently) and their order,
@@ -1723,21 +1755,16 @@ pub(crate) fn order_panel(
         .max_w(relative(0.92))
         .border_color(p.border_strong)
         .occlude();
-    let mode = segmented(
+    let mode = install_mode_choice(
         if install {
             "programs-install-mode"
         } else {
             "programs-update-mode"
         },
-        vec![
-            (InstallMode::Silent, tr.install_silent.into()),
-            (InstallMode::Interactive, tr.install_interactive.into()),
-            (InstallMode::PerProgram, tr.install_per_program.into()),
-        ],
-        s.programs.install_mode,
         ui,
+        tr,
+        s,
         cx,
-        |mode, cx| settings_store::save_view(cx, |s| s.programs.install_mode = mode),
     );
     bar = bar.child(
         h_flex()

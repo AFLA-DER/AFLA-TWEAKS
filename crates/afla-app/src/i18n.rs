@@ -7,18 +7,29 @@ use gpui_kit::App;
 
 use crate::settings_store::settings;
 
+pub mod diagnostics;
+pub mod downloads;
 mod levels;
+pub mod monitor;
+pub mod personalize;
+pub mod power;
+pub mod tasks;
 pub mod tools;
 pub mod tweaks;
+
+/// A text in Italian and in English, for the pages with a file of their own:
+/// `TEXT[at]`, with `at` from `at(cx)`.
+pub type Both = [&'static str; 2];
+
+pub fn at(cx: &App) -> usize {
+    settings(cx).language as usize
+}
 
 #[derive(Clone, Copy)]
 pub struct Tr {
     // General
     pub pre_alpha: &'static str,
     pub soon: &'static str,
-    pub coming_soon: &'static str,
-    pub planned_for: &'static str,
-    pub what_it_will_do: &'static str,
     pub not_available: &'static str,
     pub processes_word: &'static str,
     pub settings_tooltip: &'static str,
@@ -26,13 +37,8 @@ pub struct Tr {
     pub menu_next: [&'static str; 3],
 
     // Sidebar
-    pub sec_overview: &'static str,
-    pub sec_system: &'static str,
-    pub sec_cleanup: &'static str,
-    pub sec_optimize: &'static str,
-    pub sec_connect: &'static str,
-    pub sec_diagnostics: &'static str,
-    pub sec_app: &'static str,
+    /// In the order of `Section::ALL`.
+    pub sections: [&'static str; 7],
     pub support_text: &'static str,
 
     // Dashboard, Base
@@ -196,9 +202,6 @@ pub struct Tr {
     /// A tweak whose current state could not be read, in Base mode.
     pub opt_state_unknown: &'static str,
     pub presets_short: &'static str,
-    pub system_backup_title: &'static str,
-    pub system_backup_desc: &'static str,
-    pub system_backup_features: [&'static str; 4],
 
     // Search
     pub search_placeholder: &'static str,
@@ -337,7 +340,6 @@ pub struct Tr {
     pub logs_nothing_found: &'static str,
     pub log_settings_changed: &'static str,
     pub log_crash: &'static str,
-    pub sec_upcoming: &'static str,
     pub terms_title: &'static str,
     pub terms_text: &'static str,
     pub terms_accept: &'static str,
@@ -525,8 +527,6 @@ pub struct Tr {
     pub home_opt_help_desc: &'static str,
     pub downloads_icon: &'static str,
     pub downloads_icon_desc: &'static str,
-    pub downloads_winget: &'static str,
-    pub downloads_winget_desc: &'static str,
     pub perm_admin: &'static str,
     pub perm_admin_desc: &'static str,
     pub perm_not_used: &'static str,
@@ -1281,9 +1281,6 @@ pub fn for_language(language: Language) -> &'static Tr {
 pub static IT: Tr = Tr {
     pre_alpha: "pre-alpha",
     soon: "Presto",
-    coming_soon: "In arrivo",
-    planned_for: "Previsto nella versione",
-    what_it_will_do: "Cosa farà",
     not_available: "Non disponibile",
     processes_word: "processi",
     settings_tooltip: "Impostazioni",
@@ -1293,13 +1290,15 @@ pub static IT: Tr = Tr {
         "Passa al menu fluttuante",
     ],
 
-    sec_overview: "Panoramica",
-    sec_system: "Sistema",
-    sec_cleanup: "Pulizia",
-    sec_optimize: "Ottimizzazione",
-    sec_connect: "Rete e app",
-    sec_diagnostics: "Diagnostica",
-    sec_app: "App",
+    sections: [
+        "Il tuo PC",
+        "Windows",
+        "Programmi",
+        "Disco",
+        "Dispositivi",
+        "Problemi",
+        "App",
+    ],
     support_text: "AFLA TWEAKS è gratuito e open source. Se ti è utile, sostienilo su Ko-fi con il cuore qui accanto.",
 
     memory: "Memoria",
@@ -1443,14 +1442,6 @@ pub static IT: Tr = Tr {
     operation_failed_base: "Operazione non riuscita. Riprova; se il problema resta, in modalità Pro trovi il dettaglio.",
     opt_state_unknown: "Non è stato possibile leggere lo stato di questa impostazione.",
     presets_short: "preset",
-    system_backup_title: "Backup del sistema",
-    system_backup_desc: "In Pro, prima di ogni ottimizzazione con amministratore, AFLA TWEAKS salva già i valori originali nel kit d'emergenza, e con la prima della giornata crea un punto di ripristino. Nella 0.3 lo stato di Windows si salverà prima di ogni ottimizzazione.",
-    system_backup_features: [
-        "Punto di ripristino anche per le ottimizzazioni senza amministratore",
-        "Copia di tutte le chiavi di registro modificate",
-        "Backup dei driver installati",
-        "Ripristino guidato, una modifica alla volta",
-    ],
     search_placeholder: "Cerca funzioni e impostazioni…",
     search_suggested: "Suggeriti",
     search_results: "Risultati",
@@ -1602,7 +1593,6 @@ pub static IT: Tr = Tr {
     logs_nothing_found: "Nessuna voce con questi filtri.",
     log_settings_changed: "Impostazioni cambiate",
     log_crash: "Errore grave: l'app si è chiusa",
-    sec_upcoming: "In arrivo",
     terms_title: "Termini di licenza",
     terms_text: "Per installare e aggiornare, WinGet chiede di accettare i termini di licenza dei programmi scelti e del suo catalogo. Continuando li accetti; AFLA TWEAKS non te lo chiederà più.",
     terms_accept: "Accetta e continua",
@@ -1768,7 +1758,7 @@ pub static IT: Tr = Tr {
     title_bar_desc: "Quali pulsanti mostrare, in che ordine e con quanti spazi. Si apre anche con un clic destro sulla barra.",
     customize: "Personalizza",
     home_show: "Cosa mostrare",
-    home_opt_tweaks_desc: "In alto a sinistra. Un clic apre Ottimizzazione.",
+    home_opt_tweaks_desc: "In alto a sinistra. Un clic apre Tweak.",
     home_opt_notifications_desc: "In alto a destra: le ultime notifiche, con il pulsante per vederle tutte.",
     home_opt_downloads_desc: "In alto a sinistra, sotto le ottimizzazioni: i download in corso.",
     home_opt_support: "Messaggio di supporto",
@@ -1784,8 +1774,6 @@ pub static IT: Tr = Tr {
     home_opt_help_desc: "Dopo un minuto nella Home il pulsante Discord si illumina e ricorda dove chiedere aiuto.",
     downloads_icon: "Icona nella barra del titolo",
     downloads_icon_desc: "Mostra i download in corso e il loro avanzamento.",
-    downloads_winget: "Download con WinGet",
-    downloads_winget_desc: "La pagina Programmi cerca nel catalogo WinGet, installa e aggiorna i programmi che scegli: qui li vedi scaricare e installare.",
     perm_admin: "Diritti di amministratore",
     perm_admin_desc: "Solo per tre cose che li richiedono, e sempre dopo un tuo clic: riaprire l'app come amministratore dalla pagina Processi (per gestire i processi protetti), il limite di velocità dei download (Pro) e le tracce protette di un programma disinstallato. È Windows a chiederteli, e puoi rifiutare. Lo stesso vale per i programmi che installi o aggiorni dalla pagina Programmi.",
     perm_not_used: "Solo se servono",
@@ -2711,7 +2699,7 @@ pub static IT: Tr = Tr {
     ],
     catalog_sources: "Fonti: la skill apple-design (pagine accessibility, branding, buttons, charts, color, dark-mode, designing-for-macos, gauges, loading, motion, progress-indicators, typography) e le skill emil-design-eng e choreograph di Emil Kowalski. I testi sono riassunti nostri, non citazioni.",
     star_label: "Metti una stella su GitHub",
-    catalog_tweaks: "Schede del menu Ottimizzazione",
+    catalog_tweaks: "Schede del menu Tweak",
     catalog_tweaks_note: "Le schede vere della pagina, con stati d'esempio, ogni livello di rischio in ogni vista: si accendono sotto il mouse come nella pagina. Gli interruttori cambiano solo questa pagina, mai Windows. Medio e Alto compaiono solo in Pro.",
     catalog_corners: "Angoli ingranditi 4 volte",
     catalog_corners_note: "Grigio: le rette dei due lati, che senza curva si incontrerebbero nello spigolo. Rosso: il centro della curva e il raggio fino ai due punti dove la curva diventa retta. Il bordo da 1 px qui è largo 4 px.",
@@ -2724,7 +2712,7 @@ pub static IT: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS è ancora attivo",
     tray_hint_text: "Lo trovi nell'area di notifica, vicino all'orologio. Per chiuderlo del tutto: clic destro sull'icona, poi Esci.",
 
-    hw_subtitle: "Risoluzione e frequenza dei monitor, driver della scheda video e degli altri componenti.",
+    hw_subtitle: "Risoluzione e frequenza di ogni monitor.",
     hw_refresh_title: "Risoluzione e frequenza",
     hw_refresh_text: "La risoluzione è quanti punti formano l'immagine: quella più alta del monitor è la più nitida. La frequenza è quante volte al secondo il monitor ridisegna l'immagine: più è alta, più il movimento è fluido, nei giochi e anche col mouse.",
     hw_reload: "Rileggi",
@@ -2763,9 +2751,6 @@ Controlla anche il cavo: per 144 Hz e oltre, o per risoluzioni alte, servono Dis
 pub static EN: Tr = Tr {
     pre_alpha: "pre-alpha",
     soon: "Soon",
-    coming_soon: "Coming soon",
-    planned_for: "Planned for version",
-    what_it_will_do: "What it will do",
     not_available: "Not available",
     processes_word: "processes",
     settings_tooltip: "Settings",
@@ -2775,13 +2760,9 @@ pub static EN: Tr = Tr {
         "Switch to the floating menu",
     ],
 
-    sec_overview: "Overview",
-    sec_system: "System",
-    sec_cleanup: "Cleanup",
-    sec_optimize: "Optimization",
-    sec_connect: "Network & apps",
-    sec_diagnostics: "Diagnostics",
-    sec_app: "App",
+    sections: [
+        "Your PC", "Windows", "Programs", "Disk", "Devices", "Problems", "App",
+    ],
     support_text: "AFLA TWEAKS is free and open source. If it helps you, support it on Ko-fi with the heart next to this.",
 
     memory: "Memory",
@@ -2925,14 +2906,6 @@ pub static EN: Tr = Tr {
     operation_failed_base: "That didn't work. Try again; if it keeps happening, Pro mode shows the details.",
     opt_state_unknown: "Couldn't read the current state of this setting.",
     presets_short: "presets",
-    system_backup_title: "System backup",
-    system_backup_desc: "In Pro, before every optimization that needs administrator rights, AFLA TWEAKS already saves the original values in the emergency kit, and with the first one of the day it creates a restore point. In 0.3 the state of Windows will be saved before every optimization.",
-    system_backup_features: [
-        "Restore point for the optimizations without administrator rights too",
-        "Copy of every changed registry key",
-        "Backup of installed drivers",
-        "Guided restore, one change at a time",
-    ],
     search_placeholder: "Search features and settings…",
     search_suggested: "Suggested",
     search_results: "Results",
@@ -2989,7 +2962,7 @@ pub static EN: Tr = Tr {
         "Only tweaks with no side effects: Windows stays as it is, just faster and cleaner.",
         "Adds tweaks that change a detail you will notice, like the mouse without acceleration or windows without animation.",
         "Adds changes to how Windows behaves: updates, search and privacy. Some ask for administrator rights.",
-        "Also those that touch the system and need a restart. Hibernation and MPO are only changed by hand.",
+        "Also those that touch the system and need a restart. Hibernation, MPO and the shortcut arrow are only changed by hand.",
     ],
     opt_bulk_up_to: "Up to risk",
     opt_bulk_all_levels: "Apply all",
@@ -3084,7 +3057,6 @@ pub static EN: Tr = Tr {
     logs_nothing_found: "No entries with these filters.",
     log_settings_changed: "Settings changed",
     log_crash: "Serious error: the app closed",
-    sec_upcoming: "Coming soon",
     terms_title: "License terms",
     terms_text: "To install and update, WinGet asks you to accept the license terms of the chosen programs and of its catalog. By continuing you accept them; AFLA TWEAKS won't ask again.",
     terms_accept: "Accept and continue",
@@ -3250,7 +3222,7 @@ pub static EN: Tr = Tr {
     title_bar_desc: "Which buttons show, in what order and with how much space. Also opens with a right click on the bar.",
     customize: "Customize",
     home_show: "What to show",
-    home_opt_tweaks_desc: "Top left. A click opens Optimization.",
+    home_opt_tweaks_desc: "Top left. A click opens Tweaks.",
     home_opt_notifications_desc: "Top right: the latest notifications, with a button to see them all.",
     home_opt_downloads_desc: "Top left, under the optimizations: the downloads in progress.",
     home_opt_support: "Support message",
@@ -3266,8 +3238,6 @@ pub static EN: Tr = Tr {
     home_opt_help_desc: "After a minute on the home page the Discord button lights up and says where to ask for help.",
     downloads_icon: "Icon in the title bar",
     downloads_icon_desc: "Shows running downloads and their progress.",
-    downloads_winget: "Downloads with WinGet",
-    downloads_winget_desc: "The Programs page searches the WinGet catalog, installs and updates the programs you pick: here you see them download and install.",
     perm_admin: "Administrator rights",
     perm_admin_desc: "Only for three things that need them, and always after you click: reopening the app as administrator from the Processes page (to manage protected processes), the download speed limit (Pro) and protected traces of an uninstalled program. Windows asks you, and you can say no. The same goes for programs you install or update from the Programs page.",
     perm_not_used: "Only when needed",
@@ -4193,7 +4163,7 @@ pub static EN: Tr = Tr {
     ],
     catalog_sources: "Sources: the apple-design skill (pages accessibility, branding, buttons, charts, color, dark-mode, designing-for-macos, gauges, loading, motion, progress-indicators, typography) and Emil Kowalski's emil-design-eng and choreograph skills. The texts are our summaries, not quotes.",
     star_label: "Star it on GitHub",
-    catalog_tweaks: "Optimization cards",
+    catalog_tweaks: "Tweak cards",
     catalog_tweaks_note: "The page's real cards with made-up states, every risk level in every view: they light under the mouse as on the page. The switches change this page only, never Windows. Medium and High show in Pro mode only.",
     catalog_corners: "Corners enlarged 4 times",
     catalog_corners_note: "Grey: the straight lines of the two sides, which without the curve would meet in the sharp corner. Red: the curve's center and the radius to the two points where the curve turns straight. The 1 px border is 4 px wide here.",
@@ -4206,7 +4176,7 @@ pub static EN: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS is still running",
     tray_hint_text: "You'll find it in the notification area, next to the clock. To close it completely, right-click its icon and choose Exit.",
 
-    hw_subtitle: "The monitors' resolution and refresh rate, the drivers of the graphics card and of the other parts.",
+    hw_subtitle: "The resolution and refresh rate of every monitor.",
     hw_refresh_title: "Resolution and refresh rate",
     hw_refresh_text: "The resolution is how many dots make up the picture: the monitor's highest is the sharpest. The rate is how many times per second the monitor redraws the picture: the higher, the smoother the motion, in games and with the mouse too.",
     hw_reload: "Read again",

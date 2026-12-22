@@ -1,8 +1,7 @@
-//! The Hardware page. For now only the monitors (the user's requests): their
+//! The Display page: the monitors (the user's requests), their
 //! refresh rate (10/12/2026) and resolution (11/12/2026), whether each
 //! monitor uses its highest, a way to pick another, and what to check when
-//! the highest one is missing. The rest of the page (processor, graphics
-//! card, drives) comes in 0.3.
+//! the highest one is missing.
 
 use std::time::{Duration, Instant};
 
@@ -433,13 +432,9 @@ pub fn render(
     s: afla_core::settings::Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    let drivers = crate::drivers_page::blocks(app, ui, tr, s, cx);
     let p = ui.p;
     let state = &app.hardware;
-    let info = Page::Hardware.info(
-        settings_store::settings(cx).language,
-        settings_store::settings(cx).mode,
-    );
+    let info = Page::Hardware.info(s.language, s.mode);
 
     let mut refresh = card(&p).gap_4().child(
         h_flex()
@@ -542,12 +537,12 @@ pub fn render(
     }
     let cable = hint(IconName::Cable, tr.hw_cable_title, cable_text, &p);
 
-    let mut blocks = vec![
+    let blocks = vec![
         page_header(info.title, tr.hw_subtitle, &p).into_any_element(),
         refresh.into_any_element(),
+        missing.into_any_element(),
+        cable.into_any_element(),
     ];
-    blocks.extend(drivers);
-    blocks.extend([missing.into_any_element(), cable.into_any_element()]);
     page("hardware", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 

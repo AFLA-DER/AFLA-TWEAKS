@@ -859,7 +859,23 @@ impl AflaApp {
             }
             rows.into_any_element()
         };
-        let panel = popover_panel(360., &p).child(header).child(body);
+        let open_page = div()
+            .p_3()
+            .border_t_1()
+            .border_color(p.border)
+            .child(button(
+                "downloads-open-page",
+                crate::i18n::downloads::OPEN_PAGE[crate::i18n::at(cx)],
+                Some(IconName::ListOrdered),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.show_page(Page::Downloads, cx)),
+                ui,
+                cx,
+            ));
+        let panel = popover_panel(360., &p)
+            .child(header)
+            .child(body)
+            .child(open_page);
         crate::motion::pop_in(panel, "downloads-panel-in", -crate::motion::POP_SHIFT, ui.m)
     }
 

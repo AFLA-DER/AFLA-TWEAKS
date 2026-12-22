@@ -167,11 +167,6 @@ mod imp {
     use windows::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
-    use windows::Win32::System::Performance::{
-        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA,
-        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-        PdhOpenQueryW,
-    };
     use windows::Win32::System::ProcessStatus::{
         GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
     };
@@ -193,6 +188,7 @@ mod imp {
     use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
     use super::{ProcessError, windows_dir};
+    use crate::counters::Counters;
 
     /// An open process handle, closed when dropped.
     struct Process(HANDLE);
@@ -438,87 +434,26 @@ mod imp {
         }
     }
 
-    pub struct GpuQuery {
-        query: PDH_HQUERY,
-        counter: PDH_HCOUNTER,
-    }
+    pub struct GpuQuery(Counters);
 
     // The handles are only used from the thread that samples.
     unsafe impl Send for GpuQuery {}
 
     impl GpuQuery {
         pub fn open() -> Option<Self> {
-            let mut query = PDH_HQUERY::default();
-            let mut counter = PDH_HCOUNTER::default();
-            unsafe {
-                if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
-                    return None;
-                }
-                if PdhAddEnglishCounterW(
-                    query,
-                    w!("\\GPU Engine(*)\\Utilization Percentage"),
-                    0,
-                    &mut counter,
-                ) != 0
-                {
-                    PdhCloseQuery(query);
-                    return None;
-                }
-                // The first collection is the baseline for the next one.
-                PdhCollectQueryData(query);
-            }
-            Some(Self { query, counter })
+            Counters::open(&[r"\GPU Engine(*)\Utilization Percentage"]).map(Self)
         }
 
         pub fn sample(&mut self) -> HashMap<u32, f32> {
-            unsafe {
-                if PdhCollectQueryData(self.query) != 0 {
-                    return HashMap::new();
-                }
-                let mut size = 0u32;
-                let mut count = 0u32;
-                let status = PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut size,
-                    &mut count,
-                    None,
-                );
-                if status != PDH_MORE_DATA || size == 0 {
-                    return HashMap::new();
-                }
-                // u64s keep the items (pointers and doubles) aligned.
-                let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-                let items = buffer.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-                if PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut size,
-                    &mut count,
-                    Some(items),
-                ) != 0
-                {
-                    return HashMap::new();
-                }
-                let readings = (0..count as usize).filter_map(|index| {
-                    let item = &*items.add(index);
-                    // 0 = valid data, 1 = new data.
-                    if item.FmtValue.CStatus > 1 {
-                        return None;
-                    }
-                    let name = item.szName.to_string().ok()?;
-                    Some((gpu_engine_pid(&name)?, item.FmtValue.Anonymous.doubleValue))
-                });
-                busiest_engines(readings.collect::<Vec<_>>())
+            if !self.0.collect() {
+                return HashMap::new();
             }
-        }
-    }
-
-    impl Drop for GpuQuery {
-        fn drop(&mut self) {
-            unsafe {
-                PdhCloseQuery(self.query);
-            }
+            let values = self.0.values(0);
+            busiest_engines(
+                values
+                    .iter()
+                    .filter_map(|(name, value)| Some((gpu_engine_pid(name)?, *value))),
+            )
         }
     }
 }

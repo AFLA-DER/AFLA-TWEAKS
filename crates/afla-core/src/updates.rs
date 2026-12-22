@@ -291,7 +291,7 @@ mod tests {
         for notes in [
             include_str!("../../../docs/release-notes/0.1.0.md"),
             include_str!("../../../docs/release-notes/0.2.0.md"),
-            include_str!("../../../docs/release-notes/0.2.1.md"),
+            include_str!("../../../docs/release-notes/0.3.0.md"),
         ] {
             for language in [Language::It, Language::En] {
                 let lines = notes_in(notes, language);

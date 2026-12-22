@@ -221,6 +221,10 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Ibernazione spenta",
                 "Elimina il file di ibernazione e libera alcuni GB sul disco di Windows. Spegne anche l'Avvio rapido. Su un portatile, quando la batteria finisce, il PC si spegne e il lavoro non salvato si perde.",
             ),
+            TweakId::ShortcutArrow => (
+                "Freccia dei collegamenti nascosta",
+                "Toglie la piccola freccia dalle icone dei collegamenti, per tutti gli utenti del PC. Non è consigliato: senza freccia non distingui più un collegamento dal programma o dal file vero, e rischi di cancellare quello sbagliato.",
+            ),
         },
         Language::En => match id {
             TweakId::GameMode => (
@@ -375,6 +379,10 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Hibernation off",
                 "Deletes the hibernation file and frees a few GB on the Windows drive. It also turns off Fast startup. On a laptop, when the battery runs out, the PC turns off and unsaved work is lost.",
             ),
+            TweakId::ShortcutArrow => (
+                "Shortcut arrow hidden",
+                "Removes the small arrow from shortcut icons, for every user of the PC. Not recommended: without the arrow you can't tell a shortcut from the real program or file, and you may delete the wrong one.",
+            ),
         },
     }
 }
@@ -419,6 +427,7 @@ pub fn tweak_icon(id: TweakId) -> IconName {
         TweakId::TcpDelays => IconName::Timer,
         TweakId::OverlayPlanes => IconName::Layers,
         TweakId::Hibernation => IconName::Moon,
+        TweakId::ShortcutArrow => IconName::ExternalLink,
     }
 }
 
@@ -1025,7 +1034,11 @@ fn open_detail(id: TweakId) -> Toggle {
 // ---------------------------------------------------------------- Apply in one go
 
 /// Never applied in one go: they take something away and only suit some PCs.
-const ONE_BY_ONE: [TweakId; 2] = [TweakId::OverlayPlanes, TweakId::Hibernation];
+const ONE_BY_ONE: [TweakId; 3] = [
+    TweakId::OverlayPlanes,
+    TweakId::Hibernation,
+    TweakId::ShortcutArrow,
+];
 
 /// The optimizations "apply in one go" turns on at the chosen level, and
 /// those it skips because the user switched them off.

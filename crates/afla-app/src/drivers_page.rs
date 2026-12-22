@@ -1,4 +1,4 @@
-//! Drivers, in the Hardware page (PRD §6.2): the graphics cards, what Windows
+//! Drivers (PRD §6.2): the graphics cards, what Windows
 //! Update has that is newer, and the installed ones. Installing is for Pro:
 //! the resident does it.
 
@@ -21,6 +21,7 @@ use gpui_kit::*;
 use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
 use crate::i18n::tools::tools;
+use crate::pages::Page;
 use crate::programs_page::consent_card;
 use crate::resident_link::TweakError;
 use crate::sched_fields::date_text;
@@ -326,13 +327,13 @@ fn official_page(vendor: Vendor, latest: Option<&Latest>) -> String {
     .to_string()
 }
 
-pub fn blocks(
+pub fn render(
     app: &mut AflaApp,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
-) -> Vec<AnyElement> {
+) -> AnyElement {
     if !app.drivers.asked {
         read(app, cx);
     }
@@ -385,28 +386,29 @@ pub fn blocks(
                 .items_center()
                 .child(icon_badge(IconName::Cpu, p.red, 40., &p))
                 .child(
-                    v_flex()
+                    div()
                         .flex_1()
                         .min_w(size_px(240.))
-                        .gap_1()
-                        .child(section_title(texts.title))
-                        .child(body_text(s.explain.pick(texts.text), &p)),
+                        .child(section_title(texts.title)),
                 )
                 .children(check_button),
         )
         .children(status.map(|text| div().font_weight(FontWeight::SEMIBOLD).child(text)))
         .children(ended)
         .children(cards);
-    let mut blocks = vec![main.into_any_element()];
+    let info = Page::Drivers.info(s.language, s.mode);
+    let mut blocks = vec![
+        page_header(info.title, s.explain.pick(texts.text), &p).into_any_element(),
+        main.into_any_element(),
+    ];
     if !allowed {
-        // No box that opens by itself: the page is about more than drivers.
         blocks.push(consent_card(InternetUse::Drivers, ui, tr, s, cx).into_any_element());
     }
     if let Some(offers) = &app.drivers.offers {
         blocks.push(updates(app, offers, busy, ui, s, cx).into_any_element());
     }
     blocks.push(everything(app, ui, cx).into_any_element());
-    blocks
+    page("drivers", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
 fn graphics_card(

@@ -37,10 +37,10 @@ use crate::search::{self, Target};
 use crate::settings_store::{self, BackupFile, list_backups, settings};
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
-    GlowKind, Hover, HoverHost, MONO, R_CONTROL, R_PANEL, Rest, Tone, Ui, badge, eyebrow, glow,
-    icon_badge, id2, size_px,
+    GlowKind, Hover, HoverHost, MONO, R_CONTROL, R_PANEL, Rest, Ui, eyebrow, glow, icon_badge, id2,
+    size_px,
 };
-use crate::{backup_page, coming_soon, home, optimize_page, settings_page};
+use crate::{backup_page, home, optimize_page, settings_page};
 pub(crate) use autoscroll::scroll_list;
 pub(crate) use title_bar::TitlePanel;
 pub(crate) use title_bar::{Question, ask, modal};
@@ -177,7 +177,7 @@ enum SearchPlace {
 pub struct AflaApp {
     pub(crate) page: Page,
     /// Samples the system; kept alive here, read through its subscription.
-    monitor: Entity<Monitor>,
+    pub(crate) monitor: Entity<Monitor>,
     processes: Entity<ProcessesPage>,
     /// Receives Ctrl+K when nothing else has the keyboard.
     pub(crate) focus: FocusHandle,
@@ -216,7 +216,7 @@ pub struct AflaApp {
     /// Panel or row that glows after a search landed on it.
     pub highlight: Option<String>,
     /// Current state of each optimization, read from Windows.
-    tweaks: Vec<(TweakId, Result<bool, String>)>,
+    pub(crate) tweaks: Vec<(TweakId, Result<bool, String>)>,
     search_open: bool,
     /// Opened from the keyboard (Ctrl + K): it then appears at once, with no
     /// motion (the design skills, 1/12/2026: keyboard actions never animate).
@@ -357,14 +357,26 @@ pub struct AflaApp {
     pub startup_query: Entity<InputState>,
     /// The Services page and its search box.
     pub(crate) services: crate::services_page::ServicesState,
+    pub(crate) tasks: crate::tasks_page::TasksState,
+    pub(crate) look: crate::personalize_page::LookState,
+    pub(crate) look_fields: crate::personalize_page::LookFields,
+    pub(crate) diagnostics: crate::diagnostics_page::DiagnosticsState,
+    pub(crate) diagnostics_fields: crate::diagnostics_page::DiagnosticsFields,
+    pub(crate) power: crate::power_page::PowerState,
+    pub(crate) power_fields: crate::power_page::PowerFields,
+    pub(crate) task_query: Entity<InputState>,
     pub(crate) repairs: crate::repairs_page::RepairsState,
     pub(crate) storage: crate::storage_page::StorageState,
     pub(crate) network: crate::network_page::NetworkState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
     pub(crate) sched_panel: Option<crate::schedule::SchedDraft>,
+    /// The download speed limit as the user is setting it.
+    pub(crate) speed_draft: afla_core::schedule::SpeedLimit,
     /// The fields typed in "Automatic updates" and "Laterâ¦" (sched_fields.rs).
     pub(crate) sched_fields: crate::sched_fields::SchedFields,
+    /// Live monitor: the minutes of a measurement as long as the user wants.
+    pub(crate) monitor_length: Entity<InputState>,
     /// "Start with Windows" as last written to the Run key (schedule.rs).
     synced_startup: Option<(bool, bool)>,
     /// The search box of the Logs page.
@@ -632,6 +644,19 @@ impl AflaApp {
         // The installed programs filter as the user types.
         let installed_query =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr.programs_search_installed));
+        let (look_fields, look_subscriptions) =
+            crate::personalize_page::LookFields::new(window, cx);
+        let (diagnostics_fields, diagnostics_subscriptions) =
+            crate::diagnostics_page::DiagnosticsFields::new(window, cx);
+        let (power_fields, power_subscriptions) = crate::power_page::PowerFields::new(window, cx);
+        let task_search = crate::i18n::tasks::SEARCH[crate::i18n::at(cx)];
+        let task_query = cx.new(|cx| InputState::new(window, cx).placeholder(task_search));
+        let task_query_subscription =
+            cx.subscribe(&task_query, |_: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
         let services_texts = &crate::i18n::tools::tools(cx).services;
         let service_query =
             cx.new(|cx| InputState::new(window, cx).placeholder(services_texts.search));
@@ -663,6 +688,7 @@ impl AflaApp {
                 monitor
                     .latest
                     .as_ref()
+                    .filter(|_| monitor.new_processes)
                     .map(|snapshot| (snapshot.processes.clone(), monitor.exe.clone()))
             };
             if let Some((rows, exe)) = data {
@@ -928,6 +954,8 @@ impl AflaApp {
                 }
             }
         };
+        let (monitor_length, monitor_length_subscription) =
+            crate::monitor_page::length_field(window, cx);
         let (sched_fields, sched_subscriptions) = crate::sched_fields::SchedFields::new(window, cx);
         let (catalog, catalog_subscriptions) = catalog::Catalog::new(window, cx);
         let field_subscriptions = [
@@ -1062,13 +1090,23 @@ impl AflaApp {
             installed_query,
             startup_query,
             services: Default::default(),
+            tasks: Default::default(),
+            look: Default::default(),
+            look_fields,
+            diagnostics: Default::default(),
+            diagnostics_fields,
+            power: Default::default(),
+            power_fields,
+            task_query,
             repairs: Default::default(),
             storage: Default::default(),
             network: Default::default(),
             drivers: Default::default(),
             service_query,
             sched_panel: None,
+            speed_draft: crate::schedule::file(cx).speed,
             sched_fields,
+            monitor_length,
             synced_startup: None,
             text_slider,
             zoom_slider,
@@ -1083,6 +1121,7 @@ impl AflaApp {
             _subscriptions: vec![
                 ask_subscription,
                 monitor_subscription,
+                monitor_length_subscription,
                 search_subscription,
                 bounds_subscription,
                 text_subscription,
@@ -1097,12 +1136,16 @@ impl AflaApp {
                 installed_query_subscription,
                 startup_query_subscription,
                 service_query_subscription,
+                task_query_subscription,
                 backup_input_subscription,
                 log_query_subscription,
             ]
             .into_iter()
             .chain(field_subscriptions)
             .chain(sched_subscriptions)
+            .chain(power_subscriptions)
+            .chain(diagnostics_subscriptions)
+            .chain(look_subscriptions)
             .chain(catalog_subscriptions)
             .collect(),
         };
@@ -1435,17 +1478,29 @@ impl AflaApp {
         self.support_hint = false;
         self.home_entered = None;
         self.autoscroll = None;
+        // Live monitor counts from the moment it opens, unless a measurement
+        // is going on or its results wait there.
+        if page == Page::Monitor && self.monitor.read(cx).measured.limit.is_none() {
+            self.monitor
+                .update(cx, |monitor, _| monitor.measured = Default::default());
+        }
         match page {
             Page::Backup => self.backups = list_backups(),
-            Page::Hardware => {
-                self.hardware.refresh();
-                self.drivers.asked = false;
-            }
+            Page::Hardware => self.hardware.refresh(),
+            Page::Drivers => self.drivers.asked = false,
             Page::Optimize => self.refresh_tweaks(),
             Page::Services => self.services.asked = false,
+            Page::Tasks => self.tasks.asked = false,
+            Page::Power => self.power.asked = false,
+            Page::Diagnostics => self.diagnostics.opened(),
+            Page::Personalize => {
+                self.look.asked = false;
+                self.refresh_tweaks();
+            }
             Page::Repairs => self.repairs.asked = false,
             Page::Storage => self.storage.asked = false,
             Page::Network => self.network.asked = false,
+            Page::Downloads | Page::Settings => self.speed_draft = crate::schedule::file(cx).speed,
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
@@ -1468,9 +1523,12 @@ impl AflaApp {
     ) -> Option<AnyElement> {
         match self.page {
             Page::Services => crate::services_page::dialog(self, ui, tr, s, cx),
+            Page::Tasks => crate::tasks_page::dialog(self, ui, tr, s, cx),
+            Page::Power => crate::power_page::dialog(self, window, ui, tr, s, cx),
+            Page::Diagnostics => crate::diagnostics_page::dialog(self, window, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             Page::Storage => crate::storage_page::dialog(self, window, ui, tr, cx),
-            Page::Hardware => crate::drivers_page::dialog(self, ui, tr, cx),
+            Page::Drivers => crate::drivers_page::dialog(self, ui, tr, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             _ => None,
         }
@@ -1696,6 +1754,22 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && self.page == Page::Tasks && self.tasks.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Diagnostics && self.diagnostics.close_dialog()
+        {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Power && self.power.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.page == Page::Repairs && self.repairs.close_dialog() {
             cx.notify();
             cx.stop_propagation();
@@ -1711,7 +1785,7 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        if keys.key == "escape" && self.page == Page::Hardware && self.drivers.close_dialog() {
+        if keys.key == "escape" && self.page == Page::Drivers && self.drivers.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -1904,7 +1978,7 @@ impl AflaApp {
     }
 
     /// Takes the user to a page, a setting or an optimization, and makes it glow.
-    fn go_to(&mut self, target: Target, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, target: Target, cx: &mut Context<Self>) {
         match target {
             Target::Page(page) => self.navigate(page, cx),
             Target::StartupList => {
@@ -2072,7 +2146,7 @@ impl AflaApp {
             let selected = index == self.search_selected;
             let key = format!("search-result-{index}");
             let lit = selected || ui.hover.is(&key);
-            let row = search_row(&key, entry, selected, lit, &p, tr).on_click(
+            let row = search_row(&key, entry, selected, lit, &p).on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| this.choose(index, window, cx)),
             );
             let rest = if selected {
@@ -2428,7 +2502,6 @@ fn search_row(
     selected: bool,
     lit: bool,
     p: &Palette,
-    tr: &'static Tr,
 ) -> Stateful<Div> {
     h_flex()
         .id(ElementId::Name(key.to_string().into()))
@@ -2464,9 +2537,6 @@ fn search_row(
                         .child(entry.path.clone()),
                 ),
         )
-        .when(entry.soon, |row| {
-            row.child(badge(tr.soon, Tone::Neutral, p))
-        })
         .when(selected, |row| {
             row.child(
                 Icon::new(IconName::CornerDownLeft)
@@ -2516,7 +2586,11 @@ impl Render for AflaApp {
         if dev_env("AFLA_DEV_FPS").is_some() {
             count_render(self.page);
         }
-        self.monitor.read(cx).watch(self.page == Page::Processes);
+        self.monitor.read(cx).watch(match self.page {
+            Page::Processes => crate::monitor::PROCESSES,
+            Page::Monitor => crate::monitor::SENSORS,
+            _ => 0,
+        });
         let p = *cx.global::<Palette>();
         let tr = tr(cx);
         let m = Motion::of(cx);
@@ -2626,6 +2700,8 @@ impl Render for AflaApp {
             crate::zoom_bar::sync_field(&field, s.text_scale, window, cx);
         }
         crate::sched_fields::SchedFields::sync(self, window, cx);
+        let minutes = (s.monitor.seconds / 60).max(1) as u16;
+        crate::zoom_bar::sync_field(&self.monitor_length, minutes, window, cx);
         if self.catalog.open {
             self.catalog.sync_field(window, cx);
             cx.set_reduce_motion(self.catalog.reduce_motion());
@@ -2720,10 +2796,17 @@ impl Render for AflaApp {
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, s, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
+                Page::Tasks => crate::tasks_page::render(self, window, &ui, tr, s, cx),
+                Page::Power => crate::power_page::render(self, &ui, s, cx),
+                Page::Diagnostics => crate::diagnostics_page::render(self, window, &ui, tr, s, cx),
+                Page::Personalize => crate::personalize_page::render(self, window, &ui, s, cx),
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, window, &ui, s, cx),
                 Page::Network => crate::network_page::render(self, &ui, tr, s, cx),
-                page => coming_soon::render(page, &ui, tr, s),
+                Page::Drivers => crate::drivers_page::render(self, &ui, tr, s, cx),
+                Page::Monitor => crate::monitor_page::render(self, &ui, tr, s, cx),
+                Page::Downloads => crate::downloads_page::render(self, &ui, tr, s, cx),
+                Page::Roadmap => crate::roadmap_page::render(&ui, cx),
             };
             let content = reveal(
                 div().size_full().child(content),

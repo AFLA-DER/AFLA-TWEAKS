@@ -2,25 +2,32 @@
 //! shown, and hands over everything it draws. WinGet draws its progress only
 //! in a console, never into a pipe: `winget::install` reads it from here.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// Runs `command_line` (the program and its arguments, as typed in a
 /// terminal) in a hidden pseudo console; `on_output` gets every piece it
 /// draws, on this thread. Blocks until the program ends and returns its exit
-/// code. An error means nothing ran: no pseudo console, or no such program
-/// (`ErrorKind::NotFound`).
+/// code. `stop` ends the program early, like closing its console. An error
+/// means nothing ran: no pseudo console, or no such program (`ErrorKind::NotFound`).
 #[cfg(windows)]
-pub fn run(command_line: &str, mut on_output: impl FnMut(&[u8])) -> std::io::Result<u32> {
+pub fn run(
+    command_line: &str,
+    stop: Arc<AtomicBool>,
+    mut on_output: impl FnMut(&[u8]),
+) -> std::io::Result<u32> {
     use std::fs::File;
     use std::io::Read as _;
     use std::os::windows::io::FromRawHandle as _;
 
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
     use windows::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON};
     use windows::Win32::System::Pipes::CreatePipe;
     use windows::Win32::System::Threading::{
         CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-        GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-        LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
-        STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+        GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+        STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -117,7 +124,11 @@ pub fn run(command_line: &str, mut on_output: impl FnMut(&[u8])) -> std::io::Res
         let waiter = std::thread::spawn(move || {
             let process = HANDLE(process_handle as *mut core::ffi::c_void);
             let mut code = 1;
-            WaitForSingleObject(process, INFINITE);
+            while WaitForSingleObject(process, 200) == WAIT_TIMEOUT {
+                if stop.load(Ordering::Relaxed) {
+                    let _ = TerminateProcess(process, STOPPED);
+                }
+            }
             let _ = GetExitCodeProcess(process, &mut code);
             let _ = CloseHandle(process);
             ClosePseudoConsole(HPCON(console_handle));
@@ -131,8 +142,16 @@ pub fn run(command_line: &str, mut on_output: impl FnMut(&[u8])) -> std::io::Res
     }
 }
 
+/// The exit code of a program ended early: Windows' "cancelled by the user".
+#[cfg(windows)]
+const STOPPED: u32 = 1223;
+
 #[cfg(not(windows))]
-pub fn run(_command_line: &str, _on_output: impl FnMut(&[u8])) -> std::io::Result<u32> {
+pub fn run(
+    _command_line: &str,
+    _stop: Arc<AtomicBool>,
+    _on_output: impl FnMut(&[u8]),
+) -> std::io::Result<u32> {
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
@@ -141,17 +160,28 @@ mod tests {
     #[test]
     fn runs_a_program_hidden_and_returns_what_it_drew_and_its_code() {
         let mut output = Vec::new();
-        let code = super::run("cmd.exe /d /c echo ciao-dalla-console& exit 3", |piece| {
-            output.extend_from_slice(piece)
-        })
+        let code = super::run(
+            "cmd.exe /d /c echo ciao-dalla-console& exit 3",
+            Default::default(),
+            |piece| output.extend_from_slice(piece),
+        )
         .expect("a pseudo console");
         assert_eq!(code, 3);
         assert!(String::from_utf8_lossy(&output).contains("ciao-dalla-console"));
     }
 
     #[test]
+    fn a_stopped_program_ends_at_once() {
+        let started = std::time::Instant::now();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let code = super::run("ping.exe -n 30 127.0.0.1", stop, |_| {}).expect("a console");
+        assert_eq!(code, super::STOPPED);
+        assert!(started.elapsed().as_secs() < 10);
+    }
+
+    #[test]
     fn a_missing_program_is_not_found() {
-        let error = super::run("afla-no-such-program.exe", |_| {}).unwrap_err();
+        let error = super::run("afla-no-such-program.exe", Default::default(), |_| {}).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 }

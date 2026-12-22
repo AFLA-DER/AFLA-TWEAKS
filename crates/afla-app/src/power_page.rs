@@ -1,0 +1,1121 @@
+//! Power: Windows' power plans, two suggested ones, and every setting of a
+//! plan. Windows lets a normal account change them, so the window does it by
+//! itself. Before a change the value goes in the originals; plans the app
+//! made have none: they can be deleted.
+
+use afla_core::log::LogTag;
+use afla_core::originals::{Original, Originals};
+use afla_core::power::{
+    self, FIRST, Group, OwnPlans, PROCESSOR, PROCESSOR_MAX, PROCESSOR_MIN, Plan, Setting,
+    Suggested, Supply, Values,
+};
+use afla_core::settings::Settings;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::AflaApp;
+use crate::i18n::Tr;
+use crate::i18n::power as text;
+use crate::pages::Page;
+use crate::settings_store;
+use crate::switch::switch;
+use crate::widgets::*;
+
+const VALUE_COLUMN: f32 = 150.;
+
+/// What the page read from Windows.
+struct Read {
+    plans: Vec<Plan>,
+    /// The plan whose settings are shown.
+    shown: String,
+    groups: Vec<Group>,
+    battery: bool,
+    own: OwnPlans,
+    originals: Originals,
+}
+
+impl Read {
+    fn plan(&self) -> Option<&Plan> {
+        self.plans.iter().find(|plan| plan.id == self.shown)
+    }
+
+    fn setting(&self, group: &str, id: &str) -> Option<&Setting> {
+        self.groups
+            .iter()
+            .find(|found| found.id == group)?
+            .settings
+            .iter()
+            .find(|setting| setting.id == id)
+    }
+
+    /// The values that matter here: a PC without a battery has only one.
+    fn supplies(&self) -> &'static [Supply] {
+        if self.battery {
+            &Supply::BOTH
+        } else {
+            &[Supply::PluggedIn]
+        }
+    }
+
+    fn original(&self, setting: &Setting, supply: Supply) -> Option<u32> {
+        let key = power::key(&self.shown, &setting.group, &setting.id, supply);
+        match self.originals.get(&key)? {
+            Some(Original::Number(number)) => Some(*number),
+            _ => None,
+        }
+    }
+
+    fn changed(&self, setting: &Setting) -> bool {
+        Supply::BOTH
+            .into_iter()
+            .any(|supply| self.original(setting, supply).is_some())
+    }
+}
+
+/// The page's state while the app runs.
+#[derive(Default)]
+pub struct PowerState {
+    read: Option<Result<Read, String>>,
+    /// Asked to read them since the page opened.
+    pub asked: bool,
+    /// The plan clicked (none: the one in use).
+    picked: Option<String>,
+    /// The setting whose dialog is open: its group and itself.
+    open: Option<(String, String)>,
+    /// The plan being renamed.
+    naming: Option<String>,
+    /// The plan about to be deleted.
+    deleting: Option<Plan>,
+    busy: bool,
+}
+
+impl PowerState {
+    pub fn close_dialog(&mut self) -> bool {
+        self.open.take().is_some() || self.naming.take().is_some() || self.deleting.take().is_some()
+    }
+}
+
+/// The page's fields: a plan's name, and a typed value for each supply.
+pub struct PowerFields {
+    name: Entity<InputState>,
+    typed: [Entity<InputState>; 2],
+}
+
+impl PowerFields {
+    pub fn new(window: &mut Window, cx: &mut Context<AflaApp>) -> (Self, Vec<Subscription>) {
+        let name = cx.new(|cx| InputState::new(window, cx));
+        let typed = [(); 2].map(|()| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .validate(|text, _| text.len() <= 9 && text.chars().all(|c| c.is_ascii_digit()))
+            })
+        });
+        let mut subscriptions = vec![cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                rename(this, cx);
+            }
+        })];
+        for (field, supply) in typed.iter().zip(Supply::BOTH) {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this: &mut AflaApp, field, event, window, cx| {
+                    if !matches!(event, InputEvent::PressEnter { .. }) {
+                        return;
+                    }
+                    let number = field.read(cx).value().parse().ok();
+                    let Some((setting, value)) = number.and_then(|number| {
+                        let (group, id) = this.power.open.as_ref()?;
+                        let setting = read(this)?.setting(group, id)?;
+                        Some((setting.clone(), setting.typed(number)?))
+                    }) else {
+                        return;
+                    };
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                    set(this, &setting, supply, value, cx);
+                },
+            ));
+        }
+        (Self { name, typed }, subscriptions)
+    }
+}
+
+fn read(app: &AflaApp) -> Option<&Read> {
+    app.power.read.as_ref()?.as_ref().ok()
+}
+
+fn own_plans() -> OwnPlans {
+    settings_store::read(settings_store::data_dir().map(|dir| dir.join("piani.json")))
+        .map(|text| OwnPlans::from_json(&text))
+        .unwrap_or_default()
+}
+
+fn save_own_plans(own: &OwnPlans) -> Result<(), String> {
+    let path = settings_store::data_dir().ok_or("no data folder")?;
+    settings_store::write(&path.join("piani.json"), &own.to_json())
+        .map_err(|error| error.to_string())
+}
+
+/// Reads plans and settings again, off the window's thread.
+fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
+    let picked = app.power.picked.clone();
+    let task = cx.background_executor().spawn(async move {
+        let plans = afla_system::power::plans()?;
+        let shown = picked
+            .filter(|id| plans.iter().any(|plan| &plan.id == id))
+            .or_else(|| Some(plans.iter().find(|plan| plan.active)?.id.clone()))
+            .ok_or("no active power plan")?;
+        let mut own = own_plans();
+        own.keep_only(&plans);
+        Ok::<_, String>(Read {
+            groups: afla_system::power::groups(&shown)?,
+            battery: afla_system::power::has_battery(),
+            originals: settings_store::originals(),
+            plans,
+            shown,
+            own,
+        })
+    });
+    cx.spawn(async move |this, cx| {
+        let read = task.await;
+        let _ = this.update(cx, |this, cx| {
+            // Development builds only: AFLA_DEV_POWER=<group>/<setting> opens one.
+            if this.power.read.is_none() {
+                this.power.open = crate::app::dev_env("AFLA_DEV_POWER").and_then(|ids| {
+                    let (group, setting) = ids.split_once('/')?;
+                    Some((group.to_string(), setting.to_string()))
+                });
+            }
+            this.power.busy = false;
+            this.power.read = Some(read);
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Does `job` off the window's thread, tells how it went and reads again.
+/// `done`: what to say; nothing for a value, whose new state is on the page.
+fn change(
+    app: &mut AflaApp,
+    job: impl FnOnce() -> Result<(), String> + Send + 'static,
+    done: Option<String>,
+    log: String,
+    cx: &mut Context<AflaApp>,
+) {
+    if !std::mem::replace(&mut app.power.busy, true) {
+        in_background(job, done, log, |this, cx| reload(this, cx), cx);
+    }
+}
+
+/// Does `job` off the window's thread and tells how it went: a notice with
+/// `done`, or only a line of the log with none. `after` comes last.
+pub(crate) fn in_background(
+    job: impl FnOnce() -> Result<(), String> + Send + 'static,
+    done: Option<String>,
+    log: String,
+    after: fn(&mut AflaApp, &mut Context<AflaApp>),
+    cx: &mut Context<AflaApp>,
+) {
+    cx.notify();
+    let task = cx.background_executor().spawn(async move { job() });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |this, cx| {
+            match (result, done) {
+                (Ok(()), Some(done)) => {
+                    settings_store::set_notice_in(cx, LogTag::Windows, done, true);
+                }
+                (Ok(()), None) => crate::logs::info(cx, LogTag::Windows, log),
+                (Err(error), _) => {
+                    let text = format!("{log}: {error}");
+                    settings_store::set_failure_in(cx, LogTag::Windows, text);
+                }
+            }
+            after(this, cx);
+        });
+    })
+    .detach();
+}
+
+/// Writes one value of the plan shown, its original saved first.
+fn set(
+    app: &mut AflaApp,
+    setting: &Setting,
+    supply: Supply,
+    value: u32,
+    cx: &mut Context<AflaApp>,
+) {
+    let Some(read) = read(app) else {
+        return;
+    };
+    let before = setting.now[supply as usize];
+    if before == value || !setting.allows(value) {
+        return;
+    }
+    let at = crate::i18n::at(cx);
+    let (plan, own) = (read.shown.clone(), read.own.owns(&read.shown));
+    let log = format!(
+        "{} · {} ({}): {}",
+        read.plan().map_or("", |plan| plan.name.as_str()),
+        setting.name,
+        text::SUPPLY[supply as usize][at],
+        value_text(setting, value, at)
+    );
+    let (group, id) = (setting.group.clone(), setting.id.clone());
+    let job = move || {
+        let write = || afla_system::power::set(&plan, &group, &id, supply, value);
+        if own {
+            return write();
+        }
+        let key = power::key(&plan, &group, &id, supply);
+        settings_store::change_with_original(
+            &key,
+            Some(Original::Number(before)),
+            Some(Original::Number(value)),
+            write,
+        )
+    };
+    change(app, job, None, log, cx);
+}
+
+/// Puts back the values the app changed: a whole plan, or one setting of it.
+fn restore(app: &mut AflaApp, only: Option<(String, String)>, cx: &mut Context<AflaApp>) {
+    let Some(read) = read(app) else {
+        return;
+    };
+    let plan = read.shown.clone();
+    let name = read
+        .plan()
+        .map_or_else(String::new, |plan| plan.name.clone());
+    let done = format!("{}: {name}", text::DONE_RESTORE[crate::i18n::at(cx)]);
+    let log = done.clone();
+    let done = only.is_none().then_some(done);
+    let job = move || {
+        let prefix = format!("power/{plan}/");
+        let mut failed = None;
+        for (rest, original) in settings_store::originals().under(&prefix) {
+            let mut parts = rest.split('/');
+            let (Some(group), Some(setting), Some(supply), Some(Original::Number(value))) =
+                (parts.next(), parts.next(), parts.next(), original)
+            else {
+                continue;
+            };
+            if only
+                .as_ref()
+                .is_some_and(|(of, id)| of != group || id != setting)
+            {
+                continue;
+            }
+            let Some(supply) = Supply::BOTH.into_iter().find(|s| s.key() == supply) else {
+                continue;
+            };
+            match afla_system::power::set(&plan, group, setting, supply, *value) {
+                Ok(()) => settings_store::edit_originals(|all| {
+                    all.forget(&format!("{prefix}{rest}"));
+                })?,
+                Err(error) => failed = Some(error),
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    };
+    change(app, job, done, log, cx);
+}
+
+fn use_plan(app: &mut AflaApp, plan: &Plan, cx: &mut Context<AflaApp>) {
+    let done = format!("{}: {}", text::DONE_USE[crate::i18n::at(cx)], plan.name);
+    let id = plan.id.clone();
+    app.power.picked = None;
+    let log = done.clone();
+    let job = move || afla_system::power::use_plan(&id);
+    change(app, job, Some(done), log, cx);
+}
+
+/// Copies a plan as one of the app's own.
+fn copy(app: &mut AflaApp, plan: &Plan, cx: &mut Context<AflaApp>) {
+    let at = crate::i18n::at(cx);
+    let name = format!("{} {}", plan.name, text::COPY_NAME[at]);
+    let done = format!("{}: {name}", text::DONE_COPY[at]);
+    let (id, log) = (plan.id.clone(), done.clone());
+    let job = move || {
+        let new = afla_system::power::copy(&id, &name)?;
+        let mut own = own_plans();
+        own.ids.push(new.clone());
+        // A plan the app doesn't know as its own could not be deleted here.
+        save_own_plans(&own).inspect_err(|_| {
+            let _ = afla_system::power::delete(&new);
+        })
+    };
+    change(app, job, Some(done), log, cx);
+}
+
+/// Makes a suggested plan and uses it.
+fn create(app: &mut AflaApp, which: Suggested, cx: &mut Context<AflaApp>) {
+    let Some(read) = read(app) else {
+        return;
+    };
+    let at = crate::i18n::at(cx);
+    let name = text::PLAN_NAMES[which as usize][at];
+    let base = read
+        .plans
+        .iter()
+        .find(|plan| plan.id == power::BALANCED)
+        .or(read.plan())
+        .map_or_else(String::new, |plan| plan.id.clone());
+    let done = format!("{}: {name}", text::DONE_USE[at]);
+    let log = done.clone();
+    app.power.picked = None;
+    let job = move || {
+        let new = afla_system::power::copy(&base, name)?;
+        let make = || {
+            let groups = afla_system::power::groups(&new)?;
+            let there = |group: &str, id: &str| {
+                groups
+                    .iter()
+                    .any(|found| found.id == group && found.settings.iter().any(|s| s.id == id))
+            };
+            for (group, setting, values) in which.wanted() {
+                // Not every PC has every setting.
+                if there(group, setting) {
+                    for (supply, value) in Supply::BOTH.into_iter().zip(*values) {
+                        afla_system::power::set(&new, group, setting, supply, value)?;
+                    }
+                }
+            }
+            let mut own = own_plans();
+            own.ids.push(new.clone());
+            *own.suggested(which) = Some(new.clone());
+            save_own_plans(&own)?;
+            afla_system::power::use_plan(&new)
+        };
+        make().inspect_err(|_| {
+            let _ = afla_system::power::delete(&new);
+        })
+    };
+    change(app, job, Some(done), log, cx);
+}
+
+fn rename(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let name = app.power_fields.name.read(cx).value().trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    let Some(id) = app.power.naming.take() else {
+        return;
+    };
+    let done = format!("{}: {name}", text::DONE_NAME[crate::i18n::at(cx)]);
+    let log = done.clone();
+    let job = move || afla_system::power::rename(&id, &name);
+    change(app, job, Some(done), log, cx);
+}
+
+fn delete(app: &mut AflaApp, plan: &Plan, cx: &mut Context<AflaApp>) {
+    let done = format!("{}: {}", text::DONE_DELETE[crate::i18n::at(cx)], plan.name);
+    let (id, log) = (plan.id.clone(), done.clone());
+    let job = move || {
+        afla_system::power::delete(&id)?;
+        let mut own = own_plans();
+        own.keep_only(&afla_system::power::plans()?);
+        save_own_plans(&own)
+    };
+    change(app, job, Some(done), log, cx);
+}
+
+/// "99%", "15 min", "Never", or Windows' own words.
+fn value_text(setting: &Setting, value: u32, at: usize) -> String {
+    match &setting.values {
+        Values::Choices(choices) => choices
+            .iter()
+            .find(|(choice, _)| *choice == value)
+            .map_or_else(|| value.to_string(), |(_, name)| name.clone()),
+        Values::Range { .. } if setting.in_seconds() => match value {
+            // Ten years and more is how some plans write "never".
+            0 | 315_360_000.. => text::NEVER[at].to_string(),
+            1..60 => format!("{value} s"),
+            _ if value.is_multiple_of(3_600) => format!("{} h", value / 3_600),
+            _ => afla_core::format::duration(value.into()),
+        },
+        Values::Range { unit, .. } if unit.trim() == "%" => format!("{value}%"),
+        Values::Range { unit, .. } => format!("{value} {unit}").trim().to_string(),
+    }
+}
+
+pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
+    if !std::mem::replace(&mut app.power.asked, true) {
+        reload(app, cx);
+    }
+    let p = ui.p;
+    let at = s.language as usize;
+    let info = Page::Power.info(s.language, s.mode);
+    let mut blocks = vec![page_header(info.title, text::SUBTITLE[at], &p).into_any_element()];
+    let read = match &app.power.read {
+        Some(Ok(read)) => read,
+        other => {
+            let text = match other {
+                Some(Err(error)) => error.clone(),
+                _ => text::READING[at].to_string(),
+            };
+            blocks.push(card(&p).child(body_text(text, &p)).into_any_element());
+            return page("power", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
+        }
+    };
+    blocks.push(plans_card(read, ui, at, cx).into_any_element());
+    blocks.push(suggested_card(read, ui, at, cx).into_any_element());
+    let name = read.plan().map_or("", |plan| plan.name.as_str());
+    let restore_all = read
+        .originals
+        .under(&format!("power/{}/", read.shown))
+        .next()
+        .is_some()
+        .then(|| {
+            button(
+                "power-restore-all",
+                text::RESTORE_ALL[at],
+                Some(IconName::RotateCcw),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| restore(this, None, cx)),
+                ui,
+                cx,
+            )
+        });
+    blocks.push(
+        h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .child(section_title(text::SETTINGS_OF[at].replace("{name}", name)))
+            .children(restore_all)
+            .into_any_element(),
+    );
+    blocks.push(processor_card(read, ui, at, cx).into_any_element());
+    let mut main = card(&p).gap_0().child(titles(text::MAIN[at], read, at, &p));
+    // The processor's two have their own card above.
+    for (group, id) in &FIRST[2..] {
+        if let Some(setting) = read.setting(group, id) {
+            main = main.child(setting_row(read, setting, "main", ui, at, cx));
+        }
+    }
+    blocks.push(main.into_any_element());
+    blocks.push(all_card(s, ui, at, cx).into_any_element());
+    if s.power.all {
+        for group in &read.groups {
+            let rows: Vec<AnyElement> = group
+                .settings
+                .iter()
+                .filter(|setting| s.power.hidden || !setting.hidden)
+                .map(|setting| setting_row(read, setting, "all", ui, at, cx))
+                .collect();
+            if !rows.is_empty() {
+                let name = if group.name.is_empty() {
+                    text::OTHER_GROUP[at]
+                } else {
+                    &group.name
+                };
+                blocks.push(
+                    card(&p)
+                        .gap_0()
+                        .child(titles(name, read, at, &p))
+                        .children(rows)
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+    blocks.push(
+        h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .justify_between()
+            .child(body_text(text::TWEAKS[at], &p))
+            .child(small_button(
+                "power-tweaks",
+                text::OPEN_TWEAKS[at],
+                Some(Page::Optimize.icon()),
+                ButtonKind::Link,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.go_to(crate::search::Target::Page(Page::Optimize), cx)
+                }),
+                ui,
+                cx,
+            ))
+            .into_any_element(),
+    );
+    page("power", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let mut panel = card(&p).child(
+        v_flex()
+            .gap_1()
+            .child(section_title(text::PLANS[at]))
+            .child(body_text(text::PLANS_TEXT[at], &p)),
+    );
+    for (index, plan) in read.plans.iter().enumerate() {
+        let own = read.own.owns(&plan.id);
+        let key = |what: &str| format!("plan-{what}-{index}");
+        let mut actions = h_flex().flex_wrap().gap_2();
+        if !plan.active {
+            let used = plan.clone();
+            actions = actions.child(small_button(
+                key("use"),
+                text::USE[at],
+                Some(IconName::Check),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| use_plan(this, &used, cx)),
+                ui,
+                cx,
+            ));
+        }
+        let copied = plan.clone();
+        actions = actions.child(small_button(
+            key("copy"),
+            text::COPY[at],
+            Some(IconName::Copy),
+            ButtonKind::Ghost,
+            cx.listener(move |this, _: &ClickEvent, _, cx| copy(this, &copied, cx)),
+            ui,
+            cx,
+        ));
+        if own {
+            let named = plan.clone();
+            actions = actions.child(small_button(
+                key("name"),
+                text::RENAME[at],
+                Some(IconName::Pencil),
+                ButtonKind::Ghost,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.power.naming = Some(named.id.clone());
+                    this.power_fields.name.update(cx, |field, cx| {
+                        field.set_value(named.name.clone(), window, cx);
+                        field.focus(window, cx);
+                    });
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        // Windows can't delete the one in use.
+        if own && !plan.active {
+            let gone = plan.clone();
+            actions = actions.child(small_button(
+                key("delete"),
+                text::DELETE[at],
+                Some(IconName::Trash),
+                ButtonKind::Ghost,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.power.deleting = Some(gone.clone());
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        let picked = plan.id.clone();
+        panel = panel.child(
+            list_row(&p)
+                .id(("power-plan", index))
+                .role(Role::Button)
+                .aria_label(plan.name.clone())
+                .flex_wrap()
+                .cursor_pointer()
+                .hover(|row| row.bg(p.raised))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.power.picked = Some(picked.clone());
+                    reload(this, cx);
+                }))
+                .child(
+                    row_text(plan.name.clone(), plan.description.clone(), &p).min_w(size_px(220.)),
+                )
+                .when(plan.active, |row| {
+                    row.child(badge(text::IN_USE[at], Tone::Success, &p))
+                })
+                .when(own, |row| {
+                    row.child(badge(text::OURS[at], Tone::Neutral, &p))
+                })
+                .child(actions),
+        );
+    }
+    panel
+}
+
+fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let mut grid = fitting_grid("power-suggested", 2, 340., cx).gap_4();
+    for which in Suggested::ALL {
+        let made = match which {
+            Suggested::Desktop => &read.own.desktop,
+            Suggested::Laptop => &read.own.laptop,
+        };
+        let plan = read
+            .plans
+            .iter()
+            .find(|plan| Some(&plan.id) == made.as_ref());
+        let fits = read.battery == (which == Suggested::Laptop);
+        let action = match plan {
+            Some(plan) if plan.active => {
+                badge(text::IN_USE[at], Tone::Success, &p).into_any_element()
+            }
+            plan => {
+                let plan = plan.cloned();
+                button(
+                    format!("power-suggested-{}", which as usize),
+                    if plan.is_some() {
+                        text::USE[at]
+                    } else {
+                        text::CREATE[at]
+                    },
+                    Some(IconName::Check),
+                    if fits {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    cx.listener(move |this, _: &ClickEvent, _, cx| match &plan {
+                        Some(plan) => use_plan(this, plan, cx),
+                        None => create(this, which, cx),
+                    }),
+                    ui,
+                    cx,
+                )
+            }
+        };
+        let icon = match which {
+            Suggested::Desktop => IconName::Monitor,
+            Suggested::Laptop => IconName::BatteryCharging,
+        };
+        grid = grid.child(
+            v_flex()
+                .p_4()
+                .gap_3()
+                .rounded(px(R_TILE))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(icon_badge(icon, p.red, 36., &p))
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(text::SUGGESTED_NAMES[which as usize][at]),
+                        )
+                        .when(fits, |row| {
+                            row.child(badge(text::FITS[at], Tone::Accent, &p))
+                        }),
+                )
+                .children(
+                    text::SUGGESTED_FACTS[which as usize]
+                        .iter()
+                        .map(|fact| feature_line(fact[at], &p)),
+                )
+                .child(h_flex().child(action)),
+        );
+    }
+    card(&p)
+        .child(
+            v_flex()
+                .gap_1()
+                .child(section_title(text::SUGGESTED[at]))
+                .child(body_text(text::SUGGESTED_TEXT[at], &p)),
+        )
+        .child(grid)
+}
+
+/// The processor's highest and lowest level, a click each.
+fn processor_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let mut panel = card(&p)
+        .child(section_title(text::PROCESSOR[at]))
+        .child(feature_line(text::COOLER[at], &p));
+    for (id, name, offered, keys) in [
+        (
+            PROCESSOR_MAX,
+            text::MAXIMUM,
+            [50, 75, 90, 99, 100],
+            ["power-max-ac", "power-max-dc"],
+        ),
+        (
+            PROCESSOR_MIN,
+            text::MINIMUM,
+            [0, 5, 25, 50, 100],
+            ["power-min-ac", "power-min-dc"],
+        ),
+    ] {
+        let Some(setting) = read.setting(PROCESSOR, id) else {
+            continue;
+        };
+        for supply in read.supplies() {
+            let now = setting.now[*supply as usize];
+            let mut values = offered.to_vec();
+            if !values.contains(&now) {
+                values.push(now);
+                values.sort_unstable();
+            }
+            let app = cx.entity().downgrade();
+            let (setting, supply) = (setting.clone(), *supply);
+            panel = panel.child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .items_center()
+                    .child(row_text(name[at], text::SUPPLY[supply as usize][at], &p))
+                    .child(segmented(
+                        keys[supply as usize],
+                        values
+                            .into_iter()
+                            .map(|value| (value, format!("{value}%").into()))
+                            .collect(),
+                        now,
+                        ui,
+                        cx,
+                        move |value, cx| {
+                            let _ =
+                                app.update(cx, |this, cx| set(this, &setting, supply, value, cx));
+                        },
+                    )),
+            );
+        }
+    }
+    panel
+}
+
+/// A card's title over the names of the value columns.
+fn titles(name: &str, read: &Read, at: usize, p: &crate::theme::Palette) -> Div {
+    h_flex()
+        .pb_3()
+        .gap_3()
+        .items_center()
+        .child(section_title(name.to_string()).flex_1())
+        .children(read.supplies().iter().map(|supply| {
+            div()
+                .w(size_px(VALUE_COLUMN))
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(p.dim)
+                .child(text::SUPPLY[*supply as usize][at])
+        }))
+}
+
+/// A setting with its values; a click opens it.
+fn setting_row(
+    read: &Read,
+    setting: &Setting,
+    place: &str,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let ids = (setting.group.clone(), setting.id.clone());
+    h_flex()
+        .id(id2(place, &setting.id))
+        .role(Role::Button)
+        .aria_label(setting.name.clone())
+        .w_full()
+        .py_2p5()
+        .gap_3()
+        .items_center()
+        .border_t_1()
+        .border_color(p.border)
+        .cursor_pointer()
+        .hover(|row| row.bg(p.raised))
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.power.open = Some(ids.clone());
+            cx.notify();
+        }))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(setting.name.clone()),
+                )
+                .when(setting.hidden && place == "all", |row| {
+                    row.child(badge(text::HIDDEN_BADGE[at], Tone::Neutral, &p))
+                })
+                .when(read.changed(setting), |row| {
+                    row.child(badge(text::CHANGED[at], Tone::Accent, &p))
+                }),
+        )
+        .children(read.supplies().iter().map(|supply| {
+            div()
+                .w(size_px(VALUE_COLUMN))
+                .flex_shrink_0()
+                .truncate()
+                .text_sm()
+                .text_color(p.muted)
+                .child(value_text(setting, setting.now[*supply as usize], at))
+        }))
+        .into_any_element()
+}
+
+/// Whether every setting shows, those Windows hides included.
+fn all_card(s: Settings, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let line = |title: &'static str, text: &'static str, control: AnyElement| {
+        h_flex()
+            .gap_4()
+            .items_center()
+            .child(row_text(title, text, &p))
+            .child(control)
+    };
+    let all = switch(
+        "power-all",
+        s.power.all,
+        |_, _, cx| settings_store::save_view(cx, |s| s.power.all = !s.power.all),
+        ui,
+        cx,
+    )
+    .into_any_element();
+    let hidden = s.power.all.then(|| {
+        switch(
+            "power-hidden",
+            s.power.hidden,
+            |_, _, cx| settings_store::save_view(cx, |s| s.power.hidden = !s.power.hidden),
+            ui,
+            cx,
+        )
+        .into_any_element()
+    });
+    card(&p)
+        .child(line(text::ALL[at], text::ALL_TEXT[at], all))
+        .children(hidden.map(|hidden| line(text::HIDDEN[at], "", hidden)))
+}
+
+/// The open setting, or the plan being renamed.
+pub fn dialog(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let p = ui.p;
+    let at = s.language as usize;
+    if let Some(plan) = &app.power.deleting {
+        let text = text::DELETE_TEXT[at].replace("{name}", &plan.name);
+        return Some(crate::app::ask(
+            crate::app::Question {
+                id: "power-delete",
+                icon: IconName::Trash,
+                title: text::DELETE_TITLE[at].into(),
+                yes: text::DELETE[at].into(),
+                kind: ButtonKind::Danger,
+            },
+            body_text(text, &p),
+            |this| this.power.deleting = None,
+            |this, cx| {
+                if let Some(plan) = this.power.deleting.take() {
+                    delete(this, &plan, cx);
+                }
+            },
+            ui,
+            tr,
+            cx,
+        ));
+    }
+    let close = |this: &mut AflaApp, _: &ClickEvent, _: &mut Window, cx: &mut Context<AflaApp>| {
+        this.power.close_dialog();
+        cx.notify();
+    };
+    let head = |title: SharedString, icon: IconName, cx: &mut Context<AflaApp>| {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(icon_badge(icon, p.red, 40., &p))
+            .child(section_title(title).flex_1().min_w_0())
+            .child(icon_button(
+                "power-close",
+                IconName::X,
+                tr.close,
+                34.,
+                p.surface,
+                Some(Box::new(cx.listener(close))),
+                ui,
+                cx,
+            ))
+    };
+    let panel = card(&p)
+        .id("power-dialog")
+        .role(Role::Dialog)
+        .w(size_px(620.))
+        .max_w(relative(0.92))
+        .max_h(relative(0.88))
+        .occlude()
+        .gap_4();
+    let panel = if app.power.naming.is_some() {
+        panel
+            .child(head(text::RENAME[at].into(), IconName::Pencil, cx))
+            .child(text_field(
+                text::NAME[at],
+                &app.power_fields.name,
+                window,
+                &p,
+                cx,
+            ))
+            .child(h_flex().justify_end().child(button(
+                "power-name-save",
+                text::SAVE[at],
+                Some(IconName::Check),
+                ButtonKind::Primary,
+                cx.listener(|this, _: &ClickEvent, _, cx| rename(this, cx)),
+                ui,
+                cx,
+            )))
+    } else {
+        let read = read(app)?;
+        let (group, id) = app.power.open.as_ref()?;
+        let setting = read.setting(group, id)?;
+        let description = if setting.description.is_empty() {
+            text::NO_DESCRIPTION[at].to_string()
+        } else {
+            setting.description.clone()
+        };
+        let mut body = v_flex()
+            .id("power-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_4()
+            .child(body_text(description, &p));
+        for supply in read.supplies().iter().copied() {
+            let now = setting.now[supply as usize];
+            let mut choices = h_flex().flex_wrap().gap_2();
+            for value in setting.offered() {
+                let of = setting.clone();
+                choices = choices.child(small_button(
+                    format!("power-value-{}-{value}", supply.key()),
+                    value_text(setting, value, at),
+                    None,
+                    if value == now {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    },
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        set(this, &of, supply, value, cx)
+                    }),
+                    ui,
+                    cx,
+                ));
+            }
+            let typed = matches!(setting.values, Values::Range { .. }).then(|| {
+                let label = if setting.in_seconds() {
+                    text::TYPED_MINUTES[at]
+                } else {
+                    text::TYPED[at]
+                };
+                v_flex()
+                    .gap_1()
+                    .w(size_px(260.))
+                    .child(text_field(
+                        label,
+                        &app.power_fields.typed[supply as usize],
+                        window,
+                        &p,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(text::TYPED_HINT[at]),
+                    )
+            });
+            let before = read.original(setting, supply).map(|before| {
+                div().text_sm().text_color(p.muted).child(format!(
+                    "{} {}",
+                    text::BEFORE[at],
+                    value_text(setting, before, at)
+                ))
+            });
+            body = body.child(
+                v_flex()
+                    .gap_2()
+                    .child(eyebrow(text::SUPPLY[supply as usize][at], &p))
+                    .child(choices)
+                    .children(typed)
+                    .children(before),
+            );
+        }
+        let back = read.changed(setting).then(|| {
+            let ids = (group.clone(), id.clone());
+            h_flex().justify_end().child(button(
+                "power-restore",
+                text::RESTORE[at],
+                Some(IconName::RotateCcw),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    restore(this, Some(ids.clone()), cx)
+                }),
+                ui,
+                cx,
+            ))
+        });
+        panel
+            .child(head(setting.name.clone().into(), Page::Power.icon(), cx))
+            .child(body)
+            .children(back)
+    };
+    Some(crate::app::modal(
+        "power-backdrop",
+        panel,
+        cx.listener(close),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use afla_core::power::{Setting, Values};
+
+    use super::value_text;
+
+    #[test]
+    fn values_read_in_words() {
+        let mut setting = Setting {
+            group: String::new(),
+            id: String::new(),
+            name: String::new(),
+            description: String::new(),
+            hidden: false,
+            values: Values::Range {
+                min: 0,
+                max: u32::MAX,
+                step: 1,
+                unit: "Secondi".into(),
+            },
+            now: [0, 0],
+        };
+        assert_eq!(value_text(&setting, 0, 0), "Mai");
+        assert_eq!(value_text(&setting, 30, 0), "30 s");
+        assert_eq!(value_text(&setting, 900, 1), "15 min");
+        assert_eq!(value_text(&setting, 7_200, 1), "2 h");
+        setting.values = Values::Range {
+            min: 0,
+            max: 100,
+            step: 1,
+            unit: "%".into(),
+        };
+        assert_eq!(value_text(&setting, 99, 0), "99%");
+        setting.values = Values::Choices(vec![(0, "Nessuna azione".into()), (1, "Sleep".into())]);
+        assert_eq!(value_text(&setting, 0, 0), "Nessuna azione");
+        assert_eq!(value_text(&setting, 9, 0), "9");
+    }
+}

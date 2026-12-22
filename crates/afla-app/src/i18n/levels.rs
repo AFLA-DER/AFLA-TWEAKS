@@ -11,7 +11,6 @@ pub static IT_SIMPLE: Tr = Tr {
     smooth_scroll_desc: "Le pagine scorrono in modo morbido quando giri la rotella del mouse.",
     refresh_desc: "Ogni quanto l'app aggiorna i numeri del PC. Più lento, meno fatica per il PC.",
     app_backup_desc: "Una copia delle tue impostazioni dell'app. Se cambi qualcosa e non ti piace, torni indietro.",
-    system_backup_desc: "Prima di cambiare una cosa importante di Windows, l'app si segna com'era. Così si può rimettere a posto.",
     text_size_desc: "Rende più grandi o più piccole le scritte e i pulsanti di tutta l'app.",
     shortcut_desc: "I tasti che cambiano l'aspetto del menu. Clicca sui tasti per sceglierne altri.",
     opt_restore_text: "Windows torna com'era prima che l'app cambiasse queste cose.",
@@ -25,7 +24,6 @@ pub static IT_SIMPLE: Tr = Tr {
     install_mode_desc: "Silenziosa: fa tutto da sola. Con installer: ti chiede dove e come installare.",
     welcome_backup_text: "Salva il PC com'è adesso. Se poi qualcosa non ti piace, torni indietro con un clic.",
     backup_offer_text: "Stai per cambiare Windows per la prima volta. Fai prima una copia di com'è adesso: potrai sempre tornarci.",
-    downloads_winget_desc: "Qui vedi i programmi che stai scaricando e installando.",
     startup_subtitle: "I programmi che si aprono da soli quando accendi il PC. Meno sono, prima il PC è pronto.",
     cleanup_subtitle: "Toglie file che non servono più. I tuoi documenti e le tue foto non vengono toccati.",
     cleanup_temp_desc: "File di passaggio lasciati dai programmi. Non ti servono.",
@@ -60,7 +58,6 @@ pub static IT_TECHNICAL: Tr = Tr {
     smooth_scroll_desc: "Interpola lo scorrimento della rotella fra un fotogramma e l'altro invece di applicare subito lo scarto intero.",
     refresh_desc: "Intervallo di lettura dei contatori di CPU e memoria e dell'elenco dei processi. Un intervallo lungo riduce il tempo CPU dell'app.",
     app_backup_desc: "File JSON con impostazioni e preset in %APPDATA%\\AFLA TWEAKS\\backups. Si esportano e si importano su un altro PC.",
-    system_backup_desc: "In Pro, prima di scrivere in HKLM o nei parametri di sistema, i valori originali finiscono nel kit d'emergenza (C:\\AFLA TWEAKS Ripristino: valori.json e ripristina.cmd), e con la prima modifica della giornata si crea un punto di ripristino con SRSetRestorePoint.",
     text_size_desc: "Fattore di scala dell'interfaccia: a 100% 1 rem = 14 px; agisce su testi, spazi e controlli, oltre al DPI di Windows. Ctrl + 0 torna a 100%; Ctrl + e Ctrl - cambiano del 10%.",
     shortcut_desc: "Passa allo stile successivo del menu (completo, solo icone, fluttuante). Vale solo con la finestra attiva, non è una scorciatoia globale. Clicca sui tasti per cambiarli.",
     opt_restore_text: "Riscrive i valori salvati prima della modifica; se un valore non esisteva, lo cancella. Le voci già attive prima dell'app non hanno un valore salvato e restano come sono.",
@@ -74,7 +71,6 @@ pub static IT_TECHNICAL: Tr = Tr {
     install_mode_desc: "Silenziosa: winget install --silent, con le opzioni predefinite del pacchetto. Con installer: --interactive, con le finestre del programma.",
     welcome_backup_text: "Scrive un file JSON con le impostazioni dell'app e lo stato di ogni ottimizzazione letto da Windows. Si ripristina dalla pagina Backup.",
     backup_offer_text: "È la prima scrittura dell'app su Windows. Il backup Originale registra lo stato di ogni ottimizzazione prima di qualunque modifica e non rientra nella pulizia automatica dei backup.",
-    downloads_winget_desc: "La coda di WinGet: avanzamento di download e installazione dei pacchetti avviati dalla pagina Programmi.",
     startup_subtitle: "Chiavi Run (HKCU e HKLM, 64 e 32 bit) e cartelle Esecuzione automatica, tue e di tutti gli account. Si spengono come in Gestione attività, con StartupApproved: la voce non viene cancellata.",
     cleanup_subtitle: "Cache, file temporanei e cronologie. Prima si misura ogni voce, poi si elimina solo quello che scegli. I file in uso vengono saltati.",
     cleanup_temp_desc: "Tutto il contenuto di %TEMP%. I file aperti restano; il programma che li tiene aperti viene trovato con Restart Manager.",
@@ -109,7 +105,6 @@ pub static EN_SIMPLE: Tr = Tr {
     smooth_scroll_desc: "Pages glide when you turn the mouse wheel.",
     refresh_desc: "How often the app updates the PC's numbers. Slower is less work for the PC.",
     app_backup_desc: "A copy of your app settings. If you change something and don't like it, you go back.",
-    system_backup_desc: "Before changing something important in Windows, the app notes how it was. So it can be put back.",
     text_size_desc: "Makes the text and buttons of the whole app bigger or smaller.",
     shortcut_desc: "The keys that change how the menu looks. Click the keys to choose others.",
     opt_restore_text: "Windows goes back to how it was before the app changed these things.",
@@ -123,7 +118,6 @@ pub static EN_SIMPLE: Tr = Tr {
     install_mode_desc: "Silent: does everything by itself. With installer: asks you where and how to install.",
     welcome_backup_text: "Saves the PC as it is now. If you don't like something later, you go back with one click.",
     backup_offer_text: "You are about to change Windows for the first time. Make a copy of how it is now: you can always go back to it.",
-    downloads_winget_desc: "Here you see the programs you are downloading and installing.",
     startup_subtitle: "The programs that open by themselves when you turn on the PC. The fewer they are, the sooner the PC is ready.",
     cleanup_subtitle: "Removes files you no longer need. Your documents and photos are not touched.",
     cleanup_temp_desc: "Passing files left by programs. You don't need them.",
@@ -158,7 +152,6 @@ pub static EN_TECHNICAL: Tr = Tr {
     smooth_scroll_desc: "Interpolates wheel scrolling between frames instead of applying the whole step at once.",
     refresh_desc: "Interval for reading the CPU and memory counters and the process list. A long interval lowers the app's CPU time.",
     app_backup_desc: "JSON files with settings and presets in %APPDATA%\\AFLA TWEAKS\\backups. They can be exported and imported on another PC.",
-    system_backup_desc: "In Pro, before writing to HKLM or to system parameters, the original values go to the emergency kit (C:\\AFLA TWEAKS Ripristino: valori.json and ripristina.cmd), and the first change of the day creates a restore point with SRSetRestorePoint.",
     text_size_desc: "Interface scale factor: at 100% 1 rem = 14 px; it acts on text, spacing and controls, on top of Windows' DPI. Ctrl + 0 goes back to 100%; Ctrl + and Ctrl - change it by 10%.",
     shortcut_desc: "Moves to the next menu style (full, icons only, floating). It works only while the window is active, it is not a global hotkey. Click the keys to change them.",
     opt_restore_text: "Writes back the values saved before the change; a value that didn't exist is deleted. Items already on before the app have no saved value and stay as they are.",
@@ -172,7 +165,6 @@ pub static EN_TECHNICAL: Tr = Tr {
     install_mode_desc: "Silent: winget install --silent, with the package's default options. With installer: --interactive, with the program's own windows.",
     welcome_backup_text: "Writes a JSON file with the app's settings and the state of every optimization read from Windows. Restore it from the Backup page.",
     backup_offer_text: "This is the app's first write to Windows. The Original backup records the state of every optimization before any change and is left out of the automatic cleanup of backups.",
-    downloads_winget_desc: "WinGet's queue: download and install progress of the packages started from the Programs page.",
     startup_subtitle: "Run keys (HKCU and HKLM, 64 and 32 bit) and Startup folders, yours and every account's. They are turned off as Task Manager does, with StartupApproved: the entry is not deleted.",
     cleanup_subtitle: "Caches, temporary files and histories. Each item is measured first, then only what you choose is deleted. Files in use are skipped.",
     cleanup_temp_desc: "Everything in %TEMP%. Open files stay; the program holding them is found with Restart Manager.",
@@ -219,10 +211,10 @@ mod tests {
     fn every_explanation_changes_with_the_level() {
         let languages = texts!(
             explain_desc
-            anim_desc smooth_scroll_desc refresh_desc app_backup_desc system_backup_desc
+            anim_desc smooth_scroll_desc refresh_desc app_backup_desc
             text_size_desc shortcut_desc opt_restore_text opt_reboot_text opt_own_code
             opt_needs_admin logs_subtitle pro_admin_lost protection_text protection_text_many
-            install_mode_desc welcome_backup_text backup_offer_text downloads_winget_desc
+            install_mode_desc welcome_backup_text backup_offer_text
             startup_subtitle cleanup_subtitle cleanup_temp_desc cleanup_thumbs_desc
             cleanup_bin_desc cleanup_recent_desc cleanup_activity_desc cleanup_user_reports_desc
             cleanup_shaders_desc cleanup_update_desc cleanup_delivery_desc cleanup_dns_desc

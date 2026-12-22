@@ -52,15 +52,9 @@ pub fn speed_zoom(tr: &'static Tr) -> crate::zoom_bar::Zoom {
         step: 5,
         unit: "Mbit/s",
         label: tr.sched_limit,
-        get: |app, _| {
-            app.sched_panel
-                .as_ref()
-                .map_or(20, |draft| draft.speed.mbps)
-        },
+        get: |app, _| app.speed_draft.mbps,
         set: |app, mbps, window, cx| {
-            if let Some(draft) = app.sched_panel.as_mut() {
-                draft.speed.mbps = mbps;
-            }
+            app.speed_draft.mbps = mbps;
             app.sched_fields.speed_slider.update(cx, |slider, cx| {
                 slider.set_value(f32::from(mbps), window, cx)
             });
@@ -215,10 +209,8 @@ impl SchedFields {
                     let value = match event {
                         SliderEvent::Change(value) | SliderEvent::Release(value) => value.end(),
                     };
-                    if let Some(draft) = this.sched_panel.as_mut() {
-                        draft.speed.mbps = (value.round() as u16)
-                            .clamp(SpeedLimit::MIN_MBPS, SpeedLimit::MAX_MBPS);
-                    }
+                    this.speed_draft.mbps =
+                        (value.round() as u16).clamp(SpeedLimit::MIN_MBPS, SpeedLimit::MAX_MBPS);
                     cx.notify();
                 },
             ),
@@ -306,15 +298,15 @@ impl SchedFields {
         let fields = &app.sched_fields;
         if let Some(draft) = &app.sched_panel {
             write_unless_typing(&fields.time, clock(draft.auto.minutes), window, cx);
-            crate::zoom_bar::sync_field(&fields.speed, draft.speed.mbps, window, cx);
             crate::zoom_bar::sync_field(&fields.auto_notice, draft.notice_amount, window, cx);
-            let shown = fields.speed_slider.read(cx).value().end();
-            let wanted = f32::from(draft.speed.mbps);
-            if (shown - wanted).abs() > 0.5 {
-                fields
-                    .speed_slider
-                    .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
-            }
+        }
+        crate::zoom_bar::sync_field(&fields.speed, app.speed_draft.mbps, window, cx);
+        let shown = fields.speed_slider.read(cx).value().end();
+        let wanted = f32::from(app.speed_draft.mbps);
+        if (shown - wanted).abs() > 0.5 {
+            fields
+                .speed_slider
+                .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
         }
         if app.programs.popup.is_some() {
             let later = app.programs.later;
@@ -371,26 +363,30 @@ pub fn take_typed_schedule(app: &mut AflaApp, cx: &App) {
         .parse::<u16>()
         .ok();
     let time = afla_core::schedule::parse_clock(&app.sched_fields.time.read(cx).value());
-    let speed = app
-        .sched_fields
-        .speed
-        .read(cx)
-        .value()
-        .trim()
-        .parse::<u16>()
-        .ok();
+    take_typed_speed(app, cx);
     if let Some(draft) = app.sched_panel.as_mut() {
         if let Some(minutes) = time {
             draft.auto.minutes = minutes;
-        }
-        if let Some(mbps) = speed {
-            draft.speed.mbps = mbps.clamp(SpeedLimit::MIN_MBPS, SpeedLimit::MAX_MBPS);
         }
         if draft.notice_on
             && let Some(amount) = notice
         {
             draft.notice_amount = clamp_notice(amount, draft.notice_hours);
         }
+    }
+}
+
+/// The speed still in its field when "Save" or "Apply" is clicked.
+pub fn take_typed_speed(app: &mut AflaApp, cx: &App) {
+    if let Ok(mbps) = app
+        .sched_fields
+        .speed
+        .read(cx)
+        .value()
+        .trim()
+        .parse::<u16>()
+    {
+        app.speed_draft.mbps = mbps.clamp(SpeedLimit::MIN_MBPS, SpeedLimit::MAX_MBPS);
     }
 }
 

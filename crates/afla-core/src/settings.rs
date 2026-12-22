@@ -615,8 +615,16 @@ pub struct Settings {
     pub programs: ProgramsView,
     /// The Services page: its filters and order (since 0.3.0).
     pub services: crate::services::ServicesView,
+    /// Filters and order of the Scheduled tasks page.
+    pub tasks: crate::tasks::TasksView,
+    /// What the Power page shows.
+    pub power: crate::power::PowerView,
+    /// Tab, log and filters of the Diagnostics page.
+    pub diagnostics: crate::events::DiagnosticsView,
     /// How the Disk space page was left (since 0.3.0).
     pub storage: crate::storage::StorageView,
+    /// How the Live monitor page was left (since 0.3.0).
+    pub monitor: crate::monitor::MonitorView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
     pub optimize_layout: ViewLayout,
     /// The Optimization page's filter and badge names (since 9/12/2026).
@@ -670,7 +678,11 @@ impl Default for Settings {
             processes: ProcessView::default(),
             programs: ProgramsView::default(),
             services: Default::default(),
+            tasks: Default::default(),
+            power: Default::default(),
+            diagnostics: Default::default(),
             storage: Default::default(),
+            monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice::default(),
@@ -696,6 +708,7 @@ impl Settings {
             self.docked_style = SidebarMode::Expanded;
         }
         self.backups = self.backups.sanitized();
+        self.monitor = self.monitor.sanitized();
         // Ctrl+B was the floating menu's default until 26/11/2026; now it is Ctrl+S.
         if self.shortcuts_version < 1 {
             if self.menu_shortcut == Shortcut::parse("ctrl-b").expect("valid") {
@@ -878,11 +891,29 @@ mod tests {
                 filter: crate::processes::ProcessFilter::NotWindows,
                 ..ProcessView::default()
             },
+            monitor: crate::monitor::MonitorView {
+                complete: true,
+                cores: true,
+                seconds: 300,
+            },
             storage: crate::storage::StorageView {
                 sort: crate::storage::StorageSort::Name,
                 reversed: true,
                 drive: Some('D'),
                 extra: [Some('D'), None, None, None, None, None, None, None],
+            },
+            power: crate::power::PowerView {
+                all: true,
+                hidden: false,
+            },
+            diagnostics: crate::events::DiagnosticsView {
+                tab: crate::events::DiagnosticsTab::Events,
+                grouped: true,
+                ..Default::default()
+            },
+            tasks: crate::tasks::TasksView {
+                filter: crate::tasks::TaskFilter::Failed,
+                ..Default::default()
             },
             services: crate::services::ServicesView {
                 start: Some(crate::services::StartKind::Manual),

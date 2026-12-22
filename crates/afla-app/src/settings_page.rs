@@ -179,7 +179,9 @@ pub fn render(
             (presets_section(app, ui, tr, s, cx), "settings-presets"),
         ],
         SettingsTab::Home => vec![(home_section(ui, tr, s, cx), "settings-home")],
-        SettingsTab::Downloads => vec![(downloads_section(ui, tr, s, cx), "settings-downloads")],
+        SettingsTab::Downloads => {
+            vec![(downloads_section(app, ui, tr, s, cx), "settings-downloads")]
+        }
         SettingsTab::Backup => vec![(backup_section(ui, tr, s, cx), "settings-backup")],
         SettingsTab::Shortcuts => {
             vec![(shortcuts_section(app, ui, tr, s, cx), "settings-shortcuts")]
@@ -684,8 +686,17 @@ fn home_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>
     section
 }
 
-/// The title bar's downloads button, and what is coming with WinGet.
-fn downloads_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+/// The downloads: their button, page and speed, and how programs are updated
+/// and installed.
+fn downloads_section(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    use crate::i18n::downloads as text;
+    let at = s.language as usize;
     let p = ui.p;
     let visible = s.title_bar.is_visible(TitleItem::Downloads);
     let icon_switch = switch(
@@ -699,6 +710,55 @@ fn downloads_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Afl
         ui,
         cx,
     );
+    let open_page = crate::widgets::small_button(
+        "downloads-page",
+        text::OPEN[at],
+        Some(IconName::ListOrdered),
+        ButtonKind::Secondary,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.go_to(
+                crate::search::Target::Page(crate::pages::Page::Downloads),
+                cx,
+            )
+        }),
+        ui,
+        cx,
+    );
+    let updates = crate::widgets::small_button(
+        "downloads-updates",
+        text::OPEN[at],
+        Some(IconName::CalendarClock),
+        ButtonKind::Secondary,
+        cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedule(cx)),
+        ui,
+        cx,
+    );
+    let icons = switch(
+        "downloads-program-icons",
+        s.programs.icons,
+        |this, _, cx| crate::programs_page::toggle_icons(this, cx),
+        ui,
+        cx,
+    );
+    let terms: AnyElement = if s.programs.terms_accepted {
+        crate::widgets::small_button(
+            "downloads-terms",
+            text::TERMS_RESET[at],
+            None,
+            ButtonKind::Ghost,
+            |_, _, cx| settings_store::save_view(cx, |s| s.programs.terms_accepted = false),
+            ui,
+            cx,
+        )
+        .into_any_element()
+    } else {
+        div().into_any_element()
+    };
+    let terms_text = if s.programs.terms_accepted {
+        text::TERMS_ACCEPTED
+    } else {
+        text::TERMS_ASKED
+    };
     section(tr.tab_downloads, &p)
         .child(row(
             tr.downloads_icon,
@@ -706,17 +766,25 @@ fn downloads_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Afl
             icon_switch,
             &p,
         ))
-        .child(
-            h_flex()
-                .gap_4()
-                .items_center()
-                .pt_4()
-                .border_t_1()
-                .border_color(p.border)
-                .child(icon_badge(IconName::PackageOpen, p.red, 40., &p))
-                .child(label(tr.downloads_winget, tr.downloads_winget_desc, &p).flex_1())
-                .child(badge(tr.soon, Tone::Neutral, &p)),
-        )
+        .child(row(
+            text::PAGE_ROW[at],
+            text::PAGE_ROW_TEXT[at],
+            open_page,
+            &p,
+        ))
+        .child(row(
+            text::UPDATES_ROW[at],
+            text::UPDATES_ROW_TEXT[at],
+            updates,
+            &p,
+        ))
+        .when(s.mode == UiMode::Pro, |section| {
+            let mode = crate::programs_page::install_mode_choice("downloads-mode", ui, tr, s, cx);
+            section.child(row(tr.install_mode, tr.install_mode_desc, mode, &p))
+        })
+        .child(row(text::ICONS_ROW[at], tr.programs_icons_note, icons, &p))
+        .child(row(text::TERMS_ROW[at], terms_text[at], terms, &p))
+        .child(crate::schedule::speed_card(app, ui, tr, s, cx))
 }
 
 fn accessibility_tab(

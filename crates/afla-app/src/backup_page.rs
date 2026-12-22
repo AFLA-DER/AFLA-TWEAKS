@@ -15,9 +15,8 @@ use crate::i18n::Tr;
 use crate::settings_store::{self, BackupFile, format_time, notice};
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, PAGE_MAX_WIDTH, R_CONTROL, Tone, Ui, badge, body_text, button, card, eyebrow,
-    feature_line, icon_badge, list_row, notice_banner, page, page_header, row_text, section_title,
-    size_px,
+    ButtonKind, PAGE_MAX_WIDTH, R_CONTROL, Tone, Ui, badge, body_text, button, card, icon_badge,
+    list_row, notice_banner, page, page_header, row_text, section_title, size_px,
 };
 
 pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
@@ -215,30 +214,12 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         .child(notice_banner(notice(cx), &p))
         .child(list);
 
-    let system_backup = card(&p)
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(section_title(tr.system_backup_title))
-                .child(badge(tr.coming_soon, Tone::Accent, &p))
-                .child(badge(format!("{} 0.3", tr.planned_for), Tone::Neutral, &p)),
-        )
-        .child(body_text(tr.system_backup_desc, &p))
-        .child(eyebrow(tr.what_it_will_do, &p))
-        .children(
-            tr.system_backup_features
-                .iter()
-                .map(|feature| feature_line(*feature, &p)),
-        );
-
     page(
         "backup",
         Some(PAGE_MAX_WIDTH),
         vec![
             page_header("Backup", tr.backup_subtitle, &p).into_any_element(),
             app_backup.into_any_element(),
-            system_backup.into_any_element(),
         ],
         &ui.scroll,
     )

@@ -1,0 +1,653 @@
+//! Live monitor: a card with a graph for each part of the PC, and a complete
+//! table with the lowest, average and highest values, measured for as long as
+//! the user wants. The readings come from `monitor.rs`.
+
+use afla_core::monitor::{
+    GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, Part, Parts, Quantity, Sensor, Stat,
+};
+use afla_core::settings::Settings;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::app::AflaApp;
+use crate::i18n::Tr;
+use crate::i18n::monitor as text;
+use crate::monitor::Monitor;
+use crate::pages::Page;
+use crate::settings_store;
+use crate::switch::switch;
+use crate::theme::Palette;
+use crate::widgets::*;
+use crate::zoom_bar::{self, Zoom};
+
+const CARD_MIN_WIDTH: f32 = 400.;
+const GRAPH_HEIGHT: f32 = 84.;
+/// From here the page suggests the 99% cap.
+const HOT: f64 = 90.;
+const VALUE_COLUMN: f32 = 105.;
+
+/// A length that isn't among those offered, in minutes.
+fn length_zoom(at: usize) -> Zoom {
+    Zoom {
+        key: "monitor-length",
+        min: 1,
+        max: MAX_MINUTES,
+        step: 1,
+        unit: text::MINUTES[at],
+        label: text::LENGTH[at],
+        get: |_, cx| (settings_store::settings(cx).monitor.seconds / 60).max(1) as u16,
+        set: |_, minutes, _, cx| {
+            settings_store::save_view(cx, |s| s.monitor.seconds = u32::from(minutes) * 60)
+        },
+    }
+}
+
+pub fn length_field(
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> (Entity<InputState>, Subscription) {
+    let field = cx.new(|cx| zoom_bar::new_field(window, cx, 15));
+    let subscription = cx.subscribe_in(
+        &field,
+        window,
+        |this: &mut AflaApp, field, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let zoom = length_zoom(crate::i18n::at(cx));
+                zoom_bar::apply_typed(this, zoom, field, window, cx);
+            }
+        },
+    );
+    (field, subscription)
+}
+
+/// "0:42", "5:00", "1:30:00".
+fn clock(seconds: f64) -> String {
+    let seconds = seconds.max(0.) as u64;
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{rest:02}")
+    } else {
+        format!("{minutes}:{rest:02}")
+    }
+}
+
+fn sensor_name(quantity: Quantity, at: usize) -> String {
+    let name = text::quantity(quantity)[at];
+    quantity
+        .core()
+        .map_or(name.to_string(), |core| format!("{name} {core}"))
+}
+
+fn part_name(part: Part, parts: &Parts, at: usize) -> String {
+    let kind = text::part(part)[at];
+    match parts.names.get(&part) {
+        Some(name) if !name.is_empty() => format!("{kind} · {name}"),
+        _ => kind.to_string(),
+    }
+}
+
+/// The results as plain text, one sensor per line.
+fn as_text(measured: &Measurement, parts: &Parts, cores: bool, at: usize) -> String {
+    let mut out = format!("AFLA TWEAKS · {}\n", clock(measured.elapsed()));
+    let mut last = None;
+    for ((part, quantity), stat) in &measured.stats {
+        if quantity.core().is_some() && !cores {
+            continue;
+        }
+        if last != Some(*part) {
+            out.push_str(&format!("\n{}\n", part_name(*part, parts, at)));
+            last = Some(*part);
+        }
+        let unit = quantity.unit();
+        out.push_str(&sensor_name(*quantity, at));
+        for (value, column) in [stat.min, stat.average(), stat.max]
+            .into_iter()
+            .zip(&text::COLUMNS[2..])
+        {
+            out.push_str(&format!(
+                "\t{} {}",
+                column[at].to_lowercase(),
+                unit.text(value)
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn render(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let at = s.language as usize;
+    let info = Page::Monitor.info(s.language, s.mode);
+    let monitor = app.monitor.clone();
+    // Read apart: drawing needs `cx` too.
+    let (measured, parts, failed) = {
+        let monitor = monitor.read(cx);
+        (
+            monitor.measured.clone(),
+            monitor.parts.clone(),
+            monitor.sensors_failed,
+        )
+    };
+    let mut blocks = vec![page_header(info.title, text::SUBTITLE[at], &p).into_any_element()];
+    if failed {
+        blocks.push(
+            card(&p)
+                .child(body_text(text::FAILED[at], &p))
+                .into_any_element(),
+        );
+        return page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
+    }
+    blocks.push(controls(app, &measured, &parts, ui, tr, s, cx).into_any_element());
+    if measured.stats.is_empty() {
+        blocks.push(
+            card(&p)
+                .child(body_text(text::READING[at], &p))
+                .into_any_element(),
+        );
+        return page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
+    }
+    let hot = measured
+        .stats
+        .get(&(Part::Cpu, Quantity::Temperature))
+        .is_some_and(|stat| stat.now >= HOT);
+    if hot {
+        blocks.push(
+            card(&p)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_4()
+                        .items_center()
+                        .child(icon_badge(IconName::Thermometer, p.red, 40., &p))
+                        .child(body_text(text::HOT[at], &p).flex_1().min_w(size_px(240.)))
+                        .child(button(
+                            "monitor-power",
+                            text::OPEN_POWER[at],
+                            Some(IconName::Zap),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.go_to(crate::search::Target::Page(Page::Power), cx)
+                            }),
+                            ui,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
+        );
+    }
+    if s.monitor.complete {
+        blocks.push(table(&measured, &parts, s.monitor.cores, ui, at, cx).into_any_element());
+    } else {
+        let mut grid = fitting_grid("monitor-cards", 2, CARD_MIN_WIDTH, cx).gap_4();
+        for part in parts_of(&measured) {
+            grid = grid.child(part_card(part, monitor.read(cx), &p, at));
+        }
+        blocks.push(grid.into_any_element());
+    }
+    blocks.push(feature_line(text::ABOUT[at], &p).into_any_element());
+    page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+fn parts_of(measured: &Measurement) -> Vec<Part> {
+    let mut parts: Vec<Part> = measured.stats.keys().map(|(part, _)| *part).collect();
+    parts.dedup();
+    parts
+}
+
+/// The two views, and the measurement: how long, start, stop, copy.
+fn controls(
+    app: &AflaApp,
+    measured: &Measurement,
+    parts: &Parts,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let at = s.language as usize;
+    let view = segmented(
+        "monitor-view",
+        vec![
+            (false, text::GRAPHS[at].into()),
+            (true, text::COMPLETE[at].into()),
+        ],
+        s.monitor.complete,
+        ui,
+        cx,
+        |complete, cx| settings_store::save_view(cx, |s| s.monitor.complete = complete),
+    );
+    let running = measured.limit.is_some() && !measured.finished();
+    let custom = !LENGTHS.contains(&s.monitor.seconds);
+    let mut lengths: Vec<(Option<u32>, SharedString)> = LENGTHS
+        .iter()
+        .map(|seconds| {
+            let label = if *seconds < 60 {
+                format!("{seconds} s")
+            } else {
+                format!("{} min", seconds / 60)
+            };
+            (Some(*seconds), label.into())
+        })
+        .collect();
+    lengths.push((None, text::OTHER[at].into()));
+    let length = segmented(
+        "monitor-lengths",
+        lengths,
+        (!custom).then_some(s.monitor.seconds),
+        ui,
+        cx,
+        // "Other" starts from a quarter of an hour.
+        |seconds, cx| {
+            settings_store::save_view(cx, |s| s.monitor.seconds = seconds.unwrap_or(15 * 60))
+        },
+    );
+    let status = match measured.limit {
+        None => text::LIVE[at].replace("{time}", &clock(measured.elapsed())),
+        Some(limit) if running => text::RUNNING[at]
+            .replace("{time}", &clock(measured.elapsed()))
+            .replace("{limit}", &clock(limit.into())),
+        Some(_) => text::DONE[at].replace("{time}", &clock(measured.elapsed())),
+    };
+    let set = |measurement: fn(Settings) -> Measurement| {
+        cx.listener(move |this: &mut AflaApp, _: &ClickEvent, _, cx| {
+            let new = measurement(settings_store::settings(cx));
+            this.monitor.update(cx, |monitor, _| monitor.measured = new);
+            cx.notify();
+        })
+    };
+    let (start, reset) = (
+        set(|s| Measurement::lasting(s.monitor.seconds)),
+        set(|_| Measurement::default()),
+    );
+    let main = if running {
+        button(
+            "monitor-stop",
+            text::STOP[at],
+            Some(IconName::Square),
+            ButtonKind::Primary,
+            reset,
+            ui,
+            cx,
+        )
+        .into_any_element()
+    } else {
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .child(button(
+                "monitor-start",
+                text::START[at],
+                Some(IconName::Play),
+                ButtonKind::Primary,
+                start,
+                ui,
+                cx,
+            ))
+            .child(button(
+                "monitor-reset",
+                text::RESET[at],
+                Some(IconName::RotateCcw),
+                ButtonKind::Ghost,
+                reset,
+                ui,
+                cx,
+            ))
+            .into_any_element()
+    };
+    let copied = as_text(measured, parts, s.monitor.cores, at);
+    let progress = measured
+        .limit
+        .filter(|_| running)
+        .map(|limit| measured.elapsed() as f32 / limit as f32 * 100.);
+    card(&p)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .justify_between()
+                .child(view)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .items_center()
+                        .child(length)
+                        .when(custom, |row| {
+                            row.child(zoom_bar::field(
+                                length_zoom(at),
+                                &app.monitor_length,
+                                ui,
+                                tr,
+                                cx,
+                            ))
+                        })
+                        .child(main),
+                ),
+        )
+        .children(progress.map(|percent| usage_bar(percent, p.red, 5., &p)))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .child(body_text(status, &p).flex_1().min_w(size_px(240.)))
+                .when(s.monitor.complete, |row| {
+                    row.child(
+                        h_flex()
+                            .gap_3()
+                            .items_center()
+                            .child(div().text_sm().child(text::CORES[at]))
+                            .child(switch(
+                                "monitor-cores",
+                                s.monitor.cores,
+                                |_, _, cx| {
+                                    settings_store::save_view(cx, |s| {
+                                        s.monitor.cores = !s.monitor.cores
+                                    })
+                                },
+                                ui,
+                                cx,
+                            )),
+                    )
+                    .child(small_button(
+                        "monitor-copy",
+                        text::COPY[at],
+                        Some(IconName::Copy),
+                        ButtonKind::Secondary,
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                            settings_store::set_notice(cx, text::COPIED[at], true);
+                        },
+                        ui,
+                        cx,
+                    ))
+                }),
+        )
+}
+
+fn look(part: Part, p: &Palette) -> (IconName, Hsla) {
+    match part {
+        Part::Cpu => (IconName::Cpu, p.series.cpu),
+        Part::Memory => (IconName::MemoryStick, p.series.memory),
+        Part::Gpu(_) => (IconName::Gpu, p.series.gpu),
+        Part::Disk(_) => (IconName::HardDrive, p.series.disk),
+        Part::Network => (IconName::Network, p.series.network),
+        Part::Battery => (IconName::BatteryCharging, p.green),
+    }
+}
+
+/// A part of the PC: its main value, the last minute, everything else.
+fn part_card(part: Part, monitor: &Monitor, p: &Palette, at: usize) -> Div {
+    let (icon, color) = look(part, p);
+    let stats = &monitor.measured.stats;
+    // What the graphs draw; the first is the big number.
+    let drawn: &[Quantity] = match part {
+        Part::Network => &[Quantity::Download, Quantity::Upload],
+        Part::Battery => &[Quantity::Charge],
+        _ => &[Quantity::Usage],
+    };
+    let value = |sensor: Sensor| {
+        stats
+            .get(&sensor)
+            .map(|stat| sensor.1.unit().text(stat.now))
+    };
+    let lines: Vec<Vec<(f32, f32)>> = drawn
+        .iter()
+        .map(|quantity| monitor.recent.points((part, *quantity)))
+        .collect();
+    // Percentages on their whole scale, traffic on its own highest value.
+    let top = if part == Part::Network {
+        let highest = lines.iter().flatten().map(|(_, value)| *value);
+        highest.fold(100_000., f32::max)
+    } else {
+        100.
+    };
+    let facts = stats
+        .keys()
+        .filter(|(of, quantity)| *of == part && *quantity != drawn[0] && quantity.core().is_none())
+        .map(|sensor| {
+            let mut shown = value(*sensor).unwrap_or_default();
+            if sensor.1 == Quantity::Used
+                && let Some(total) = monitor.parts.totals.get(&part)
+            {
+                shown.push_str(&format!(" / {}", afla_core::format::bytes(*total)));
+            }
+            v_flex()
+                .min_w(size_px(110.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(sensor_name(sensor.1, at)),
+                )
+                .child(div().font_family(MONO).text_sm().child(shown))
+        });
+    let cores: Vec<f64> = stats
+        .iter()
+        .filter(|((of, quantity), _)| *of == part && matches!(quantity, Quantity::CoreUsage(_)))
+        .map(|(_, stat)| stat.now)
+        .collect();
+    let name = monitor.parts.names.get(&part).cloned().unwrap_or_default();
+    card(p)
+        .gap_3()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(icon, color, 36., p))
+                .child(row_text(text::part(part)[at], name, p))
+                .child(
+                    div()
+                        .text_size(text_px(24.))
+                        .line_height(text_px(30.))
+                        .font_weight(FontWeight::BOLD)
+                        .font_family(MONO)
+                        .child(value((part, drawn[0])).unwrap_or_default()),
+                ),
+        )
+        .child(graph(lines, top, [color, p.muted], p))
+        .when(!cores.is_empty(), |card| {
+            card.child(core_bars(&cores, color, p))
+        })
+        .child(h_flex().flex_wrap().gap_x_5().gap_y_2().children(facts))
+}
+
+/// One small bar per core.
+fn core_bars(cores: &[f64], color: Hsla, p: &Palette) -> Div {
+    h_flex()
+        .h(size_px(26.))
+        .gap_1()
+        .items_end()
+        .children(cores.iter().map(|usage| {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .items_end()
+                .rounded(px(3.))
+                .bg(p.track)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .w_full()
+                        .h(relative((*usage as f32 / 100.).clamp(0.04, 1.)))
+                        .bg(color),
+                )
+        }))
+}
+
+/// The last minute as lines, the first one filled; now is on the right.
+fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) -> Div {
+    let grid = p.border;
+    div()
+        .h(size_px(GRAPH_HEIGHT))
+        .w_full()
+        .rounded(px(R_CONTROL))
+        .bg(p.background)
+        .border_1()
+        .border_color(p.border)
+        .overflow_hidden()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |area, _, window, _| {
+                    let (width, height) = (area.size.width, area.size.height);
+                    for quarter in 1..4 {
+                        let y = area.top() + height * (quarter as f32 / 4.);
+                        window.paint_quad(fill(
+                            Bounds::new(point(area.left(), y), size(width, px(1.))),
+                            grid,
+                        ));
+                    }
+                    // Two pixels of air, so a line at the top or at the
+                    // bottom shows whole.
+                    let place = |(ago, value): (f32, f32)| {
+                        let across = 1. - ago / GRAPH_SECONDS as f32;
+                        let up = (value / top).clamp(0., 1.);
+                        point(
+                            area.left() + width * across,
+                            area.bottom() - px(2.) - (height - px(4.)) * up,
+                        )
+                    };
+                    for (at, line) in lines.iter().enumerate() {
+                        let [first, .., last] = line.as_slice() else {
+                            continue;
+                        };
+                        if at == 0 {
+                            let mut under = PathBuilder::fill();
+                            under.move_to(point(place(*first).x, area.bottom()));
+                            for dot in line {
+                                under.line_to(place(*dot));
+                            }
+                            under.line_to(point(place(*last).x, area.bottom()));
+                            under.close();
+                            if let Ok(path) = under.build() {
+                                window.paint_path(path, colors[0].opacity(0.16));
+                            }
+                        }
+                        let mut stroke = PathBuilder::stroke(px(1.5));
+                        stroke.move_to(place(*first));
+                        for dot in &line[1..] {
+                            stroke.line_to(place(*dot));
+                        }
+                        if let Ok(path) = stroke.build() {
+                            window.paint_path(path, colors[at.min(1)]);
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// Every sensor with its value now and its lowest, average and highest.
+fn table(measured: &Measurement, parts: &Parts, cores: bool, ui: &Ui, at: usize, cx: &App) -> Div {
+    let p = ui.p;
+    let _ = cx;
+    let cell = |text: SharedString| {
+        div()
+            .w(size_px(VALUE_COLUMN))
+            .flex_shrink_0()
+            .text_right()
+            .child(text)
+    };
+    let mut panel = card(&p).gap_0().child(
+        h_flex()
+            .pb_2()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.dim)
+            .child(div().flex_1().child(text::COLUMNS[0][at]))
+            .children(text::COLUMNS[1..].iter().map(|name| cell(name[at].into()))),
+    );
+    for part in parts_of(measured) {
+        let (icon, color) = look(part, &p);
+        panel = panel.child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .pt_4()
+                .pb_2()
+                .child(icon_badge(icon, color, 28., &p))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(part_name(part, parts, at)),
+                ),
+        );
+        for ((_, quantity), stat) in measured
+            .stats
+            .iter()
+            .filter(|((of, quantity), _)| *of == part && (cores || quantity.core().is_none()))
+        {
+            let Stat { now, min, max, .. } = *stat;
+            let unit = quantity.unit();
+            panel = panel.child(
+                h_flex()
+                    .py_1p5()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .text_sm()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(sensor_name(*quantity, at)),
+                    )
+                    .children([now, min, stat.average(), max].into_iter().enumerate().map(
+                        |(column, value)| {
+                            cell(unit.text(value).into())
+                                .font_family(MONO)
+                                .when(column == 0, |cell| cell.font_weight(FontWeight::BOLD))
+                                .when(column > 0, |cell| cell.text_color(p.muted))
+                        },
+                    )),
+            );
+        }
+    }
+    panel
+}
+
+#[cfg(test)]
+mod tests {
+    use afla_core::monitor::{Measurement, Part, Parts, Quantity};
+
+    use super::{as_text, clock};
+
+    #[test]
+    fn times_read_like_a_stopwatch() {
+        assert_eq!(clock(42.7), "0:42");
+        assert_eq!(clock(300.), "5:00");
+        assert_eq!(clock(5_400.), "1:30:00");
+    }
+
+    #[test]
+    fn the_copied_results_have_a_line_for_each_sensor() {
+        let mut measured = Measurement::lasting(60);
+        measured.push(
+            0.,
+            &vec![
+                ((Part::Cpu, Quantity::Usage), 20.),
+                ((Part::Cpu, Quantity::CoreUsage(3)), 40.),
+            ],
+        );
+        let parts = Parts::default();
+        let short = as_text(&measured, &parts, false, 1);
+        assert!(short.contains("Processor\nUse\tlowest 20%\taverage 20%\thighest 20%"));
+        assert!(!short.contains("core 3"));
+        assert!(as_text(&measured, &parts, true, 1).contains("Use of core 3"));
+    }
+}

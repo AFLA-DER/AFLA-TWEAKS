@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use afla_core::network::{
-    DnsTime, Link, PUBLIC_DNS, Pings, Report, dns_answered, dns_query, median,
+    DnsTime, Link, Pings, Report, dns_answered, dns_in_use, dns_query, dns_to_compare, median,
 };
 
 /// The address the pings go to: Cloudflare's, like the speed test's server.
@@ -95,12 +95,8 @@ pub fn test(stop: &AtomicBool, tell: impl Fn(Step) + Sync) -> Option<Report> {
 /// How long each DNS server takes, the ones in use included; the quickest
 /// first, those that don't answer last.
 fn dns_times(in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
-    let mut servers: Vec<Ipv4Addr> = in_use.to_vec();
-    servers.extend(PUBLIC_DNS.iter().map(|server| server.address));
-    servers.sort();
-    servers.dedup();
     let mut times: Vec<DnsTime> = std::thread::scope(|scope| {
-        let asked: Vec<_> = servers
+        let asked: Vec<_> = dns_to_compare(in_use)
             .into_iter()
             .map(|address| scope.spawn(move || (address, ask_dns(address))))
             .collect();
@@ -110,7 +106,7 @@ fn dns_times(in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
             .map(|(address, ms)| DnsTime {
                 address,
                 ms,
-                in_use: in_use.contains(&address),
+                in_use: dns_in_use(address, in_use),
             })
             .collect()
     });

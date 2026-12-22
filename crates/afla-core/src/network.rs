@@ -167,6 +167,27 @@ pub fn dns_name(address: Ipv4Addr) -> Option<&'static str> {
         .map(|server| server.name)
 }
 
+/// Whether the PC already uses this server, or the other address of the same
+/// public service.
+pub fn dns_in_use(address: Ipv4Addr, in_use: &[Ipv4Addr]) -> bool {
+    in_use.iter().any(|used| {
+        *used == address || (dns_name(address).is_some() && dns_name(*used) == dns_name(address))
+    })
+}
+
+/// The servers worth comparing: the ones in use, then the public ones; each
+/// service once, even when the PC uses both of its addresses.
+pub fn dns_to_compare(in_use: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+    let mut servers: Vec<Ipv4Addr> = Vec::new();
+    let public = PUBLIC_DNS.iter().map(|server| server.address);
+    for address in in_use.iter().copied().chain(public) {
+        if !dns_in_use(address, &servers) {
+            servers.push(address);
+        }
+    }
+    servers
+}
+
 /// How fast a DNS server answers; `None`: it doesn't.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DnsTime {
@@ -323,6 +344,22 @@ pub fn advice(report: &Report) -> Vec<Advice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dns_in_use_is_compared_once() {
+        let cloudflare = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)];
+        let servers = dns_to_compare(&cloudflare);
+        assert_eq!(servers.len(), PUBLIC_DNS.len());
+        assert_eq!(servers[0], cloudflare[0]);
+        // The second address alone stands for the whole service.
+        let servers = dns_to_compare(&cloudflare[1..]);
+        assert_eq!(servers.len(), PUBLIC_DNS.len());
+        assert!(dns_in_use(cloudflare[0], &cloudflare[1..]));
+        // Two servers nobody knows stay two.
+        let home = [Ipv4Addr::new(192, 168, 1, 1), Ipv4Addr::new(192, 168, 1, 2)];
+        assert_eq!(dns_to_compare(&home).len(), PUBLIC_DNS.len() + 2);
+        assert!(!dns_in_use(home[1], &home[..1]));
+    }
 
     #[test]
     fn a_dns_choice_is_a_known_name_with_its_own_addresses() {

@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 
 use crate::i18n::{Tr, for_level};
 use crate::optimize_page::{tweak_icon, tweak_text};
-use crate::pages::{Page, Section};
+use crate::pages::Page;
 use crate::settings_page::SettingsTab;
 
 /// A setting the search can bring into view.
@@ -297,8 +297,6 @@ pub struct Entry {
     pub path: String,
     pub icon: IconName,
     pub target: Target,
-    /// The page is not built yet.
-    pub soon: bool,
     keywords: String,
 }
 
@@ -308,36 +306,54 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Dashboard => {
             "home dashboard panoramica overview inizio start benvenuto welcome ciao hi saluto greeting ottimizzazioni attive active backup"
         }
-        Page::Monitor => "monitor grafici charts tempo reale live temperature",
+        Page::Monitor => {
+            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt"
+        }
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
         }
         Page::Services => {
             "servizi services windows avvio automatico manuale disattivato ritardato startup automatic manual disabled delayed ferma avvia stop start spooler svchost"
         }
-        Page::Tasks => "attivita pianificate scheduled tasks",
+        Page::Tasks => {
+            "attivita pianificate scheduled tasks utilita di pianificazione task scheduler automatico automatic avvio startup trigger esegui run disattiva disable"
+        }
         Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
         Page::Storage => {
             "spazio disco storage disk cartelle folders grandi large file files copia copy sposta move elimina delete rinomina rename esplora explorer unita drive percorso path scheda tab"
         }
         Page::Optimize => {
-            "ottimizzazione optimization tweak prestazioni performance gaming gioco veloce fast"
+            "ottimizzazione optimization ottimizza tweak tweaks debloat bloatware prestazioni performance gaming gioco veloce fast"
         }
-        Page::Power => "energia power batteria battery piano plan",
-        Page::Personalize => "personalizzazione personalization aspetto windows",
-        Page::Debloat => "debloat app preinstallate bloatware rimuovi remove",
+        Page::Power => {
+            "energia power batteria battery piano piani plan plans combinazione risparmio saver bilanciato balanced prestazioni performance processore processor minimo minimum massimo maximum 99 temperatura temperature sospensione sleep schermo display coperchio lid pulsante button turbo boost"
+        }
+        Page::Personalize => {
+            "personalizzazione personalization aspetto appearance windows sfondo wallpaper desktop rettangolo selezione selection rectangle colore color estensioni extensions nascosti hidden collegamento shortcut freccia arrow effetti visivi visual effects opzioni prestazioni performance options ombre shadows anteprime thumbnails"
+        }
+        Page::Downloads => {
+            "download downloads scaricamenti coda queue ordine order velocita speed limite limit pausa pause winget installazioni installs"
+        }
+        Page::Roadmap => {
+            "in arrivo coming next soon roadmap futuro future novita prossime versioni next versions idee ideas"
+        }
         Page::Network => {
             "rete network internet wifi dns cambia change velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection"
         }
         Page::Programs => {
-            "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
+            "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla debloat preinstallate preinstalled bloatware rimuovi remove uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
         }
         Page::Repairs => {
             "ripara riparazioni repair fix sfc dism wmi defender antivirus ricerca search icone icons cache microsoft store dns hosts tcp ip winsock schede di rete network adapters reset spooler stampa print bluetooth audio suono sound"
         }
-        Page::Diagnostics => "diagnostica diagnostics problemi problems errori errors",
+        Page::Diagnostics => {
+            "diagnostica diagnostics problemi problems errori errors affidabilita reliability stabilita stability eventi events visualizzatore viewer event log registro crash arresto anomalo blocco freeze schermata blu blue screen bsod avvisi warnings xml evtx"
+        }
+        Page::Drivers => {
+            "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel firmware componenti components dispositivi devices"
+        }
         Page::Hardware => {
-            "driver drivers aggiorna update scheda video gpu nvidia amd intel firmware hardware cpu gpu ram scheda video componenti components monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
+            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
         }
         Page::Backup => "backup ripristina restore esporta export importa import salva save",
         Page::Logs => {
@@ -431,11 +447,10 @@ fn tweak_keywords(id: TweakId) -> &'static str {
         TweakId::Hibernation => {
             "ibernazione hibernation hiberfil hiberfil.sys spazio disco disk space energia power batteria battery"
         }
+        TweakId::ShortcutArrow => {
+            "freccia frecce collegamento collegamenti shortcut arrow overlay icona icone icon desktop"
+        }
     }
-}
-
-fn section_title(section: Section, tr: &'static Tr) -> &'static str {
-    section.label(tr)
 }
 
 /// Every searchable item for the current language and mode.
@@ -452,17 +467,10 @@ pub fn entries(s: Settings) -> Vec<Entry> {
         let info = page.info(s.language, s.mode);
         entries.push(Entry {
             title: info.title,
-            path: section_title(page.section(), tr).to_string(),
+            path: page.section().label(tr).to_string(),
             icon: page.icon(),
             target: Target::Page(page),
-            soon: !page.ready(),
-            keywords: format!(
-                "{} {} {} {}",
-                info.short,
-                info.description,
-                info.features.join(" "),
-                page_keywords(page)
-            ),
+            keywords: format!("{} {}", info.short, page_keywords(page)),
         });
     }
     // Before the settings: on a tie with "Start with Windows" (AFLA's own
@@ -475,7 +483,6 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             path: programs.title.to_string(),
             icon: IconName::Power,
             target: Target::StartupList,
-            soon: false,
             keywords: "avvio startup esecuzione automatica autorun accesso sign in login app programmi programs".to_string(),
         });
     }
@@ -485,7 +492,6 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             path: format!("{settings_title} › {}", anchor.tab().title(tr)),
             icon: anchor.icon(),
             target: Target::Setting(anchor),
-            soon: false,
             keywords: anchor.keywords().to_string(),
         });
     }
@@ -499,7 +505,6 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             path: optimize_title.to_string(),
             icon: tweak_icon(id),
             target: Target::Tweak(id),
-            soon: false,
             keywords: format!("{description} {}", tweak_keywords(id)),
         });
     }
@@ -529,8 +534,7 @@ pub fn results(query: &str, s: Settings) -> Vec<Entry> {
         .into_iter()
         .filter_map(|entry| {
             let score = afla_core::search::score(query, entry.title, &entry.keywords)?;
-            // Things that already work come first.
-            Some((if entry.soon { score / 2 } else { score }, entry))
+            Some((score, entry))
         })
         .collect();
     scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));

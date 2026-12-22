@@ -133,8 +133,48 @@ pub fn installed_apps() -> Vec<InstalledApp> {
 /// users and this one): each has its own WinGet id.
 pub fn every_entry() -> Vec<InstalledApp> {
     let mut apps = imp::read();
+    for app in &mut apps {
+        if let Some((folder, size)) = steam_game(app) {
+            app.location = Some(folder);
+            app.size = Some(size);
+        }
+    }
     apps.sort_by_key(|app| app.name.to_lowercase());
     apps
+}
+
+/// The folder of a Steam game and the space it takes. Windows' entry has
+/// neither for most games: Steam writes them in its own files, one per game,
+/// in each folder ("library") the user keeps games in.
+fn steam_game(app: &InstalledApp) -> Option<(PathBuf, u64)> {
+    let id = app.arp_id.rsplit('\\').next()?.strip_prefix("Steam App ")?;
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let steam = app.uninstaller.as_ref()?.parent()?;
+    let libraries =
+        std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
+    let mut folders = vec![steam.to_path_buf()];
+    folders.extend(vdf_values(&libraries, "path").map(PathBuf::from));
+    folders.into_iter().find_map(|library| {
+        let apps = library.join("steamapps");
+        let game = std::fs::read_to_string(apps.join(format!("appmanifest_{id}.acf"))).ok()?;
+        let name = vdf_values(&game, "installdir").next()?;
+        let size = vdf_values(&game, "SizeOnDisk").next()?.parse().ok()?;
+        // A name, never a way out of the library.
+        let inside = !name.is_empty() && !name.contains(['\\', '/', ':']) && name != "..";
+        inside.then(|| (apps.join("common").join(name), size))
+    })
+}
+
+/// The values of `key` in one of Steam's text files: `"key"   "value"`, one
+/// per line, with the backslashes doubled.
+fn vdf_values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a {
+    text.lines().filter_map(move |line| {
+        let mut parts = line.trim().split('"');
+        (parts.nth(1)? == key).then_some(())?;
+        Some(parts.nth(1)?.replace(r"\\", r"\"))
+    })
 }
 
 /// The best picture among a package's files for a logo whose manifest names
@@ -203,12 +243,19 @@ pub fn program_folder(app: &InstalledApp) -> Option<PathBuf> {
         .find(|dir| dir.is_dir() && crate::leftovers::safe_to_measure(dir))
 }
 
+/// A text of this PC's registry (HKLM), read.
+#[cfg(windows)]
+pub(crate) fn machine_text(key: &str, name: &str) -> Option<String> {
+    imp::machine_text(key, name)
+}
+
 /// A Store package's folder.
 pub fn package_folder(full_name: &str) -> Option<PathBuf> {
     imp::package_root(full_name).map(PathBuf::from)
 }
 
-/// The bytes of all a folder holds, links (junctions) not followed. On
+/// The bytes of all a folder holds, links (junctions) not followed; Steam's
+/// games are left out of Steam's own folder, they have their own rows. On
 /// Windows the size of each file comes with the folder's listing (no file is
 /// opened), so this is quick on SSDs.
 pub fn folder_size(path: &std::path::Path) -> u64 {
@@ -223,7 +270,9 @@ pub fn folder_size(path: &std::path::Path) -> u64 {
                 continue;
             };
             if meta.is_dir() {
-                if !crate::leftovers::is_link_path(&entry.path()) {
+                if entry.file_name() != "steamapps"
+                    && !crate::leftovers::is_link_path(&entry.path())
+                {
                     folders.push(entry.path());
                 }
             } else if !meta.file_type().is_symlink() {
@@ -341,7 +390,7 @@ mod imp {
                 };
                 let icon = string(root, &entry, "DisplayIcon").and_then(|value| parse_icon(&value));
                 let location = string(root, &entry, "InstallLocation")
-                    .map(|dir| std::path::PathBuf::from(dir.trim_matches('"')));
+                    .map(|dir| std::path::PathBuf::from(dir.trim_matches('"').replace('/', r"\")));
                 let size = dword(root, &entry, "EstimatedSize")
                     .filter(|kilobytes| *kilobytes > 0)
                     .map(|kilobytes| u64::from(kilobytes) * 1024);
@@ -419,6 +468,10 @@ mod imp {
     }
 
     /// A text value (environment variables like %ProgramFiles% expanded).
+    pub fn machine_text(key: &str, name: &str) -> Option<String> {
+        string(HKEY_LOCAL_MACHINE, key, name)
+    }
+
     pub fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
         let (key_w, name_w) = (HSTRING::from(key), HSTRING::from(name));
         let mut buffer = vec![0u16; 1024];
@@ -598,6 +651,41 @@ mod logo_tests {
 /// Windows' estimate, and how long measuring them all takes.
 #[cfg(test)]
 #[test]
+fn steam_files_give_folder_and_size() {
+    let library = std::env::temp_dir().join(format!("afla-steam-{}", std::process::id()));
+    let apps = library.join("steamapps");
+    std::fs::create_dir_all(&apps).unwrap();
+    let write = |name: &str, dir: &str| {
+        let text = format!(
+            "\"AppState\"\n{{\n\t\"appid\"\t\t\"7\"\n\t\"installdir\"\t\t\"{dir}\"\n\t\"SizeOnDisk\"\t\t\"154315670232\"\n}}"
+        );
+        std::fs::write(apps.join(name), text).unwrap();
+    };
+    write("appmanifest_7.acf", "A Game");
+    write("appmanifest_8.acf", r"..\\..\\Windows");
+    let app = |id: &str| InstalledApp {
+        arp_id: format!(r"ARP\Machine\X64\Steam App {id}"),
+        uninstaller: Some(library.join("steam.exe")),
+        ..Default::default()
+    };
+    let game = steam_game(&app("7"));
+    let (outside, unknown) = (steam_game(&app("8")), steam_game(&app("9")));
+    let _ = std::fs::remove_dir_all(&library);
+    assert_eq!(
+        game,
+        Some((apps.join("common").join("A Game"), 154_315_670_232))
+    );
+    assert_eq!((outside, unknown), (None, None));
+    assert_eq!(steam_game(&InstalledApp::default()), None);
+    let libraries = "\"0\"\n{\n\t\"path\"\t\t\"D:\\\\Games\\\\Steam\"\n}";
+    assert_eq!(
+        vdf_values(libraries, "path").collect::<Vec<_>>(),
+        [r"D:\Games\Steam"]
+    );
+}
+
+#[cfg(test)]
+#[test]
 #[ignore = "measures the programs' folders of this PC; reads only"]
 fn programs_are_measured() {
     let apps = every_entry();
@@ -623,6 +711,13 @@ fn programs_are_measured() {
         found,
         measured
     );
+    for app in apps.iter().filter(|app| app.size.is_none()) {
+        if let Some(at) = folders.iter().position(|(name, ..)| *name == app.name) {
+            eprintln!("measured {:>14}  {}", sizes[at], app.name);
+        } else {
+            eprintln!("NO SIZE  {}  {:?}", app.name, app.location);
+        }
+    }
     for ((name, folder, estimate), size) in folders.iter().zip(&sizes).take(12) {
         eprintln!(
             "{size:>14} (estimate {estimate:?})  {name}  {}",

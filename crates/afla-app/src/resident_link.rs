@@ -284,6 +284,70 @@ pub fn service_run(cx: &App, name: &str, run: bool) -> Long {
     send_long(cx, "service_run", fields)
 }
 
+/// What the resident can do with a scheduled task.
+#[derive(Clone, Copy)]
+pub enum TaskAction {
+    /// Turns it on or off.
+    Set(bool),
+    /// As it was before the app changed it.
+    Restore,
+    /// Starts it or stops it.
+    Run(bool),
+}
+
+pub fn task(cx: &App, path: &str, action: TaskAction) -> Long {
+    let (kind, fields) = match action {
+        TaskAction::Set(on) => ("task_set", serde_json::json!({ "path": path, "on": on })),
+        TaskAction::Restore => ("task_restore", serde_json::json!({ "path": path })),
+        TaskAction::Run(run) => ("task_run", serde_json::json!({ "path": path, "run": run })),
+    };
+    send_long(cx, kind, fields)
+}
+
+/// Asks the resident for the newest events of the security log.
+pub fn security_events(
+    cx: &App,
+    levels: [bool; 5],
+    period: afla_core::events::Period,
+    ids: &str,
+    count: usize,
+) -> Long {
+    let fields = serde_json::json!({
+        "levels": levels,
+        "period": period,
+        "ids": ids,
+        "count": count,
+    });
+    send_long(cx, "security_events", fields)
+}
+
+/// What only an open event of the security log shows.
+pub fn security_event(cx: &App, record: u64, source: &str) -> Long {
+    let fields = serde_json::json!({ "record": record, "source": source });
+    send_long(cx, "security_event", fields)
+}
+
+/// What the resident can do with an event log.
+#[derive(Clone, Copy)]
+pub enum LogAction {
+    /// Empties it, after a copy.
+    Clear,
+    Set(bool),
+    MaxBytes(u64),
+}
+
+pub fn event_log(cx: &App, log: &str, action: LogAction) -> Long {
+    let (kind, fields) = match action {
+        LogAction::Clear => ("log_clear", serde_json::json!({ "log": log })),
+        LogAction::Set(on) => ("log_set", serde_json::json!({ "log": log, "on": on })),
+        LogAction::MaxBytes(max) => (
+            "log_set",
+            serde_json::json!({ "log": log, "max_bytes": max }),
+        ),
+    };
+    send_long(cx, kind, fields)
+}
+
 /// Asks the resident for other DNS servers on the connection in use, or for
 /// the ones from before (`None`).
 pub fn dns(cx: &App, choice: Option<afla_core::network::DnsChoice>) -> Long {
@@ -624,6 +688,16 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             tr.admin_elsewhere_service,
             entry["what"].as_str().unwrap_or_default()
         ),
+        "task_set" | "task_restore" | "task_run" => format!(
+            "{}: {}",
+            crate::i18n::tasks::ELSEWHERE[language as usize],
+            entry["what"].as_str().unwrap_or_default()
+        ),
+        "log_clear" | "log_set" => format!(
+            "{}: {}",
+            crate::i18n::diagnostics::ELSEWHERE[language as usize],
+            entry["what"].as_str().unwrap_or_default()
+        ),
         "dns_set" | "dns_restore" => crate::i18n::tools::tools(cx).network.elsewhere.to_string(),
         "repair" => {
             let key = entry["what"].as_str().unwrap_or_default();
@@ -893,6 +967,12 @@ fn connect(
     current: &mut Option<(u32, bool)>,
     replace: Option<u32>,
 ) -> Status {
+    // Development builds only: AFLA_DEV_NO_RESIDENT shows the window as if
+    // the resident were there, without starting it: no request of Windows
+    // and no console on the user's screen.
+    if crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_some() {
+        return Status::Ready;
+    }
     let pro = mode == UiMode::Pro;
     if pro && !resident::is_admin_account() {
         return Status::ProBlocked(Blocked::StandardAccount);

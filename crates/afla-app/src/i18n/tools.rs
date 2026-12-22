@@ -721,7 +721,7 @@ static IT: Tools = Tools {
             ),
         ],
         optimize: "Vai alle ottimizzazioni di rete",
-        optimize_text: "In Ottimizzazione trovi le regolazioni di Windows per la rete, che puoi annullare quando vuoi.",
+        optimize_text: "In Tweak trovi le regolazioni di Windows per la rete, che puoi annullare quando vuoi.",
         dns_card: "DNS",
         dns_hint: "Il DNS trova l'indirizzo dei siti. Avvia il test per vedere quale risponde prima.",
         dns_base: "Per cambiare DNS da qui passa alla modalità Pro. In alternativa copia l'indirizzo e scrivilo nelle impostazioni di Windows.",
@@ -749,7 +749,7 @@ static IT: Tools = Tools {
         elsewhere: "DNS cambiato",
     },
     drivers: Drivers {
-        title: "Driver",
+        title: "Controllo dei driver",
         text: [
             "I driver fanno parlare Windows con i pezzi del PC. Qui vedi se ce ne sono di nuovi.",
             "Confronta i driver installati con quelli di Windows Update e, per le schede NVIDIA, con l'ultima versione del produttore. La ricerca può durare un minuto.",
@@ -815,7 +815,7 @@ static IT: Tools = Tools {
             unchanged: "Non è cambiato niente.\n\nRiavviare ora in Windows normale?",
             restart: "Il vecchio driver è stato tolto.\n\nRiavviare ora in Windows normale? Dopo l'accesso si apre da solo il programma di installazione di NVIDIA.",
             still_safe: "Windows è ancora in modalità provvisoria: il driver si installa in Windows normale.\n\nRiavviare ora?",
-            no_safe_mode: "Windows non è partito in modalità provvisoria: il driver non è stato toccato. Puoi riprovare da AFLA TWEAKS, pagina Hardware.",
+            no_safe_mode: "Windows non è partito in modalità provvisoria: il driver non è stato toccato. Puoi riprovare da AFLA TWEAKS, pagina Driver.",
             installing: "Apro il programma di installazione di NVIDIA. Tra le opzioni scegli \"Personalizzata\" ed \"Esegui un'installazione pulita\". Non chiudere questa finestra.",
             done: "Il programma di installazione di NVIDIA si è chiuso.\n\nSe il driver è installato, reimposta le tue preferenze nell'app NVIDIA. Al primo avvio i giochi ricreano le cache degli shader e possono andare a scatti per qualche minuto.",
             not_installed: "Il driver nuovo non è stato installato. Lo schermo funziona con il driver di base di Windows: scarica il driver da nvidia.com/drivers.",
@@ -1253,7 +1253,7 @@ static EN: Tools = Tools {
             ),
         ],
         optimize: "Go to the network optimizations",
-        optimize_text: "In Optimization you find Windows' settings for the network, which you can undo whenever you want.",
+        optimize_text: "In Tweaks you find Windows' settings for the network, which you can undo whenever you want.",
         dns_card: "DNS",
         dns_hint: "DNS finds the address of sites. Start the test to see which one answers first.",
         dns_base: "To change DNS from here switch to Pro mode. Otherwise copy the address and type it in Windows' settings.",
@@ -1281,7 +1281,7 @@ static EN: Tools = Tools {
         elsewhere: "DNS changed",
     },
     drivers: Drivers {
-        title: "Drivers",
+        title: "Driver check",
         text: [
             "Drivers let Windows talk to the parts of the PC. Here you see whether there are new ones.",
             "Compares the installed drivers with Windows Update's and, for NVIDIA cards, with the maker's latest version. The search can take a minute.",
@@ -1347,7 +1347,7 @@ static EN: Tools = Tools {
             unchanged: "Nothing changed.\n\nRestart in normal Windows now?",
             restart: "The old driver is gone.\n\nRestart in normal Windows now? After you sign in, NVIDIA's installer opens by itself.",
             still_safe: "Windows is still in safe mode: the driver is installed in normal Windows.\n\nRestart now?",
-            no_safe_mode: "Windows didn't start in safe mode: the driver was not touched. You can try again from AFLA TWEAKS, Hardware page.",
+            no_safe_mode: "Windows didn't start in safe mode: the driver was not touched. You can try again from AFLA TWEAKS, Drivers page.",
             installing: "Opening NVIDIA's installer. Among the options pick \"Custom\" and \"Perform a clean installation\". Don't close this window.",
             done: "NVIDIA's installer closed.\n\nIf the driver is installed, set your preferences again in the NVIDIA app. The first time, games build their shader caches again and may stutter for a few minutes.",
             not_installed: "The new driver was not installed. The screen works with Windows' basic driver: download the driver from nvidia.com/drivers.",

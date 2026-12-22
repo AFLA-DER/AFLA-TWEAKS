@@ -27,8 +27,7 @@ use crate::pages::{Page, Section};
 use crate::settings_store;
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
-    GlowKind, R_CONTROL, R_PANEL, Rest, Tone, Ui, badge, eyebrow, floating_panel, glow, icon_badge,
-    size_px,
+    GlowKind, R_CONTROL, R_PANEL, Rest, Ui, eyebrow, floating_panel, glow, icon_badge, size_px,
 };
 
 /// Height of the menu bar at the top (section tabs or a row of icons).
@@ -76,9 +75,7 @@ pub(super) fn top_tab_key(section: Section) -> String {
 fn section_pages(section: Section, s: Settings) -> Vec<Page> {
     Page::ALL
         .into_iter()
-        .filter(|page| {
-            page.menu_section(s.mode) == section && page.visible_in(s.mode) && page.in_sidebar()
-        })
+        .filter(|page| page.section() == section && page.visible_in(s.mode) && page.in_sidebar())
         .collect()
 }
 
@@ -236,14 +233,14 @@ impl AflaApp {
             first = false;
             for page in pages {
                 let title = page.info(s.language, s.mode).title;
-                nav = nav.child(self.nav_item(page, title, compact, ui, tr, cx));
+                nav = nav.child(self.nav_item(page, title, compact, ui, cx));
             }
         }
 
         // Home stays at the top, whatever the scroll: the list starts under it, so
         // nothing scrolls into the rounded top of the panel.
         let home_title = Page::Dashboard.info(s.language, s.mode).title;
-        let home = self.nav_item(Page::Dashboard, home_title, compact, ui, tr, cx);
+        let home = self.nav_item(Page::Dashboard, home_title, compact, ui, cx);
         let on_home = self.page == Page::Dashboard;
         let pinned = if on_home {
             div()
@@ -350,7 +347,6 @@ impl AflaApp {
         title: &'static str,
         compact: bool,
         ui: &Ui,
-        tr: &'static Tr,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = ui.p;
@@ -397,15 +393,6 @@ impl AflaApp {
                 .rounded(px(R_CONTROL))
                 .child(icon(17.))
                 .child(div().flex_1().truncate().child(title))
-                .when(!page.ready(), |item| {
-                    item.child(
-                        div()
-                            .text_size(crate::widgets::text_px(10.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.dim)
-                            .child(tr.soon.to_uppercase()),
-                    )
-                })
         };
 
         let rest = if active {
@@ -513,7 +500,6 @@ impl AflaApp {
         };
         // Names are measured bold (the current page is), labels as drawn.
         font.weight = FontWeight::SEMIBOLD;
-        let soon = width(tr.soon.to_uppercase(), 10. * factor, &font, window);
         // Panel border, list padding, entry border and padding, icon and gap.
         const ROW: f32 = 2. + 2. * 8. + 2. + 2. * 12. + 17. + 12.;
         let mut widest: f32 = 0.;
@@ -533,8 +519,7 @@ impl AflaApp {
                     &font,
                     window,
                 );
-                let label = if page.ready() { 0. } else { 12. + soon };
-                widest = widest.max(ROW + name + label);
+                widest = widest.max(ROW + name);
             }
         }
         self.menu_fit.set(widest.ceil().max(COMPACT_WIDTH + 1.));
@@ -810,7 +795,7 @@ impl AflaApp {
             .p_2()
             .child(eyebrow(section.label(tr), &p).px_2().pt_1().pb_1());
         for page in pages {
-            list = list.child(self.menu_entry(page, ui, tr, s, cx));
+            list = list.child(self.menu_entry(page, ui, s, cx));
         }
         // With Minimal animations it only fades: nothing moves.
         let drop = if m.full() {
@@ -852,14 +837,7 @@ impl AflaApp {
     }
 
     /// A large menu entry with a line about the page (top menu lists).
-    fn menu_entry(
-        &self,
-        page: Page,
-        ui: &Ui,
-        tr: &'static Tr,
-        s: Settings,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn menu_entry(&self, page: Page, ui: &Ui, s: Settings, cx: &mut Context<Self>) -> AnyElement {
         let p = ui.p;
         let info = page.info(s.language, s.mode);
         let key = format!("entry-{}", page.id());
@@ -899,10 +877,7 @@ impl AflaApp {
                             .text_color(p.dim)
                             .child(info.short),
                     ),
-            )
-            .when(!page.ready(), |row| {
-                row.child(badge(tr.soon, Tone::Neutral, &p))
-            });
+            );
         let rest = if active {
             Rest::selected(&p)
         } else {
@@ -927,7 +902,7 @@ impl AflaApp {
             first = false;
             for page in pages {
                 let title = page.info(s.language, s.mode).title;
-                icons = icons.child(self.nav_item(page, title, true, ui, tr, cx));
+                icons = icons.child(self.nav_item(page, title, true, ui, cx));
             }
         }
         // Centered like the tabs; when they don't fit, the row scrolls sideways
@@ -954,7 +929,6 @@ impl AflaApp {
                             Page::Dashboard.info(s.language, s.mode).title,
                             true,
                             ui,
-                            tr,
                             cx,
                         ))
                     }),
@@ -1017,14 +991,14 @@ impl AflaApp {
                     .child(eyebrow(section.label(tr), &p).px_3().pt(size_px(8.)).pb_1());
                 for page in pages {
                     let title = page.info(s.language, s.mode).title;
-                    column = column.child(self.nav_item(*page, title, false, ui, tr, cx));
+                    column = column.child(self.nav_item(*page, title, false, ui, cx));
                 }
                 row = row.child(column);
             }
             columns = columns.child(row);
         }
         let home_title = Page::Dashboard.info(s.language, s.mode).title;
-        let home = self.nav_item(Page::Dashboard, home_title, false, ui, tr, cx);
+        let home = self.nav_item(Page::Dashboard, home_title, false, ui, cx);
         let pinned = v_flex()
             .px_2()
             .pt_2()
