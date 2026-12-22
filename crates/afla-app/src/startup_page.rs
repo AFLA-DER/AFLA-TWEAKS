@@ -9,6 +9,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::sync::Arc;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
@@ -16,10 +17,33 @@ use crate::pages::Page;
 use crate::settings_store;
 use crate::widgets::*;
 
-/// Reads the entries again (after a change, a restore, or the first showing).
-pub fn reload(app: &mut AflaApp) {
-    app.programs.startup = Some(afla_system::startup::list());
-    app.programs.own_approved = afla_system::startup::own_approved();
+/// Reads the entries again (after a change or the first showing), off the
+/// window's thread: checking who signed each program takes a moment. Their
+/// icons come from the PC, only while "Show icons" is on.
+fn reload(cx: &mut Context<AflaApp>) {
+    let icons = settings_store::settings(cx).programs.icons;
+    let task = cx.background_executor().spawn(async move {
+        let list = afla_system::startup::list();
+        let icons: Vec<(String, Vec<u8>)> = list
+            .iter()
+            .filter(|_| icons)
+            .filter_map(|entry| Some((entry.command.clone(), afla_system::startup::icon(entry)?)))
+            .collect();
+        (list, icons, afla_system::startup::own_approved())
+    });
+    cx.spawn(async move |this, cx| {
+        let (list, icons, own_approved) = task.await;
+        let _ = this.update(cx, |this, cx| {
+            this.programs.startup = Some(list);
+            this.programs.own_approved = own_approved;
+            this.programs.startup_icons = icons
+                .into_iter()
+                .map(|(command, png)| (command, Arc::new(Image::from_bytes(ImageFormat::Png, png))))
+                .collect();
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Our own entry, which `list` leaves out: its switch is "Start with Windows"
@@ -82,7 +106,8 @@ fn set_own(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
         format!("{done}: {STARTUP_VALUE}"),
         true,
     );
-    reload(app);
+    app.programs.own_approved |= on;
+    reload(cx);
     cx.notify();
 }
 
@@ -106,10 +131,16 @@ fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaA
                 format!("{done}: {}", entry.name),
                 true,
             );
+            // The switch moves at once; the list is read again after.
+            for shown in app.programs.startup.iter_mut().flatten() {
+                if shown.source == entry.source && shown.name == entry.name {
+                    shown.enabled = on;
+                }
+            }
         }
         Err(error) => settings_store::set_failure_in(cx, LogTag::Windows, error),
     }
-    reload(app);
+    reload(cx);
     cx.notify();
 }
 
@@ -120,14 +151,19 @@ pub fn render(
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    if app.programs.startup.is_none() {
-        reload(app);
+    let icons = s.programs.icons;
+    // Read at the first showing, and when "Show icons" changes.
+    if app.programs.startup_asked.replace(icons) != Some(icons) {
+        reload(cx);
     }
     let p = ui.p;
     let pro = s.mode == UiMode::Pro;
     let query = app.startup_query.read(cx).value().to_string();
     let mut entries = app.programs.startup.clone().unwrap_or_default();
-    entries.push(own_entry(app, &s));
+    let reading = app.programs.startup.is_none();
+    if !reading {
+        entries.push(own_entry(app, &s));
+    }
     let list = visible(
         &entries,
         pro,
@@ -192,7 +228,12 @@ pub fn render(
     ));
     let mut rows = v_flex().gap_3();
     if list.is_empty() {
-        rows = rows.child(body_text(tr.startup_empty, &p));
+        let text = if reading {
+            tr.programs_reading_installed
+        } else {
+            tr.startup_empty
+        };
+        rows = rows.child(body_text(text, &p));
     }
     for (index, entry) in list.into_iter().enumerate() {
         let source = match entry.source {
@@ -214,6 +255,21 @@ pub fn render(
                 .items_center()
                 .when(index > 0, |row| {
                     row.pt_3().border_t_1().border_color(p.border)
+                })
+                .when(icons, |row| {
+                    row.child(if own {
+                        img(crate::app::home_logo())
+                            .size(size_px(32.))
+                            .flex_shrink_0()
+                            .into_any_element()
+                    } else {
+                        crate::programs_page::icon_or_initial(
+                            app.programs.startup_icons.get(&entry.command),
+                            &entry.name,
+                            32.,
+                            &p,
+                        )
+                    })
                 })
                 .child(
                     v_flex()
@@ -293,7 +349,10 @@ mod tests {
             (STARTUP_VALUE, format!("\"{exe}\" --resident-serve")),
             (STARTUP_VALUE, format!("\"{exe}\"")),
             // Only the arguments count, not a folder named like one.
-            (STARTUP_VALUE, r#""D:\a --resident b\other.exe" /tray"#.to_string()),
+            (
+                STARTUP_VALUE,
+                r#""D:\a --resident b\other.exe" /tray"#.to_string(),
+            ),
             ("Other", autostart_command(exe)),
             ("AFLA TWEAKS (aggiornamenti)", autostart_command(exe)),
         ] {

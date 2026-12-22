@@ -103,7 +103,18 @@ pub fn search(query: &str) -> Result<Vec<Package>, WingetError> {
 pub fn installed() -> Result<Vec<InstalledPackage>, WingetError> {
     // Every source: also what Windows lists by itself and Store apps (the
     // user's request, 29/11/2026), not only WinGet's catalog.
-    run_with(&["list", "--accept-source-agreements"], false).map(|text| parse_installed(&text))
+    let mut list = run_with(&["list", "--accept-source-agreements"], false)
+        .map(|text| parse_installed(&text))?;
+    // Who makes what WinGet doesn't recognize, to tell it is installed.
+    let entries = crate::installed::every_entry();
+    for package in list.iter_mut().filter(|p| p.id.starts_with("ARP\\")) {
+        package.publisher = entries
+            .iter()
+            .find(|entry| entry.arp_id.eq_ignore_ascii_case(&package.id))
+            .and_then(|entry| entry.publisher.clone())
+            .unwrap_or_default();
+    }
+    Ok(list)
 }
 
 /// Installs or updates `id` with WinGet (`silent`: no installer windows),

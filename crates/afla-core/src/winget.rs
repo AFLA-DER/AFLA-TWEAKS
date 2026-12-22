@@ -7,7 +7,7 @@
 //! change with the Windows language, so the columns are found by position,
 //! never by name.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,14 +33,59 @@ pub struct ProgramsView {
     pub terms_accepted: bool,
     /// Pro mode: how programs are installed (Base installs them silently).
     pub install_mode: InstallMode,
-    /// The installed programs by name or by size, biggest first (28/11/2026).
+    /// How the installed programs are sorted (28/11/2026; also by source and
+    /// status since 0.3.0).
     pub installed_sort: InstalledSort,
+    /// A second click on the same column turns its order around.
+    pub installed_reversed: bool,
     /// The user unticked "look for what stays after uninstalling" (ticked at
     /// first, 29/11/2026); remembered for the next uninstall.
     pub skip_leftovers: bool,
-    /// Runtimes, drivers, SDKs and codecs show in the list (off at first: the
-    /// user's choice, 29/11/2026).
-    pub show_system: bool,
+    /// Whether runtimes, drivers, SDKs and codecs show in the list (hidden at
+    /// first: the user's choice, 29/11/2026). `show_system` until 0.2.1.
+    #[serde(alias = "show_system")]
+    pub components: Components,
+}
+
+/// What the installed list does with Windows components (`is_system_component`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", from = "SavedComponents")]
+pub enum Components {
+    #[default]
+    Hide,
+    Show,
+    Only,
+}
+
+impl Components {
+    pub const ALL: [Self; 3] = [Self::Hide, Self::Show, Self::Only];
+
+    pub fn keeps(self, package: &InstalledPackage) -> bool {
+        match self {
+            Self::Hide => !package.system,
+            Self::Show => true,
+            Self::Only => package.system,
+        }
+    }
+}
+
+/// `Components` as saved: until 0.2.1 it was a yes or no.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedComponents {
+    Shown(bool),
+    Name(String),
+}
+
+impl From<SavedComponents> for Components {
+    fn from(saved: SavedComponents) -> Self {
+        match saved {
+            SavedComponents::Shown(true) => Self::Show,
+            SavedComponents::Name(name) if name == "show" => Self::Show,
+            SavedComponents::Name(name) if name == "only" => Self::Only,
+            _ => Self::Hide,
+        }
+    }
 }
 
 /// How the installed programs are sorted.
@@ -51,6 +96,37 @@ pub enum InstalledSort {
     Name,
     /// Biggest first; those whose size Windows doesn't know go last.
     Size,
+    /// WinGet, the Store, then the others.
+    Origin,
+    /// Those with an update first, then by who can update them.
+    State,
+}
+
+/// Puts the installed programs in order; `size` tells what each takes.
+pub fn sort_installed(
+    list: &mut [&InstalledPackage],
+    sort: InstalledSort,
+    reversed: bool,
+    size: impl Fn(&str) -> Option<u64>,
+) {
+    let name = |package: &&InstalledPackage| package.name.to_lowercase();
+    match sort {
+        InstalledSort::Name => list.sort_by_cached_key(name),
+        InstalledSort::Size => list.sort_by_cached_key(|package| {
+            let size = size(&package.id).map_or(0, |size| size + 1);
+            (std::cmp::Reverse(size), name(package))
+        }),
+        InstalledSort::Origin => {
+            list.sort_by_cached_key(|package| (package.origin as u8, name(package)))
+        }
+        InstalledSort::State => list.sort_by_cached_key(|package| {
+            let current = package.available.is_none();
+            (current, package.origin as u8, name(package))
+        }),
+    }
+    if reversed {
+        list.reverse();
+    }
 }
 
 /// How the chosen programs are installed (Pro mode; Base is always silent).
@@ -250,14 +326,12 @@ const SYSTEM_WORDS: &[&str] = &[
     "redistributable",
     "redist",
     "runtime",
-    ".net",
-    "windows sdk",
+    " .net",
+    "asp.net",
     "software development kit",
-    " sdk",
-    "sdk ",
+    " sdk ",
     "webview2",
-    "driver",
-    "nvidia",
+    " driver ",
     "physx",
     "intellisense",
     "msi development tools",
@@ -265,7 +339,7 @@ const SYSTEM_WORDS: &[&str] = &[
     "kits configuration",
     "update health tools",
     "app certification kit",
-    "vs_",
+    " vs_",
     "directx",
     "targeting pack",
     "app host pack",
@@ -287,7 +361,12 @@ const SYSTEM_WORDS: &[&str] = &[
 /// runtime, a driver, an SDK, a codec): marked, kept out of "Select all",
 /// warned about before uninstalling.
 pub fn is_system_component(name: &str, id: &str) -> bool {
-    let name = name.to_lowercase();
+    // Whole words where it matters: "Paint.NET" is not .NET, and "Display
+    // Driver Uninstaller" and "Driver Booster" are programs, not drivers.
+    let name = format!(" {} ", name.to_lowercase());
+    if name.contains("uninstaller") || name.contains(" booster ") {
+        return false;
+    }
     let id = id.to_lowercase();
     // Windows' codecs by their package, whatever the language of the name
     // ("Microsoft.RawImageExtension", "Microsoft.AV1VideoExtension").
@@ -648,6 +727,102 @@ pub struct InstalledPackage {
     pub origin: Origin,
     /// Something other programs need (see `is_system_component`).
     pub system: bool,
+    /// Who makes it, as Windows' own entry says (empty: unknown).
+    pub publisher: String,
+}
+
+/// Tells which programs of the catalog are installed. WinGet doesn't recognize
+/// every installed program: Discord, for example, is listed as
+/// "ARP\User\X64\Discord", not as "Discord.Discord". Those are found by name
+/// and maker.
+#[derive(Clone, Debug, Default)]
+pub struct InstalledIndex {
+    /// Every id, lowercase; those that end with a version also without it
+    /// ("openjs.nodejs.24" and "openjs.nodejs").
+    ids: HashSet<String>,
+    /// What WinGet didn't recognize: plain name to who makes it (the maker and
+    /// the id, letters and digits only).
+    others: HashMap<String, String>,
+}
+
+impl InstalledIndex {
+    pub fn new(list: &[InstalledPackage]) -> Self {
+        let mut index = Self::default();
+        for package in list {
+            let id = package.id.to_lowercase();
+            if package.origin == Origin::Winget {
+                let base = id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+                if base.len() < id.len() && id[base.len()..].starts_with('.') {
+                    index.ids.insert(base.to_string());
+                }
+            } else {
+                let makers = index.others.entry(plain_name(&package.name)).or_default();
+                makers.push_str(&squeeze(&package.publisher));
+                makers.push(' ');
+                makers.push_str(&squeeze(id.rsplit('\\').next().unwrap_or_default()));
+                makers.push(' ');
+            }
+            index.ids.insert(id);
+        }
+        index
+    }
+
+    /// Every id, lowercase.
+    pub fn ids(&self) -> &HashSet<String> {
+        &self.ids
+    }
+
+    /// Whether the catalog's program `id`, called `name`, is installed.
+    pub fn contains(&self, id: &str, name: &str) -> bool {
+        let id = id.to_lowercase();
+        if self.ids.contains(id.trim_end_matches(".lts")) || self.ids.contains(&id) {
+            return true;
+        }
+        let maker = squeeze(id.split('.').next().unwrap_or_default());
+        !maker.is_empty()
+            && self
+                .others
+                .get(&plain_name(name))
+                .is_some_and(|makers| makers.contains(&maker))
+    }
+}
+
+/// Letters and digits only, lowercase.
+fn squeeze(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A program's name without version, architecture and what is in brackets:
+/// "qBittorrent 5.1.2 (64-bit)" is "qbittorrent".
+fn plain_name(name: &str) -> String {
+    let mut depth = 0;
+    let open: String = name
+        .chars()
+        .filter(|c| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => return depth <= 0,
+            }
+            false
+        })
+        .collect();
+    open.split_whitespace()
+        .filter(|word| {
+            let word = word.to_lowercase();
+            let number = word.trim_start_matches('v');
+            let version = number.starts_with(|c: char| c.is_ascii_digit()) && number.contains('.');
+            !version
+                && !matches!(
+                    word.as_str(),
+                    "x64" | "x86" | "64-bit" | "32-bit" | "version" | "versione"
+                )
+        })
+        .map(squeeze)
+        .collect()
 }
 
 impl InstalledPackage {
@@ -706,6 +881,7 @@ pub fn parse_installed(text: &str) -> Vec<InstalledPackage> {
                 version,
                 available,
                 origin,
+                publisher: String::new(),
             })
         })
         .collect()
@@ -894,6 +1070,7 @@ mod tests {
             available: available.map(str::to_string),
             origin: Origin::Winget,
             system: false,
+            publisher: String::new(),
         };
         let old = package(Some("2.0"));
         let current = package(None);
@@ -1062,10 +1239,111 @@ Discord     Discord.Discord       1.0.9270\n";
             "Estensione immagini Raw",
             r"MSIX\Microsoft.RawImageExtension_2.5.42.0_x64__8wekyb3d8bbwe"
         ));
-        assert!(!is_system_component(
+        for name in [
             "Visual Studio Code",
-            "Microsoft.VisualStudioCode"
-        ));
+            "Display Driver Uninstaller",
+            "Paint.NET",
+            "NVIDIA App",
+        ] {
+            assert!(!is_system_component(name, "Some.Id"), "{name}");
+        }
+        for name in [
+            "Microsoft .NET SDK 8.0.428 (x64)",
+            "Windows SDK AddOn",
+            "vs_CoreEditorFonts",
+            "Microsoft XNA Framework Redistributable 4.0 Refresh",
+        ] {
+            assert!(is_system_component(name, "Some.Id"), "{name}");
+        }
+    }
+
+    fn installed(name: &str, id: &str, publisher: &str, origin: Origin) -> InstalledPackage {
+        InstalledPackage {
+            name: name.into(),
+            id: id.into(),
+            version: String::new(),
+            available: None,
+            origin,
+            system: false,
+            publisher: publisher.into(),
+        }
+    }
+
+    #[test]
+    fn programs_winget_does_not_recognize_count_as_installed() {
+        use Origin::{Elsewhere, Store, Winget};
+        let index = InstalledIndex::new(&[
+            installed(
+                "Discord",
+                r"ARP\User\X64\Discord",
+                "Discord Inc.",
+                Elsewhere,
+            ),
+            installed(
+                "qBittorrent 5.1.2 (64-bit)",
+                r"ARP\Machine\X64\qBittorrent",
+                "The qBittorrent project",
+                Elsewhere,
+            ),
+            installed(
+                "Zed",
+                r"MSIX\ZedIndustries.Zed_1.0.0.0_neutral__x",
+                "",
+                Store,
+            ),
+            installed("Node.js", "OpenJS.NodeJS.24", "", Winget),
+            installed("Notes", r"ARP\User\X64\Notes", "Somebody", Elsewhere),
+        ]);
+        assert!(index.contains("Discord.Discord", "Discord"));
+        assert!(index.contains("qBittorrent.qBittorrent", "qBittorrent"));
+        assert!(index.contains("ZedIndustries.Zed", "Zed"));
+        assert!(index.contains("OpenJS.NodeJS.LTS", "Node.js"));
+        assert!(index.contains("openjs.nodejs.24", "Node.js"));
+        assert!(!index.contains("Discord.Discord.PTB", "Discord PTB"));
+        assert!(!index.contains("Another.Notes", "Notes"), "another maker");
+    }
+
+    #[test]
+    fn the_installed_list_sorts_by_every_column() {
+        use Origin::{Elsewhere, Store, Winget};
+        let mut new = installed("b", "B", "", Winget);
+        new.available = Some("2".into());
+        let list = [
+            installed("a", "A", "", Elsewhere),
+            new,
+            installed("C", "C", "", Winget),
+            installed("d", "D", "", Store),
+        ];
+        let sorted = |sort, reversed| {
+            let mut shown: Vec<_> = list.iter().collect();
+            sort_installed(&mut shown, sort, reversed, |id| match id {
+                "C" => Some(5),
+                "D" => Some(9),
+                _ => None,
+            });
+            shown.iter().map(|p| p.id.as_str()).collect::<String>()
+        };
+        assert_eq!(sorted(InstalledSort::Name, false), "ABCD");
+        assert_eq!(sorted(InstalledSort::Name, true), "DCBA");
+        assert_eq!(sorted(InstalledSort::Size, false), "DCAB");
+        assert_eq!(sorted(InstalledSort::Origin, false), "BCDA");
+        assert_eq!(sorted(InstalledSort::State, false), "BCDA");
+    }
+
+    #[test]
+    fn the_old_choice_about_components_still_reads() {
+        let view = |json: &str| {
+            serde_json::from_str::<ProgramsView>(json)
+                .unwrap()
+                .components
+        };
+        assert_eq!(view(r#"{"show_system":true}"#), Components::Show);
+        assert_eq!(view(r#"{"show_system":false}"#), Components::Hide);
+        let saved = serde_json::to_string(&ProgramsView {
+            components: Components::Only,
+            ..ProgramsView::default()
+        });
+        assert_eq!(view(&saved.unwrap()), Components::Only);
     }
 
     #[test]

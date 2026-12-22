@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 use afla_core::install_progress::{InstallEvent, SpeedMeter};
 use afla_core::settings::{Consent, InternetUse, Settings, UiMode, ViewLayout};
 use afla_core::winget::{
-    AppCategory, ChosenList, InstallKind, InstallMode, InstalledFilter, InstalledPackage,
-    InstalledSort, Origin, Package, RECOMMENDED, Recommended, icon_file_name, icons_to_remove,
+    AppCategory, ChosenList, Components, InstallKind, InstallMode, InstalledFilter, InstalledIndex,
+    InstalledPackage, InstalledSort, Origin, Package, RECOMMENDED, Recommended, icon_file_name,
+    icons_to_remove, sort_installed,
 };
 use afla_system::winget::WingetError;
 use gpui_kit::assets::IconName;
@@ -42,6 +43,7 @@ use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Tone, Ui, badge, body_text,
     card, choice_card, eyebrow, glow, page_header, section_title, size_px, small_button,
+    sort_title,
 };
 use crate::widgets::{
     ClickHandler, MONO, button, check_mark, icon_button, layout_choice, segmented,
@@ -86,8 +88,12 @@ pub struct Programs {
     pub(crate) startup: Option<Vec<afla_core::startup::StartupEntry>>,
     /// Whether Task Manager leaves our own startup entry on (read with `startup`).
     pub(crate) own_approved: bool,
+    /// The startup entries were asked for, with or without icons.
+    pub(crate) startup_asked: Option<bool>,
+    /// The startup programs' own icons, by command, while "Show icons" is on.
+    pub(crate) startup_icons: HashMap<String, Arc<Image>>,
     /// Ids (lowercase) of the installed programs, once WinGet answered.
-    installed: Option<HashSet<String>>,
+    installed: Option<InstalledIndex>,
     /// The installed programs WinGet knows, with their updates.
     installed_list: Vec<InstalledPackage>,
     /// Their icons, from the files on this PC (by lowercase id).
@@ -216,10 +222,10 @@ impl Programs {
         self.terms_for.take().is_some() | self.consent_for.take().is_some()
     }
 
-    fn is_installed(&self, id: &str) -> bool {
+    fn is_installed(&self, id: &str, name: &str) -> bool {
         self.installed
             .as_ref()
-            .is_some_and(|ids| ids.contains(&id.to_lowercase()))
+            .is_some_and(|index| index.contains(id, name))
     }
 }
 
@@ -254,12 +260,9 @@ fn ask_installed(cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |this, cx| {
             match result {
                 Ok(list) => {
-                    let ids: HashSet<String> = list
-                        .iter()
-                        .map(|package| package.id.to_lowercase())
-                        .collect();
-                    prune_icon_cache(&ids, &this.programs.icons);
-                    this.programs.installed = Some(ids);
+                    let index = InstalledIndex::new(&list);
+                    prune_icon_cache(index.ids(), &this.programs.icons);
+                    this.programs.installed = Some(index);
                     load_local_icons(&list, cx);
                     this.programs.installed_list = list;
                 }
@@ -1387,10 +1390,10 @@ fn filter_menu(
 ) -> AnyElement {
     let p = ui.p;
     let list = &app.programs.installed_list;
-    let show_system = s.programs.show_system;
+    let components = s.programs.components;
     let count = |filter: InstalledFilter| {
         list.iter()
-            .filter(|package| (show_system || !package.system) && filter.keeps(package))
+            .filter(|package| components.keeps(package) && filter.keeps(package))
             .count()
     };
     let current = s.programs.installed_filter;
@@ -1539,40 +1542,48 @@ fn filter_menu(
             };
             rows = rows.child(glow(row, key, GlowKind::Control, rest, ui, cx));
         }
-        // Apart from the three filters: runtimes, drivers, SDKs, codecs (off at
-        // first; the wheel goes through the filters only).
-        rows = rows
-            .child(div().h(px(1.)).mx_2().my_1().bg(p.border))
-            .child(
-                h_flex()
-                    .id("programs-show-system")
-                    .gap_3()
-                    .items_center()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(R_CONTROL))
-                    .cursor_pointer()
-                    .hover(|row| row.bg(p.raised))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        settings_store::save_view(cx, |s| {
-                            s.programs.show_system = !s.programs.show_system
-                        });
-                    }))
-                    .child(crate::programs_bar::check_box(show_system, &p))
-                    .child(div().flex_1().text_sm().child(tr.programs_show_system))
-                    .child(
-                        div()
-                            .font_family(crate::widgets::MONO)
-                            .text_xs()
-                            .text_color(p.dim)
-                            .child(
-                                list.iter()
-                                    .filter(|package| package.system)
-                                    .count()
-                                    .to_string(),
-                            ),
-                    ),
-            );
+        // Apart from the three filters: what to do with runtimes, drivers, SDKs
+        // and codecs (hidden at first; the wheel goes through the filters only).
+        rows = rows.child(
+            v_flex()
+                .mt_1()
+                .pt_2()
+                .px_2()
+                .pb_1()
+                .gap_2()
+                .border_t_1()
+                .border_color(p.border)
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .text_sm()
+                        .child(tr.programs_components)
+                        .child(
+                            div()
+                                .font_family(crate::widgets::MONO)
+                                .text_xs()
+                                .text_color(p.dim)
+                                .child(
+                                    list.iter()
+                                        .filter(|package| package.system)
+                                        .count()
+                                        .to_string(),
+                                ),
+                        ),
+                )
+                .child(segmented(
+                    "programs-components",
+                    Components::ALL
+                        .iter()
+                        .zip(tr.programs_components_choices)
+                        .map(|(choice, name)| (*choice, name.into()))
+                        .collect(),
+                    components,
+                    ui,
+                    cx,
+                    |choice, cx| settings_store::save_view(cx, |s| s.programs.components = choice),
+                )),
+        );
         deferred(div().absolute().top(size_px(44.)).left_0().child(rows)).with_priority(3)
     });
     div()
@@ -2047,7 +2058,7 @@ fn result_row(
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
-    let installed = app.programs.is_installed(&package.id);
+    let installed = app.programs.is_installed(&package.id, &package.name);
     let selected = app.programs.selected.contains(&package.id);
     let detail = match s.mode {
         UiMode::Base => format!("{} {}", tr.programs_version, package.version),
@@ -2152,6 +2163,30 @@ fn program_icon(
 }
 
 /// A square with the program's initial, when there is no icon (yet).
+/// A program's own icon, or its initial.
+pub(crate) fn icon_or_initial(
+    icon: Option<&Arc<Image>>,
+    name: &str,
+    size: f32,
+    p: &Palette,
+) -> AnyElement {
+    match icon {
+        Some(image) => div()
+            .size(size_px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                img(image.clone())
+                    .size(size_px(size * 0.85))
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element(),
+        None => initial_tile(name, size, false, p),
+    }
+}
+
 fn initial_tile(name: &str, size: f32, loading: bool, p: &Palette) -> AnyElement {
     let initial = name
         .chars()
@@ -2312,21 +2347,12 @@ pub(crate) fn installed_icon(
     size: f32,
     p: &Palette,
 ) -> AnyElement {
-    match app.programs.local_icons.get(&id.to_lowercase()) {
-        Some(image) => div()
-            .size(size_px(size))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                img(image.clone())
-                    .size(size_px(size * 0.85))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
-        None => initial_tile(name, size, false, p),
-    }
+    icon_or_initial(
+        app.programs.local_icons.get(&id.to_lowercase()),
+        name,
+        size,
+        p,
+    )
 }
 
 /// The installed programs WinGet knows: icon from the PC, name, version, the
@@ -2358,7 +2384,7 @@ fn installed_card(
     // Only those the filter and the search keep show, and "Select all" picks among them.
     let filter = s.programs.installed_filter;
     // Runtimes, drivers, SDKs and codecs only when the filter list says so.
-    let visible = |package: &&InstalledPackage| s.programs.show_system || !package.system;
+    let visible = |package: &&InstalledPackage| s.programs.components.keeps(package);
     let mut shown: Vec<&InstalledPackage> = list
         .iter()
         .filter(visible)
@@ -2369,13 +2395,12 @@ fn installed_card(
                 || package.id.to_lowercase().contains(&query)
         })
         .collect();
-    match s.programs.installed_sort {
-        InstalledSort::Name => shown.sort_by_key(|package| package.name.to_lowercase()),
-        // Biggest first; those Windows doesn't know go last.
-        InstalledSort::Size => shown.sort_by_key(|package| {
-            std::cmp::Reverse(programs.size_of(&package.id).map_or(0, |size| size + 1))
-        }),
-    }
+    sort_installed(
+        &mut shown,
+        s.programs.installed_sort,
+        s.programs.installed_reversed,
+        |id| programs.size_of(id),
+    );
     // "Select all" leaves out what other programs need (runtimes, drivers):
     // those are chosen one by one, on purpose.
     let choosable: Vec<(String, String)> = shown
@@ -2466,9 +2491,7 @@ fn installed_card(
         ));
     }
     let layout = s.programs.installed_layout;
-    if layout == ViewLayout::List {
-        panel = panel.child(columns(s, ui, tr, cx));
-    }
+    panel = panel.child(columns(s, ui, tr, cx));
     let mut items = match layout {
         ViewLayout::List => v_flex().gap_1(),
         ViewLayout::Grid => crate::widgets::fitting_grid(
@@ -2587,71 +2610,69 @@ fn version_action(
     )
 }
 
-/// The list's column names: Program and Size sort it (by name; by size,
-/// biggest first), the sort is kept.
+/// The list's column names, each sorts it; a second click turns the order
+/// around. In the other layouts the names stand side by side. The choice is kept.
 fn columns(s: Settings, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let sort = s.programs.installed_sort;
-    let head =
-        |key: &'static str, text: &'static str, by: InstalledSort, cx: &mut Context<AflaApp>| {
-            let on = sort == by;
-            h_flex()
-                .id(key)
-                .gap_1()
-                .items_center()
-                .cursor_pointer()
-                .text_color(if on { p.text } else { p.dim })
-                .hover(|label| label.text_color(p.red_text))
-                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    settings_store::save_view(cx, |s| s.programs.installed_sort = by);
-                }))
-                .child(text)
-                .when(on, |label| {
-                    label.child(
-                        Icon::new(if by == InstalledSort::Size {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronUp
-                        })
-                        .size(size_px(12.))
-                        .text_color(p.red),
-                    )
-                })
-        };
-    h_flex()
+    let list = s.programs.installed_layout == ViewLayout::List;
+    let mut row = h_flex()
         .px_3()
         .gap_3()
         .items_center()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
-        .child(div().w(size_px(32.)))
-        .child(div().flex_1().child(head(
+        .when(list, |row| row.child(div().w(size_px(32.))));
+    for (key, text, by, width) in [
+        (
             "programs-sort-name",
             tr.programs_col_program,
             InstalledSort::Name,
-            cx,
-        )))
-        .child(h_flex().w(size_px(SIZE_COLUMN)).justify_end().child(head(
+            None,
+        ),
+        (
             "programs-sort-size",
             tr.programs_col_size,
             InstalledSort::Size,
-            cx,
-        )))
-        .child(
-            h_flex()
-                .w(size_px(ORIGIN_COLUMN))
-                .justify_end()
-                .text_color(p.dim)
-                .child(tr.programs_col_origin),
-        )
-        .child(
-            h_flex()
-                .w(size_px(STATE_COLUMN))
-                .justify_end()
-                .text_color(p.dim)
-                .child(tr.programs_col_state),
-        )
-        .child(div().w(size_px(22.)))
+            Some(SIZE_COLUMN),
+        ),
+        (
+            "programs-sort-origin",
+            tr.programs_col_origin,
+            InstalledSort::Origin,
+            Some(ORIGIN_COLUMN),
+        ),
+        (
+            "programs-sort-state",
+            tr.programs_col_state,
+            InstalledSort::State,
+            Some(STATE_COLUMN),
+        ),
+    ] {
+        let on = s.programs.installed_sort == by;
+        // Size starts from the biggest, the others from the top of the alphabet.
+        let descending = (by == InstalledSort::Size) != s.programs.installed_reversed;
+        let title = sort_title(text.into(), on.then_some(descending), width.is_some(), &p)
+            .w_auto()
+            .id(key)
+            .role(Role::Button)
+            .aria_label(text)
+            .cursor_pointer()
+            .text_color(if on { p.text } else { p.dim })
+            .hover(|label| label.text_color(p.red_text))
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                settings_store::save_view(cx, |s| {
+                    let same = s.programs.installed_sort == by;
+                    s.programs.installed_reversed = same && !s.programs.installed_reversed;
+                    s.programs.installed_sort = by;
+                });
+            }));
+        row = row.child(match width {
+            _ if !list => h_flex().child(title),
+            None => h_flex().flex_1().child(title),
+            Some(width) => h_flex().w(size_px(width)).justify_end().child(title),
+        });
+    }
+    row.when(list, |row| row.child(div().w(size_px(22.))))
 }
 
 /// An installed program as `layout` wants it: a wide row (List), a card with
@@ -2884,7 +2905,7 @@ fn tile(
 ) -> AnyElement {
     let p = ui.p;
     let id = recommended.id;
-    let installed = app.programs.is_installed(id);
+    let installed = app.programs.is_installed(id, recommended.name);
     let busy = downloads::is_active(cx, id);
     let selected = app.programs.selected.contains(id);
     let key = format!("program-tile-{id}");
@@ -2969,7 +2990,7 @@ fn select_all_button(
     };
     let choosable: Vec<(String, String)> = found[..shown]
         .iter()
-        .filter(|package| !app.programs.is_installed(&package.id))
+        .filter(|package| !app.programs.is_installed(&package.id, &package.name))
         .map(|package| (package.id.clone(), package.name.clone()))
         .collect();
     if choosable.is_empty() {

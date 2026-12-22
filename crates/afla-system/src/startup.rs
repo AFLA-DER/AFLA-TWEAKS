@@ -101,6 +101,17 @@ fn is_windows(source: StartupSource, command: &str) -> bool {
         && crate::signature::signed_by_microsoft(Path::new(&path))
 }
 
+/// The program's own icon as PNG, from its file on this PC (for a shortcut,
+/// what Explorer shows). Call it from a background thread.
+pub fn icon(entry: &StartupEntry) -> Option<Vec<u8>> {
+    let path = if folder(entry.source).is_some() {
+        entry.command.clone()
+    } else {
+        expand(program_path(&entry.command))
+    };
+    crate::exe_info::shell_icon_png(Path::new(&path))
+}
+
 /// Replaces `%NAME%` with the environment variable.
 fn expand(text: &str) -> String {
     let mut out = String::new();

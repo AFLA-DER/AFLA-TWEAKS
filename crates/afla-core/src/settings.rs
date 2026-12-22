@@ -878,7 +878,8 @@ mod tests {
                 install_mode: crate::winget::InstallMode::PerProgram,
                 installed_sort: crate::winget::InstalledSort::Size,
                 skip_leftovers: true,
-                show_system: true,
+                components: crate::winget::Components::Only,
+                installed_reversed: true,
                 ..ProgramsView::default()
             },
             optimize_layout: ViewLayout::Grid,

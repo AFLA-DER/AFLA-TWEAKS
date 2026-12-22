@@ -27,6 +27,20 @@ pub fn icon_png_at(path: &Path, index: i32) -> Option<Vec<u8>> {
     }
 }
 
+/// The icon Explorer shows for a file (a shortcut's is its program's), as PNG.
+/// Call it from a background thread.
+pub fn shell_icon_png(path: &Path) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        windows_impl::shell_icon_png(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Reads the icon, description and company of an executable. Never fails: missing
 /// pieces are `None`. Call it from a background thread.
 pub fn read_exe_info(path: &Path) -> ExeInfo {
@@ -75,6 +89,13 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_gives_an_icon() {
+        let png = shell_icon_png(Path::new(r"C:\Windows\explorer.exe")).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+        assert!(shell_icon_png(Path::new(r"C:\does-not-exist\nothing.exe")).is_none());
+    }
+
+    #[test]
     fn missing_file_gives_nothing() {
         let info = read_exe_info(Path::new(r"C:\does-not-exist\nothing.exe"));
         assert!(info.icon_png.is_none());
@@ -92,10 +113,14 @@ mod windows_impl {
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
         DeleteObject, GetDIBits, GetObjectW, HBITMAP,
     };
+    use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
     use windows::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
     };
-    use windows::Win32::UI::Shell::ExtractIconExW;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Shell::{
+        ExtractIconExW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGetFileInfoW,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
     use windows::core::PCWSTR;
 
@@ -120,6 +145,36 @@ mod windows_impl {
         // SAFETY: we own the icon returned by ExtractIconExW.
         unsafe {
             let _ = DestroyIcon(icon);
+        }
+        result
+    }
+
+    pub fn shell_icon_png(path: &Path) -> Option<Vec<u8>> {
+        let path_w = wide(path.as_os_str());
+        let mut info = SHFILEINFOW::default();
+        // SAFETY: COM is started for this thread and ended below when it was
+        // us; `path_w` is NUL-terminated and `info` is as big as said.
+        let found = unsafe {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let found = SHGetFileInfoW(
+                PCWSTR(path_w.as_ptr()),
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                Some(&mut info),
+                size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            );
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            found
+        };
+        if found == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let result = icon_to_png(info.hIcon);
+        // SAFETY: SHGetFileInfoW gives the icon to us.
+        unsafe {
+            let _ = DestroyIcon(info.hIcon);
         }
         result
     }
