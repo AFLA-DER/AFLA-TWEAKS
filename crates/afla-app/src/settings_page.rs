@@ -1,21 +1,22 @@
-//! Settings, in nine parts chosen from a list on the left: appearance, account,
-//! home page, downloads, backup, accessibility, shortcuts, permissions and about.
+//! Settings, in ten parts chosen from a list on the left: appearance, account,
+//! home page, downloads, backup, accessibility, shortcuts, permissions, release
+//! notes and about.
 
 use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB};
 use afla_core::settings::{
-    ANIMATION_SPEEDS, AnimationLevel, CloseAction, Consent, FontChoice, InternetUse, Language,
-    MenuHandle, MenuPosition, REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut,
+    ANIMATION_SPEEDS, AnimationLevel, CloseAction, Consent, ExplainLevel, FontChoice, InternetUse,
+    Language, MenuHandle, MenuPosition, REFRESH_INTERVALS_MS, SearchBarMode, Settings, Shortcut,
     ShortcutAction, Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
 };
 use afla_core::title_bar::TitleItem;
-use afla_core::updates::UpdateMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::app::{AflaApp, update_choice};
+use crate::app::{AflaApp, update_choices};
 use crate::assets::DISCORD_ICON;
 use crate::i18n::Tr;
 use crate::links;
@@ -25,10 +26,10 @@ use crate::settings_store::{self, SETTINGS_FILE_HINT, format_time, notice, prese
 use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, Rest, Tone, Ui, badge, body_text, button,
-    card, choice_card, eyebrow, flash_card, glow, icon_badge, id2, link_button, list_row,
-    notice_banner, page, page_header, row_text, section_title, segmented, segmented_with_fonts,
-    size_px,
+    ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, Rest, Tone, Ui, at_base_size, badge,
+    body_text, button, card, choice_card, eyebrow, flash_card, glow, icon_badge, id2, link_button,
+    list_row, notice_banner, page, page_header, row_text, section_title, segmented,
+    segmented_with_fonts, size_px,
 };
 
 /// Width of the list of parts on the left.
@@ -48,11 +49,12 @@ pub enum SettingsTab {
     Accessibility,
     Shortcuts,
     Permissions,
+    News,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::Appearance,
         SettingsTab::Account,
         SettingsTab::Home,
@@ -61,6 +63,7 @@ impl SettingsTab {
         SettingsTab::Accessibility,
         SettingsTab::Shortcuts,
         SettingsTab::Permissions,
+        SettingsTab::News,
         SettingsTab::About,
     ];
 
@@ -84,7 +87,11 @@ impl SettingsTab {
             ),
             (
                 tr.settings_group_app,
-                &[SettingsTab::Permissions, SettingsTab::About],
+                &[
+                    SettingsTab::Permissions,
+                    SettingsTab::News,
+                    SettingsTab::About,
+                ],
             ),
         ]
     }
@@ -99,6 +106,7 @@ impl SettingsTab {
             SettingsTab::Shortcuts => "shortcuts",
             SettingsTab::Accessibility => "accessibility",
             SettingsTab::Permissions => "permissions",
+            SettingsTab::News => "news",
             SettingsTab::About => "about",
         }
     }
@@ -117,6 +125,7 @@ impl SettingsTab {
             SettingsTab::Shortcuts => tr.tab_shortcuts,
             SettingsTab::Accessibility => tr.tab_accessibility,
             SettingsTab::Permissions => tr.tab_permissions,
+            SettingsTab::News => tr.news_tab,
             SettingsTab::About => tr.tab_about,
         }
     }
@@ -131,6 +140,7 @@ impl SettingsTab {
             SettingsTab::Shortcuts => tr.shortcuts_tab_desc,
             SettingsTab::Accessibility => tr.accessibility_desc,
             SettingsTab::Permissions => tr.permissions_desc,
+            SettingsTab::News => tr.news_desc,
             SettingsTab::About => tr.about_desc,
         }
     }
@@ -145,6 +155,7 @@ impl SettingsTab {
             SettingsTab::Shortcuts => IconName::Keyboard,
             SettingsTab::Accessibility => IconName::Accessibility,
             SettingsTab::Permissions => IconName::ShieldCheck,
+            SettingsTab::News => IconName::ScrollText,
             SettingsTab::About => IconName::Info,
         }
     }
@@ -180,6 +191,7 @@ pub fn render(
                 "settings-permissions",
             )]
         }
+        SettingsTab::News => news_tab(tr, s, &p),
         SettingsTab::About => vec![
             (about_section(ui, tr, s, cx), "settings-about"),
             (startup_section(ui, tr, s, cx), "settings-startup"),
@@ -728,8 +740,10 @@ fn accessibility_tab(
         |language, cx| settings_store::update(cx, |s| s.language = language),
     );
     let text_size = text_size_control(app, ui, tr, s, cx);
+    let explain = explain_control(app, ui, tr, s, cx);
     let reading = section(tr.reading, &p)
         .child(row(tr.language, "", language, &p))
+        .child(row(tr.explain_title, tr.explain_desc, explain, &p))
         .child(row(tr.text_size, tr.text_size_desc, text_size, &p));
 
     let levels = segmented(
@@ -815,7 +829,7 @@ fn permissions_section(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let automatic = s.updates == UpdateMode::Automatic;
+    let automatic = s.updates.automatic();
     let line = |icon: IconName,
                 title: &'static str,
                 description: &'static str,
@@ -1011,24 +1025,7 @@ fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
 fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     section(tr.update_mode, &p)
-        .child(update_choice(
-            UpdateMode::Automatic,
-            IconName::RefreshCw,
-            tr.update_auto,
-            tr.update_auto_desc,
-            ui,
-            s,
-            cx,
-        ))
-        .child(update_choice(
-            UpdateMode::Manual,
-            IconName::WifiOff,
-            tr.update_manual,
-            tr.update_manual_desc,
-            ui,
-            s,
-            cx,
-        ))
+        .children(update_choices(ui, tr, s, cx))
         .child(update_search(ui, tr, cx))
 }
 
@@ -1073,7 +1070,11 @@ fn update_search(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
             cx,
         )
     };
-    let color = if search == Search::Failed { p.red_text } else { p.muted };
+    let color = if search == Search::Failed {
+        p.red_text
+    } else {
+        p.muted
+    };
     // Like `row`, with a second line that says how the check went.
     let text = label(tr.update_search, "", &p).child(
         div()
@@ -1093,6 +1094,38 @@ fn update_search(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
         .border_color(p.border)
         .child(text.flex_1().min_w(size_px(260.)))
         .child(control)
+}
+
+/// Every version and what it changed, readable without opening "What's new".
+fn news_tab(tr: &'static Tr, s: Settings, p: &Palette) -> Vec<(Div, &'static str)> {
+    let current = env!("CARGO_PKG_VERSION");
+    crate::whats_new::HISTORY
+        .iter()
+        .map(|release| {
+            let date = afla_core::changelog::RELEASES
+                .iter()
+                .find(|entry| entry.version == release.version)
+                .and_then(|entry| entry.date);
+            let head = h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .child(section_title(release.version))
+                .when_some(date, |head, date| {
+                    head.child(div().text_xs().text_color(p.muted).child(date))
+                })
+                .when(release.version == current, |head| {
+                    head.child(badge(tr.in_use, Tone::Success, p))
+                });
+            let mut panel = card(p).gap_4().child(head);
+            for change in release.changes {
+                panel = panel.child(crate::whats_new::line(change, s.language, p));
+            }
+            // Only the newest one glows when the search lands here.
+            let newest = release.version == crate::whats_new::HISTORY[0].version;
+            (panel, if newest { "settings-news" } else { "" })
+        })
+        .collect()
 }
 
 /// Version, license and the project's pages; the reset of every setting.
@@ -1199,7 +1232,7 @@ fn about_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp
                 .child(info(tr.development, tr.development_value.to_string(), &p))
                 .child(info(
                     tr.privacy,
-                    if s.updates == UpdateMode::Automatic {
+                    if s.updates.automatic() {
                         tr.privacy_value_auto
                     } else {
                         tr.privacy_value
@@ -1809,6 +1842,43 @@ pub(crate) fn mode_card(
 
 /// The text size slider, from 25% to 200%. The value and the reset button keep
 /// a fixed size, so they stay readable and clickable at any text size.
+/// The explanation level: a bar with three stops, each with its name, which
+/// can be clicked too.
+fn explain_control(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    // While dragged, the name under the knob is already lit.
+    let at = app.explain_slider.read(cx).value().end().round() as usize;
+    let names = ExplainLevel::ALL.map(|level| {
+        let lit = level as usize == at;
+        div()
+            .id(("explain", level as usize))
+            .cursor_pointer()
+            .text_xs()
+            .text_color(if lit { p.text } else { p.muted })
+            .when(lit, |name| name.font_weight(FontWeight::SEMIBOLD))
+            .on_click(move |_, _, cx| {
+                if s.explain != level {
+                    settings_store::update(cx, |s| s.explain = level);
+                }
+            })
+            .child(tr.explain_levels[level as usize])
+    });
+    v_flex()
+        .w(size_px(280.))
+        .gap_1()
+        .child(at_base_size(
+            Slider::new(&app.explain_slider).accessibility_label(tr.explain_title),
+        ))
+        .child(h_flex().justify_between().children(names))
+        .into_any_element()
+}
+
 fn text_size_control(
     app: &AflaApp,
     ui: &Ui,
@@ -2181,7 +2251,8 @@ mod tests {
         assert_eq!(
             protected_notice(tr, true, Err("another account".into())),
             (
-                tr.perm_protected_failed.replace("{error}", "another account"),
+                tr.perm_protected_failed
+                    .replace("{error}", "another account"),
                 false
             )
         );

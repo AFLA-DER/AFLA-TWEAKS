@@ -5,7 +5,7 @@ use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
 use gpui_kit::assets::IconName;
 
-use crate::i18n::{Tr, for_language};
+use crate::i18n::{Tr, for_level};
 use crate::optimize_page::{tweak_icon, tweak_text};
 use crate::pages::{Page, Section};
 use crate::settings_page::SettingsTab;
@@ -28,6 +28,7 @@ pub enum SettingAnchor {
     Home,
     Downloads,
     Language,
+    Explain,
     TextSize,
     Animations,
     Speed,
@@ -37,11 +38,12 @@ pub enum SettingAnchor {
     About,
     Startup,
     Updates,
+    News,
     Reset,
 }
 
 impl SettingAnchor {
-    pub const ALL: [SettingAnchor; 25] = [
+    pub const ALL: [SettingAnchor; 27] = [
         SettingAnchor::Theme,
         SettingAnchor::Font,
         SettingAnchor::Glow,
@@ -57,6 +59,8 @@ impl SettingAnchor {
         SettingAnchor::Home,
         SettingAnchor::Downloads,
         SettingAnchor::Language,
+        SettingAnchor::Explain,
+        SettingAnchor::News,
         SettingAnchor::TextSize,
         SettingAnchor::Animations,
         SettingAnchor::Speed,
@@ -85,7 +89,9 @@ impl SettingAnchor {
             Self::Profile | Self::Presets => SettingsTab::Account,
             Self::Home => SettingsTab::Home,
             Self::Downloads => SettingsTab::Downloads,
+            Self::News => SettingsTab::News,
             Self::Language
+            | Self::Explain
             | Self::TextSize
             | Self::Animations
             | Self::Speed
@@ -106,7 +112,7 @@ impl SettingAnchor {
             Self::Profile => 1,
             Self::Presets => 2,
             Self::Home | Self::Downloads | Self::Permissions => 1,
-            Self::Language | Self::TextSize => 1,
+            Self::Language | Self::Explain | Self::TextSize | Self::News => 1,
             Self::Animations | Self::Speed | Self::SmoothScroll => 2,
             Self::Refresh => 3,
             Self::About | Self::Reset => 1,
@@ -126,7 +132,8 @@ impl SettingAnchor {
             Self::Presets => "settings-presets",
             Self::Home => "settings-home",
             Self::Downloads => "settings-downloads",
-            Self::Language | Self::TextSize => "settings-reading",
+            Self::Language | Self::Explain | Self::TextSize => "settings-reading",
+            Self::News => "settings-news",
             Self::Animations | Self::Speed | Self::SmoothScroll => "settings-animations",
             Self::Refresh => "settings-monitoring",
             Self::Permissions => "settings-permissions",
@@ -153,6 +160,8 @@ impl SettingAnchor {
             Self::Home => tr.tab_home,
             Self::Downloads => tr.tab_downloads,
             Self::Language => tr.language,
+            Self::Explain => tr.explain_title,
+            Self::News => tr.news_tab,
             Self::TextSize => tr.text_size,
             Self::Animations => tr.animations,
             Self::Speed => tr.anim_speed,
@@ -183,6 +192,8 @@ impl SettingAnchor {
             Self::Home => IconName::House,
             Self::Downloads => IconName::Download,
             Self::Language => IconName::Languages,
+            Self::Explain => IconName::GraduationCap,
+            Self::News => IconName::ScrollText,
             Self::TextSize => IconName::ALargeSmall,
             Self::Animations | Self::Speed => IconName::Sparkles,
             Self::SmoothScroll => IconName::MousePointer2,
@@ -202,6 +213,12 @@ impl SettingAnchor {
                 "tema theme scuro dark chiaro light oled nero black colori colors aspetto appearance"
             }
             Self::Language => "lingua language italiano italian inglese english",
+            Self::Explain => {
+                "livello level spiegazione spiegazioni explanation explanations semplice simple normale normal tecnico technical dettagli details testi texts aiuto help"
+            }
+            Self::News => {
+                "note notes versione version versioni versions novita news patch changelog cambiamenti changes cronologia history"
+            }
             Self::Glow => {
                 "bagliore glow luce light rosso red effetto effect brillare shine neon alone halo"
             }
@@ -386,7 +403,7 @@ fn section_title(section: Section, tr: &'static Tr) -> &'static str {
 
 /// Every searchable item for the current language and mode.
 pub fn entries(s: Settings) -> Vec<Entry> {
-    let tr = for_language(s.language);
+    let tr = for_level(s.language, s.explain);
     let settings_title = Page::Settings.info(s.language, s.mode).title;
     let optimize_title = Page::Optimize.info(s.language, s.mode).title;
     let mut entries = Vec::new();
@@ -499,7 +516,7 @@ mod tests {
                 mode: UiMode::Base,
                 ..Settings::default()
             };
-            let label = for_language(language).perm_protected;
+            let label = crate::i18n::for_language(language).perm_protected;
             for query in [label, "richiesta di windows", "without windows request"] {
                 assert!(
                     results(query, s)

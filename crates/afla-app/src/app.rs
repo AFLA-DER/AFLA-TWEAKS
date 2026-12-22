@@ -14,9 +14,9 @@ use std::sync::{Arc, LazyLock};
 
 use afla_core::history::History;
 use afla_core::settings::{
-    GLOW_MAX, GLOW_MIN, GLOW_STEP, MenuPosition, SIDEBAR_WIDTH_MIN, SearchBarMode, Settings,
-    Shortcut, SidebarMode, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP,
-    UiMode,
+    ExplainLevel, GLOW_MAX, GLOW_MIN, GLOW_STEP, MenuPosition, SIDEBAR_WIDTH_MIN, SearchBarMode,
+    Settings, Shortcut, SidebarMode, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
+    TEXT_SCALE_STEP, UiMode,
 };
 use afla_core::tweaks::{TweakCount, TweakId};
 use afla_core::window_state::WindowState;
@@ -45,7 +45,7 @@ pub(crate) use autoscroll::scroll_list;
 pub(crate) use title_bar::TitlePanel;
 pub(crate) use title_bar::modal;
 use welcome::WelcomeStep;
-pub(crate) use welcome::update_choice;
+pub(crate) use welcome::update_choices;
 
 /// Wings, "A" and name together, on a transparent background (home page).
 static HOME_LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -375,6 +375,10 @@ pub struct AflaApp {
     pub glow_slider: Entity<SliderState>,
     pub glow_field: Entity<InputState>,
     glow_drag: Option<u16>,
+    /// The explanation level's slider in Settings: 0, 1 or 2.
+    pub explain_slider: Entity<SliderState>,
+    /// The level that slider was last set to.
+    explained: ExplainLevel,
     pub backups: Vec<BackupFile>,
     /// The hidden design catalog (catalog.rs), drawn in place of the page while open.
     catalog: catalog::Catalog,
@@ -476,7 +480,10 @@ mod ask_tests {
         assert_eq!(on_ask(Ask::Exit, false), AskStep::Quit);
         assert_eq!(on_ask(Ask::Exit, true), AskStep::Ignore);
         let settings = Some(Page::Settings);
-        assert_eq!(on_ask(Ask::Show { page: settings }, true), AskStep::Show(settings));
+        assert_eq!(
+            on_ask(Ask::Show { page: settings }, true),
+            AskStep::Show(settings)
+        );
         assert_eq!(on_ask(Ask::Show { page: None }, false), AskStep::Show(None));
     }
 }
@@ -856,6 +863,23 @@ impl AflaApp {
                 cx.notify();
             },
         );
+        let explained = settings(cx).explain;
+        let explain_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(2.)
+                .step(1.)
+                .default_value(explained as u8 as f32)
+        });
+        // Saved on release, so a drag is one change for Ctrl+Z and the log.
+        let explain_subscription =
+            cx.subscribe(&explain_slider, |_, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Release(value) = event {
+                    let at = value.end().round().clamp(0., 2.) as usize;
+                    settings_store::update(cx, |s| s.explain = ExplainLevel::ALL[at]);
+                }
+                cx.notify();
+            });
         // The picture's zoom in percent more: 0 (whole) to 200 (three times).
         let crop_zoom = cx.new(|_| {
             SliderState::new()
@@ -1035,6 +1059,8 @@ impl AflaApp {
             glow_slider,
             glow_field,
             glow_drag: None,
+            explain_slider,
+            explained,
             backups: list_backups(),
             catalog,
             _subscriptions: vec![
@@ -1045,6 +1071,7 @@ impl AflaApp {
                 text_subscription,
                 zoom_subscription,
                 glow_subscription,
+                explain_subscription,
                 crop_subscription,
                 profile_subscription,
                 processes_subscription,
@@ -2500,6 +2527,13 @@ impl Render for AflaApp {
                 self.glow_slider
                     .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
             }
+        }
+        // So does the explanation level's.
+        if self.explained != s.explain {
+            self.explained = s.explain;
+            self.explain_slider.update(cx, |slider, cx| {
+                slider.set_value(s.explain as u8 as f32, window, cx)
+            });
         }
         crate::zoom_bar::sync_field(&self.glow_field, s.glow, window, cx);
         // The numbers next to the zoom bars follow their bars, unless typed in.

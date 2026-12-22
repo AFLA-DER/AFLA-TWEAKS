@@ -11,12 +11,23 @@ use crate::settings::Language;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMode {
-    /// At launch and about once a day the app asks GitHub for the latest
-    /// version (the default, shown and changeable in the first-run setup).
+    /// About once a day, also while only the icon is left, the app asks GitHub
+    /// for the latest version (the default, shown and changeable in the
+    /// first-run setup). "automatic" until 0.2.1.
     #[default]
-    Automatic,
+    #[serde(alias = "automatic")]
+    Daily,
+    /// Each time the window opens, never in the background.
+    AtLaunch,
     /// The app never connects on its own.
     Manual,
+}
+
+impl UpdateMode {
+    /// Whether the app asks GitHub by itself.
+    pub fn automatic(self) -> bool {
+        self != Self::Manual
+    }
 }
 
 /// How long automatic updates wait between two checks while the app stays in
@@ -32,11 +43,22 @@ pub struct CheckRecord {
     pub checked: u64,
     /// The newest version the user was told about.
     pub told: String,
+    /// What GitHub answered for that version, so the window offers it again
+    /// without asking before a day has passed.
+    pub found: Option<LatestRelease>,
 }
 
 impl CheckRecord {
     pub fn from_json(text: &str) -> Self {
-        serde_json::from_str(text).unwrap_or_default()
+        serde_json::from_str::<Self>(text)
+            .map(|mut record| {
+                // The file is the user's to edit: the same rule as for an answer.
+                if let Some(found) = &mut record.found {
+                    found.page = found.page.take().filter(|url| on_github(url));
+                }
+                record
+            })
+            .unwrap_or_default()
     }
 
     pub fn to_json(&self) -> String {
@@ -79,11 +101,15 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 /// ("tag_name"), its notes ("body", the text the author wrote, at most
 /// 40000 characters; `notes_in` makes them readable) and its page ("html_url", kept only when it is a GitHub
 /// address: the update button opens it in the browser).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatestRelease {
     pub tag: String,
     pub notes: String,
     pub page: Option<String>,
+}
+
+fn on_github(url: &str) -> bool {
+    url.starts_with("https://github.com/")
 }
 
 pub fn latest_release(json: &str) -> Option<LatestRelease> {
@@ -106,9 +132,7 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
             .chars()
             .take(40_000)
             .collect(),
-        page: release
-            .html_url
-            .filter(|url| url.starts_with("https://github.com/")),
+        page: release.html_url.filter(|url| on_github(url)),
     })
 }
 
@@ -132,7 +156,10 @@ pub fn notes_in(notes: &str, language: Language) -> Vec<NoteLine> {
         .lines()
         .map(str::trim)
         .collect();
-    let section = match lines.iter().position(|line| line.eq_ignore_ascii_case(title)) {
+    let section = match lines
+        .iter()
+        .position(|line| line.eq_ignore_ascii_case(title))
+    {
         Some(at) => {
             let rest = &lines[at + 1..];
             let end = rest.iter().position(|line| line.starts_with("## "));
@@ -211,12 +238,27 @@ mod tests {
         let record = CheckRecord {
             checked: 1_000_000,
             told: "0.2.0".into(),
+            found: Some(LatestRelease {
+                tag: "v0.2.0".into(),
+                notes: "- One".into(),
+                page: Some("https://github.com/x".into()),
+            }),
         };
         assert!(!record.due(1_000_000 + CHECK_EVERY_SECS - 1));
         assert!(record.due(1_000_000 + CHECK_EVERY_SECS));
         assert!(record.due(999_999), "a clock set back must not stop it");
         assert_eq!(CheckRecord::from_json(&record.to_json()), record);
         assert!(CheckRecord::from_json("broken").due(1_000_000));
+        let edited = record.to_json().replace("github.com", "example.com");
+        assert_eq!(CheckRecord::from_json(&edited).found.unwrap().page, None);
+    }
+
+    #[test]
+    fn the_old_automatic_choice_becomes_the_daily_one() {
+        let mode: UpdateMode = serde_json::from_str("\"automatic\"").unwrap();
+        assert_eq!(mode, UpdateMode::Daily);
+        assert_eq!(serde_json::to_string(&mode).unwrap(), "\"daily\"");
+        assert!(UpdateMode::AtLaunch.automatic() && !UpdateMode::Manual.automatic());
     }
 
     #[test]
@@ -300,6 +342,6 @@ mod tests {
 
     #[test]
     fn automatic_is_the_default() {
-        assert_eq!(UpdateMode::default(), UpdateMode::Automatic);
+        assert_eq!(UpdateMode::default(), UpdateMode::Daily);
     }
 }

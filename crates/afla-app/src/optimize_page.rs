@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
-use afla_core::settings::{Language, Settings, UiMode, ViewLayout};
+use afla_core::settings::{ExplainLevel, Language, Settings, UiMode, ViewLayout};
 use afla_core::tweaks::{
     Effect, RegKind, Risk, TweakFilter, TweakId, TweakJournal, catalog, powershell, reg_file,
 };
@@ -49,6 +49,19 @@ const HALO_RADIUS: f32 = 168.;
 const HALO_LIT: f32 = 0.22;
 /// Widest the page gets: three cards or four tiles in a row.
 const PAGE_WIDTH: f32 = 1240.;
+
+/// What a tweak does, at the level the user chose. The technical one adds the
+/// registry values and system settings it changes.
+fn tweak_description(id: TweakId, s: Settings) -> SharedString {
+    let normal = tweak_text(id, s.language).1;
+    match s.explain {
+        ExplainLevel::Simple => crate::i18n::tweaks::simple(id, s.language).into(),
+        ExplainLevel::Normal => normal.into(),
+        ExplainLevel::Technical => {
+            format!("{normal}\n{}", afla_system::tweaks::technical(id)).into()
+        }
+    }
+}
 
 /// Name and one-sentence explanation of a tweak.
 pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static str) {
@@ -479,12 +492,7 @@ fn section_of(id: TweakId) -> usize {
 /// top (0) and the filter bar (1) come only the sections that list something.
 /// The target itself is listed whatever the filter, as a search result.
 /// `None` when the page doesn't show it at all.
-fn scroll_block(
-    rows: &[Row],
-    filter: TweakFilter,
-    mode: UiMode,
-    target: TweakId,
-) -> Option<usize> {
+fn scroll_block(rows: &[Row], filter: TweakFilter, mode: UiMode, target: TweakId) -> Option<usize> {
     if !rows.iter().any(|row| row.id == target) {
         return None;
     }
@@ -1533,7 +1541,8 @@ pub fn tweak_card_view(
     } = look;
     let pro = s.mode == UiMode::Pro;
     let light = p.risk_glow[risk.index()];
-    let (title, description) = tweak_text(id, s.language);
+    let title = tweak_text(id, s.language).0;
+    let description = tweak_description(id, s);
     let readable = state.is_ok();
     let on = matches!(state, Ok(true));
     let reverted = by_afla && matches!(state, Ok(false));
@@ -1615,10 +1624,10 @@ pub fn tweak_card_view(
                     .line_clamp(text_lines)
             }
         })
-        .child(description)
+        .child(description.clone())
         .when(description.chars().count() > long_text, |text| {
             text.safe_tooltip(cx, move |window, cx| {
-                Tooltip::new(description).build(window, cx)
+                Tooltip::new(description.clone()).build(window, cx)
             })
         });
 
@@ -2338,7 +2347,8 @@ fn detail_dialog(
     let by_afla = row.by_afla();
     let risk = id.risk();
     let amber = p.risk[2];
-    let (title, description) = tweak_text(id, s.language);
+    let title = tweak_text(id, s.language).0;
+    let description = tweak_description(id, s);
     let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
         this.optimize.detail = None;
         this.optimize.copied = None;
@@ -2926,19 +2936,31 @@ mod tests {
         ];
         let block = |rows: &[Row], filter, target| scroll_block(rows, filter, UiMode::Pro, target);
         // After the top and the filter bar, the fifth section.
-        assert_eq!(block(&rows, TweakFilter::All, TweakId::IndexOnBattery), Some(6));
+        assert_eq!(
+            block(&rows, TweakFilter::All, TweakId::IndexOnBattery),
+            Some(6)
+        );
         assert_eq!(block(&rows, TweakFilter::All, TweakId::GameMode), Some(2));
         // The sections the filter empties are not drawn; the target's own is,
         // even if the filter alone would hide it.
-        assert_eq!(block(&rows, TweakFilter::ByAfla, TweakId::IndexOnBattery), Some(3));
-        assert_eq!(block(&rows, TweakFilter::Reverted, TweakId::IndexOnBattery), Some(2));
+        assert_eq!(
+            block(&rows, TweakFilter::ByAfla, TweakId::IndexOnBattery),
+            Some(3)
+        );
+        assert_eq!(
+            block(&rows, TweakFilter::Reverted, TweakId::IndexOnBattery),
+            Some(2)
+        );
         // A section with no optimization in this mode is not drawn either.
         let fewer: Vec<Row> = rows
             .iter()
             .filter(|row| row.id != TweakId::StartupDelay)
             .cloned()
             .collect();
-        assert_eq!(block(&fewer, TweakFilter::All, TweakId::IndexOnBattery), Some(5));
+        assert_eq!(
+            block(&fewer, TweakFilter::All, TweakId::IndexOnBattery),
+            Some(5)
+        );
         // Not on the page (a Pro one in Base mode): no scrolling.
         assert_eq!(block(&rows, TweakFilter::All, TweakId::LongPaths), None);
     }

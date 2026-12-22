@@ -1232,7 +1232,7 @@ fn shapes(
 
 /// Every icon the app uses. A test below checks it against the source files,
 /// so a new icon can't reach a page without passing through here.
-const ICONS: [IconName; 158] = [
+const ICONS: &[IconName] = &[
     IconName::Accessibility,
     IconName::Activity,
     IconName::ALargeSmall,
@@ -1343,6 +1343,9 @@ const ICONS: [IconName; 158] = [
     IconName::Plus,
     IconName::Power,
     IconName::RefreshCw,
+    IconName::CalendarSync,
+    IconName::ScrollText,
+    IconName::GraduationCap,
     IconName::Rocket,
     IconName::RotateCcw,
     IconName::RotateCw,
@@ -1394,7 +1397,7 @@ const ICONS: [IconName; 158] = [
 ];
 
 fn icons(tr: &'static Tr, p: &Palette) -> AnyElement {
-    let tiles = ICONS.map(|icon| {
+    let tiles = ICONS.iter().copied().map(|icon| {
         v_flex()
             .w(size_px(112.))
             .py_2()

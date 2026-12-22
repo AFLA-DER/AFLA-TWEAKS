@@ -583,32 +583,42 @@ fn menu_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -
         )
 }
 
-/// Automatic or manual updates, each with what it means.
+/// When the app looks for updates, each choice with what it means.
 fn updates_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    v_flex()
-        .gap_4()
-        .child(update_choice(
-            UpdateMode::Automatic,
+    v_flex().gap_4().children(update_choices(ui, tr, s, cx))
+}
+
+/// The three choices; also used in Settings › About.
+pub(crate) fn update_choices(
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> [AnyElement; 3] {
+    [
+        (
+            UpdateMode::Daily,
+            IconName::CalendarSync,
+            tr.update_daily,
+            tr.update_daily_desc,
+        ),
+        (
+            UpdateMode::AtLaunch,
             IconName::RefreshCw,
-            tr.update_auto,
-            tr.update_auto_desc,
-            ui,
-            s,
-            cx,
-        ))
-        .child(update_choice(
+            tr.update_launch,
+            tr.update_launch_desc,
+        ),
+        (
             UpdateMode::Manual,
             IconName::WifiOff,
             tr.update_manual,
             tr.update_manual_desc,
-            ui,
-            s,
-            cx,
-        ))
+        ),
+    ]
+    .map(|(mode, icon, title, desc)| update_choice(mode, icon, title, desc, ui, s, cx))
 }
 
-/// One update choice; also used in Settings › About.
-pub(crate) fn update_choice(
+fn update_choice(
     mode: UpdateMode,
     icon: IconName,
     title: &'static str,

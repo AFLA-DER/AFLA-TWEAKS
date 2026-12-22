@@ -540,6 +540,8 @@ pub const REFRESH_INTERVALS_MS: [u32; 4] = [500, 1000, 2000, 5000];
 #[serde(default)]
 pub struct Settings {
     pub language: Language,
+    /// How simple or technical the explanations are (since 0.3.0).
+    pub explain: ExplainLevel,
     pub theme: ThemeChoice,
     pub mode: UiMode,
     pub animations: AnimationLevel,
@@ -628,6 +630,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: Language::default(),
+            explain: ExplainLevel::default(),
             theme: ThemeChoice::default(),
             mode: UiMode::default(),
             animations: AnimationLevel::default(),
@@ -651,7 +654,7 @@ impl Default for Settings {
             menu_shortcut_enabled: true,
             title_bar: TitleBarLayout::default(),
             home: HomeOptions::default(),
-            updates: UpdateMode::Automatic,
+            updates: UpdateMode::Daily,
             internet: InternetPermissions::default(),
             glow: GLOW_DEFAULT,
             title_line: TitleLine::None,
@@ -824,6 +827,7 @@ mod tests {
     fn round_trips_through_json() {
         let settings = Settings {
             language: Language::En,
+            explain: ExplainLevel::Technical,
             theme: ThemeChoice::Light,
             mode: UiMode::Pro,
             animations: AnimationLevel::Minimal,
@@ -988,7 +992,15 @@ mod tests {
 
     #[test]
     fn an_unknown_close_action_resets_only_itself() {
-        for value in [r#""banana""#, "42", "-1", "null", "true", "[1, 2]", r#"{ "x": 1 }"#] {
+        for value in [
+            r#""banana""#,
+            "42",
+            "-1",
+            "null",
+            "true",
+            "[1, 2]",
+            r#"{ "x": 1 }"#,
+        ] {
             let settings = Settings::from_json(&format!(
                 r#"{{ "mode": "pro", "close_action": {value}, "language": "en", "tray_hint_shown": true }}"#
             ));
@@ -1161,6 +1173,27 @@ mod size_and_motion_tests {
             AnimationLevel::Minimal
         );
         assert_eq!(AnimationLevel::Off.resolve(true), AnimationLevel::Off);
+    }
+}
+
+/// How much the app's explanations go into detail (the author's request of
+/// 22/12/2026). It changes the words, never what a page shows: that is
+/// `UiMode`'s job.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExplainLevel {
+    Simple,
+    #[default]
+    Normal,
+    Technical,
+}
+
+impl ExplainLevel {
+    pub const ALL: [Self; 3] = [Self::Simple, Self::Normal, Self::Technical];
+
+    /// The one of three texts for this level: simple, normal, technical.
+    pub fn pick<T: Copy>(self, texts: [T; 3]) -> T {
+        texts[self as usize]
     }
 }
 

@@ -2,11 +2,15 @@
 //!
 //! Every visible string lives here, so adding a language means adding one `Tr` value.
 
-use afla_core::settings::Language;
+use afla_core::settings::{ExplainLevel, Language};
 use gpui_kit::App;
 
 use crate::settings_store::settings;
 
+mod levels;
+pub mod tweaks;
+
+#[derive(Clone, Copy)]
 pub struct Tr {
     // General
     pub pre_alpha: &'static str,
@@ -474,8 +478,10 @@ pub struct Tr {
     pub welcome_updates_title: &'static str,
     pub welcome_updates_text: &'static str,
     pub update_mode: &'static str,
-    pub update_auto: &'static str,
-    pub update_auto_desc: &'static str,
+    pub update_daily: &'static str,
+    pub update_daily_desc: &'static str,
+    pub update_launch: &'static str,
+    pub update_launch_desc: &'static str,
     pub update_manual: &'static str,
     pub update_manual_desc: &'static str,
     pub welcome_community_title: &'static str,
@@ -704,6 +710,12 @@ pub struct Tr {
     pub update_search: &'static str,
     pub update_search_desc: &'static str,
     pub update_search_now: &'static str,
+    pub explain_title: &'static str,
+    /// Under the slider, already written at the level it describes.
+    pub explain_desc: &'static str,
+    pub explain_levels: [&'static str; 3],
+    pub news_tab: &'static str,
+    pub news_desc: &'static str,
     pub update_searching: &'static str,
     pub update_searching_short: &'static str,
     /// "{version}" is the version in use.
@@ -1236,9 +1248,19 @@ pub struct Tr {
 }
 
 pub fn tr(cx: &App) -> &'static Tr {
-    for_language(settings(cx).language)
+    let s = settings(cx);
+    for_level(s.language, s.explain)
 }
 
+/// The texts, with their explanations at `level`.
+pub fn for_level(language: Language, level: ExplainLevel) -> &'static Tr {
+    match language {
+        Language::It => level.pick([&levels::IT_SIMPLE, &IT, &levels::IT_TECHNICAL]),
+        Language::En => level.pick([&levels::EN_SIMPLE, &EN, &levels::EN_TECHNICAL]),
+    }
+}
+
+/// The texts for what has no window: the installer and the notifications.
 pub fn for_language(language: Language) -> &'static Tr {
     match language {
         Language::It => &IT,
@@ -1709,15 +1731,17 @@ pub static IT: Tr = Tr {
     welcome_updates_title: "Aggiornamenti",
     welcome_updates_text: "Come vuoi sapere se c'è una versione nuova? Puoi cambiarlo in Impostazioni › Info.",
     update_mode: "Aggiornamenti",
-    update_auto: "Automatici",
-    update_auto_desc: "All'avvio e circa una volta al giorno l'app chiede a GitHub qual è l'ultima versione e, se ce n'è una nuova, te lo dice con una notifica.",
+    update_daily: "Una volta al giorno",
+    update_daily_desc: "Una volta al giorno, anche con la sola icona vicino all'orologio, l'app chiede a GitHub qual è l'ultima versione e, se ce n'è una nuova, te lo dice con una notifica.",
+    update_launch: "All'avvio dell'app",
+    update_launch_desc: "Ogni volta che apri l'app, chiede a GitHub qual è l'ultima versione e, se ce n'è una nuova, te lo dice con una notifica. Mai mentre è in background.",
     update_manual: "Manuali",
     update_manual_desc: "L'app non si collega mai da sola: gli aggiornamenti li cerchi tu, in Impostazioni › Info.",
     welcome_community_title: "Unisciti alla community",
     welcome_community_text: "Sul nostro server Discord trovi aiuto, novità in anteprima e altri utenti di AFLA TWEAKS.",
     join_discord: "Unisciti al server Discord",
     welcome_community_later: "Puoi entrare anche più tardi, dal pulsante Discord in basso a destra nella Home.",
-    perm_internet_auto_desc: "Da sola solo per gli aggiornamenti automatici: all'avvio e circa una volta al giorno chiede a GitHub qual è l'ultima versione. Il resto solo quando lo chiedi tu: i link, la pagina Programmi (WinGet aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi dal servizio di Google.",
+    perm_internet_auto_desc: "Da sola solo per gli aggiornamenti automatici: una volta al giorno o all'apertura dell'app, come hai scelto, chiede a GitHub qual è l'ultima versione. Il resto solo quando lo chiedi tu: i link, la pagina Programmi (WinGet aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi dal servizio di Google.",
     perm_updates_only: "Solo aggiornamenti",
     appearance_desc: "Tema, carattere, menu e barra del titolo.",
     account_desc: "Il tuo profilo e i preset delle impostazioni.",
@@ -1926,6 +1950,11 @@ pub static IT: Tr = Tr {
     update_search: "Cerca aggiornamenti",
     update_search_desc: "Chiede a GitHub qual è l'ultima versione.",
     update_search_now: "Cerca ora",
+    explain_title: "Livello di spiegazione",
+    explain_desc: "Quanto entrano nel dettaglio le spiegazioni di tutta l'app: ora dicono cosa fa ogni cosa e cosa cambia per te.",
+    explain_levels: ["Semplice", "Normale", "Tecnico"],
+    news_tab: "Note di versione",
+    news_desc: "Cosa ha portato ogni versione, dalla più recente.",
     update_searching: "Chiedo a GitHub qual è l'ultima versione...",
     update_searching_short: "Cerco...",
     update_latest: "Hai l'ultima versione, la {version}.",
@@ -3178,15 +3207,17 @@ pub static EN: Tr = Tr {
     welcome_updates_title: "Updates",
     welcome_updates_text: "How do you want to hear about new versions? You can change it in Settings › About.",
     update_mode: "Updates",
-    update_auto: "Automatic",
-    update_auto_desc: "At launch and about once a day the app asks GitHub for the latest version and, if there's a new one, tells you with a notification.",
+    update_daily: "Once a day",
+    update_daily_desc: "Once a day, even with only the icon near the clock, the app asks GitHub for the latest version and, if there's a new one, tells you with a notification.",
+    update_launch: "When the app opens",
+    update_launch_desc: "Each time you open the app, it asks GitHub for the latest version and, if there's a new one, tells you with a notification. Never while it is in the background.",
     update_manual: "Manual",
     update_manual_desc: "The app never connects on its own: you look for updates yourself, in Settings › About.",
     welcome_community_title: "Join the community",
     welcome_community_text: "Our Discord server has help, early news and other AFLA TWEAKS users.",
     join_discord: "Join the Discord server",
     welcome_community_later: "You can also join later, from the Discord button at the bottom right of the Home.",
-    perm_internet_auto_desc: "On its own only for automatic updates: at launch and about once a day it asks GitHub for the latest version. Everything else only when you ask: links, the Programs page (WinGet updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons from Google's service.",
+    perm_internet_auto_desc: "On its own only for automatic updates: once a day or when the app opens, as you chose, it asks GitHub for the latest version. Everything else only when you ask: links, the Programs page (WinGet updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons from Google's service.",
     perm_updates_only: "Updates only",
     appearance_desc: "Theme, font, menu and title bar.",
     account_desc: "Your profile and settings presets.",
@@ -3395,6 +3426,11 @@ pub static EN: Tr = Tr {
     update_search: "Check for updates",
     update_search_desc: "Asks GitHub for the latest version.",
     update_search_now: "Check now",
+    explain_title: "Explanation level",
+    explain_desc: "How much detail the explanations of the whole app give: now they say what each thing does and what changes for you.",
+    explain_levels: ["Simple", "Normal", "Technical"],
+    news_tab: "Release notes",
+    news_desc: "What each version brought, newest first.",
     update_searching: "Asking GitHub for the latest version...",
     update_searching_short: "Checking...",
     update_latest: "You have the latest version, {version}.",

@@ -1,11 +1,11 @@
-//! The update check: at launch (or when the user turns it on) and about once a
-//! day in the background, only with automatic updates chosen; and whenever the
-//! user asks in Settings › About. A newer version becomes a notification and
+//! The update check: once a day (also while only the icon is left) or at every
+//! launch, as the user chose; and whenever the user asks in Settings › About.
+//! A newer version becomes a notification and
 //! the "update available" button in the title bar, which shows its notes and
 //! lets the user update or put it off (10/12/2026, the user's request).
 
 use afla_core::updates::{
-    CheckRecord, NoteLine, UpdateMode, is_newer, latest_release, notes_in,
+    CheckRecord, LatestRelease, NoteLine, UpdateMode, is_newer, latest_release, notes_in,
 };
 use gpui_kit::*;
 
@@ -86,18 +86,31 @@ fn current_version() -> String {
     dev_env("AFLA_DEV_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Asks GitHub for the latest version: Some when it is newer than this one.
-/// Waits for the answer, so never on the window's thread.
+impl Offer {
+    /// The offer for a release newer than this program.
+    fn of(release: LatestRelease) -> Option<Self> {
+        is_newer(&release.tag, &current_version()).then(|| Self {
+            version: release.tag.trim_start_matches(['v', 'V']).to_string(),
+            notes: release.notes,
+            page: release.page,
+        })
+    }
+}
+
+/// Asks GitHub for the latest version, notes the answer, and gives the offer
+/// when it is newer than this one. Waits for the answer, so never on the
+/// window's thread.
 fn look() -> Result<Option<Offer>, String> {
     let url = links::RELEASES_API.ok_or("no address")?;
     let body = afla_system::updates::fetch(url)?;
     let release = latest_release(&body).ok_or("GitHub's answer can't be read")?;
-    let version = release.tag.trim_start_matches(['v', 'V']).to_string();
-    Ok(is_newer(&release.tag, &current_version()).then_some(Offer {
-        version,
-        notes: release.notes,
-        page: release.page,
-    }))
+    let offer = Offer::of(release.clone());
+    save_record(
+        offer
+            .as_ref()
+            .map(|offer| (offer.version.as_str(), release)),
+    );
+    Ok(offer)
 }
 
 fn record_path() -> Option<std::path::PathBuf> {
@@ -110,12 +123,15 @@ fn record() -> CheckRecord {
         .unwrap_or_default()
 }
 
-/// Notes that GitHub just answered, and the version the user is told about.
-fn save_record(told: Option<&str>) {
+/// Notes that GitHub just answered, and the newer version the user is told
+/// about, if there is one.
+fn save_record(newer: Option<(&str, LatestRelease)>) {
     let mut record = record();
     record.checked = settings_store::now_unix();
-    if let Some(version) = told {
+    record.found = None;
+    if let Some((version, release)) = newer {
         record.told = version.to_string();
+        record.found = Some(release);
     }
     if let Some(path) = record_path()
         && let Err(error) = settings_store::write(&path, &record.to_json())
@@ -125,8 +141,10 @@ fn save_record(told: Option<&str>) {
 }
 
 /// The check at launch. Does nothing with manual updates, and not before the
-/// first-run setup, where the user chooses, is over (PRD §6.8). Development
-/// builds: `AFLA_DEV_UPDATE=0.2.0` makes up a version, to see the button.
+/// first-run setup, where the user chooses, is over (PRD §6.8). With the daily
+/// check, a version found less than a day ago is offered without asking again.
+/// Development builds: `AFLA_DEV_UPDATE=0.2.0` makes up a version, to see the
+/// button.
 pub fn check(cx: &mut App) {
     if !cx.has_global::<AvailableUpdate>() {
         cx.set_global(AvailableUpdate::default());
@@ -139,8 +157,20 @@ pub fn check(cx: &mut App) {
         });
         return;
     }
-    if settings(cx).updates == UpdateMode::Automatic && settings_store::welcome_done() {
-        run(cx, false);
+    if !settings_store::welcome_done() {
+        return;
+    }
+    match settings(cx).updates {
+        UpdateMode::Manual => {}
+        UpdateMode::AtLaunch => run(cx, false),
+        UpdateMode::Daily => {
+            let last = record();
+            if last.due(settings_store::now_unix()) {
+                run(cx, false);
+            } else {
+                cx.global_mut::<AvailableUpdate>().offer = last.found.and_then(Offer::of);
+            }
+        }
     }
 }
 
@@ -164,13 +194,7 @@ fn run(cx: &mut App, asked: bool) {
         update.search = Search::Running;
         cx.refresh_windows();
     }
-    let found = cx.background_executor().spawn(async move {
-        let found = look();
-        if let Ok(offer) = &found {
-            save_record(offer.as_ref().map(|offer| offer.version.as_str()));
-        }
-        found
-    });
+    let found = cx.background_executor().spawn(async move { look() });
     cx.spawn(async move |cx| {
         let found = found.await;
         cx.update(|cx| {
@@ -201,7 +225,7 @@ fn run(cx: &mut App, asked: bool) {
 }
 
 /// `--update-check`, started by the resident while the app stays in the
-/// background: once a day, with automatic updates, a Windows notification for
+/// background: with the daily check chosen, a Windows notification for
 /// a version the user was not told about yet. No window; the exit code is 0
 /// unless GitHub didn't answer.
 pub fn background_check() -> i32 {
@@ -210,7 +234,7 @@ pub fn background_check() -> i32 {
     };
     let settings = crate::read_settings_capped(&dir.join("settings.json"));
     let last = record();
-    if settings.updates != UpdateMode::Automatic
+    if settings.updates != UpdateMode::Daily
         || !settings_store::welcome_done()
         || !last.due(settings_store::now_unix())
     {
@@ -223,7 +247,6 @@ pub fn background_check() -> i32 {
             return 1;
         }
     };
-    save_record(offer.as_ref().map(|offer| offer.version.as_str()));
     if let Some(offer) = offer.filter(|offer| offer.version != last.told) {
         let tr = crate::i18n::for_language(settings.language);
         crate::schedule::show_notice(
@@ -258,18 +281,20 @@ pub fn dialog(
     let notes = if lines.is_empty() {
         body_text(tr.update_no_notes, &p)
     } else {
-        v_flex().gap_1().children(lines.into_iter().map(|line| match line {
-            NoteLine::Heading(text) => div()
-                .pt_2()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text),
-            NoteLine::Item(text) => h_flex()
-                .items_start()
-                .gap_2()
-                .child(body_text("•", &p))
-                .child(body_text(text, &p).flex_1().min_w_0()),
-            NoteLine::Text(text) => body_text(text, &p),
+        v_flex().gap_1().children(lines.into_iter().map(|line| {
+            match line {
+                NoteLine::Heading(text) => div()
+                    .pt_2()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text),
+                NoteLine::Item(text) => h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(body_text("•", &p))
+                    .child(body_text(text, &p).flex_1().min_w_0()),
+                NoteLine::Text(text) => body_text(text, &p),
+            }
         }))
     };
     let panel = card(&p)

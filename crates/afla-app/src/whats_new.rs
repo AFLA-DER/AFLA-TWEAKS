@@ -12,7 +12,7 @@
 //! then the window showed made-up examples (the user's request of 28/11/2026).
 
 use afla_core::changelog::Text;
-use afla_core::settings::Settings;
+use afla_core::settings::{Language, Settings};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -136,7 +136,10 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::Bell,
                 1,
-                t("Icona nell'area di notifica", "Icon in the notification area"),
+                t(
+                    "Icona nell'area di notifica",
+                    "Icon in the notification area",
+                ),
                 t(
                     "Il clic destro apre il menu. La X ora chiude solo la finestra e riaprirla è quasi immediato; per chiudere del tutto scegli Esci dal menu.",
                     "Right-click opens the menu. The X now closes only the window and opening it again is almost instant; to close the app completely choose Exit from the menu.",
@@ -558,6 +561,47 @@ fn mark(change: &Change, p: &Palette) -> AnyElement {
             .text_color(p.green_text)
             .into_any_element(),
     }
+}
+
+/// One change in Settings › Release notes: its icon, title and whole text.
+pub fn line(change: &Change, language: Language, p: &Palette) -> Div {
+    let color = match change.kind {
+        Kind::New => p.risk[change.color % 4],
+        Kind::Improved | Kind::Fixed => p.green,
+    };
+    let text = change.text.get(language);
+    let points = change.points.iter().map(|point| {
+        h_flex()
+            .items_start()
+            .gap_2()
+            .child("•")
+            .child(div().flex_1().min_w_0().child(point.get(language)))
+    });
+    h_flex()
+        .items_start()
+        .gap_3()
+        .child(
+            Icon::new(change.icon)
+                .size(size_px(18.))
+                .flex_shrink_0()
+                .text_color(color),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .text_sm()
+                .text_color(p.muted)
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(change.title.get(language)),
+                )
+                .when(!text.is_empty(), |column| column.child(text))
+                .children(points),
+        )
 }
 
 /// The chosen change: its picture, "New in 0.4.0", its title and text.
