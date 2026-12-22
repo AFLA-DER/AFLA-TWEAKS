@@ -79,6 +79,21 @@ impl Sampler {
         })
     }
 
+    /// For the Processes page: without the sources it doesn't show.
+    pub fn for_processes() -> Result<Self, String> {
+        let mut system = System::new().map_err(|error| format!("{error:?}"))?;
+        system.refresh_cpu_usage();
+        refresh_processes(&mut system);
+        Ok(Self {
+            system,
+            disks: None,
+            networks: None,
+            gpus: None,
+            gpu_usage: processes::GpuUsage::new(),
+            last_sample: Instant::now(),
+        })
+    }
+
     pub fn sample(&mut self) -> SystemSnapshot {
         let elapsed = self.last_sample.elapsed().as_secs_f64().max(0.001);
         self.last_sample = Instant::now();
@@ -160,24 +175,7 @@ impl Sampler {
             return Vec::new();
         };
         disks.refresh(true);
-        let mut readings: Vec<DiskReading> = disks
-            .iter()
-            .filter(|disk| disk.total_space() > 0)
-            .map(|disk| DiskReading {
-                mount: disk.mount_point().display().to_string(),
-                label: disk.name().to_string_lossy().into_owned(),
-                total_bytes: disk.total_space(),
-                available_bytes: disk.available_space(),
-                is_ssd: match disk.kind() {
-                    DiskKind::SSD => Some(true),
-                    DiskKind::HDD => Some(false),
-                    _ => None,
-                },
-                removable: disk.is_removable(),
-            })
-            .collect();
-        readings.sort_by(|a, b| a.mount.cmp(&b.mount));
-        readings
+        disk_readings(disks)
     }
 
     fn read_network(&mut self, elapsed_secs: f64) -> NetworkReading {
@@ -208,6 +206,32 @@ impl Sampler {
             })
             .collect()
     }
+}
+
+/// The PC's drives now.
+pub fn disks() -> Vec<DiskReading> {
+    Disks::new_with_refreshed_list().map_or_else(|_| Vec::new(), |disks| disk_readings(&disks))
+}
+
+fn disk_readings(disks: &Disks) -> Vec<DiskReading> {
+    let mut readings: Vec<DiskReading> = disks
+        .iter()
+        .filter(|disk| disk.total_space() > 0)
+        .map(|disk| DiskReading {
+            mount: disk.mount_point().display().to_string(),
+            label: disk.name().to_string_lossy().into_owned(),
+            total_bytes: disk.total_space(),
+            available_bytes: disk.available_space(),
+            is_ssd: match disk.kind() {
+                DiskKind::SSD => Some(true),
+                DiskKind::HDD => Some(false),
+                _ => None,
+            },
+            removable: disk.is_removable(),
+        })
+        .collect();
+    readings.sort_by(|a, b| a.mount.cmp(&b.mount));
+    readings
 }
 
 fn refresh_processes(system: &mut System) {

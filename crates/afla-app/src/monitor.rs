@@ -2,11 +2,14 @@
 //!
 //! Sampling runs on its own thread (some Windows sources, like the GPU
 //! counters, must stay on the thread that opened them) and sends readings here.
+//! Only the Processes page needs them: on the others there is a tick every few
+//! seconds and nothing is read, and with the window minimized not even that.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread::Thread;
 use std::time::Duration;
 
 use afla_core::SystemSnapshot;
@@ -20,6 +23,8 @@ use crate::settings_store::settings;
 
 /// Program files read per batch, so the first batch arrives quickly.
 const EXE_BATCH: usize = 40;
+/// How often the pages that show something of Windows look at it again.
+const TICK: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub struct ExeEntry {
@@ -33,6 +38,7 @@ pub type ExeCache = Arc<HashMap<PathBuf, ExeEntry>>;
 
 enum Reading {
     Snapshot(Box<SystemSnapshot>),
+    Tick,
     Failed(String),
 }
 
@@ -43,12 +49,17 @@ pub struct Monitor {
     pending: HashSet<PathBuf>,
     /// Read by the sampling thread before every reading.
     refresh_ms: Arc<AtomicU32>,
+    /// The Processes page is open.
+    watched: Arc<AtomicBool>,
+    thread: Thread,
 }
 
 impl Monitor {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// `window`: the main window's handle.
+    pub fn new(window: Option<isize>, cx: &mut Context<Self>) -> Self {
         let refresh_ms = Arc::new(AtomicU32::new(settings(cx).refresh_ms));
-        let receiver = start_sampling_thread(refresh_ms.clone());
+        let watched = Arc::new(AtomicBool::new(false));
+        let (receiver, thread) = start_sampling_thread(window, refresh_ms.clone(), watched.clone());
 
         cx.spawn(async move |this, cx| {
             let mut receiver = receiver;
@@ -59,6 +70,7 @@ impl Monitor {
                             monitor.push(*snapshot);
                             monitor.load_exe_info(cx);
                         }
+                        Reading::Tick => {}
                         Reading::Failed(error) => monitor.error = Some(error),
                     }
                     monitor
@@ -80,6 +92,15 @@ impl Monitor {
             exe: Arc::new(HashMap::new()),
             pending: HashSet::new(),
             refresh_ms,
+            watched,
+            thread,
+        }
+    }
+
+    /// Whether the page on show needs the readings; the first one comes at once.
+    pub fn watch(&self, on: bool) {
+        if self.watched.swap(on, Ordering::Relaxed) != on {
+            self.thread.unpark();
         }
     }
 
@@ -140,34 +161,52 @@ impl Monitor {
 }
 
 /// Owns the sampler on a dedicated thread; stops when the UI side is dropped.
-fn start_sampling_thread(refresh_ms: Arc<AtomicU32>) -> mpsc::UnboundedReceiver<Reading> {
+fn start_sampling_thread(
+    window: Option<isize>,
+    refresh_ms: Arc<AtomicU32>,
+    watched: Arc<AtomicBool>,
+) -> (mpsc::UnboundedReceiver<Reading>, Thread) {
     let (sender, receiver) = mpsc::unbounded();
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("afla-sampler".into())
         .spawn(move || {
-            let mut sampler = match Sampler::new() {
-                Ok(sampler) => sampler,
-                Err(error) => {
-                    let _ = sender.unbounded_send(Reading::Failed(error));
-                    return;
-                }
-            };
-            // CPU usage needs a short gap between the first two readings.
-            std::thread::sleep(Duration::from_millis(400));
+            // Kept only while the page is open: its Windows sources use memory.
+            let mut sampler = None;
             loop {
-                let snapshot = sampler.sample();
-                if sender
-                    .unbounded_send(Reading::Snapshot(Box::new(snapshot)))
-                    .is_err()
+                let mut delay = TICK;
+                let reading = if window.is_some_and(afla_system::desktop::is_minimized) {
+                    None
+                } else if watched.load(Ordering::Relaxed) {
+                    delay =
+                        Duration::from_millis(refresh_ms.load(Ordering::Relaxed).max(250).into());
+                    if sampler.is_none() {
+                        match Sampler::for_processes() {
+                            Ok(new) => sampler = Some(new),
+                            Err(error) => {
+                                let _ = sender.unbounded_send(Reading::Failed(error));
+                                return;
+                            }
+                        }
+                        // The list at once; CPU usage needs a short gap after it.
+                        delay = Duration::from_millis(400);
+                    }
+                    sampler
+                        .as_mut()
+                        .map(|sampler| Reading::Snapshot(Box::new(sampler.sample())))
+                } else {
+                    sampler = None;
+                    Some(Reading::Tick)
+                };
+                if let Some(reading) = reading
+                    && sender.unbounded_send(reading).is_err()
                 {
                     break;
                 }
-                let delay = refresh_ms.load(Ordering::Relaxed).max(250);
-                std::thread::sleep(Duration::from_millis(delay as u64));
+                std::thread::park_timeout(delay);
             }
         })
         .expect("failed to start the sampling thread");
-    receiver
+    (receiver, thread.thread().clone())
 }
 
 /// A friendly name: the program description when known, else the file name without ".exe".

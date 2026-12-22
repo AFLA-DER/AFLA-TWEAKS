@@ -177,7 +177,7 @@ enum SearchPlace {
 pub struct AflaApp {
     pub(crate) page: Page,
     /// Samples the system; kept alive here, read through its subscription.
-    _monitor: Entity<Monitor>,
+    monitor: Entity<Monitor>,
     processes: Entity<ProcessesPage>,
     /// Receives Ctrl+K when nothing else has the keyboard.
     pub(crate) focus: FocusHandle,
@@ -300,8 +300,6 @@ pub struct AflaApp {
     /// How many times typing went past the longest name, and when last: the
     /// field flashes red and the counter shakes.
     name_rejects: Rc<Cell<Option<(u32, std::time::Instant)>>>,
-    /// The disk space was checked once since launch.
-    disk_checked: bool,
     /// The Discord button on the home page is offering help.
     pub(crate) help_hint: bool,
     /// The help hint already showed (or was closed) since launch: once is enough.
@@ -498,7 +496,8 @@ mod ask_tests {
 impl AflaApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(crate::switch::Switches::from_dev());
-        let monitor = cx.new(Monitor::new);
+        let handle = crate::tray_menu::hwnd(window);
+        let monitor = cx.new(|cx| Monitor::new(handle, cx));
         let processes = cx.new(|cx| ProcessesPage::new(window, cx));
         let processes_subscription = cx.subscribe(
             &processes,
@@ -696,33 +695,28 @@ impl AflaApp {
                 this.processes
                     .update(cx, |page, cx| page.set_data(rows, exe, cx));
             }
-            // Once per launch: little free space on the Windows drive is worth a notification.
-            if !this.disk_checked {
-                let low = monitor.read(cx).latest.as_ref().and_then(|snapshot| {
-                    (afla_core::health::Health::of(snapshot)
-                        == afla_core::health::Health::LowDiskSpace)
-                        .then(|| snapshot.system_disk())
-                        .flatten()
-                        .map(|disk| {
-                            (
-                                disk.mount.trim_end_matches('\\').to_string(),
-                                disk.available_bytes,
-                            )
-                        })
-                });
-                if monitor.read(cx).latest.is_some() {
-                    this.disk_checked = true;
-                }
-                if let Some((drive, free)) = low {
-                    crate::notifications::report_low_disk(cx, drive, free);
-                }
-            }
             // Pages that show the optimizations follow changes made outside the app too.
             if matches!(this.page, Page::Dashboard | Page::Optimize) {
                 this.refresh_tweaks();
             }
             cx.notify();
         });
+        // Once per launch: little free space on the Windows drive is worth a notification.
+        let disks = cx.background_executor().spawn(async { afla_system::disks() });
+        cx.spawn(async move |_, cx| {
+            let snapshot = afla_core::SystemSnapshot {
+                disks: disks.await,
+                ..Default::default()
+            };
+            let low = afla_core::health::Health::of(&snapshot)
+                == afla_core::health::Health::LowDiskSpace;
+            if let Some(disk) = snapshot.system_disk().filter(|_| low) {
+                let drive = disk.mount.trim_end_matches('\\').to_string();
+                let free = disk.available_bytes;
+                cx.update(|cx| crate::notifications::report_low_disk(cx, drive, free));
+            }
+        })
+        .detach();
         // Remember where the window is and how big, to reopen it the same way.
         let bounds_subscription = cx
             .observe_window_bounds(window, |this: &mut Self, window, cx| {
@@ -955,7 +949,7 @@ impl AflaApp {
         let page = dev_start_page().unwrap_or(Page::Dashboard);
         let mut app = Self {
             page,
-            _monitor: monitor,
+            monitor,
             processes,
             focus,
             // Development builds only, for screenshots without touching the mouse.
@@ -1029,7 +1023,6 @@ impl AflaApp {
             profile_name,
             name_focused: false,
             name_rejects,
-            disk_checked: false,
             // Development builds only: AFLA_DEV_HELP_HINT=1 shows the help hint at once.
             help_hint: dev_env("AFLA_DEV_HELP_HINT").is_some(),
             help_hint_shown: false,
@@ -2514,6 +2507,7 @@ impl Render for AflaApp {
         if dev_env("AFLA_DEV_FPS").is_some() {
             count_render(self.page);
         }
+        self.monitor.read(cx).watch(self.page == Page::Processes);
         let p = *cx.global::<Palette>();
         let tr = tr(cx);
         let m = Motion::of(cx);

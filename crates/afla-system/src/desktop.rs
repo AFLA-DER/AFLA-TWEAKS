@@ -6,11 +6,23 @@ pub fn animations_enabled() -> bool {
     imp::animations_enabled()
 }
 
+/// True when the window is minimized: nothing of it is seen.
+pub fn is_minimized(window: isize) -> bool {
+    imp::is_minimized(window)
+}
+
 #[cfg(windows)]
 mod imp {
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        IsIconic, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SystemParametersInfoW,
     };
+
+    pub fn is_minimized(window: isize) -> bool {
+        // SAFETY: only a question; a window that is gone answers no.
+        unsafe { IsIconic(HWND(window as *mut _)).as_bool() }
+    }
 
     pub fn animations_enabled() -> bool {
         // A Win32 BOOL: 0 is false, anything else is true.
@@ -29,6 +41,9 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    pub fn is_minimized(_: isize) -> bool {
+        false
+    }
     pub fn animations_enabled() -> bool {
         true
     }

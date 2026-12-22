@@ -216,7 +216,7 @@ fn in_front(window: &Window) -> bool {
 }
 
 /// The window's Win32 handle (HWND) as a number; None off Windows.
-fn hwnd(window: &Window) -> Option<isize> {
+pub fn hwnd(window: &Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),

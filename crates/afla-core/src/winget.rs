@@ -1241,7 +1241,7 @@ Discord     Discord.Discord       1.0.9270\n";
         ));
         for name in [
             "Visual Studio Code",
-            "Display Driver Uninstaller",
+            "Any Driver Uninstaller",
             "Paint.NET",
             "NVIDIA App",
         ] {
