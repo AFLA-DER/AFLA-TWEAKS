@@ -54,6 +54,8 @@ pub enum Quantity {
     Processes,
     Threads,
     Handles,
+    /// Of a core, not of a thread (`core_temps`).
+    CoreTemperature(u16),
     CoreUsage(u16),
     CoreFrequency(u16),
 }
@@ -78,7 +80,7 @@ impl Quantity {
         match self {
             Usage | Charge | Health | CoreUsage(_) => Unit::Percent,
             Frequency | TopFrequency | MemoryFrequency | CoreFrequency(_) => Unit::Mhz,
-            Temperature => Unit::Celsius,
+            Temperature | CoreTemperature(_) => Unit::Celsius,
             Power | Discharge | Charging => Unit::Watts,
             FullCapacity | DesignCapacity => Unit::WattHours,
             Fan => Unit::Rpm,
@@ -106,12 +108,19 @@ impl Quantity {
         )
     }
 
-    /// The processor's thread it is about, for those that are about one.
+    /// The processor's core or thread it is about, for those that are about one.
     pub fn core(self) -> Option<u16> {
         match self {
-            Self::CoreUsage(core) | Self::CoreFrequency(core) => Some(core),
+            Self::CoreUsage(core) | Self::CoreFrequency(core) | Self::CoreTemperature(core) => {
+                Some(core)
+            }
             _ => None,
         }
+    }
+
+    /// Shown only with every thread of the processor.
+    pub fn per_thread(self) -> bool {
+        matches!(self, Self::CoreUsage(_) | Self::CoreFrequency(_))
     }
 }
 

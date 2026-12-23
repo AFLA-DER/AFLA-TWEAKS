@@ -1348,7 +1348,6 @@ const ICONS: &[IconName] = &[
     IconName::Network,
     IconName::Package,
     IconName::Palette,
-    IconName::PanelBottom,
     IconName::PanelLeft,
     IconName::PanelLeftClose,
     IconName::PanelLeftDashed,

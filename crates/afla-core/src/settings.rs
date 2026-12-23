@@ -662,6 +662,8 @@ pub struct Settings {
     /// Days the activity log keeps, one of [`LOG_DAYS`] (since 0.4.0).
     pub log_days: u16,
     pub temperature: TemperatureUnit,
+    /// The temperature of each core, read through PawnIO (since 0.4.0).
+    pub core_temps: bool,
     /// What the window's X does: AFLA TWEAKS stays in the notification area
     /// (the default), or ends, icon included.
     #[serde(deserialize_with = "close_action_from_json")]
@@ -763,6 +765,7 @@ impl Default for Settings {
             notify: NotifyOptions::default(),
             log_days: 0,
             temperature: TemperatureUnit::default(),
+            core_temps: false,
             close_action: CloseAction::Background,
             tray_single_click: false,
             tray_hint_shown: false,
@@ -982,6 +985,7 @@ mod tests {
             },
             log_days: 30,
             temperature: TemperatureUnit::Fahrenheit,
+            core_temps: true,
             close_action: CloseAction::Exit,
             tray_single_click: true,
             tray_hint_shown: true,

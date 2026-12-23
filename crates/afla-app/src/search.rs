@@ -319,7 +319,7 @@ impl SettingAnchor {
             }
             Self::Presets => "preset profili profiles salva save",
             Self::Refresh => {
-                "aggiornamento refresh frequenza interval monitor monitoraggio monitoring dati data temperatura temperature gradi degrees celsius fahrenheit"
+                "aggiornamento refresh frequenza interval monitor monitoraggio monitoring dati data temperatura temperature gradi degrees celsius fahrenheit core sensori sensors pawnio"
             }
             Self::Permissions => {
                 "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected windows senza without modalita mode request"

@@ -302,6 +302,7 @@ pub fn remove_kit() -> Result<(), String> {
     }
     crate::clean_driver::remove_folder();
     crate::driver_copy::remove()?;
+    crate::core_temps::remove();
     let _ = std::fs::remove_dir(&dir);
     Ok(())
 }

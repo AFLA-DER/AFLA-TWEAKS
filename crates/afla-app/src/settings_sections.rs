@@ -6,6 +6,7 @@ use afla_core::settings::{
     Accent, LOG_DAYS, NotifyOptions, REFRESH_INTERVALS_MS, Settings, StartPage, TemperatureUnit,
     UiMode, ViewLayout,
 };
+use afla_system::core_temps::Missing;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::color_picker::ColorPickerState;
 use gpui_kit::component::input::Input;
@@ -15,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
-use crate::i18n::{Tr, settings as text};
+use crate::i18n::{Tr, monitor, settings as text};
 use crate::settings_page::{refresh_label, row, section};
 use crate::settings_store::{self, notice, settings};
 use crate::switch::switch;
@@ -31,6 +32,8 @@ enum Ask {
     /// The window's X, with a job running.
     Close,
     DeleteData,
+    /// PawnIO, or only its modules (`core_temps`).
+    CoreTemps(Missing),
 }
 
 /// Settings' own state while the app runs.
@@ -43,6 +46,8 @@ pub struct SettingsState {
     pub nav: ScrollHandle,
     /// Windows' task for the cleanup, written once the clicks stop.
     pub cleanup_sync: Option<Task<()>>,
+    /// The temperatures of the cores are being turned on.
+    pub core_work: Option<crate::core_temps::Work>,
 }
 
 impl SettingsState {
@@ -54,7 +59,7 @@ impl SettingsState {
             _ => rgb(0x3D8BFF).into(),
         };
         // Development builds only: AFLA_DEV_PICKER=<RRGGBB> opens the color
-        // picker on that color, AFLA_DEV_SETTINGS_ASK=close|delete a question.
+        // picker on that color, AFLA_DEV_SETTINGS_ASK=close|delete|pawnio a question.
         let shown = crate::app::dev_env("AFLA_DEV_PICKER").and_then(|hex| Rgb::from_hex(&hex));
         let color = shown.map_or(color, from_rgb);
         Self {
@@ -63,11 +68,17 @@ impl SettingsState {
             ask: match crate::app::dev_env("AFLA_DEV_SETTINGS_ASK").as_deref() {
                 Some("close") => Some(Ask::Close),
                 Some("delete") => Some(Ask::DeleteData),
+                Some("pawnio") => Some(Ask::CoreTemps(Missing::PawnIo)),
                 _ => None,
             },
             nav: ScrollHandle::new(),
             cleanup_sync: None,
+            core_work: None,
         }
+    }
+
+    pub fn ask_core_temps(&mut self, missing: Missing) {
+        self.ask = Some(Ask::CoreTemps(missing));
     }
 
     /// False when nothing was open.
@@ -82,7 +93,8 @@ pub fn may_close(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
     let busy = crate::downloads::active_count(cx) > 0
         || app.cleanup.cleaning()
         || app.repairs.busy()
-        || app.drivers.busy();
+        || app.drivers.busy()
+        || app.settings_state.core_work.is_some();
     if !busy || !settings(cx).confirm_close {
         return true;
     }
@@ -114,6 +126,19 @@ pub fn dialog(
             text::DELETE_ASK,
             text::DELETE_YES,
         ),
+        Ask::CoreTemps(missing) => {
+            let only_modules = usize::from(missing != Missing::PawnIo);
+            (
+                IconName::Thermometer,
+                monitor::CORE_ASK[only_modules],
+                monitor::CORE_ASK_TEXT[only_modules],
+                monitor::CORE_YES[only_modules],
+            )
+        }
+    };
+    let kind = match ask {
+        Ask::CoreTemps(_) => ButtonKind::Primary,
+        _ => ButtonKind::Danger,
     };
     Some(crate::app::ask(
         crate::app::Question {
@@ -121,7 +146,7 @@ pub fn dialog(
             icon,
             title: title[at].into(),
             yes: yes[at].into(),
-            kind: ButtonKind::Danger,
+            kind,
         },
         body_text(body[at], &ui.p),
         |app| app.settings_state.ask = None,
@@ -130,6 +155,7 @@ pub fn dialog(
             match ask {
                 Ask::Close => app.close_window(cx),
                 Ask::DeleteData => delete_data(at, cx),
+                Ask::CoreTemps(_) => crate::core_temps::start(app, cx),
             }
             cx.notify();
         },
@@ -489,7 +515,13 @@ pub fn notifications(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
         .children(kinds)
 }
 
-pub fn monitoring(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+pub fn monitoring(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let at = s.language as usize;
     let refresh = segmented(
         "refresh",
@@ -516,6 +548,7 @@ pub fn monitoring(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaAp
     section(tr.monitoring, &ui.p)
         .child(row(tr.refresh, tr.refresh_desc, refresh, &ui.p))
         .child(row(text::UNIT[at], text::UNIT_TEXT[at], unit, &ui.p))
+        .child(crate::core_temps::setting(app, ui, s, cx))
 }
 
 /// The settings in a file, the log's length, back to the start.

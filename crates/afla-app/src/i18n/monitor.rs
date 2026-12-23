@@ -65,6 +65,70 @@ pub const ABOUT: Both = [
     "The processor's temperature is the one the PC's firmware gives Windows, not that of each core. If an entry is missing, your PC doesn't provide it.",
 ];
 
+pub const ABOUT_CORES: Both = [
+    "Le temperature del processore e dei suoi core arrivano dai suoi sensori, letti con PawnIO. Se una voce manca, il tuo PC non la comunica.",
+    "The temperatures of the processor and its cores come from its own sensors, read with PawnIO. If an entry is missing, your PC doesn't provide it.",
+];
+pub const CORES_WANTED: Both = ["Temperatura di ogni core", "Temperature of each core"];
+pub const CORES_SHOWN: Both = ["Temperatura dei core", "Temperature of the cores"];
+/// The processor is not in `afla_core::core_temps`.
+pub const CORES_UNKNOWN: Both = [
+    "Le temperature dei singoli core di questo processore non sono ancora note all'app: vedi solo quella complessiva.",
+    "The app doesn't know yet where this processor keeps the temperature of each core: you only see the overall one.",
+];
+pub const CORES_FAILED: Both = [
+    "Temperature dei core non lette",
+    "Core temperatures not read",
+];
+
+pub const CORE_TEMPS: Both = ["Temperatura di ogni core", "Temperature of each core"];
+pub const CORE_TEMPS_TEXT: Both = [
+    "Windows non la dà ai programmi. L'app la legge con PawnIO, un driver gratuito e aperto che si installa solo dopo il tuo sì, e la mostra in Monitor live.",
+    "Windows doesn't give it to programs. The app reads it with PawnIO, a free and open driver installed only after your yes, and shows it in Live monitor.",
+];
+pub const CORE_PRO: Both = ["Serve la modalità Pro", "It needs Pro mode"];
+/// While it turns on, step by step.
+pub const CORE_WORK: [Both; 3] = [
+    ["Installo PawnIO…", "Installing PawnIO…"],
+    ["Scarico i moduli…", "Downloading the modules…"],
+    ["Provo a leggere…", "Trying to read…"],
+];
+pub const CORE_ASK: [Both; 2] = [
+    ["Installare PawnIO?", "Install PawnIO?"],
+    [
+        "Scaricare i moduli di PawnIO?",
+        "Download PawnIO's modules?",
+    ],
+];
+pub const CORE_ASK_TEXT: [Both; 2] = [
+    [
+        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i sensori del processore. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nL'app lo usa solo per leggere. Per tornare indietro spegni questa voce e disinstalla PawnIO dalla pagina Programmi.",
+        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the processor's sensors. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nThe app only uses it to read. To go back, turn this off and uninstall PawnIO from the Programs page.",
+    ],
+    [
+        "PawnIO è già su questo PC. L'app scarica da GitHub i suoi moduli firmati (84 KB), ne controlla l'impronta e li tiene in una cartella protetta. GitHub riceve l'indirizzo IP del PC.\n\nL'app li usa solo per leggere le temperature. Per tornare indietro spegni questa voce.",
+        "PawnIO is already on this PC. The app downloads its signed modules from GitHub (84 KB), checks their fingerprint and keeps them in a protected folder. GitHub receives the PC's IP address.\n\nThe app only uses them to read the temperatures. To go back, turn this off.",
+    ],
+];
+pub const CORE_YES: [Both; 2] = [
+    ["Installa e attiva", "Install and turn on"],
+    ["Scarica e attiva", "Download and turn on"],
+];
+pub const CORE_ON: Both = [
+    "Temperature di {cores} core attive: le trovi in Monitor live.",
+    "Temperatures of {cores} cores on: find them in Live monitor.",
+];
+pub const CORE_ONLY_PACKAGE: Both = [
+    "Attiva, ma di questo processore l'app sa leggere solo la temperatura complessiva.",
+    "On, but the app can only read this processor's overall temperature.",
+];
+pub const CORE_FAILED: Both = [
+    "Temperature dei core non attivate",
+    "Core temperatures not turned on",
+];
+/// Told when another window of the app did it.
+pub const CORE_ELSEWHERE: Both = ["Moduli di PawnIO scaricati", "PawnIO's modules downloaded"];
+
 pub fn part(part: Part) -> Both {
     match part {
         Part::Cpu => ["Processore", "Processor"],
@@ -106,6 +170,7 @@ pub fn quantity(quantity: Quantity) -> Both {
         Quantity::Processes => ["Processi", "Processes"],
         Quantity::Threads => ["Thread dei programmi", "Programs' threads"],
         Quantity::Handles => ["Handle", "Handles"],
+        Quantity::CoreTemperature(_) => ["Temperatura core", "Temperature of core"],
         Quantity::CoreUsage(_) => ["Utilizzo thread", "Use of thread"],
         Quantity::CoreFrequency(_) => ["Frequenza thread", "Frequency of thread"],
     }

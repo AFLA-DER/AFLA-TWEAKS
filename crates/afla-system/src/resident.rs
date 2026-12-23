@@ -407,6 +407,29 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // The cores' temperatures: degrees and nothing else.
+        Some("core_temps") => {
+            let body = match crate::core_temps::read() {
+                Ok(temps) => serde_json::json!({ "ok": true, "temps": temps }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // PawnIO's modules, always the same file: nothing comes from the message.
+        Some("core_temps_prepare") => {
+            working_on(Some("core_temps"));
+            let result = crate::core_temps::prepare();
+            working_on(None);
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // Only which maker: the resident finds the card, the version and the
         // address by itself.
         Some("maker_install") => {
@@ -560,6 +583,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .into(),
         "maker_install" => maker(&request)?.name().into(),
         "driver_clean_restart" => "NVIDIA".into(),
+        "core_temps_prepare" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
             (reply["made"].as_bool() == Some(true)).then(|| "restore point".into())?

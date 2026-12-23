@@ -221,7 +221,10 @@ pub fn render(
             .into_iter()
             .zip(["settings-cleanup", "settings-keep"])
             .collect(),
-        SettingsTab::Monitor => vec![(sections::monitoring(ui, tr, s, cx), "settings-monitoring")],
+        SettingsTab::Monitor => vec![(
+            sections::monitoring(app, ui, tr, s, cx),
+            "settings-monitoring",
+        )],
         SettingsTab::Notifications => vec![(sections::notifications(ui, s, cx), "settings-notify")],
         SettingsTab::Startup => vec![
             (startup_section(ui, tr, s, cx), "settings-startup"),

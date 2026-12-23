@@ -201,6 +201,10 @@ pub fn free_name(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(first)
 }
 
+/// Where Windows keeps one of its folders.
+#[cfg(windows)]
+pub(crate) use imp::known;
+
 #[cfg(windows)]
 mod imp {
     use std::path::{Path, PathBuf};
@@ -225,7 +229,7 @@ mod imp {
         known(id)
     }
 
-    fn known(id: &windows::core::GUID) -> Result<PathBuf, String> {
+    pub fn known(id: &windows::core::GUID) -> Result<PathBuf, String> {
         // SAFETY: the returned string is read, then freed with CoTaskMemFree as
         // the documentation asks.
         unsafe {

@@ -11,6 +11,7 @@ pub mod browser;
 pub mod clean_driver;
 pub mod cleanup;
 pub mod console;
+pub mod core_temps;
 mod counters;
 pub mod desktop;
 pub mod devices;

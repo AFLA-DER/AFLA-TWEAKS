@@ -14,7 +14,9 @@ use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use afla_core::SystemSnapshot;
-use afla_core::monitor::{Measurement, Parts, Reading as SensorReading, Recent};
+use afla_core::core_temps::CoreTemps;
+use afla_core::monitor::{Measurement, Part, Parts, Quantity, Reading as SensorReading, Recent};
+use afla_core::settings::UiMode;
 use afla_system::Sampler;
 use afla_system::exe_info::read_exe_info;
 use afla_system::sensors::Sensors;
@@ -26,6 +28,9 @@ use crate::settings_store::settings;
 
 /// Program files read per batch, so the first batch arrives quickly.
 const EXE_BATCH: usize = 40;
+/// The least time between two readings of the cores, and after a failed one.
+const CORES_EVERY: Duration = Duration::from_millis(900);
+const CORES_AGAIN: Duration = Duration::from_secs(10);
 /// How often the pages that show something of Windows look at it again.
 const TICK: Duration = Duration::from_secs(5);
 
@@ -65,6 +70,9 @@ pub struct Monitor {
     pub measured: Measurement,
     /// This PC gives no sensors at all.
     pub sensors_failed: bool,
+    /// The last reading of the processor's cores, when they are on.
+    pub cores: Option<(Instant, Result<CoreTemps, String>)>,
+    asking_cores: bool,
     pub error: Option<String>,
     pub exe: ExeCache,
     pending: HashSet<PathBuf>,
@@ -90,7 +98,8 @@ impl Monitor {
                     match reading {
                         Reading::Parts(Some(parts)) => monitor.parts = parts,
                         Reading::Parts(None) => monitor.sensors_failed = true,
-                        Reading::Sensors(now, values) => {
+                        Reading::Sensors(now, mut values) => {
+                            monitor.add_cores(&mut values, cx);
                             monitor.recent.push(now, &values);
                             let running = monitor.measuring();
                             monitor.measured.push(now, &values);
@@ -128,6 +137,8 @@ impl Monitor {
             recent: Recent::default(),
             measured: Measurement::default(),
             sensors_failed: false,
+            cores: None,
+            asking_cores: false,
             error: None,
             exe: Arc::new(HashMap::new()),
             pending: HashSet::new(),
@@ -149,6 +160,59 @@ impl Monitor {
         if self.watched.swap(wanted, Ordering::Relaxed) != wanted {
             self.thread.unpark();
         }
+    }
+
+    /// Adds the cores' temperatures to a reading and asks for the next ones:
+    /// the resident reads them, so they are one round late.
+    fn add_cores(&mut self, values: &mut SensorReading, cx: &mut Context<Self>) {
+        let s = settings(cx);
+        // Development builds only: AFLA_DEV_CORES=1 makes up a reading.
+        if crate::app::dev_env("AFLA_DEV_CORES").is_some() {
+            let cores = (0..8).map(|core| 58.4 + f64::from(core) * 5.1).collect();
+            let package = Some(94.);
+            self.cores = Some((Instant::now(), Ok(CoreTemps { cores, package })));
+        } else if !s.core_temps || s.mode != UiMode::Pro || !crate::resident_link::ready(cx) {
+            self.cores = None;
+            return;
+        }
+        let of_windows = |((part, quantity), _): &((Part, Quantity), f64)| {
+            *part == Part::Cpu && *quantity == Quantity::Temperature
+        };
+        match &self.cores {
+            // Windows' own number would mix with the processor's.
+            None => values.retain(|value| !of_windows(value)),
+            Some((when, Ok(temps))) if when.elapsed() < CORES_AGAIN => {
+                if let Some(degrees) = temps.package {
+                    values.retain(|value| !of_windows(value));
+                    values.push(((Part::Cpu, Quantity::Temperature), degrees));
+                }
+                values.extend(temps.cores.iter().enumerate().map(|(at, degrees)| {
+                    let core = Quantity::CoreTemperature(at as u16);
+                    ((Part::Cpu, core), *degrees)
+                }));
+            }
+            Some(_) => {}
+        }
+        let due = self.cores.as_ref().is_none_or(|(when, last)| {
+            when.elapsed()
+                >= if last.is_ok() {
+                    CORES_EVERY
+                } else {
+                    CORES_AGAIN
+                }
+        });
+        if self.asking_cores || !due {
+            return;
+        }
+        self.asking_cores = true;
+        cx.spawn(async move |this, cx| {
+            let read = crate::core_temps::read(cx).await;
+            let _ = this.update(cx, |monitor, _| {
+                monitor.asking_cores = false;
+                monitor.cores = Some((Instant::now(), read));
+            });
+        })
+        .detach();
     }
 
     fn push(&mut self, snapshot: SystemSnapshot) {

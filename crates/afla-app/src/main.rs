@@ -6,6 +6,7 @@ mod assets;
 mod backup_page;
 mod cleanup_page;
 mod cleanup_plan;
+mod core_temps;
 mod desktop_link;
 mod diagnostics_page;
 mod downloads;

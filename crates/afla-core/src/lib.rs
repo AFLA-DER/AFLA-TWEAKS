@@ -6,6 +6,7 @@
 pub mod backup;
 pub mod changelog;
 pub mod cleanup;
+pub mod core_temps;
 pub mod drivers;
 pub mod easing;
 pub mod emergency_kit;

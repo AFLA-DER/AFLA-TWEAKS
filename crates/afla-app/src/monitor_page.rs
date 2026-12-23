@@ -115,7 +115,7 @@ fn as_text(measured: &Measurement, parts: &Parts, view: MonitorView, at: usize) 
     let mut out = format!("AFLA TWEAKS · {}\n", clock(measured.elapsed()));
     let mut last = None;
     for ((part, quantity), stat) in &measured.stats {
-        if quantity.core().is_some() && !view.cores {
+        if quantity.per_thread() && !view.cores {
             continue;
         }
         if last != Some(*part) {
@@ -154,12 +154,13 @@ pub fn render(
     let info = Page::Monitor.info(s.language, s.mode);
     let monitor = app.monitor.clone();
     // Read apart: drawing needs `cx` too.
-    let (measured, parts, failed) = {
+    let (measured, parts, failed, cores) = {
         let monitor = monitor.read(cx);
         (
             monitor.measured.clone(),
             monitor.parts.clone(),
             monitor.sensors_failed,
+            monitor.cores.as_ref().map(|(_, last)| last.clone()),
         )
     };
     let mut blocks = vec![page_header(info.title, text::SUBTITLE[at], &p).into_any_element()];
@@ -218,7 +219,35 @@ pub fn render(
         }
         blocks.push(grid.into_any_element());
     }
-    blocks.push(feature_line(text::ABOUT[at], &p).into_any_element());
+    let about = match &cores {
+        Some(Ok(temps)) if temps.cores.is_empty() => text::CORES_UNKNOWN[at].to_string(),
+        Some(Ok(_)) => text::ABOUT_CORES[at].to_string(),
+        Some(Err(error)) => format!("{}: {error}", text::CORES_FAILED[at]),
+        None => text::ABOUT[at].to_string(),
+    };
+    let turn_on = (!s.core_temps).then(|| {
+        small_button(
+            "monitor-core-temps",
+            text::CORES_WANTED[at],
+            Some(IconName::Thermometer),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                let monitoring = crate::search::SettingAnchor::Refresh;
+                this.go_to(crate::search::Target::Setting(monitoring), cx)
+            }),
+            ui,
+            cx,
+        )
+    });
+    blocks.push(
+        h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .child(feature_line(about, &p).flex_1().min_w(size_px(260.)))
+            .children(turn_on)
+            .into_any_element(),
+    );
     page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
@@ -477,6 +506,29 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
         .filter(|((of, quantity), _)| *of == part && matches!(quantity, Quantity::CoreUsage(_)))
         .map(|(_, stat)| stat.now)
         .collect();
+    let temperatures: Vec<Div> = stats
+        .iter()
+        .filter(|((of, quantity), _)| {
+            *of == part && matches!(quantity, Quantity::CoreTemperature(_))
+        })
+        .map(|((_, quantity), stat)| {
+            v_flex()
+                .min_w(size_px(52.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(format!("Core {}", quantity.core().unwrap_or_default())),
+                )
+                .child(
+                    div()
+                        .font_family(MONO)
+                        .text_sm()
+                        .when(stat.now >= HOT, |value| value.text_color(p.danger_text))
+                        .child(quantity.text(stat.now, bits)),
+                )
+        })
+        .collect();
     let name = model(part, &monitor.parts, at);
     card(p)
         .gap_3()
@@ -500,6 +552,29 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
             card.child(core_bars(&cores, color, p))
         })
         .child(h_flex().flex_wrap().gap_x_5().gap_y_2().children(facts))
+        .when(!temperatures.is_empty(), |card| {
+            card.child(
+                v_flex()
+                    .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.muted)
+                            .child(text::CORES_SHOWN[at]),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_4()
+                            .gap_y_2()
+                            .children(temperatures),
+                    ),
+            )
+        })
 }
 
 /// One small bar per thread.
@@ -627,7 +702,7 @@ fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: 
         for ((_, quantity), stat) in measured
             .stats
             .iter()
-            .filter(|((of, quantity), _)| *of == part && (view.cores || quantity.core().is_none()))
+            .filter(|((of, quantity), _)| *of == part && (view.cores || !quantity.per_thread()))
         {
             let Stat { now, min, max, .. } = *stat;
             panel = panel.child(
