@@ -12,12 +12,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::theme::Palette;
+use afla_core::home::LOGO_RATIO;
 use afla_system::install;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::Tr;
+use crate::i18n::settings as texts;
 use crate::links;
 use crate::motion::{ACCEPT_PULSE_MS, Motion, UNLOCK_MS, ease_out};
 use crate::settings_store::{self, BackupFile};
@@ -190,6 +193,8 @@ pub struct Installer {
     /// so removing them needs the administrator.
     protected: bool,
     accepted: bool,
+    /// The whole legal notice is open.
+    legal_shown: bool,
     /// How many times the notice was ticked, and when the last time was: the
     /// lock of the Install button opens and goes away (`unlocking_button`).
     unlocks: u32,
@@ -278,6 +283,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 existing,
                 protected,
                 accepted: false,
+                legal_shown: false,
                 unlocks: 0,
                 unlocked_at: None,
                 nudges: 0,
@@ -305,7 +311,10 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
         }
     })
     .detach();
-    cx.activate(true);
+    // Development builds on another screen leave the focus where it is.
+    if display.is_none() {
+        cx.activate(true);
+    }
 }
 
 impl Installer {
@@ -679,13 +688,34 @@ impl Render for Installer {
         } else {
             tr.inst_subtitle
         };
-        let mut blocks = vec![page_header(title, subtitle, &p).into_any_element()];
+        let logo = |height: f32| {
+            img(crate::app::home_logo())
+                .h(size_px(height))
+                .w(size_px(height * LOGO_RATIO))
+                .flex_shrink_0()
+        };
+        let mut blocks = vec![
+            h_flex()
+                .gap_5()
+                .items_center()
+                .child(logo(58.))
+                .child(page_header(title, subtitle, &p).flex_1().min_w_0())
+                .into_any_element(),
+        ];
         blocks.extend(body);
         v_flex()
             .size_full()
             .bg(p.background)
             .text_color(p.text)
-            .child(TitleBar::new().child(div().text_sm().child("AFLA TWEAKS")))
+            .child(
+                TitleBar::new().child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(logo(16.))
+                        .child(div().text_sm().child("AFLA TWEAKS")),
+                ),
+            )
             .child(div().flex_1().min_h_0().child(page(
                 "installer",
                 Some(680.),
@@ -754,39 +784,6 @@ impl Installer {
         let p = ui.p;
         let mut blocks = Vec::new();
         if self.mode == Mode::Install {
-            // The legal notice, with the box that must be ticked (PRD §6.10).
-            blocks.push(
-                card(&p)
-                    .child(
-                        v_flex()
-                            .gap_4()
-                            .child(section_title(tr.inst_legal_title))
-                            .child(body_text(tr.inst_legal, &p))
-                            .child(
-                                h_flex()
-                                    .flex_wrap()
-                                    .gap_x_1()
-                                    .text_xs()
-                                    .text_color(p.dim)
-                                    .child(tr.inst_license)
-                                    .child(
-                                        div()
-                                            .id("inst-license-link")
-                                            .cursor_pointer()
-                                            .underline()
-                                            .text_color(p.text)
-                                            .on_click(|_, _, cx| {
-                                                if let Some(url) = links::LICENSE {
-                                                    cx.open_url(url);
-                                                }
-                                            })
-                                            .child(tr.inst_license_link),
-                                    ),
-                            )
-                            .child(self.accept_row(ui, tr, cx)),
-                    )
-                    .into_any_element(),
-            );
             let target = install::target_folder(&self.folder);
             let mut folder = v_flex()
                 .gap_3()
@@ -824,7 +821,7 @@ impl Installer {
             }
             folder = folder.child(tick_row(
                 "inst-desktop",
-                crate::i18n::settings::DESKTOP_TICK[tr.at()],
+                texts::DESKTOP_TICK[tr.at()],
                 None::<&str>,
                 self.desktop_link,
                 |this| this.desktop_link = !this.desktop_link,
@@ -947,6 +944,9 @@ impl Installer {
                     .into_any_element(),
             );
         }
+        if self.mode == Mode::Install {
+            blocks.push(self.legal(ui, tr, cx));
+        }
         let ready = self.mode == Mode::Uninstall || self.accepted;
         let main = match self.mode {
             Mode::Install => tr.inst_install,
@@ -994,6 +994,65 @@ impl Installer {
         });
         blocks.push(actions.into_any_element());
         blocks
+    }
+
+    /// The legal notice (PRD §6.10): the box that must be ticked, and the
+    /// whole text only once asked for (the user's request, 23/12/2026).
+    fn legal(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let p = ui.p;
+        let link = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .cursor_pointer()
+                .underline()
+                .text_xs()
+                .text_color(p.text)
+                .child(label)
+        };
+        let read = if self.legal_shown {
+            texts::LEGAL_HIDE
+        } else {
+            texts::LEGAL_READ
+        };
+        card(&p)
+            .gap_3()
+            .child(self.accept_row(ui, tr, cx))
+            .child(
+                h_flex().child(link("inst-legal-read", read[tr.at()]).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        this.legal_shown = !this.legal_shown;
+                        cx.notify();
+                    },
+                ))),
+            )
+            .when(self.legal_shown, |panel| {
+                panel
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(relative(1.5))
+                            .text_color(p.muted)
+                            .child(tr.inst_legal),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_1()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(tr.inst_license)
+                            .child(link("inst-license-link", tr.inst_license_link).on_click(
+                                |_, _, cx| {
+                                    if let Some(url) = links::LICENSE {
+                                        cx.open_url(url);
+                                    }
+                                },
+                            )),
+                    )
+            })
+            .into_any_element()
     }
 
     /// The tick box of the legal notice. Pressing Install before ticking it

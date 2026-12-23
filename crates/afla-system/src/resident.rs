@@ -24,9 +24,9 @@ use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::Language;
 use afla_core::tray::{
-    Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OpenPage, Push, REPLACE_ARG,
-    RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction, TrayInput,
-    TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG, decode_hello, decode_push, dev_env_value,
+    Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OPENED_ARG, OpenPage, Push,
+    REPLACE_ARG, RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction,
+    TrayInput, TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG, decode_hello, decode_push, dev_env_value,
     encode_push, hello_matches, is_control_kind, now_us, start_plan, tooltip,
 };
 use std::collections::{HashMap, VecDeque};
@@ -1395,12 +1395,21 @@ pub(crate) fn launch_as_admin(parameters: &str) -> Result<(), StartError> {
     imp::launch(parameters, true).map(|_| ())
 }
 
-/// Starts `exe` with `parameters` as the desktop shell's user, through
-/// Explorer, so never with this process's administrator rights. Runs on a
-/// short thread of its own, which COM needs as a single-threaded apartment.
+/// Starts `exe` with `parameters` as the desktop shell's user, so never with
+/// this process's administrator rights: as a child of this process, which
+/// keeps the app's processes together in Task Manager, or, when Windows
+/// refuses, through Explorer. That runs on a short thread of its own, which
+/// COM needs as a single-threaded apartment.
 pub fn launch_unelevated_at(exe: &Path, parameters: &str) -> Result<(), String> {
     let exe = exe.to_path_buf();
     let parameters = format!("{parameters}{}", dev_env_arg());
+    match imp::launch_beneath(&exe, parameters.trim_start()) {
+        Ok(pid) => {
+            crate::tray::allow_foreground(pid);
+            return Ok(());
+        }
+        Err(error) => eprintln!("Resident: started through Explorer: {error}"),
+    }
     std::thread::spawn(move || imp::launch_through_shell(&exe, parameters.trim_start()))
         .join()
         .map_err(|_| "the launching thread failed".to_string())?
@@ -1719,6 +1728,7 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
     // The window the launcher opens at sign-in says so, for the check that
     // runs at sign-in; later ones, opened by a click, don't.
     let signed_in = Arc::new(AtomicBool::new(config.open_window));
+    let first = signed_in.clone();
     let setup = Setup {
         sid: own.clone(),
         suffix: pipe_suffix().to_string(),
@@ -1732,10 +1742,11 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
         language: config.language,
         single_click: config.single_click,
         launch: Arc::new(move |action, at_us| {
-            let first = matches!(action, TrayAction::LaunchWindow)
-                && signed_in.swap(false, Ordering::SeqCst);
+            let first =
+                matches!(action, TrayAction::LaunchWindow) && first.swap(false, Ordering::SeqCst);
             launch_for_click(action, at_us, admin, via_shell, first);
         }),
+        signed_in,
         spare_every: Some(SPARE_TICK),
     };
     let worker = move |work: Arc<Work>, inbox| admin_work(&work, inbox, &own, admin);
@@ -1813,7 +1824,7 @@ fn launch_for_click(
 fn click_parameters(action: TrayAction, at_us: u64, signed_in: bool) -> Option<String> {
     match action {
         TrayAction::LaunchWindow if signed_in => Some(SIGNED_IN_ARG.to_string()),
-        TrayAction::LaunchWindow => Some(String::new()),
+        TrayAction::LaunchWindow => Some(OPENED_ARG.to_string()),
         TrayAction::LaunchMenu { x, y } => Some(format!("{MENU_ARG} {x} {y} {at_us}")),
         TrayAction::LaunchSpare => Some(SPARE_ARG.to_string()),
         _ => None,
@@ -1921,6 +1932,8 @@ struct Setup {
     language: Language,
     single_click: bool,
     launch: Launch,
+    /// The next window started is the launcher's at sign-in.
+    signed_in: Arc<AtomicBool>,
     /// How often a spare is looked after; None: never one.
     spare_every: Option<Duration>,
 }
@@ -2067,6 +2080,7 @@ struct Core {
     language: Mutex<Language>,
     /// One click on the icon opens the app (`settings_changed`).
     single_click: AtomicBool,
+    signed_in: Arc<AtomicBool>,
     clients: Arc<Mutex<Clients>>,
     /// The events connections' inboxes. Locked after `clients`, never before.
     events: Mutex<HashMap<u64, Sender<Event>>>,
@@ -2109,6 +2123,7 @@ fn start_core(
         texts: setup.texts,
         language: Mutex::new(setup.language),
         single_click: AtomicBool::new(setup.single_click),
+        signed_in: setup.signed_in,
         clients: Arc::new(Mutex::new(Clients::new())),
         events: Mutex::new(HashMap::new()),
         jobs,
@@ -2214,6 +2229,8 @@ impl Core {
                     continue;
                 }
             };
+            // A window already there: the next one is not the sign-in's.
+            self.signed_in.store(false, Ordering::SeqCst);
             crate::tray::allow_foreground(pid);
             let inbox = conn.and_then(|conn| lock(&self.events).get(&conn).cloned());
             self.push(inbox, &push, order);
@@ -2347,6 +2364,10 @@ impl Core {
             // The same path as a click on the icon.
             "open_window" => match open_page(request) {
                 Some(page) => {
+                    // The launcher at sign-in, once this resident serves.
+                    if request["signed_in"] == true {
+                        self.signed_in.store(true, Ordering::SeqCst);
+                    }
                     self.dispatch(TrayInput::Open, now_us(), page);
                     ok()
                 }
@@ -2589,16 +2610,31 @@ mod imp {
     };
     use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    use windows::core::{HSTRING, Owned, PCWSTR, PWSTR};
 
     fn token_info<T>(
         class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
     ) -> Result<Vec<u8>, String> {
-        // SAFETY: the token handle is closed below; the buffer is sized by the first call.
+        token_info_of::<T>(*own_token()?, class)
+    }
+
+    /// This process's token, to ask about it.
+    fn own_token() -> Result<Owned<HANDLE>, String> {
+        let mut token = HANDLE::default();
+        // SAFETY: the handle it gives is closed once, by `Owned`.
         unsafe {
-            let mut token = HANDLE::default();
             OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
                 .map_err(|error| error.to_string())?;
+            Ok(Owned::new(token))
+        }
+    }
+
+    fn token_info_of<T>(
+        token: HANDLE,
+        class: windows::Win32::Security::TOKEN_INFORMATION_CLASS,
+    ) -> Result<Vec<u8>, String> {
+        // SAFETY: the buffer is sized by the first call.
+        unsafe {
             let mut needed = 0u32;
             let _ = GetTokenInformation(token, class, None, 0, &mut needed);
             let mut buffer = vec![0u8; (needed as usize).max(std::mem::size_of::<T>())];
@@ -2609,7 +2645,6 @@ mod imp {
                 buffer.len() as u32,
                 &mut needed,
             );
-            let _ = CloseHandle(token);
             result.map_err(|error| error.to_string())?;
             Ok(buffer)
         }
@@ -2617,7 +2652,11 @@ mod imp {
 
     /// The SID of the account this process runs as, as text (S-1-5-21-...).
     pub fn current_sid() -> Result<String, String> {
-        let buffer = token_info::<TOKEN_USER>(TokenUser)?;
+        user_sid(*own_token()?)
+    }
+
+    fn user_sid(token: HANDLE) -> Result<String, String> {
+        let buffer = token_info_of::<TOKEN_USER>(token, TokenUser)?;
         // SAFETY: the buffer holds a TOKEN_USER; the string is freed with LocalFree.
         unsafe {
             let user = &*(buffer.as_ptr() as *const TOKEN_USER);
@@ -2663,13 +2702,17 @@ mod imp {
 
     /// Whether this process has the administrator's rights.
     pub fn is_elevated() -> bool {
-        token_info::<TOKEN_ELEVATION>(TokenElevation)
-            // SAFETY: the buffer holds a TOKEN_ELEVATION.
-            .map(|buffer| unsafe {
-                std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_ELEVATION).TokenIsElevated
-                    != 0
-            })
+        own_token()
+            .and_then(|token| elevated(*token))
             .unwrap_or(false)
+    }
+
+    fn elevated(token: HANDLE) -> Result<bool, String> {
+        let buffer = token_info_of::<TOKEN_ELEVATION>(token, TokenElevation)?;
+        // SAFETY: the buffer holds a TOKEN_ELEVATION.
+        let elevation =
+            unsafe { std::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_ELEVATION) };
+        Ok(elevation.TokenIsElevated != 0)
     }
 
     pub fn image_of(pid: u32) -> Option<String> {
@@ -3174,28 +3217,105 @@ mod imp {
         }
     }
 
-    /// Starts `exe` with `parameters` as a child of this process, shown
-    /// normally (development builds: without a console). Returns its pid.
-    pub fn launch_plain(exe: &std::path::Path, parameters: &str) -> Result<u32, String> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::Win32::System::Threading::{
-            CREATE_NO_WINDOW, CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-            STARTUPINFOW,
+    /// Starts `exe` with `parameters` as a child of this elevated process but
+    /// with the desktop shell's rights. Refused unless the shell runs as this
+    /// same account and without the administrator. Returns its pid.
+    pub fn launch_beneath(exe: &std::path::Path, parameters: &str) -> Result<u32, String> {
+        use windows::Win32::Security::{
+            DuplicateTokenEx, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TokenPrimary,
         };
-        let application: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut command: Vec<u16> = std::iter::once(u16::from(b'"'))
+        use windows::Win32::System::Threading::{
+            CREATE_PROCESS_LOGON_FLAGS, CreateProcessWithTokenW, PROCESS_INFORMATION, STARTUPINFOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+        let text = |error: windows::core::Error| error.to_string();
+        // SAFETY: every handle opened here is owned by an `Owned` and closed
+        // once; the strings and structures live until the calls return.
+        unsafe {
+            let mut shell_pid = 0u32;
+            GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell_pid));
+            if shell_pid == 0 {
+                return Err("no desktop shell".into());
+            }
+            let shell = Owned::new(
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid).map_err(text)?,
+            );
+            let mut token = Owned::new(HANDLE::default());
+            OpenProcessToken(*shell, TOKEN_DUPLICATE | TOKEN_QUERY, &mut *token).map_err(text)?;
+            if elevated(*token)? || user_sid(*token)? != current_sid()? {
+                return Err("the desktop shell has other rights".into());
+            }
+            let mut own = Owned::new(HANDLE::default());
+            DuplicateTokenEx(
+                *token,
+                TOKEN_QUERY
+                    | TOKEN_DUPLICATE
+                    | TOKEN_ASSIGN_PRIMARY
+                    | TOKEN_ADJUST_DEFAULT
+                    | TOKEN_ADJUST_SESSIONID,
+                None,
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut *own,
+            )
+            .map_err(text)?;
+            let (application, mut command) = command_line(exe, parameters);
+            let startup = STARTUPINFOW {
+                cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+                ..Default::default()
+            };
+            let mut info = PROCESS_INFORMATION::default();
+            CreateProcessWithTokenW(
+                *own,
+                CREATE_PROCESS_LOGON_FLAGS(0),
+                PCWSTR(application.as_ptr()),
+                Some(PWSTR(command.as_mut_ptr())),
+                window_flags(),
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+            .map_err(text)?;
+            drop((Owned::new(info.hThread), Owned::new(info.hProcess)));
+            Ok(info.dwProcessId)
+        }
+    }
+
+    /// `exe` and the command line that starts it with `parameters`, both
+    /// ended by a zero.
+    fn command_line(exe: &std::path::Path, parameters: &str) -> (Vec<u16>, Vec<u16>) {
+        use std::os::windows::ffi::OsStrExt;
+        let application = exe.as_os_str().encode_wide().chain([0]).collect();
+        let command = std::iter::once(u16::from(b'"'))
             .chain(exe.as_os_str().encode_wide())
             .chain(format!("\" {parameters}").encode_utf16())
             .chain([0])
             .collect();
-        let startup = STARTUPINFOW {
-            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            ..Default::default()
-        };
-        let flags = if cfg!(debug_assertions) {
+        (application, command)
+    }
+
+    /// Development builds start without a console.
+    fn window_flags() -> windows::Win32::System::Threading::PROCESS_CREATION_FLAGS {
+        use windows::Win32::System::Threading::{CREATE_NO_WINDOW, PROCESS_CREATION_FLAGS};
+        if cfg!(debug_assertions) {
             CREATE_NO_WINDOW
         } else {
             PROCESS_CREATION_FLAGS(0)
+        }
+    }
+
+    /// Starts `exe` with `parameters` as a child of this process, shown
+    /// normally (development builds: without a console). Returns its pid.
+    pub fn launch_plain(exe: &std::path::Path, parameters: &str) -> Result<u32, String> {
+        use windows::Win32::System::Threading::{
+            CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
+        };
+        let (application, mut command) = command_line(exe, parameters);
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
         };
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: the strings and structures live until the call returns;
@@ -3207,7 +3327,7 @@ mod imp {
                 None,
                 None,
                 false,
-                flags,
+                window_flags(),
                 None,
                 PCWSTR::null(),
                 &startup,
@@ -3315,6 +3435,9 @@ mod imp {
         Err("Windows only".into())
     }
     pub fn launch_plain(_exe: &std::path::Path, _parameters: &str) -> Result<u32, String> {
+        Err("Windows only".into())
+    }
+    pub fn launch_beneath(_exe: &std::path::Path, _parameters: &str) -> Result<u32, String> {
         Err("Windows only".into())
     }
     pub fn launch_unelevated(_parameters: &str) -> Result<(), String> {
@@ -4164,6 +4287,7 @@ mod serve_tests {
             language: Language::It,
             single_click: false,
             launch: Arc::new(move |action, _| lock(&log).push(action)),
+            signed_in: Arc::default(),
             spare_every: None,
         }
     }
@@ -4922,7 +5046,10 @@ mod attach_tests {
             click_parameters(window, 7, true).as_deref(),
             Some("--signed-in")
         );
-        assert_eq!(click_parameters(window, 7, false).as_deref(), Some(""));
+        assert_eq!(
+            click_parameters(window, 7, false).as_deref(),
+            Some("--opened")
+        );
         let menu = TrayAction::LaunchMenu { x: -5, y: 9 };
         assert_eq!(
             click_parameters(menu, 7, true).as_deref(),

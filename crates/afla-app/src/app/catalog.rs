@@ -1264,6 +1264,7 @@ const ICONS: &[IconName] = &[
     IconName::Bell,
     IconName::Blend,
     IconName::Bluetooth,
+    IconName::BookOpen,
     IconName::Bookmark,
     IconName::Bot,
     IconName::BriefcaseBusiness,
@@ -1677,25 +1678,25 @@ fn components(
                 (
                     TweakFilter::All,
                     tr.opt_filter_all.into(),
-                    IconName::List,
+                    Some(IconName::List),
                     26,
                 ),
                 (
                     TweakFilter::ByAfla,
                     tr.opt_filter_by_afla.into(),
-                    IconName::BadgeCheck,
+                    Some(IconName::BadgeCheck),
                     9,
                 ),
                 (
                     TweakFilter::Off,
                     tr.opt_filter_off.into(),
-                    IconName::Circle,
+                    Some(IconName::Circle),
                     14,
                 ),
                 (
                     TweakFilter::Reverted,
                     tr.opt_filter_reverted.into(),
-                    IconName::RotateCcw,
+                    Some(IconName::RotateCcw),
                     1,
                 ),
             ],
@@ -3771,7 +3772,7 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 15] = [
+        const NOT_COMPONENTS: [&str; 16] = [
             // The clickable `sort_title`, which the catalog shows, and the frame
             // of a long list.
             "sort_button",
@@ -3787,6 +3788,7 @@ mod tests {
             "tint",
             "with_rem",
             "fitting_grid",
+            "fitting_columns",
             "page_with_head",
             "page_with_sticky",
             "tracker",

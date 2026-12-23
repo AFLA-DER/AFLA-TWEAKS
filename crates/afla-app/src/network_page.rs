@@ -373,7 +373,7 @@ fn connection(app: &AflaApp, allowed: bool, ui: &Ui, cx: &mut Context<AflaApp>) 
                 .flex_wrap()
                 .gap_4()
                 .items_center()
-                .child(icon_badge(icon, p.accent, 40., &p))
+                .child(icon_badge(icon, p.series.network, 40., &p))
                 .child(
                     v_flex()
                         .flex_1()
@@ -440,15 +440,15 @@ fn results(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> 
         judged(report.bufferbloat(), added, 30., 60.),
     ];
     let icons = [
-        IconName::Clock,
-        IconName::Activity,
-        IconName::Unplug,
-        IconName::ArrowDown,
-        IconName::ArrowUp,
-        IconName::Gauge,
+        (IconName::Clock, p.series.disk),
+        (IconName::Activity, p.series.memory),
+        (IconName::Unplug, p.danger),
+        (IconName::ArrowDown, p.series.gpu),
+        (IconName::ArrowUp, p.series.network),
+        (IconName::Gauge, p.risk[2]),
     ];
     let mut grid = fitting_grid("network-results", 3, TILE_MIN_WIDTH, cx).gap_4();
-    for (at, (value, icon)) in values.into_iter().zip(icons).enumerate() {
+    for (at, (value, (icon, color))) in values.into_iter().zip(icons).enumerate() {
         let (text, grade) = value.unwrap_or_else(|| (texts.unknown.to_string(), None));
         let tone = [Tone::Success, Tone::Neutral, Tone::Accent];
         grid = grid.child(
@@ -458,7 +458,7 @@ fn results(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> 
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(icon_badge(icon, p.accent, 32., &p))
+                        .child(icon_badge(icon, color, 32., &p))
                         .child(div().flex_1().child(texts.names[at]))
                         .children(grade.map(|at| badge(texts.grades[at], tone[at], &p))),
                 )
@@ -484,16 +484,16 @@ fn tips(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div
     let p = ui.p;
     let texts = &tools(cx).network;
     let rows = advice(report).into_iter().map(|advice| {
-        let (at, icon) = match advice {
-            Advice::Cable => (0, IconName::Cable),
-            Advice::Router => (1, IconName::Wifi),
-            Advice::Loss => (2, IconName::Unplug),
-            Advice::Bufferbloat => (3, IconName::Gauge),
-            Advice::Provider => (4, IconName::Globe),
-            Advice::SlowCable => (5, IconName::Cable),
-            Advice::Vpn => (6, IconName::Shield),
-            Advice::Dns(..) => (7, IconName::Search),
-            Advice::AllGood => (8, IconName::Check),
+        let (at, icon, color) = match advice {
+            Advice::Cable => (0, IconName::Cable, p.series.disk),
+            Advice::Router => (1, IconName::Wifi, p.series.memory),
+            Advice::Loss => (2, IconName::Unplug, p.danger),
+            Advice::Bufferbloat => (3, IconName::Gauge, p.risk[2]),
+            Advice::Provider => (4, IconName::Globe, p.series.memory),
+            Advice::SlowCable => (5, IconName::Cable, p.series.disk),
+            Advice::Vpn => (6, IconName::Shield, p.series.network),
+            Advice::Dns(..) => (7, IconName::Search, p.series.network),
+            Advice::AllGood => (8, IconName::Check, p.green),
         };
         let (title, text) = texts.tips[at];
         let title = match advice {
@@ -504,7 +504,7 @@ fn tips(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div
             ),
             _ => title.to_string(),
         };
-        tip(icon, title, s.explain.pick(text), &p)
+        tip(icon, color, title, s.explain.pick(text), &p)
     });
     card(&p)
         .child(section_title(texts.advice))
@@ -534,11 +534,11 @@ fn tips(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div
         )
 }
 
-fn tip(icon: IconName, title: String, text: &'static str, p: &Palette) -> Div {
+fn tip(icon: IconName, color: Hsla, title: String, text: &'static str, p: &Palette) -> Div {
     h_flex()
         .gap_4()
         .items_center()
-        .child(icon_badge(icon, p.accent, 36., p))
+        .child(icon_badge(icon, color, 36., p))
         .child(
             v_flex()
                 .flex_1()
@@ -572,17 +572,17 @@ fn trait_icon(
     p: &Palette,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let icon = match one {
-        DnsTrait::Ads => IconName::Ban,
-        DnsTrait::Security => IconName::ShieldCheck,
-        DnsTrait::Privacy => IconName::Lock,
-        DnsTrait::Games => IconName::Gamepad2,
+    let (icon, color) = match one {
+        DnsTrait::Ads => (IconName::Ban, p.danger),
+        DnsTrait::Security => (IconName::ShieldCheck, p.green),
+        DnsTrait::Privacy => (IconName::Lock, p.series.memory),
+        DnsTrait::Games => (IconName::Gamepad2, p.series.network),
     };
     div()
         .id(ElementId::Name(format!("network-dns-{row}-{one:?}").into()))
         .role(Role::Image)
         .aria_label(about)
-        .child(Icon::new(icon).size(size_px(15.)).text_color(p.muted))
+        .child(Icon::new(icon).size(size_px(15.)).text_color(color))
         .safe_tooltip(cx, move |window, cx| Tooltip::new(about).build(window, cx))
 }
 

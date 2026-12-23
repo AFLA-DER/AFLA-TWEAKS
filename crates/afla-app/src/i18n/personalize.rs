@@ -6,6 +6,19 @@ pub const SUBTITLE: Both = [
     "Lo sfondo, il rettangolo di selezione, i file e gli effetti di Windows. Ogni modifica si annulla da qui.",
     "The background, the selection rectangle, files and Windows' effects. Every change can be undone here.",
 ];
+/// The parts of the page, in the order of `LookTab::ALL`.
+pub const TABS: [Both; 6] = [
+    ["Sfondo", "Background"],
+    ["Selezione", "Selection"],
+    ["Windows", "Windows"],
+    ["Barra e Start", "Taskbar and Start"],
+    ["Esplora file", "File Explorer"],
+    ["Prestazioni", "Performance"],
+];
+pub const PREVIEW_TEXT: Both = [
+    "Con il mouse su un interruttore o su una scelta vedi qui come diventerebbe. Windows cambia solo quando fai clic.",
+    "With the mouse on a switch or a choice you see here how it would look. Windows changes only when you click.",
+];
 pub const READING: Both = ["Leggo l'aspetto di Windows…", "Reading Windows' looks…"];
 pub const RESTORE: Both = ["Rimetti com'era", "Put it back"];
 pub const RESTORED: Both = ["Rimesso com'era", "Put back as it was"];

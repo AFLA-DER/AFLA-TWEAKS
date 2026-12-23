@@ -167,6 +167,9 @@ pub fn render(
         body_text(text, &p)
     });
     let owners = [OwnerFilter::All, OwnerFilter::Windows, OwnerFilter::Others];
+    // How many of all the tasks, whatever else is chosen.
+    let tasks = app.tasks.tasks();
+    let originals = &app.tasks.originals;
     let filters = [
         TaskFilter::All,
         TaskFilter::On,
@@ -174,10 +177,19 @@ pub fn render(
         TaskFilter::Running,
         TaskFilter::Failed,
         TaskFilter::Changed,
-    ];
-    let names = |names: &[Both]| -> Vec<SharedString> {
-        names.iter().map(|name| name[at].into()).collect()
-    };
+    ]
+    .into_iter()
+    .zip(text::FILTERS)
+    .map(|(filter, name)| {
+        let count = tasks.iter().filter(|task| filter.takes(task, originals));
+        (filter, name[at].into(), None, count.count())
+    })
+    .collect();
+    let on = tasks.iter().filter(|task| task.enabled).count();
+    let how_many = text::HOW_MANY[at]
+        .replace("{on}", &on.to_string())
+        .replace("{all}", &tasks.len().to_string());
+    let any = !tasks.is_empty();
     let filters = h_flex()
         .flex_wrap()
         .gap_3()
@@ -197,15 +209,18 @@ pub fn render(
         )
         .child(segmented(
             "tasks-owner",
-            owners.into_iter().zip(names(&text::OWNERS)).collect(),
+            owners
+                .into_iter()
+                .zip(text::OWNERS.map(|name| name[at].into()))
+                .collect(),
             view.owner,
             ui,
             cx,
             |owner, cx| settings_store::save_view(cx, |s| s.tasks.owner = owner),
         ))
-        .child(segmented(
+        .child(segmented_with_counts(
             "tasks-filter",
-            filters.into_iter().zip(names(&text::FILTERS)).collect(),
+            filters,
             view.filter,
             ui,
             cx,
@@ -252,7 +267,14 @@ pub fn render(
         .size_full()
         .p_7()
         .gap_4()
-        .child(page_header(info.title, text::SUBTITLE[at], &p))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .child(page_header(info.title, text::SUBTITLE[at], &p).flex_1())
+                .when(any, |row| row.child(badge(how_many, Tone::Success, &p))),
+        )
         .child(filters)
         .child(
             card(&p)

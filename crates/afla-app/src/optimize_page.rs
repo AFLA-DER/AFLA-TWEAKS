@@ -1157,6 +1157,10 @@ fn apply_panel(
         let color = p.risk[index];
         let lit = index <= level;
         let chosen = index == level;
+        // How many a click on "Apply" would turn on up to here.
+        let count = candidates(rows, journal, index, app.optimize.include_manual)
+            .0
+            .len();
         let key: SharedString = format!("opt-level-{index}").into();
         let rest = Rest {
             bg: if chosen {
@@ -1209,6 +1213,15 @@ fn apply_panel(
                     .text_color(if lit { color } else { p.dim }),
             )
             .child(tr.risk_names[index])
+            .when(count > 0, |level| {
+                level.child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(count.to_string()),
+                )
+            })
             .safe_tooltip(cx, move |window, cx| {
                 Tooltip::new(tip.clone()).build(window, cx)
             })
@@ -1339,6 +1352,19 @@ fn apply_panel(
         .flex_shrink_0()
         .gap(size_px(10.))
         .child(action)
+        .when(ids.is_empty(), |column| {
+            let why = if manual > 0 {
+                texts::NOTHING_BY_HAND
+            } else {
+                texts::NOTHING_LEFT
+            };
+            column.child(
+                div()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(why[s.language as usize]),
+            )
+        })
         .children(include);
 
     h_flex()
@@ -1387,7 +1413,7 @@ fn sticky_bar(
                 TweakFilter::Reverted => (tr.opt_filter_reverted, IconName::RotateCcw),
             };
             let count = rows.iter().filter(|row| listed(f, row, mode)).count();
-            (f, SharedString::from(label), icon, count)
+            (f, SharedString::from(label), Some(icon), count)
         })
         .collect();
     let filters = segmented_with_counts("opt-filter", filters, filter, ui, cx, |f, cx| {
@@ -1510,7 +1536,7 @@ fn sticky_bar(
     let mut groups = vec![(
         None,
         SharedString::from(tr.opt_every_category),
-        IconName::LayoutGrid,
+        Some(IconName::LayoutGrid),
         every.len(),
     )];
     for (category, name) in TweakCategory::ALL.into_iter().zip(tr.opt_sections) {
@@ -1518,7 +1544,8 @@ fn sticky_bar(
             .iter()
             .filter(|row| row.id.category() == category)
             .count();
-        groups.push((Some(category), name.into(), category_icon(category), count));
+        let icon = Some(category_icon(category));
+        groups.push((Some(category), name.into(), icon, count));
     }
     let groups = segmented_with_counts(
         "opt-category",

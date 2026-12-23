@@ -1,7 +1,42 @@
 //! The looks of Windows the Personalization page changes: its switches, where
 //! Windows keeps each one, and the colors of the selection rectangle.
 
+use serde::{Deserialize, Serialize};
+
 use crate::tweaks::TweakId;
+
+/// The parts of the page, each on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookTab {
+    #[default]
+    Background,
+    Selection,
+    Windows,
+    Taskbar,
+    Files,
+    Performance,
+}
+
+impl LookTab {
+    pub const ALL: [Self; 6] = [
+        Self::Background,
+        Self::Selection,
+        Self::Windows,
+        Self::Taskbar,
+        Self::Files,
+        Self::Performance,
+    ];
+}
+
+/// How the page was left, kept with the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LookView {
+    pub tab: LookTab,
+    /// Without the pictures of Windows beside the options.
+    pub no_preview: bool,
+}
 
 /// A switch Windows changes at once through SystemParametersInfo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

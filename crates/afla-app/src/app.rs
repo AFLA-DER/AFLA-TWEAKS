@@ -219,7 +219,7 @@ pub struct AflaApp {
     /// measured each frame, used until the edge is dragged.
     menu_fit: Cell<f32>,
     /// Scroll position of the current page; reset when the page changes.
-    page_scroll: ScrollHandle,
+    pub(crate) page_scroll: ScrollHandle,
     /// Scroll position of the side menu's list.
     nav_scroll: ScrollHandle,
     /// Scrolling by itself after a click of the wheel button.

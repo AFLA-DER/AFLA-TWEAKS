@@ -171,6 +171,19 @@ pub enum TaskFilter {
     Changed,
 }
 
+impl TaskFilter {
+    pub fn takes(self, task: &Task, originals: &TaskOriginals) -> bool {
+        match self {
+            Self::All => true,
+            Self::On => task.enabled,
+            Self::Off => !task.enabled,
+            Self::Running => task.running,
+            Self::Failed => task.result() == LastResult::Error,
+            Self::Changed => originals.contains_key(&task.path),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskSort {
@@ -209,18 +222,12 @@ pub fn visible(
                 OwnerFilter::All => true,
                 OwnerFilter::Windows => task.windows(),
                 OwnerFilter::Others => !task.windows(),
-            }) && (match view.filter {
-                TaskFilter::All => true,
-                TaskFilter::On => task.enabled,
-                TaskFilter::Off => !task.enabled,
-                TaskFilter::Running => task.running,
-                TaskFilter::Failed => task.result() == LastResult::Error,
-                TaskFilter::Changed => originals.contains_key(&task.path),
-            }) && (search.is_empty()
-                || [&task.path, &task.description, &task.author]
-                    .into_iter()
-                    .chain(&task.actions)
-                    .any(|text| text.to_lowercase().contains(&search)))
+            }) && view.filter.takes(task, originals)
+                && (search.is_empty()
+                    || [&task.path, &task.description, &task.author]
+                        .into_iter()
+                        .chain(&task.actions)
+                        .any(|text| text.to_lowercase().contains(&search)))
         })
         .collect();
     shown.sort_by_cached_key(|at| {

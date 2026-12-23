@@ -132,6 +132,15 @@ impl AflaApp {
             .filter(|item| !setup && !self.shown_on_home(*item, s))
             .map(|item| self.title_item(item, true, ui, tr, s, cx))
             .collect();
+        // The free part of a side moves the window.
+        let drag = |id: &'static str| {
+            div()
+                .id(id)
+                .flex_1()
+                .min_w(size_px(24.))
+                .h_full()
+                .window_control_area(WindowControlArea::Drag)
+        };
 
         h_flex()
             .id("title-bar")
@@ -139,8 +148,7 @@ impl AflaApp {
             .w_full()
             .flex_shrink_0()
             .items_center()
-            .pl(size_px(MENU_MARGIN + 7.))
-            .pr(size_px(MENU_MARGIN))
+            .px(size_px(MENU_MARGIN))
             .bg(p.background)
             // The line under the bar, when the user wants one (Settings ›
             // Appearance); inside the bar's height, so nothing moves.
@@ -168,14 +176,16 @@ impl AflaApp {
                     cx.notify();
                 }),
             )
-            .child(h_flex().gap_1().items_center().children(left))
+            // The two sides are as wide, so the search stands in the middle of
+            // the window (the user's request, 23/12/2026).
             .child(
-                div()
-                    .id("title-drag")
+                h_flex()
                     .flex_1()
-                    .min_w(size_px(24.))
                     .h_full()
-                    .window_control_area(WindowControlArea::Drag),
+                    .pl(size_px(7.))
+                    .items_center()
+                    .child(h_flex().gap_1().items_center().children(left))
+                    .child(drag("title-drag")),
             )
             // On the home page the search box sits in the middle of the page instead.
             .when(
@@ -183,34 +193,39 @@ impl AflaApp {
                 |bar| bar.child(self.render_search_bar(ui, tr, cx)),
             )
             .child(
-                div()
-                    .id("title-drag-right")
-                    .flex_1()
-                    .min_w(size_px(24.))
-                    .h_full()
-                    .window_control_area(WindowControlArea::Drag),
-            )
-            .child(h_flex().gap_1().items_center().children(right))
-            .child(div().w(size_px(8.)))
-            .child(
                 h_flex()
-                    .gap_1()
+                    .flex_1()
+                    .h_full()
                     .items_center()
-                    .child(self.window_button(
-                        "win-min",
-                        IconName::WindowMinimize,
-                        WindowControlArea::Min,
-                        ui,
-                        cx,
-                    ))
-                    .child(self.window_button("win-max", max_icon, WindowControlArea::Max, ui, cx))
-                    .child(self.window_button(
-                        "win-close",
-                        IconName::WindowClose,
-                        WindowControlArea::Close,
-                        ui,
-                        cx,
-                    )),
+                    .child(drag("title-drag-right"))
+                    .child(h_flex().gap_1().items_center().children(right))
+                    .child(div().w(size_px(8.)))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(self.window_button(
+                                "win-min",
+                                IconName::WindowMinimize,
+                                WindowControlArea::Min,
+                                ui,
+                                cx,
+                            ))
+                            .child(self.window_button(
+                                "win-max",
+                                max_icon,
+                                WindowControlArea::Max,
+                                ui,
+                                cx,
+                            ))
+                            .child(self.window_button(
+                                "win-close",
+                                IconName::WindowClose,
+                                WindowControlArea::Close,
+                                ui,
+                                cx,
+                            )),
+                    ),
             )
     }
 

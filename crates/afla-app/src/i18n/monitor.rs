@@ -168,7 +168,7 @@ pub fn quantity(quantity: Quantity) -> Both {
         Quantity::DesignCapacity => ["Capacità da nuova", "Capacity when new"],
         Quantity::Cycles => ["Cicli di ricarica", "Charge cycles"],
         Quantity::Processes => ["Processi", "Processes"],
-        Quantity::Threads => ["Thread dei programmi", "Programs' threads"],
+        Quantity::Threads => ["Thread totali", "Total threads"],
         Quantity::Handles => ["Handle", "Handles"],
         Quantity::CoreTemperature(_) => ["Temperatura core", "Temperature of core"],
         Quantity::CoreUsage(_) => ["Utilizzo thread", "Use of thread"],

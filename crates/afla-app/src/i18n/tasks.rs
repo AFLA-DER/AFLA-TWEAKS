@@ -29,6 +29,7 @@ pub const FILTERS: [Both; 6] = [
     ["Con errori", "With errors"],
     ["Modificate da te", "Changed by you"],
 ];
+pub const HOW_MANY: Both = ["{on} attive su {all}", "{on} on of {all}"];
 /// In the order of `TaskSort`.
 pub const COLUMNS: [Both; 4] = [
     ["NOME", "NAME"],

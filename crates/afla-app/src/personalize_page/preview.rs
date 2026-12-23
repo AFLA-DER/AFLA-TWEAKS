@@ -11,7 +11,10 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{FILES_CARD, PERFORMANCE_CARD, Read, TASKBAR_CARD, WINDOWS_CARD, is_on, laid};
+use super::{
+    BACKGROUND, FILES_CARD, PERFORMANCE_CARD, Read, SELECTION, TASKBAR_CARD, WINDOWS_CARD, is_on,
+    laid,
+};
 use crate::app::AflaApp;
 use crate::i18n::Both;
 use crate::i18n::personalize as text;
@@ -40,6 +43,8 @@ pub struct Look {
     wallpaper: Option<Wallpaper>,
     previews: HashMap<String, Arc<Image>>,
     behind: Hsla,
+    /// The Start menu above the taskbars.
+    start_first: bool,
     at: usize,
     m: Motion,
 }
@@ -73,7 +78,7 @@ impl Look {
                     Place::Number { absent, .. } => {
                         read.switches.get(switch.key)?.clone().ok()?.or(absent)?
                     }
-                    _ => is_on(app, switch).ok()?.into(),
+                    _ => is_on(app, read, switch).ok()?.into(),
                 };
                 Some((switch.key, value))
             })
@@ -100,6 +105,7 @@ impl Look {
             wallpaper: found.cloned(),
             previews: read.previews.clone(),
             behind: found.map_or(hex(0x2B4A6B), |found| color(found.color)),
+            start_first: app.look.start_first.get(),
             at,
             m,
         }
@@ -156,14 +162,24 @@ fn paint(dark: bool) -> Paint {
     }
 }
 
-/// The picture of a card, `None` for the cards that have their own.
+/// The picture of a card.
 pub fn picture(look: &Look, card: &str) -> Option<AnyElement> {
     let (id, name, pictures) = match card {
+        BACKGROUND => ("look-picture-background", text::BACKGROUND, screens(look)),
+        SELECTION => (
+            "look-picture-selection",
+            text::SELECTION,
+            vec![selection(look)],
+        ),
         WINDOWS_CARD => ("look-picture-windows", text::WINDOWS, vec![windows(look)]),
         TASKBAR_CARD => (
             "look-picture-taskbar",
             text::TASKBAR,
-            vec![taskbars(look), start_menu(look)],
+            if look.start_first {
+                vec![start_menu(look), taskbars(look)]
+            } else {
+                vec![taskbars(look), start_menu(look)]
+            },
         ),
         FILES_CARD => ("look-picture-files", text::FILES, vec![files(look)]),
         PERFORMANCE_CARD => (
@@ -384,6 +400,44 @@ fn taskbar(look: &Look, programs: &[Program], apart: bool, main: bool) -> Div {
 }
 
 // ---------------------------------------------------------------- Pictures
+
+/// Each screen with its background and, with more than one, its number.
+fn screens(look: &Look) -> Vec<Div> {
+    let count = look.wallpaper.as_ref().map_or(1, |all| all.screens.len());
+    (0..count.max(1))
+        .map(|index| {
+            let number = (count > 1).then(|| {
+                let name = format!("{} {}", look.word(text::SCREEN), index + 1);
+                div()
+                    .absolute()
+                    .left(size_px(10.))
+                    .top(size_px(10.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(5.))
+                    .bg(black().opacity(0.6))
+                    .child(words(name, 11., white()))
+            });
+            screen(look, index).children(number)
+        })
+        .collect()
+}
+
+/// The rectangle drawn on the desktop.
+fn selection(look: &Look) -> Div {
+    let [fill, border] = look.selection;
+    desktop(look).child(
+        div()
+            .absolute()
+            .left(relative(0.2))
+            .top(relative(0.2))
+            .w(relative(0.6))
+            .h(relative(0.6))
+            .border_1()
+            .border_color(border)
+            .bg(fill.opacity(0.35)),
+    )
+}
 
 /// Windows' look: a window, a notification and the taskbar.
 fn windows(look: &Look) -> Div {
@@ -1011,7 +1065,7 @@ fn animations(look: &Look) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FILES_CARD, PERFORMANCE_CARD, SELECTION, TASKBAR_CARD, WINDOWS_CARD};
+    use super::super::group;
     use super::{HashMap, Look, black, contrast, hex, paint, picture, text};
     use crate::motion::Motion;
 
@@ -1023,6 +1077,7 @@ mod tests {
             wallpaper: None,
             previews: HashMap::new(),
             behind: black(),
+            start_first: false,
             at: 0,
             m: Motion {
                 level: afla_core::settings::AnimationLevel::Off,
@@ -1043,12 +1098,11 @@ mod tests {
     }
 
     #[test]
-    fn every_card_of_switches_has_a_picture() {
+    fn every_part_has_a_picture() {
         let look = look(&[]);
-        for card in [WINDOWS_CARD, TASKBAR_CARD, FILES_CARD, PERFORMANCE_CARD] {
-            assert!(picture(&look, card).is_some(), "{card}");
+        for tab in afla_core::look::LookTab::ALL {
+            assert!(picture(&look, group(tab).0).is_some(), "{tab:?}");
         }
-        assert!(picture(&look, SELECTION).is_none());
         for (key, _) in text::PIC_MOTION {
             assert!(
                 afla_core::look::all().any(|switch| switch.key == key),

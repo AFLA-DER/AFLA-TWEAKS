@@ -149,10 +149,11 @@ pub enum CloseAction {
 #[serde(rename_all = "snake_case")]
 pub enum AnimationLevel {
     /// Like Windows: Full when Windows shows animations, Off when it doesn't.
-    #[default]
     Auto,
     Off,
     Minimal,
+    /// The default since 0.4.0 (the user's choice, 23/12/2026).
+    #[default]
     Full,
 }
 
@@ -643,9 +644,9 @@ pub struct Settings {
     /// Multiplier for every animation: 2.0 plays twice as fast.
     pub animation_speed: f32,
     /// The mouse wheel glides the pages instead of jumping (since 28/11/2026;
-    /// off by default, the user's choice the same evening). Saved under a new
-    /// name: the files of that day hold the old default, on, which the user
-    /// never chose, under the old one; it is ignored.
+    /// off by default that evening, on since 0.4.0: both the user's choices).
+    /// Saved under a new name: the files of that day hold the first default,
+    /// which the user never chose, under the old one; it is ignored.
     #[serde(rename = "smooth_scrolling")]
     pub smooth_scroll: bool,
     /// AFLA TWEAKS starts when the user signs in to Windows (28/11/2026,
@@ -722,6 +723,8 @@ pub struct Settings {
     pub services: crate::services::ServicesView,
     /// Filters and order of the Scheduled tasks page.
     pub tasks: crate::tasks::TasksView,
+    /// The Personalization page: its part and the preview (since 0.4.0).
+    pub look: crate::look::LookView,
     /// What the Power page shows.
     pub power: crate::power::PowerView,
     /// Tab, log and filters of the Diagnostics page.
@@ -757,7 +760,7 @@ impl Default for Settings {
             mode: UiMode::default(),
             animations: AnimationLevel::default(),
             animation_speed: 1.0,
-            smooth_scroll: false,
+            smooth_scroll: true,
             start_with_windows: false,
             start_in_background: true,
             start_page: StartPage::default(),
@@ -793,6 +796,7 @@ impl Default for Settings {
             programs: ProgramsView::default(),
             services: Default::default(),
             tasks: Default::default(),
+            look: Default::default(),
             power: Default::default(),
             diagnostics: Default::default(),
             storage: Default::default(),
@@ -956,10 +960,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn smooth_scrolling_starts_off_and_the_old_saved_default_is_ignored() {
-        assert!(!Settings::default().smooth_scroll);
-        assert!(!Settings::from_json(r#"{"smooth_scroll": true}"#).smooth_scroll);
-        assert!(Settings::from_json(r#"{"smooth_scrolling": true}"#).smooth_scroll);
+    fn smooth_scrolling_starts_on_and_the_old_saved_default_is_ignored() {
+        assert!(Settings::default().smooth_scroll);
+        assert!(Settings::from_json(r#"{"smooth_scroll": false}"#).smooth_scroll);
+        assert!(!Settings::from_json(r#"{"smooth_scrolling": false}"#).smooth_scroll);
     }
 
     #[test]
@@ -1047,6 +1051,10 @@ mod tests {
                 tab: crate::events::DiagnosticsTab::Events,
                 grouped: true,
                 ..Default::default()
+            },
+            look: crate::look::LookView {
+                tab: crate::look::LookTab::Files,
+                no_preview: true,
             },
             tasks: crate::tasks::TasksView {
                 filter: crate::tasks::TaskFilter::Failed,
@@ -1373,7 +1381,7 @@ mod size_and_motion_tests {
 
     #[test]
     fn automatic_animations_follow_windows() {
-        assert_eq!(Settings::default().animations, AnimationLevel::Auto);
+        assert_eq!(Settings::default().animations, AnimationLevel::Full);
         assert_eq!(AnimationLevel::Auto.resolve(true), AnimationLevel::Full);
         assert_eq!(AnimationLevel::Auto.resolve(false), AnimationLevel::Off);
         assert_eq!(

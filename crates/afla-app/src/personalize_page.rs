@@ -2,14 +2,21 @@
 //! Windows and File Explorer look, and Windows' visual effects. All of the
 //! user's own, so the window changes it by itself; what was there goes in the
 //! originals first. Switches that are optimizations keep the Tweak page's way.
+//!
+//! Each part has its tab, with the options on the left and a picture of
+//! Windows on the right (the user's request, 23/12/2026). The picture shows
+//! what the choice under the mouse would do; after a click it changes first
+//! and Windows follows.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use afla_core::log::LogTag;
 use afla_core::look::{
-    COLORS, EFFECTS_CHOICE, FILES, Fit, PERFORMANCE, Part, Place, Rgb, SUGGESTED_ON, Screen,
-    Switch, TASKBAR, WINDOWS, Wallpaper,
+    COLORS, EFFECTS_CHOICE, FILES, Fit, LookTab, PERFORMANCE, Part, Place, Rgb, SUGGESTED_ON,
+    Screen, Switch, TASKBAR, WINDOWS, Wallpaper,
 };
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{Settings, UiMode};
@@ -26,7 +33,7 @@ use crate::i18n::personalize as text;
 use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::settings_store::{self, change_with_original};
-use crate::switch::switch;
+use crate::switch::{Switches, switch};
 use crate::widgets::*;
 
 /// The page's cards that can be put back, as the originals name them.
@@ -39,7 +46,14 @@ const PERFORMANCE_CARD: &str = "look/performance/";
 
 /// The width in pixels of a background's preview.
 const PREVIEW: u32 = 960;
+/// How long the picture shows a change before Windows makes it.
+const PICTURE_FIRST: Duration = Duration::from_millis(250);
+/// Each of the two columns has at least this room, or there is only one.
+const COLUMN_MIN_WIDTH: f32 = 420.;
+/// Both columns together.
+const COLUMNS_MAX_WIDTH: f32 = 1500.;
 
+#[derive(Clone)]
 struct Read {
     wallpaper: Result<Wallpaper, String>,
     /// The small copy of each screen's picture, by its path.
@@ -48,9 +62,60 @@ struct Read {
     selection: [Option<Rgb>; 2],
     /// Windows' accent color, for the pictures.
     accent: Option<Rgb>,
-    /// The value of each one that isn't an optimization; none: missing.
+    /// The value of each one that isn't an optimization; none: missing. One
+    /// that is, only while a click on it waits for Windows.
     switches: HashMap<&'static str, Result<Option<u32>, String>>,
     originals: Originals,
+}
+
+/// A change to show, made or only under the mouse.
+#[derive(Clone)]
+enum Shown {
+    /// The values of switches and choices, by key.
+    Values(Vec<(&'static str, u32)>),
+    Fit(Fit),
+    Behind(Rgb),
+    /// The screens' names and the picture they get.
+    Picture(Vec<String>, String),
+    Selection(Vec<(Part, Rgb)>),
+}
+
+impl Shown {
+    fn one(switch: &Switch, on: bool) -> Self {
+        Self::Values(vec![(switch.key, switch.value(on))])
+    }
+
+    fn put(&self, read: &mut Read) {
+        match self {
+            Self::Values(values) => {
+                for (key, value) in values {
+                    read.switches.insert(key, Ok(Some(*value)));
+                }
+            }
+            Self::Selection(colors) => {
+                for (part, color) in colors {
+                    read.selection[*part as usize] = Some(*color);
+                }
+            }
+            Self::Fit(fit) => {
+                if let Ok(found) = &mut read.wallpaper {
+                    found.fit = *fit;
+                }
+            }
+            Self::Behind(color) => {
+                if let Ok(found) = &mut read.wallpaper {
+                    found.color = *color;
+                }
+            }
+            Self::Picture(names, picture) => {
+                for screen in read.wallpaper.iter_mut().flat_map(|all| &mut all.screens) {
+                    if names.contains(&screen.id) {
+                        screen.picture.clone_from(picture);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The page's state while the app runs.
@@ -60,6 +125,42 @@ pub struct LookState {
     /// Asked to read it since the page opened.
     pub asked: bool,
     busy: bool,
+    /// The color under the mouse: which one, and what it would do.
+    over: Option<(ElementId, Shown)>,
+    /// The switch clicked last, until the mouse leaves it: the picture shows
+    /// what was chosen, not what another click would do.
+    clicked: Option<String>,
+    /// The mouse was last on an option of the Start menu: its picture comes
+    /// before the taskbar's, so it is in view in a small window too.
+    start_first: Cell<bool>,
+}
+
+impl LookState {
+    /// Shows a change in the page before Windows makes it; false while another
+    /// one is being made.
+    fn show_first(&mut self, shown: &Shown) -> bool {
+        if std::mem::replace(&mut self.busy, true) {
+            return false;
+        }
+        self.over = None;
+        if let Some(read) = &mut self.read {
+            shown.put(read);
+        }
+        true
+    }
+}
+
+/// The part of the page behind a tab: its key in the originals, its title and
+/// its switches.
+fn group(tab: LookTab) -> (&'static str, crate::i18n::Both, &'static [Switch]) {
+    match tab {
+        LookTab::Background => (BACKGROUND, text::BACKGROUND, &[]),
+        LookTab::Selection => (SELECTION, text::SELECTION, &[]),
+        LookTab::Windows => (WINDOWS_CARD, text::WINDOWS, &WINDOWS),
+        LookTab::Taskbar => (TASKBAR_CARD, text::TASKBAR, &TASKBAR),
+        LookTab::Files => (FILES_CARD, text::FILES, &FILES),
+        LookTab::Performance => (PERFORMANCE_CARD, text::PERFORMANCE, &PERFORMANCE),
+    }
 }
 
 /// The colors typed: fill and border.
@@ -153,37 +254,44 @@ fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
+/// Makes a change: `shown` in the page at once, then `job` in Windows.
 fn change(
     app: &mut AflaApp,
+    shown: Option<Shown>,
     job: impl FnOnce() -> Result<(), String> + Send + 'static,
     done: Option<String>,
     log: String,
     cx: &mut Context<AflaApp>,
 ) {
-    if !std::mem::replace(&mut app.look.busy, true) {
+    let wait = shown.is_some();
+    if app
+        .look
+        .show_first(&shown.unwrap_or(Shown::Values(Vec::new())))
+    {
+        let job = move || {
+            if wait {
+                std::thread::sleep(PICTURE_FIRST);
+            }
+            job()
+        };
         in_background(job, done, log, |this, cx| reload(this, cx), cx);
     }
 }
 
 /// Whether a switch is on now.
-fn is_on(app: &AflaApp, switch: &Switch) -> Result<bool, String> {
-    let missing = || Err(String::new());
-    match switch.place {
+fn is_on(app: &AflaApp, read: &Read, switch: &Switch) -> Result<bool, String> {
+    if let Some(value) = read.switches.get(switch.key) {
+        return value.clone().map(|value| switch.is_on(value));
+    }
+    let state = match switch.place {
         Place::Tweak { id, applied } => app
             .tweaks
             .iter()
             .find(|(found, _)| *found == id)
-            .map_or_else(missing, |(_, state)| {
-                state.clone().map(|state| state == applied)
-            }),
-        _ => app
-            .look
-            .read
-            .as_ref()
-            .and_then(|read| read.switches.get(switch.key).cloned())
-            .unwrap_or_else(|| Err(String::new()))
-            .map(|value| switch.is_on(value)),
-    }
+            .map(|(_, state)| state.clone().map(|state| state == applied)),
+        _ => None,
+    };
+    state.unwrap_or_else(|| Err(String::new()))
 }
 
 /// Writes a switch that isn't an optimization, its original saved first.
@@ -213,8 +321,25 @@ fn set_tweak(app: &mut AflaApp, switch: &Switch, on: bool, cx: &mut Context<Afla
 }
 
 fn set(app: &mut AflaApp, card: &'static str, switch: Switch, on: bool, cx: &mut Context<AflaApp>) {
+    let shown = Shown::one(&switch, on);
+    app.look.clicked = Some(format!("{card}{}", switch.key));
     if matches!(switch.place, Place::Tweak { .. }) {
-        return set_tweak(app, &switch, on, cx);
+        if app.look.show_first(&shown) {
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PICTURE_FIRST).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.look.busy = false;
+                    // From here on the switch says what Windows says.
+                    if let Some(read) = &mut this.look.read {
+                        read.switches.remove(switch.key);
+                    }
+                    set_tweak(this, &switch, on, cx);
+                });
+            })
+            .detach();
+        }
+        return;
     }
     let at = crate::i18n::at(cx);
     let log = format!(
@@ -230,7 +355,7 @@ fn set(app: &mut AflaApp, card: &'static str, switch: Switch, on: bool, cx: &mut
         afla_system::look::refresh();
         Ok(())
     };
-    change(app, job, None, log, cx);
+    change(app, Some(shown), job, None, log, cx);
 }
 
 /// Changes one with more than two values.
@@ -250,18 +375,36 @@ fn set_number(
         afla_system::look::refresh();
         Ok(())
     };
-    change(app, job, None, log, cx);
+    let shown = Shown::Values(vec![(switch.key, value)]);
+    change(app, Some(shown), job, None, log, cx);
+}
+
+fn suggested(switch: &Switch) -> bool {
+    SUGGESTED_ON.contains(&switch.key)
+}
+
+/// Every effect as suggested, for the picture.
+fn all_suggested() -> Shown {
+    let values = PERFORMANCE
+        .iter()
+        .map(|switch| (switch.key, switch.value(suggested(switch))));
+    Shown::Values(values.collect())
 }
 
 /// Every effect as suggested.
 fn use_suggested(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
-    let suggested = |switch: &Switch| SUGGESTED_ON.contains(&switch.key);
-    for switch in &PERFORMANCE {
-        if matches!(switch.place, Place::Tweak { .. })
-            && is_on(app, switch) == Ok(!suggested(switch))
-        {
-            set_tweak(app, switch, suggested(switch), cx);
-        }
+    let Some(read) = app.look.read.as_ref().filter(|_| !app.look.busy) else {
+        return;
+    };
+    let tweaks: Vec<&Switch> = PERFORMANCE
+        .iter()
+        .filter(|switch| {
+            matches!(switch.place, Place::Tweak { .. })
+                && is_on(app, read, switch) == Ok(!suggested(switch))
+        })
+        .collect();
+    for switch in tweaks {
+        set_tweak(app, switch, suggested(switch), cx);
     }
     let done = text::SUGGESTED_DONE[crate::i18n::at(cx)].to_string();
     let log = done.clone();
@@ -285,11 +428,12 @@ fn use_suggested(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         afla_system::look::refresh();
         result
     };
-    change(app, job, Some(done), log, cx);
+    change(app, Some(all_suggested()), job, Some(done), log, cx);
 }
 
 fn set_selection(app: &mut AflaApp, colors: &[(Part, Rgb)], cx: &mut Context<AflaApp>) {
     let colors = colors.to_vec();
+    let shown = Shown::Selection(colors.clone());
     let names: Vec<String> = colors.iter().map(|(_, color)| color.hex()).collect();
     let log = format!(
         "{}: {}",
@@ -308,7 +452,7 @@ fn set_selection(app: &mut AflaApp, colors: &[(Part, Rgb)], cx: &mut Context<Afl
         }
         Ok(())
     };
-    change(app, job, None, log, cx);
+    change(app, Some(shown), job, None, log, cx);
 }
 
 /// A picture for these screens; empty: only the color.
@@ -320,6 +464,8 @@ fn set_picture(
 ) {
     let done = text::PICTURE_DONE[crate::i18n::at(cx)].to_string();
     let log = done.clone();
+    let names = screens.iter().map(|screen| screen.id.clone()).collect();
+    let shown = Shown::Picture(names, picture.clone());
     let job = move || {
         for screen in screens {
             change_with_original(
@@ -331,7 +477,7 @@ fn set_picture(
         }
         Ok(())
     };
-    change(app, job, Some(done), log, cx);
+    change(app, Some(shown), job, Some(done), log, cx);
 }
 
 fn choose_picture(screens: Vec<Screen>, cx: &mut Context<AflaApp>) {
@@ -348,13 +494,24 @@ fn choose_picture(screens: Vec<Screen>, cx: &mut Context<AflaApp>) {
         let Some(path) = paths.into_iter().next() else {
             return;
         };
+        // Its small copy first, so the page shows it before Windows does.
+        let path = path.display().to_string();
+        let file = path.clone();
+        let small = cx.background_executor().spawn(async move {
+            crate::profile::image_size(std::path::Path::new(&file))?;
+            Some(preview(&file))
+        });
+        let small = small.await;
         let _ = this.update(cx, |this, cx| {
             // Windows takes any file here and shows black for what isn't one.
-            if crate::profile::image_size(&path).is_none() {
+            let Some(small) = small else {
                 let text = crate::i18n::tr(cx).image_not_supported;
                 return settings_store::set_failure_in(cx, LogTag::Windows, text.to_string());
+            };
+            if let Some((read, small)) = this.look.read.as_mut().zip(small) {
+                read.previews.insert(path.clone(), small);
             }
-            set_picture(this, screens, path.display().to_string(), cx);
+            set_picture(this, screens, path, cx);
         });
     })
     .detach();
@@ -369,6 +526,10 @@ fn set_background(
     cx: &mut Context<AflaApp>,
 ) {
     let log = text::PICTURE_DONE[crate::i18n::at(cx)].to_string();
+    let shown = match (what, Fit::of(now as i32)) {
+        ("fit", Some(fit)) => Shown::Fit(fit),
+        _ => Shown::Behind(Rgb::from_colorref(now)),
+    };
     let job = move || {
         change_with_original(
             &format!("{BACKGROUND}{what}"),
@@ -377,7 +538,7 @@ fn set_background(
             || put_background(what, now),
         )
     };
-    change(app, job, None, log, cx);
+    change(app, Some(shown), job, None, log, cx);
 }
 
 fn put_background(what: &str, value: u32) -> Result<(), String> {
@@ -494,7 +655,7 @@ fn restore(
         afla_system::look::refresh();
         result
     };
-    change(app, job, Some(done), log, cx);
+    change(app, None, job, Some(done), log, cx);
 }
 
 /// The optimizations among these switches that the app turned on.
@@ -521,36 +682,104 @@ pub fn render(
     }
     let p = ui.p;
     let at = s.language as usize;
-    let info = Page::Personalize.info(s.language, s.mode);
-    let mut blocks = vec![page_header(info.title, text::SUBTITLE[at], &p).into_any_element()];
-    let Some(read) = &app.look.read else {
-        blocks.push(
-            card(&p)
-                .child(body_text(text::READING[at], &p))
-                .into_any_element(),
-        );
-        return page("personalize", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
-    };
-    blocks.push(background_card(read, ui, at, cx).into_any_element());
-    blocks.push(selection_card(app, read, window, ui, at, cx).into_any_element());
-    let look = preview::Look::new(app, read, at, ui.m);
-    for (name, title, switches) in [
-        (WINDOWS_CARD, text::WINDOWS[at], &WINDOWS[..]),
-        (TASKBAR_CARD, text::TASKBAR[at], &TASKBAR[..]),
-        (FILES_CARD, text::FILES[at], &FILES[..]),
-        (PERFORMANCE_CARD, text::PERFORMANCE[at], &PERFORMANCE[..]),
-    ] {
-        blocks.push(
-            switches_card(app, read, (name, title, switches), &look, ui, s, cx).into_any_element(),
-        );
+    // Development builds only: AFLA_DEV_LOOK_TAB=<0-5> opens that part.
+    let tab = crate::app::dev_env("AFLA_DEV_LOOK_TAB")
+        .and_then(|place| LookTab::ALL.get(place.parse::<usize>().ok()?).copied())
+        .unwrap_or(s.look.tab);
+    let (name, title, switches) = group(tab);
+    let left = |key: &String| !cx.global::<Switches>().hover.is(key);
+    if app.look.clicked.as_ref().is_some_and(left) {
+        app.look.clicked = None;
     }
+    let info = Page::Personalize.info(s.language, s.mode);
+    let pictures = !s.look.no_preview;
+    let head = h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_center()
+        .child(
+            page_header(info.title, text::SUBTITLE[at], &p)
+                .flex_1()
+                .min_w(size_px(240.)),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(div().text_sm().child(text::PREVIEW[at]))
+                .child(switch(
+                    "look-preview",
+                    pictures,
+                    move |_, _, cx| settings_store::save_view(cx, |s| s.look.no_preview = pictures),
+                    ui,
+                    cx,
+                )),
+        );
+    let this = cx.entity().downgrade();
+    let tabs = segmented(
+        "look-tabs",
+        LookTab::ALL
+            .into_iter()
+            .zip(text::TABS)
+            .map(|(tab, name)| (tab, name[at].into()))
+            .collect(),
+        tab,
+        ui,
+        cx,
+        move |tab, cx| {
+            settings_store::save_view(cx, |s| s.look.tab = tab);
+            // Each part starts from its top.
+            let _ = this.update(cx, |this, _| this.page_scroll = ScrollHandle::new());
+        },
+    );
+    let head = vec![
+        head.into_any_element(),
+        h_flex().child(tabs).into_any_element(),
+    ];
+    let Some(read) = &app.look.read else {
+        let reading = card(&p).child(body_text(text::READING[at], &p));
+        let blocks = vec![reading.into_any_element()];
+        let width = Some(PAGE_MAX_WIDTH);
+        return page_with_head("personalize", width, head, blocks, &ui.scroll, &p, cx);
+    };
+    let preview = pictures.then(|| {
+        let mut seen = None;
+        if let Some(shown) = under_mouse(app, read, tab, cx) {
+            if let (LookTab::Taskbar, Shown::Values(values)) = (tab, &shown) {
+                let start = values.iter().any(|(key, _)| key.starts_with("start_"));
+                app.look.start_first.set(start);
+            }
+            shown.put(seen.insert(read.clone()));
+        }
+        let look = preview::Look::new(app, seen.as_ref().unwrap_or(read), at, ui.m);
+        card(&p)
+            .child(section_title(text::PREVIEW[at]))
+            .child(note(text::PREVIEW_TEXT[at], &p))
+            .children(preview::picture(&look, name))
+            .when(tab == LookTab::Performance, |panel| {
+                panel.child(note(text::PIC_UNSEEN[at], &p))
+            })
+            .into_any_element()
+    });
+    let mut blocks = vec![
+        match tab {
+            LookTab::Background => background_card(read, ui, at, cx),
+            LookTab::Selection => selection_card(app, read, window, ui, at, cx),
+            _ => switches_card(app, read, (name, title[at], switches), ui, s, cx),
+        }
+        .into_any_element(),
+    ];
     blocks.push(
         h_flex()
             .flex_wrap()
             .gap_4()
             .items_center()
             .justify_between()
-            .child(body_text(text::WINDOWS_SETTINGS[at], &p))
+            .child(
+                body_text(text::WINDOWS_SETTINGS[at], &p)
+                    .flex_1()
+                    .min_w(size_px(240.)),
+            )
             .child(small_button(
                 "look-windows",
                 text::OPEN_WINDOWS[at],
@@ -562,7 +791,94 @@ pub fn render(
             ))
             .into_any_element(),
     );
-    page("personalize", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+    let (columns, measure) = fitting_columns("look-columns", 2, COLUMN_MIN_WIDTH, cx);
+    let content = match preview {
+        // The picture stays in view while the options scroll.
+        Some(preview) if columns == 2 => v_flex()
+            .size_full()
+            .max_w(size_px(COLUMNS_MAX_WIDTH))
+            .mx_auto()
+            .child(v_flex().px_7().pt_7().pb_4().gap_4().children(head))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(div().flex_1().min_w_0().h_full().child(page(
+                        "personalize",
+                        None,
+                        blocks,
+                        &ui.scroll,
+                    )))
+                    .child(
+                        div()
+                            .id("look-preview-column")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .py_7()
+                            .pr_7()
+                            .child(preview),
+                    ),
+            )
+            .into_any_element(),
+        preview => {
+            blocks.splice(0..0, preview);
+            let width = Some(PAGE_MAX_WIDTH);
+            page_with_head("personalize", width, head, blocks, &ui.scroll, &p, cx)
+        }
+    };
+    div()
+        .relative()
+        .size_full()
+        .child(content)
+        .child(measure)
+        .into_any_element()
+}
+
+/// What a click on the element under the mouse would change.
+fn under_mouse(app: &AflaApp, read: &Read, tab: LookTab, cx: &App) -> Option<Shown> {
+    if app.look.busy {
+        return None;
+    }
+    if let Some((_, shown)) = &app.look.over {
+        return Some(shown.clone());
+    }
+    let (card, _, switches) = group(tab);
+    let lit = |id: &str, count: usize| (0..count).find(|n| app.hover.is(&format!("{id}-{n}")));
+    if tab == LookTab::Background {
+        return lit("look-fit", Fit::ALL.len()).map(|place| Shown::Fit(Fit::ALL[place]));
+    }
+    if tab == LookTab::Performance && app.hover.is("look-suggested") {
+        return Some(all_suggested());
+    }
+    let hover = &cx.global::<Switches>().hover;
+    switches.iter().find_map(|one| {
+        if let Place::Number { values, .. } = one.place {
+            return lit(one.key, values.len())
+                .map(|place| Shown::Values(vec![(one.key, values[place])]));
+        }
+        let key = format!("{card}{}", one.key);
+        if !hover.is(&key) || app.look.clicked.as_ref() == Some(&key) {
+            return None;
+        }
+        Some(Shown::one(one, !is_on(app, read, one).ok()?))
+    })
+}
+
+fn note(text: impl Into<SharedString>, p: &crate::theme::Palette) -> Div {
+    div().text_xs().text_color(p.dim).child(text.into())
+}
+
+/// The name of an option and what it does (empty: the name says it all), on as
+/// many lines as they need.
+fn about(title: &'static str, more: String, p: &crate::theme::Palette) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .when(!more.is_empty(), |column| column.child(note(more, p)))
 }
 
 /// A card's title, with "Put it back" once the app changed something in it.
@@ -645,22 +961,6 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
         grid = grid.child(
             v_flex()
                 .gap_3()
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(size_px(170.))
-                        .rounded(px(R_TILE))
-                        .overflow_hidden()
-                        .border_1()
-                        .border_color(p.border)
-                        .bg(rgb(found.color.number()))
-                        .children(
-                            read.previews
-                                .get(&screen.picture)
-                                .map(|image| laid(image.clone(), screen, found)),
-                        ),
-                )
                 .child(row_text(
                     format!(
                         "{} {} · {} × {}",
@@ -727,6 +1027,7 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
         "look-back",
         &[&[black], &COLORS[..]].concat(),
         Some(before),
+        Shown::Behind,
         move |this, color, cx| {
             set_background(this, "color", before.colorref(), color.colorref(), cx)
         },
@@ -765,11 +1066,13 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
         .child(div().text_sm().text_color(p.dim).child(text::LIVE[at]))
 }
 
-/// Round colors to click, a ring around the one in use.
+/// Round colors to click, a ring around the one in use; `shown`: what the
+/// picture shows with the mouse on one.
 fn swatches(
     id: &'static str,
     colors: &[Rgb],
     now: Option<Rgb>,
+    shown: impl Fn(Rgb) -> Shown + Clone + 'static,
     choose: impl Fn(&mut AflaApp, Rgb, &mut Context<AflaApp>) + Clone + 'static,
     p: &crate::theme::Palette,
     cx: &mut Context<AflaApp>,
@@ -778,7 +1081,7 @@ fn swatches(
         .flex_wrap()
         .gap_2()
         .children(colors.iter().enumerate().map(|(index, &color)| {
-            let choose = choose.clone();
+            let (shown, choose) = (shown.clone(), choose.clone());
             div()
                 .id((id, index))
                 .role(Role::Button)
@@ -794,6 +1097,15 @@ fn swatches(
                 })
                 .cursor_pointer()
                 .hover(|ring| ring.border_color(p.border_strong))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    let key = ElementId::from((id, index));
+                    if *over {
+                        this.look.over = Some((key, shown(color)));
+                    } else if this.look.over.as_ref().is_some_and(|(lit, _)| *lit == key) {
+                        this.look.over = None;
+                    }
+                    cx.notify();
+                }))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, color, cx)))
                 .child(
                     div()
@@ -838,23 +1150,24 @@ fn selection_card(
                 ))),
         );
     }
+    let both = |color: Rgb| {
+        // Windows' own blue has its own darker border.
+        let edge = if color == Part::Fill.default() {
+            Part::Border.default()
+        } else {
+            color
+        };
+        [(Part::Fill, color), (Part::Border, edge)]
+    };
     let colors = swatches(
         "look-selection",
         &COLORS,
         Some(fill),
-        |this, color, cx| {
-            // Windows' own blue has its own darker border.
-            let edge = if color == Part::Fill.default() {
-                Part::Border.default()
-            } else {
-                color
-            };
-            set_selection(this, &[(Part::Fill, color), (Part::Border, edge)], cx)
-        },
+        move |color| Shown::Selection(both(color).into()),
+        move |this, color, cx| set_selection(this, &both(color), cx),
         &p,
         cx,
     );
-    let fill_color: Hsla = rgb(fill.number()).into();
     let windows = Part::BOTH.map(|part| (part, part.default()));
     let as_windows = (windows != [(Part::Fill, fill), (Part::Border, border)]).then(|| {
         small_button(
@@ -870,29 +1183,8 @@ fn selection_card(
     card(&p)
         .child(head(read, (SELECTION, text::SELECTION[at], &[]), ui, at, cx).children(as_windows))
         .child(body_text(text::SELECTION_TEXT[at], &p))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_5()
-                .items_center()
-                .child(
-                    div()
-                        .w(size_px(220.))
-                        .h(size_px(110.))
-                        .flex_shrink_0()
-                        .border_1()
-                        .border_color(rgb(border.number()))
-                        .bg(fill_color.opacity(0.35)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(size_px(280.))
-                        .gap_4()
-                        .child(colors)
-                        .child(fields),
-                ),
-        )
+        .child(colors)
+        .child(fields)
         .when(fill.too_light(), |panel| {
             panel.child(body_text(text::TOO_LIGHT[at], &p))
         })
@@ -902,7 +1194,6 @@ fn switches_card(
     app: &AflaApp,
     read: &Read,
     group: (&'static str, &'static str, &'static [Switch]),
-    look: &preview::Look,
     ui: &Ui,
     s: Settings,
     cx: &mut Context<AflaApp>,
@@ -911,13 +1202,13 @@ fn switches_card(
     let at = s.language as usize;
     let (name, _, switches) = group;
     let mut grid = fitting_grid(name, 2, 360., cx).gap_x_8();
-    let mut choices = v_flex();
+    let mut choices = Vec::new();
     for &one in switches {
         if let Place::Number { values, absent, .. } = one.place {
-            choices = choices.child(number_row(read, name, one, (values, absent), ui, at, cx));
+            choices.push(number_row(read, name, one, (values, absent), ui, at, cx));
             continue;
         }
-        let state = is_on(app, &one);
+        let state = is_on(app, read, &one);
         let [title, more] = text::switch(one.key).map(|both| both[at]);
         // An administrator's change, like on the Tweak page.
         let locked =
@@ -935,7 +1226,7 @@ fn switches_card(
                 .items_center()
                 .border_t_1()
                 .border_color(p.border)
-                .child(row_text(title, more, &p))
+                .child(about(title, more, &p))
                 .when(!locked, |row| {
                     row.children(state.ok().map(|on| {
                         switch(
@@ -951,12 +1242,12 @@ fn switches_card(
     }
     let mut panel = card(&p).child(head(read, group, ui, at, cx));
     if name == PERFORMANCE_CARD {
-        let suggested = switches
+        let as_suggested = switches
             .iter()
-            .all(|switch| is_on(app, switch) == Ok(SUGGESTED_ON.contains(&switch.key)));
+            .all(|switch| is_on(app, read, switch) == Ok(suggested(switch)));
         panel = panel
             .child(body_text(text::PERFORMANCE_TEXT[at], &p))
-            .child(h_flex().child(if suggested {
+            .child(h_flex().child(if as_suggested {
                 badge(text::SUGGESTED_NOW[at], Tone::Success, &p).into_any_element()
             } else {
                 button(
@@ -990,16 +1281,9 @@ fn switches_card(
         );
     }
     panel
-        .children(preview::picture(look, name))
-        .when(name == PERFORMANCE_CARD, |panel| {
-            panel.child(
-                div()
-                    .text_xs()
-                    .text_color(p.dim)
-                    .child(text::PIC_UNSEEN[at]),
-            )
+        .when(!choices.is_empty(), |panel| {
+            panel.child(v_flex().children(choices))
         })
-        .child(choices)
         .child(grid)
 }
 
@@ -1025,7 +1309,7 @@ fn number_row(
         .border_t_1()
         .border_color(p.border);
     let Some(Ok(value)) = read.switches.get(one.key) else {
-        return row.child(row_text(title, text::NOT_READ[at].to_string(), &p));
+        return row.child(about(title, text::NOT_READ[at].to_string(), &p));
     };
     let options = values
         .iter()
@@ -1033,7 +1317,8 @@ fn number_row(
         .map(|(value, label)| (Some(*value), label[at].into()))
         .collect();
     let app = cx.entity();
-    row.child(row_text(title, more.to_string(), &p))
+    // Its own line for the choices when they leave the name too little room.
+    row.child(about(title, more.to_string(), &p).min_w(size_px(230.)))
         .child(segmented(
             one.key,
             options,

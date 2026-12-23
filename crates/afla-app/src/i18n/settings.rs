@@ -265,6 +265,42 @@ pub const DESKTOP_TICK: Both = [
     "Crea un collegamento sul desktop",
     "Create a desktop shortcut",
 ];
+
+// Why "Apply" has nothing to do on the Optimization page.
+pub const NOTHING_LEFT: Both = [
+    "Fino a questo livello sono già attive.",
+    "Up to this level they are already on.",
+];
+pub const NOTHING_BY_HAND: Both = [
+    "Restano solo quelle che hai spento tu.",
+    "Only those you turned off yourself are left.",
+];
+
+// The explanation level in the first-run setup.
+pub const WELCOME_EXPLAIN: Both = [
+    "Quanto vuoi che l'app ti spieghi? Cambi quando vuoi in Impostazioni › Accessibilità.",
+    "How much should the app explain? Change it any time in Settings › Accessibility.",
+];
+/// In the order of `ExplainLevel::ALL`.
+pub const EXPLAIN_LEVELS: [Both; 3] = [
+    [
+        "Parole facili, adatte a chi non è pratico di PC.",
+        "Easy words, for those who are not used to PCs.",
+    ],
+    [
+        "Cosa fa ogni cosa e cosa cambia per te.",
+        "What each thing does and what changes for you.",
+    ],
+    [
+        "Anche come funziona: chiavi del registro, servizi e comandi.",
+        "How it works too: registry keys, services and commands.",
+    ],
+];
+
+// The installer's legal notice, closed until asked for.
+pub const LEGAL_READ: Both = ["Leggi l'avviso legale", "Read the legal notice"];
+pub const LEGAL_HIDE: Both = ["Nascondi l'avviso legale", "Hide the legal notice"];
+
 pub const DESKTOP_CREATE: Both = ["Crea collegamento sul desktop", "Create a desktop shortcut"];
 pub const DESKTOP_LINK: Both = ["Collegamento sul desktop", "Desktop shortcut"];
 pub const DESKTOP_LINK_TEXT: Both = [

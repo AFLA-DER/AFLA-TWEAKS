@@ -3,7 +3,9 @@
 //! at once, so the app behind the panel shows it; "Skip" keeps the choices made
 //! so far. It is not shown again once finished or skipped (`welcome.json`).
 
-use afla_core::settings::{Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode};
+use afla_core::settings::{
+    ExplainLevel, Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode,
+};
 use afla_core::updates::UpdateMode;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -13,6 +15,7 @@ use gpui_kit::*;
 use super::{AflaApp, TITLE_BAR_HEIGHT};
 use crate::assets::DISCORD_ICON;
 use crate::i18n::Tr;
+use crate::i18n::settings as texts;
 use crate::links;
 use crate::pages::Page;
 use crate::profile;
@@ -28,6 +31,7 @@ use crate::widgets::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WelcomeStep {
     Language,
+    Explain,
     Theme,
     Menu,
     Profile,
@@ -40,8 +44,10 @@ pub(crate) enum WelcomeStep {
 impl WelcomeStep {
     /// The user's order (27/11/2026): the theme comes before the profile, so the
     /// picture is seen on the background it will have.
-    const ALL: [WelcomeStep; 8] = [
+    /// The explanation level comes first, so the next steps already follow it.
+    const ALL: [WelcomeStep; 9] = [
         WelcomeStep::Language,
+        WelcomeStep::Explain,
         WelcomeStep::Theme,
         WelcomeStep::Menu,
         WelcomeStep::Profile,
@@ -66,6 +72,7 @@ impl WelcomeStep {
     fn id(self) -> &'static str {
         match self {
             WelcomeStep::Language => "language",
+            WelcomeStep::Explain => "explain",
             WelcomeStep::Profile => "profile",
             WelcomeStep::Theme => "theme",
             WelcomeStep::Mode => "mode",
@@ -87,6 +94,7 @@ impl WelcomeStep {
     fn title(self, tr: &'static Tr) -> &'static str {
         match self {
             WelcomeStep::Language => tr.welcome_title,
+            WelcomeStep::Explain => tr.explain_title,
             WelcomeStep::Profile => tr.welcome_profile_title,
             WelcomeStep::Theme => tr.welcome_theme_title,
             WelcomeStep::Mode => tr.welcome_mode_title,
@@ -100,6 +108,7 @@ impl WelcomeStep {
     fn text(self, tr: &'static Tr) -> &'static str {
         match self {
             WelcomeStep::Language => tr.welcome_language_text,
+            WelcomeStep::Explain => texts::WELCOME_EXPLAIN[tr.at()],
             WelcomeStep::Profile => tr.welcome_profile_text,
             WelcomeStep::Theme => tr.welcome_theme_text,
             WelcomeStep::Mode => tr.welcome_mode_text,
@@ -258,6 +267,7 @@ impl AflaApp {
 
         let body = match step {
             WelcomeStep::Language => language_step(ui, s, cx).into_any_element(),
+            WelcomeStep::Explain => explain_step(ui, tr, s, cx).into_any_element(),
             WelcomeStep::Profile => match self.profile_draft.clone() {
                 Some(look) => h_flex()
                     .w_full()
@@ -583,6 +593,26 @@ fn menu_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -
         )
 }
 
+/// How much the app explains, each level with what it says.
+fn explain_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let icons = [
+        IconName::FaceSlightlySmiling,
+        IconName::BookOpen,
+        IconName::Terminal,
+    ];
+    v_flex().gap_4().children(
+        ExplainLevel::ALL
+            .into_iter()
+            .zip(icons)
+            .map(|(level, icon)| {
+                let at = level as usize;
+                let (title, about) = (tr.explain_levels[at], texts::EXPLAIN_LEVELS[at][tr.at()]);
+                let choose = move |s: &mut Settings| s.explain = level;
+                wide_choice(icon, title, about, s.explain == level, choose, ui, cx)
+            }),
+    )
+}
+
 /// When the app looks for updates, each choice with what it means.
 fn updates_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     v_flex().gap_4().children(update_choices(ui, tr, s, cx))
@@ -615,30 +645,32 @@ pub(crate) fn update_choices(
             tr.update_manual_desc,
         ),
     ]
-    .map(|(mode, icon, title, desc)| update_choice(mode, icon, title, desc, ui, s, cx))
+    .map(|(mode, icon, title, desc)| {
+        let choose = move |s: &mut Settings| s.updates = mode;
+        wide_choice(icon, title, desc, s.updates == mode, choose, ui, cx)
+    })
 }
 
-fn update_choice(
-    mode: UpdateMode,
+/// A choice as wide as the panel, with a round mark; `choose` changes the
+/// settings.
+fn wide_choice(
     icon: IconName,
     title: &'static str,
     description: &'static str,
+    selected: bool,
+    choose: impl Fn(&mut Settings) + Copy + 'static,
     ui: &Ui,
-    s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
-    let selected = s.updates == mode;
     let content = h_flex()
-        .id(id2("update-mode", title))
+        .id(id2("wide-choice", title))
         .flex_1()
         .min_w_0()
         .gap_4()
         .p_4()
         .items_center()
-        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-            settings_store::update(cx, |s| s.updates = mode)
-        }))
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| settings_store::update(cx, choose)))
         .child(icon_badge(
             icon,
             if selected { p.accent } else { p.dim },
@@ -658,7 +690,7 @@ fn update_choice(
         .w_full()
         .flex()
         .child(choice_card(
-            format!("update-mode-{title}"),
+            format!("wide-choice-{title}"),
             selected,
             content,
             ui,

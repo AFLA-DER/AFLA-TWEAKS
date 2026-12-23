@@ -161,7 +161,7 @@ foreach ($theme in 'dark', 'oled', 'light') {
     Add-Case "design catalog $theme" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = $theme }
 }
 Add-Case 'design catalog, big text' $bigText @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = 'dark' }
-foreach ($step in 'language', 'theme', 'menu', 'profile', 'mode', 'updates', 'backup', 'community') {
+foreach ($step in 'language', 'explain', 'theme', 'menu', 'profile', 'mode', 'updates', 'backup', 'community') {
     Add-Case "first run $step" $fresh @{ AFLA_DEV_WELCOME = $step }
 }
 

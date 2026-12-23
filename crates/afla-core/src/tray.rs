@@ -26,6 +26,8 @@ pub const REPLACE_ARG: &str = "--replace";
 pub const LANG_ARG: &str = "--lang";
 /// A window flag: the window the launcher opens at sign-in.
 pub const SIGNED_IN_ARG: &str = "--signed-in";
+/// The window the resident starts: it never asks the resident for another.
+pub const OPENED_ARG: &str = "--opened";
 /// Development builds: `AFLA_DEV_*` values carried across UAC and the shell.
 pub const DEV_ENV_ARG: &str = "--dev-env";
 /// Development builds: a click as the shell sends it.

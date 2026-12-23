@@ -606,28 +606,43 @@ fn columns_in(width: Option<f32>, max_columns: u16, min_column: f32) -> u16 {
 /// or with big text, so a card never gets too thin to read. It measures its
 /// width and redraws when the count changes.
 pub fn fitting_grid(id: &'static str, max_columns: u16, min_column: f32, cx: &App) -> Div {
+    let (columns, measure) = fitting_columns(id, max_columns, min_column, cx);
+    div()
+        .relative()
+        .w_full()
+        .grid()
+        .grid_cols(columns)
+        .child(measure)
+}
+
+/// The columns of a `fitting_grid`, for a page that lays them out by itself,
+/// and what measures the relative element it is a child of.
+pub fn fitting_columns(
+    id: &'static str,
+    max_columns: u16,
+    min_column: f32,
+    cx: &App,
+) -> (u16, impl IntoElement + use<>) {
     let width = cx
         .try_global::<GridWidths>()
         .and_then(|widths| widths.0.get(id).copied());
-    let columns = columns_in(width, max_columns, min_column);
-    div().relative().w_full().grid().grid_cols(columns).child(
-        canvas(
-            move |area, window, cx| {
-                let width = f32::from(area.size.width);
-                let before = cx.default_global::<GridWidths>().0.insert(id, width);
-                if columns_in(before, max_columns, min_column)
-                    != columns_in(Some(width), max_columns, min_column)
-                {
-                    window.refresh();
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
+    let measure = canvas(
+        move |area, window, cx| {
+            let width = f32::from(area.size.width);
+            let before = cx.default_global::<GridWidths>().0.insert(id, width);
+            if columns_in(before, max_columns, min_column)
+                != columns_in(Some(width), max_columns, min_column)
+            {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
     )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    (columns_in(width, max_columns, min_column), measure)
 }
 
 /// A head taller than this share of its page scrolls with the list instead
@@ -1751,11 +1766,11 @@ type SegmentOption<V> = (
     Option<usize>,
 );
 
-/// Like [`segmented`], each option with an icon before its label and how many
-/// items it holds after it (the Optimization page's filter).
+/// Like [`segmented`], each option with how many items it holds after its
+/// label and, if given, an icon before it (the Optimization page's filter).
 pub fn segmented_with_counts<T: HoverHost, V: Copy + PartialEq + 'static>(
     id: &'static str,
-    options: Vec<(V, SharedString, IconName, usize)>,
+    options: Vec<(V, SharedString, Option<IconName>, usize)>,
     selected: V,
     ui: &Ui,
     cx: &mut Context<T>,
@@ -1763,7 +1778,7 @@ pub fn segmented_with_counts<T: HoverHost, V: Copy + PartialEq + 'static>(
 ) -> Div {
     let options = options
         .into_iter()
-        .map(|(value, label, icon, count)| (value, label, None, Some(icon), Some(count)))
+        .map(|(value, label, icon, count)| (value, label, None, icon, Some(count)))
         .collect();
     segmented_inner(id, options, selected, ui, cx, on_select)
 }

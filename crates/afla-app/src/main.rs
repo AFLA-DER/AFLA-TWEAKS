@@ -70,9 +70,10 @@ use std::time::{Duration, Instant};
 use afla_system::protected;
 use afla_system::resident::{self, ServeConfig, serde_json};
 
-use afla_core::settings::{Language, Settings};
+use afla_core::settings::{Language, Settings, UiMode};
 use afla_core::tray::{
-    LauncherPlan, Push, Role, SIGNED_IN_ARG, TooltipPair, TrayTexts, launcher_plan, now_us,
+    LauncherPlan, OPENED_ARG, Push, Role, SIGNED_IN_ARG, TooltipPair, TrayTexts, launcher_plan,
+    now_us,
 };
 use afla_core::window_state::{MIN_HEIGHT, MIN_WIDTH, WindowState};
 use gpui_kit::component::TitleBar;
@@ -241,6 +242,8 @@ const CONTROL_WITHIN: Duration = Duration::from_secs(3);
 const EXIT_WITHIN: Duration = Duration::from_secs(1);
 /// How long the launcher at sign-in waits for the protected task's resident.
 const TASK_ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// Windows' "any process" for the right to come to the front (ASFW_ANY).
+const ANY_PROCESS: u32 = u32::MAX;
 /// The largest settings file the launcher reads.
 const SETTINGS_MAX: u64 = 1024 * 1024;
 
@@ -316,8 +319,16 @@ pub(crate) fn read_settings_capped(path: &Path) -> Settings {
 /// Asks the resident to bring the window forward on `page`, or to start one.
 fn send_open_window(sid: &str, page: Option<Page>) -> bool {
     let fields = serde_json::json!({ "page": tray_requests::open_page(page) });
-    resident::control(sid, "open_window", fields, CONTROL_WITHIN)
-        .is_ok_and(|answer| answer["ok"].as_bool() == Some(true))
+    sent(resident::control(
+        sid,
+        "open_window",
+        fields,
+        CONTROL_WITHIN,
+    ))
+}
+
+fn sent(answer: Result<serde_json::Value, resident::OpenError>) -> bool {
+    answer.is_ok_and(|answer| answer["ok"].as_bool() == Some(true))
 }
 
 /// The Run value at sign-in (`--resident`, or `--startup` of older
@@ -337,12 +348,7 @@ fn run_launcher() -> i32 {
         }
         return 0;
     }
-    // Release builds only: a development build never runs as the task.
-    let task_ready = !cfg!(debug_assertions)
-        && protected::possible(false)
-        && protected::task_exists()
-        && protected::copy_matches();
-    let plan = launcher_plan(settings.mode, task_ready, settings.start_in_background);
+    let plan = launcher_plan(settings.mode, task_ready(), settings.start_in_background);
     let open_window = matches!(
         plan,
         LauncherPlan::ServeThenOpenWindow | LauncherPlan::RunTaskThenOpenWindow
@@ -352,7 +358,13 @@ fn run_launcher() -> i32 {
         LauncherPlan::RunTask | LauncherPlan::RunTaskThenOpenWindow
     ) {
         match protected::run_task() {
-            Ok(()) => return after_task(&sid, &settings, open_window),
+            Ok(()) => {
+                wait_for_task(&sid, &settings);
+                if open_window {
+                    open_at_sign_in(&sid);
+                }
+                return 0;
+            }
             // Pro starts without the administrator: the window asks Windows.
             Err(error) => eprintln!("Launcher: the protected task did not start: {error}"),
         }
@@ -366,9 +378,18 @@ fn run_launcher() -> i32 {
     )
 }
 
+/// Whether the protected task can start the resident. Release builds only: a
+/// development build never runs as the task.
+fn task_ready() -> bool {
+    !cfg!(debug_assertions)
+        && protected::possible(false)
+        && protected::task_exists()
+        && protected::copy_matches()
+}
+
 /// The protected task's resident is starting: once it answers it gets the
-/// settings the icon follows, then the window opens if asked.
-fn after_task(sid: &str, settings: &Settings, open_window: bool) -> i32 {
+/// settings the icon follows. False when it does not answer in time.
+fn wait_for_task(sid: &str, settings: &Settings) -> bool {
     let build = resident::build_id();
     let since = Instant::now();
     while since.elapsed() < TASK_ANSWER_WITHIN {
@@ -380,14 +401,23 @@ fn after_task(sid: &str, settings: &Settings, open_window: bool) -> i32 {
             if let Err(error) = resident::control(sid, "settings_changed", fields, CONTROL_WITHIN) {
                 eprintln!("Launcher: the resident did not take the settings: {error:?}");
             }
-            break;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    if open_window && let Err(error) = resident::launch_window(SIGNED_IN_ARG) {
+    false
+}
+
+/// The window at sign-in, started by the resident so that Task Manager
+/// shows them together; by the launcher itself if the resident can't.
+fn open_at_sign_in(sid: &str) {
+    let fields = serde_json::json!({ "signed_in": true });
+    let asked = resident::control(sid, "open_window", fields, CONTROL_WITHIN);
+    if !sent(asked)
+        && let Err(error) = resident::launch_window(SIGNED_IN_ARG)
+    {
         eprintln!("Launcher: the window did not start: {error}");
     }
-    0
 }
 
 /// `--resident-exit` (the installer): the resident, its icon and its
@@ -741,19 +771,41 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     }
 }
 
-/// A second start by hand while the window is open: that window comes
-/// forward. False when no resident knows of a window.
-fn bring_open_window_forward() -> bool {
+/// A start by hand goes through the resident: its open window comes forward,
+/// or it starts one, so that Task Manager shows all the app's processes
+/// together. In Pro the protected task starts the resident first. False when
+/// this process must open the window itself.
+fn open_through_resident() -> bool {
+    // Screenshot runs open their own window.
+    if app::dev_start_page().is_some() || app::dev_env("AFLA_DEV_NO_RESIDENT").is_some() {
+        return false;
+    }
     let Ok(sid) = resident::current_sid() else {
         return false;
     };
-    let Ok(Some((_, hello))) = resident::find(&sid) else {
-        return false;
-    };
-    if hello.window_pid == 0 {
-        return false;
+    match resident::find(&sid) {
+        // One of another version is replaced by the window that finds it.
+        Ok(Some((_, hello))) => {
+            if hello.window_pid == 0 && hello.build != resident::build_id() {
+                return false;
+            }
+        }
+        Ok(None) => {
+            let settings = settings_store::data_dir()
+                .map(|dir| read_settings_capped(&dir.join("settings.json")))
+                .unwrap_or_default();
+            let started = settings.mode == UiMode::Pro
+                && task_ready()
+                && protected::run_task().is_ok()
+                && wait_for_task(&sid, &settings);
+            if !started {
+                return false;
+            }
+        }
+        Err(_) => return false,
     }
-    afla_system::tray::allow_foreground(hello.window_pid);
+    // Whichever process shows the window may come to the front.
+    afla_system::tray::allow_foreground(ANY_PROCESS);
     send_open_window(&sid, None)
 }
 
@@ -849,6 +901,7 @@ fn main() {
     // A copy Windows starts (a scheduled task, or the launcher at sign-in)
     // goes away if the app is already open: that one does the work. Every
     // copy claims its place, so a later one can tell.
+    let given = |name: &str| all_args.iter().any(|arg| arg == name);
     let start = window_start(&all_args);
     if start.by_windows && !only_copy() {
         return;
@@ -856,11 +909,13 @@ fn main() {
     // Started from outside its install folder, or with --uninstall: the
     // installer's own window, and none of the app's work (installer.rs).
     let installer = installer::mode(&all_args, start.by_windows);
-    // A second start by hand: the open window comes forward. With no
-    // resident to ask, a second window opens, as before the icon.
-    if installer.is_none() && !only_copy() && bring_open_window_forward() {
+    // Asked before this copy claims its place (`only_copy`), which belongs to
+    // the window. With no resident to ask, this process opens a window.
+    let by_hand = start == WindowStart::default() && !given(OPENED_ARG);
+    if installer.is_none() && by_hand && open_through_resident() {
         return;
     }
+    only_copy();
     // The full Lucide icon set used by the sidebar and pages, plus the brand icons.
     gpui_kit::application()
         .with_assets(assets::AppAssets)

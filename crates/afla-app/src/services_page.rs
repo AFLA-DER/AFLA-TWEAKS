@@ -186,8 +186,27 @@ pub fn render(
     });
     let [all, running, stopped, changed] = texts.states;
     let [every, windows, others] = texts.owners;
-    let mut starts: Vec<(Option<StartKind>, SharedString)> = vec![(None, texts.any_start.into())];
-    starts.extend(StartKind::ALL.map(|kind| (Some(kind), start_name(texts, kind).into())));
+    // How many of all the services, whatever else is chosen.
+    let services = app.services.list.as_deref().unwrap_or_default();
+    let counted = |is: &dyn Fn(&Service) -> bool| services.iter().filter(|one| is(one)).count();
+    let mut starts: Vec<(Option<StartKind>, SharedString, Option<IconName>, usize)> =
+        vec![(None, texts.any_start.into(), None, services.len())];
+    starts.extend(StartKind::ALL.map(|kind| {
+        let count = counted(&|one| one.start == kind);
+        (Some(kind), start_name(texts, kind).into(), None, count)
+    }));
+    let originals = &app.services.originals;
+    let states = [
+        (StateFilter::All, all, services.len()),
+        (StateFilter::Running, running, counted(&|one| one.running)),
+        (StateFilter::Stopped, stopped, counted(&|one| !one.running)),
+        (
+            StateFilter::Changed,
+            changed,
+            counted(&|one| originals.contains_key(&one.name)),
+        ),
+    ]
+    .map(|(state, name, count)| (state, name.into(), None, count));
     let filters = h_flex()
         .flex_wrap()
         .gap_3()
@@ -217,20 +236,15 @@ pub fn render(
             cx,
             |owner, cx| settings_store::save_view(cx, |s| s.services.owner = owner),
         ))
-        .child(segmented(
+        .child(segmented_with_counts(
             "services-state",
-            vec![
-                (StateFilter::All, all.into()),
-                (StateFilter::Running, running.into()),
-                (StateFilter::Stopped, stopped.into()),
-                (StateFilter::Changed, changed.into()),
-            ],
+            states.into(),
             view.state,
             ui,
             cx,
             |state, cx| settings_store::save_view(cx, |s| s.services.state = state),
         ))
-        .child(segmented(
+        .child(segmented_with_counts(
             "services-start",
             starts,
             view.start,
