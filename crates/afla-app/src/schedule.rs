@@ -87,12 +87,16 @@ fn path() -> Option<std::path::PathBuf> {
     data_dir().map(|dir| dir.join("schedule.json"))
 }
 
+/// The schedule on disk (for the copies without a window).
+pub fn read_file() -> ScheduleFile {
+    read(path())
+        .map(|text| ScheduleFile::from_json(&text))
+        .unwrap_or_default()
+}
+
 /// Loads the schedule. Call once at startup.
 pub fn init(cx: &mut App, by_windows: bool, minimized: bool) {
-    let file = read(path())
-        .map(|text| ScheduleFile::from_json(&text))
-        .unwrap_or_default();
-    cx.set_global(AppSchedule(file));
+    cx.set_global(AppSchedule(read_file()));
     cx.set_global(ScheduledStart(by_windows));
     cx.set_global(MinimizedStart(minimized));
 }
@@ -101,7 +105,7 @@ pub fn file(cx: &App) -> &ScheduleFile {
     &cx.global::<AppSchedule>().0
 }
 
-fn update_file<R>(cx: &mut App, edit: impl FnOnce(&mut ScheduleFile) -> R) -> R {
+pub(crate) fn update_file<R>(cx: &mut App, edit: impl FnOnce(&mut ScheduleFile) -> R) -> R {
     let result = edit(&mut cx.global_mut::<AppSchedule>().0);
     if let Some(path) = path()
         && let Err(error) = write(&path, &cx.global::<AppSchedule>().0.to_json())
@@ -161,6 +165,9 @@ pub fn start(cx: &mut Context<AflaApp>) {
     }
     if file(cx).auto.enabled || !file(cx).later.is_empty() {
         sync_tasks(cx);
+    }
+    if file(cx).cleanup.enabled {
+        crate::cleanup_plan::sync_task(cx);
     }
     cx.spawn(async move |this, cx| {
         cx.background_executor()
@@ -278,6 +285,7 @@ pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &st
 /// Starts what is due: notices before put-off jobs, the jobs, then the
 /// regular check.
 fn tick(app: &mut AflaApp, starting: bool, cx: &mut Context<AflaApp>) {
+    crate::cleanup_plan::take_result(cx);
     let now = now();
     let tr = crate::i18n::tr(cx);
     let notices = if file(cx)

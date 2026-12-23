@@ -5,6 +5,7 @@ mod app;
 mod assets;
 mod backup_page;
 mod cleanup_page;
+mod cleanup_plan;
 mod desktop_link;
 mod diagnostics_page;
 mod downloads;
@@ -838,6 +839,10 @@ fn main() {
         .position(|arg| arg == cleanup_page::CLEANUP_ARG)
     {
         std::process::exit(cleanup_page::run_after_exit(&all_args[at + 1..]));
+    }
+    // No window: the cleanup that starts by itself (cleanup_plan.rs).
+    if all_args.iter().any(|arg| arg == cleanup_plan::ARG) {
+        std::process::exit(cleanup_plan::run());
     }
     // A copy Windows starts (a scheduled task, or the launcher at sign-in)
     // goes away if the app is already open: that one does the work. Every

@@ -92,6 +92,49 @@ pub enum StartupSort {
     Name,
     /// On first, then by name.
     State,
+    /// What uses the most memory now first (the page has the numbers).
+    Weight,
+}
+
+/// Programs that run other people's scripts and libraries: their name says
+/// nothing about the entry, and many can be open for other reasons.
+const HOSTS: [&str; 11] = [
+    "powershell",
+    "pwsh",
+    "cmd",
+    "wscript",
+    "cscript",
+    "mshta",
+    "rundll32",
+    "regsvr32",
+    "python",
+    "pythonw",
+    "node",
+];
+
+impl StartupFacts {
+    pub fn is_script(&self) -> bool {
+        HOSTS.contains(&self.program.as_str())
+    }
+}
+
+/// What an entry's program is, and how much it weighs now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartupFacts {
+    /// The program's file, without folder and ".exe", in lower case; for a
+    /// shortcut, the file it opens.
+    pub program: String,
+    /// The name of the folder the file is in, in lower case: some programs
+    /// start through an "Update.exe" of their own.
+    pub folder: String,
+    /// The description the maker wrote in the file.
+    pub description: Option<String>,
+    /// Who signed it (a valid signature).
+    pub signer: Option<String>,
+    /// Memory in use by its processes now; 0 when it isn't running.
+    pub memory: u64,
+    /// Processor time they used since they started, in seconds.
+    pub cpu_seconds: u64,
 }
 
 /// The `StartupApproved` value: missing or an even first byte (02, 06) is
@@ -156,7 +199,7 @@ pub fn visible(
     list.sort_by(|a, b| {
         let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
         match sort {
-            StartupSort::Name => by_name,
+            StartupSort::Name | StartupSort::Weight => by_name,
             StartupSort::State => b.enabled.cmp(&a.enabled).then(by_name),
         }
     });

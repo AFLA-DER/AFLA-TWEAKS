@@ -16,7 +16,7 @@
 //! ([`serve`] and [`start`]), stays until every caller has moved to the new one.
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
-use afla_core::cleanup::{CleanupItem, CleanupReport};
+use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
 use afla_core::drivers::UpdateRef;
 use afla_core::events::LogChoice;
 use afla_core::network::DnsChoice;
@@ -133,12 +133,18 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                 .filter_map(|key| CleanupItem::from_key(key.as_str()?))
                 .filter(|item| item.needs_admin())
                 .collect();
+            // The user's folders are only compared with what is found: they
+            // can make a cleanup smaller, never lead it elsewhere.
+            let rules: CleanupRules = request
+                .get("rules")
+                .and_then(|rules| serde_json::from_value(rules.clone()).ok())
+                .unwrap_or_default();
             let body = if kind == "cleanup_scan" {
                 let sweeps: serde_json::Map<String, serde_json::Value> = items
                     .iter()
                     .map(|item| {
                         working_on(Some(item.key()));
-                        let sweep = crate::cleanup::scan(*item);
+                        let sweep = crate::cleanup::scan(*item, &rules);
                         (item.key().to_string(), serde_json::json!(sweep))
                     })
                     .collect();
@@ -147,7 +153,7 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                 let mut report = CleanupReport::default();
                 for item in items {
                     working_on(Some(item.key()));
-                    crate::cleanup::run(item, &mut report);
+                    crate::cleanup::run(item, &rules, &mut report);
                 }
                 serde_json::json!({ "ok": true, "report": report })
             };

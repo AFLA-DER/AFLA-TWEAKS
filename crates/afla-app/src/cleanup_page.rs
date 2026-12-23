@@ -97,12 +97,13 @@ pub fn run_after_exit(args: &[String]) -> i32 {
     };
     afla_system::cleanup::wait_for_exit(pid);
     let mut report = read_report().unwrap_or_default();
+    let rules = crate::cleanup_plan::rules(&crate::schedule::read_file(), false);
     for item in args[1..]
         .iter()
         .filter_map(|key| CleanupItem::from_key(key))
         .filter(|item| !item.needs_admin())
     {
-        afla_system::cleanup::run(item, &mut report);
+        afla_system::cleanup::run(item, &rules, &mut report);
     }
     save_report(&report);
     match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn()) {
@@ -168,8 +169,10 @@ fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
     app.cleanup.mode = Some(mode);
     app.cleanup.resident = crate::resident_link::ready(cx);
     cx.notify();
+    let rules = crate::cleanup_plan::rules(crate::schedule::file(cx), false);
     let task = cx.background_executor().spawn(async move {
-        CleanupItem::ALL.map(|item| (!item.needs_admin()).then(|| afla_system::cleanup::scan(item)))
+        CleanupItem::ALL
+            .map(|item| (!item.needs_admin()).then(|| afla_system::cleanup::scan(item, &rules)))
     });
     // Phantom devices only in Pro: removing them needs the resident.
     let devices = (mode == UiMode::Pro).then(|| {
@@ -613,7 +616,7 @@ fn reason_text(reason: &SkipReason, tr: &Tr) -> String {
     }
 }
 
-fn name(item: CleanupItem, tr: &Tr) -> (&'static str, &'static str, IconName) {
+pub fn name(item: CleanupItem, tr: &Tr) -> (&'static str, &'static str, IconName) {
     match item {
         CleanupItem::UserTemp => (tr.cleanup_temp, tr.cleanup_temp_desc, IconName::FileText),
         CleanupItem::Thumbnails => (
@@ -878,6 +881,18 @@ fn summary_bar(
             ));
     } else {
         actions = actions
+            .child(button(
+                "cleanup-plan",
+                crate::i18n::settings::CLEAN_PLAN[tr.at()],
+                Some(IconName::CalendarClock),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.navigate(Page::Settings, cx);
+                    this.show_settings_tab(crate::settings_page::SettingsTab::Cleanup, cx);
+                }),
+                ui,
+                cx,
+            ))
             .child(button(
                 "cleanup-rescan",
                 tr.cleanup_rescan,

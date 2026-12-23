@@ -41,6 +41,19 @@ pub fn shell_icon_png(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+/// What the maker calls the program, from its version information.
+pub fn description(path: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_impl::version_strings(path).0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Who made a program or library, from its version information.
 pub fn company(path: &Path) -> Option<String> {
     #[cfg(windows)]

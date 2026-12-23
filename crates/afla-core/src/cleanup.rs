@@ -173,6 +173,32 @@ impl CleanupChoice {
     }
 }
 
+/// What a cleanup leaves alone, besides what each item already leaves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupRules {
+    /// Folders never touched, with everything inside them (the user's list).
+    pub keep: Vec<String>,
+    /// Temporary files of the last day stay: a cleanup that starts by itself
+    /// can meet a program being installed, which unpacks its files there.
+    pub spare_recent: bool,
+}
+
+/// Whether `path` is `folder` or inside it. Whole names only, so "Games"
+/// doesn't keep "Games2"; upper and lower case are the same, as in Windows.
+pub fn is_inside(path: &str, folder: &str) -> bool {
+    let plain = |text: &str| {
+        let text = text.trim().replace('/', "\\").to_lowercase();
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        text.trim_end_matches('\\').to_string()
+    };
+    let (path, folder) = (plain(path), plain(folder));
+    !folder.is_empty()
+        && path
+            .strip_prefix(&folder)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+}
+
 /// A number of files and their size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
@@ -322,6 +348,25 @@ mod tests {
                 bytes: 15
             }
         );
+    }
+
+    #[test]
+    fn a_kept_folder_covers_whole_names_only() {
+        let kept = r"C:\Users\Me\AppData\Local\Temp\Games";
+        assert!(is_inside(kept, kept));
+        assert!(is_inside(
+            r"\\?\c:\users\me\appdata\local\temp\games\a\",
+            kept
+        ));
+        assert!(is_inside(
+            r"C:/Users/Me/AppData/Local/Temp/games/x.tmp",
+            kept
+        ));
+        assert!(!is_inside(r"C:\Users\Me\AppData\Local\Temp\Games2", kept));
+        assert!(!is_inside(r"C:\Users\Me\AppData\Local\Temp", kept));
+        // An empty line in the list keeps nothing, rather than everything.
+        assert!(!is_inside(r"C:\Temp\a", ""));
+        assert!(!is_inside(r"C:\Temp\a", " \\ "));
     }
 
     #[test]

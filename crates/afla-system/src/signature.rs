@@ -22,6 +22,21 @@ pub fn signed_by_microsoft(path: &Path) -> bool {
     }
 }
 
+/// Who signed the file, from a valid signature inside it. `None` for a file
+/// without one: Windows' own programs are often signed through a catalog
+/// instead (`signed_by_microsoft` finds those).
+pub fn signer(path: &Path) -> Option<String> {
+    #[cfg(windows)]
+    {
+        imp::embedded_name(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// True when the file carries a valid signature whose certificate names exactly
 /// `signer`, such as "NVIDIA Corporation".
 pub fn signed_by(path: &Path, signer: &str) -> bool {
@@ -176,6 +191,17 @@ mod imp {
     pub fn embedded(path: &Path) -> bool {
         // SAFETY: `check_file` calls it before it closes the state.
         check_file(path, |state| unsafe { microsoft_root(state) })
+    }
+
+    /// The name on the valid signature inside the file.
+    pub fn embedded_name(path: &Path) -> Option<String> {
+        let name = std::cell::RefCell::new(None);
+        // SAFETY: as above.
+        check_file(path, |state| unsafe {
+            *name.borrow_mut() = signer_name(state);
+            true
+        });
+        name.into_inner()
     }
 
     /// A signature inside the file, from `name`.

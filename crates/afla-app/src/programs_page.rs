@@ -90,6 +90,8 @@ struct IconJob {
 pub struct Programs {
     /// Programs › Startup: the entries, read at the first showing (PRD §6.4).
     pub(crate) startup: Option<Vec<afla_core::startup::StartupEntry>>,
+    /// What each entry is and weighs, by its command.
+    pub(crate) startup_facts: HashMap<String, afla_core::startup::StartupFacts>,
     /// Whether Task Manager leaves our own startup entry on (read with `startup`).
     pub(crate) own_approved: bool,
     /// The startup entries were asked for, with or without icons.

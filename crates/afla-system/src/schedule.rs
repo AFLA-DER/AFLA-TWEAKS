@@ -18,6 +18,8 @@ pub const TASK_FOLDER: &str = r"AFLA TWEAKS";
 pub const CHECK_TASK: &str = r"AFLA TWEAKS\Controllo aggiornamenti";
 /// The notice before the automatic updates (the app starts then, to tell).
 pub const CHECK_NOTICE_TASK: &str = r"AFLA TWEAKS\Controllo aggiornamenti avviso";
+/// The cleanup that starts by itself.
+pub const CLEANUP_TASK: &str = r"AFLA TWEAKS\Pulizia";
 /// The argument a task starts the app with.
 pub const SCHEDULED_ARG: &str = "--scheduled";
 /// The Run value for "at sign-in".

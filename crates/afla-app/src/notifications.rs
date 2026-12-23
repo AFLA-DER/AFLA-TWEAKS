@@ -314,6 +314,13 @@ fn names_text(names: &[String], tr: &'static Tr) -> String {
     text
 }
 
+/// Adds a notification to the bell.
+pub fn push(cx: &mut App, kind: NotificationKind) {
+    update(cx, |list| {
+        list.push(kind, now_unix());
+    });
+}
+
 /// For the notifications about programs: open Programs › Installed, with
 /// only the updates (`true`) or all of them.
 pub fn program_notice(kind: &NotificationKind) -> Option<bool> {
@@ -397,6 +404,13 @@ pub fn describe(
             IconName::Download,
             tr.notif_available_title,
             tr.notif_available_text.replace("{version}", version),
+        ),
+        NotificationKind::CleanupDone { freed_bytes, files } => (
+            IconName::BrushCleaning,
+            crate::i18n::settings::CLEAN_DONE[tr.at()],
+            crate::i18n::settings::CLEAN_FREED[tr.at()]
+                .replace("{size}", &format::bytes(*freed_bytes))
+                .replace("{count}", &files.to_string()),
         ),
         NotificationKind::BackupDue { days } => (
             IconName::DatabaseBackup,

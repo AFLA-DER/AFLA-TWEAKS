@@ -14,6 +14,7 @@ pub mod monitor;
 pub mod personalize;
 pub mod power;
 pub mod settings;
+pub mod startup;
 pub mod tasks;
 pub mod tools;
 pub mod tweaks;

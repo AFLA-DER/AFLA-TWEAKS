@@ -246,10 +246,16 @@ pub struct Long {
 
 /// Asks the resident to measure (`run` false) or clean the items that need
 /// the administrator. The answer is the resident's: `sweeps` or `report`.
+/// The folders the user keeps are left out of both.
 pub fn cleanup(cx: &App, run: bool, items: &[afla_core::cleanup::CleanupItem]) -> Long {
+    let rules = crate::cleanup_plan::rules(crate::schedule::file(cx), false);
     let keys: Vec<&str> = items.iter().map(|item| item.key()).collect();
     let kind = if run { "cleanup_run" } else { "cleanup_scan" };
-    send_long(cx, kind, serde_json::json!({ "items": keys }))
+    send_long(
+        cx,
+        kind,
+        serde_json::json!({ "items": keys, "rules": rules }),
+    )
 }
 
 /// Asks the resident to remove the phantom devices among `ids` (at most

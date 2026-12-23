@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cleanup::{CleanupChoice, Tally};
+
 /// How often the updates are checked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +132,90 @@ impl SpeedLimit {
     pub fn kilobytes_per_second(self) -> u32 {
         u32::from(self.mbps.clamp(Self::MIN_MBPS, Self::MAX_MBPS)) * 125
     }
+}
+
+/// How often the cleanup starts by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupEvery {
+    Week,
+    #[default]
+    Month,
+}
+
+/// The cleanup that starts by itself. Off until the user turns it on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupPlan {
+    pub enabled: bool,
+    pub every: CleanupEvery,
+    /// For `CleanupEvery::Week`: 0 = Monday … 6 = Sunday.
+    pub weekday: u8,
+    /// For `CleanupEvery::Month`: 1 to 28, a day every month has.
+    pub day: u8,
+    /// Time of day, in minutes after midnight (local time).
+    pub minutes: u16,
+    /// Its own items, apart from the ticks of the Cleanup page: a Recycle Bin
+    /// ticked there once must not be emptied every month.
+    pub items: CleanupChoice,
+    /// What the last one did.
+    pub last: Option<CleanupDone>,
+}
+
+impl Default for CleanupPlan {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            every: CleanupEvery::Month,
+            weekday: 0,
+            day: 1,
+            minutes: 13 * 60,
+            items: CleanupChoice::default(),
+            last: None,
+        }
+    }
+}
+
+impl CleanupPlan {
+    pub const LAST_DAY: u8 = 28;
+
+    /// Back within limits (a file edited by hand).
+    pub fn sanitized(mut self) -> Self {
+        self.weekday = self.weekday.min(6);
+        self.day = self.day.clamp(1, Self::LAST_DAY);
+        self.minutes = self.minutes.min(23 * 60 + 59);
+        self
+    }
+
+    /// When Windows starts it; `None` when it is off.
+    pub fn when(&self) -> Option<TaskWhen> {
+        let minutes = self.minutes;
+        self.enabled.then_some(match self.every {
+            CleanupEvery::Week => TaskWhen::Weekly {
+                weekday: self.weekday,
+                minutes,
+            },
+            CleanupEvery::Month => TaskWhen::Monthly {
+                day: self.day,
+                minutes,
+            },
+        })
+    }
+}
+
+/// The result of a cleanup that started by itself. It runs without the
+/// window, so it leaves this in a file for the next time the app looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CleanupDone {
+    /// Unix seconds.
+    pub at: u64,
+    pub freed: Tally,
+    /// Files it could not delete.
+    pub left: u64,
+    /// Windows' items were chosen, but nothing with the administrator was
+    /// running to clean them.
+    pub no_admin: bool,
 }
 
 const DAY: i64 = 86_400;
@@ -313,12 +399,16 @@ pub struct ScheduleFile {
     pub last_check: Option<u64>,
     /// The update (by the clock) whose notice before was given.
     pub noticed_slot: Option<u64>,
+    pub cleanup: CleanupPlan,
+    /// Folders no cleanup of the app touches, by itself or by hand.
+    pub cleanup_keep: Vec<String>,
 }
 
 impl ScheduleFile {
     pub fn from_json(text: &str) -> Self {
         let mut file: Self = serde_json::from_str(text).unwrap_or_default();
         file.auto = file.auto.sanitized();
+        file.cleanup = file.cleanup.sanitized();
         file.speed.mbps = file
             .speed
             .mbps
@@ -412,6 +502,7 @@ pub fn task_time(unix: u64, offset: i64) -> String {
 pub enum TaskWhen {
     Daily { minutes: u16 },
     Weekly { weekday: u8, minutes: u16 },
+    Monthly { day: u8, minutes: u16 },
     Once { at: u64 },
 }
 
@@ -423,6 +514,21 @@ const WEEKDAYS: [&str; 7] = [
     "Friday",
     "Saturday",
     "Sunday",
+];
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 fn xml_escape(text: &str) -> String {
@@ -452,6 +558,11 @@ pub fn task_xml(
             "<CalendarTrigger><StartBoundary>{}</StartBoundary><ScheduleByWeek><DaysOfWeek><{day}/></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>",
             task_time(local_at(now, offset, 0, minutes), offset),
             day = WEEKDAYS[usize::from(weekday.min(6))]
+        ),
+        TaskWhen::Monthly { day, minutes } => format!(
+            "<CalendarTrigger><StartBoundary>{}</StartBoundary><ScheduleByMonth><DaysOfMonth><Day>{day}</Day></DaysOfMonth><Months>{}</Months></ScheduleByMonth></CalendarTrigger>",
+            task_time(local_at(now, offset, 0, minutes), offset),
+            MONTHS.map(|month| format!("<{month}/>")).concat()
         ),
         TaskWhen::Once { at } => format!(
             "<TimeTrigger><StartBoundary>{}</StartBoundary></TimeTrigger>",
@@ -525,6 +636,40 @@ mod tests {
             now + 31 * 60,
             ROME
         ));
+    }
+
+    #[test]
+    fn the_cleanup_starts_when_it_was_set_to() {
+        let plan = CleanupPlan {
+            day: 40,
+            minutes: 5000,
+            ..CleanupPlan::default()
+        }
+        .sanitized();
+        assert_eq!((plan.day, plan.minutes), (28, 1439));
+        assert_eq!(plan.when(), None, "off until the user turns it on");
+        let on = CleanupPlan {
+            enabled: true,
+            ..CleanupPlan::default()
+        };
+        let when = on.when().unwrap();
+        assert_eq!(
+            when,
+            TaskWhen::Monthly {
+                day: 1,
+                minutes: 780
+            }
+        );
+        let xml = task_xml(when, sat_1930(), ROME, "a.exe", "--x", "d");
+        assert!(xml.contains("<StartBoundary>2026-11-28T13:00:00</StartBoundary>"));
+        assert!(xml.contains("<DaysOfMonth><Day>1</Day></DaysOfMonth><Months><January/>"));
+        assert!(xml.contains("<December/></Months></ScheduleByMonth>"));
+        // What the user may want to keep is never emptied by itself at first.
+        assert!(!on.items.has(crate::cleanup::CleanupItem::RecycleBin));
+        // A schedule saved before 0.4.0 reads with the cleanup off.
+        let old = ScheduleFile::from_json(r#"{"excluded":["A.B"]}"#);
+        assert_eq!(old.cleanup, CleanupPlan::default());
+        assert!(old.is_excluded("a.b"));
     }
 
     #[test]

@@ -353,7 +353,11 @@ impl World for Pc {
 
     fn clean_caches(&mut self) {
         let mut report = afla_core::cleanup::CleanupReport::default();
-        crate::cleanup::run(afla_core::cleanup::CleanupItem::ShaderCache, &mut report);
+        crate::cleanup::run(
+            afla_core::cleanup::CleanupItem::ShaderCache,
+            &Default::default(),
+            &mut report,
+        );
     }
 
     fn install(&mut self) -> Result<(), String> {

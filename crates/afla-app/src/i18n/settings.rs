@@ -278,6 +278,54 @@ pub const DESKTOP_FAILED: Both = [
     "Shortcut not created: {error}",
 ];
 
+// The cleanup that starts by itself.
+pub const CLEAN_PLAN: Both = ["Programma…", "Schedule…"];
+pub const CLEAN_AUTO: Both = ["Pulizia programmata", "Scheduled cleanup"];
+pub const CLEAN_ON: Both = ["Pulizia automatica", "Automatic cleanup"];
+pub const CLEAN_ON_TEXT: Both = [
+    "Parte all'ora scelta anche con l'app chiusa. I file temporanei delle ultime 24 ore restano.",
+    "Starts at the chosen time even with the app closed. Temporary files of the last 24 hours stay.",
+];
+pub const CLEAN_WHEN: Both = ["Ogni quanto", "How often"];
+pub const CLEAN_EVERY: [Both; 2] = [
+    ["Ogni settimana", "Every week"],
+    ["Ogni mese", "Every month"],
+];
+pub const CLEAN_DAY: Both = ["Giorno", "Day"];
+pub const CLEAN_DAY_STEPS: [Both; 2] =
+    [["Giorno prima", "Day before"], ["Giorno dopo", "Day after"]];
+pub const CLEAN_TIME: Both = ["Ora", "Time"];
+pub const CLEAN_TIME_TEXT: Both = [
+    "Se il PC è spento, parte appena possibile.",
+    "If the PC is off, it starts as soon as possible.",
+];
+pub const CLEAN_WHAT: Both = ["Cosa pulire", "What to clean"];
+pub const CLEAN_WHAT_TEXT: Both = [
+    "Scelte a parte dalla pagina Pulizia. I file cancellati non si recuperano.",
+    "Apart from the choices of the Cleanup page. Deleted files can't be recovered.",
+];
+pub const CLEAN_ADMIN_NOTE: Both = [
+    "Le voci di Windows si puliscono solo se in quel momento c'è l'icona di AFLA TWEAKS vicino all'orologio, in modalità Pro.",
+    "Windows' items are cleaned only if the AFLA TWEAKS icon is near the clock at that time, in Pro mode.",
+];
+pub const CLEAN_LAST: Both = ["Ultima volta,", "Last time,"];
+pub const CLEAN_DONE: Both = ["Pulizia programmata finita", "Scheduled cleanup done"];
+pub const CLEAN_FREED: Both = [
+    "{size} liberati, {count} file.",
+    "{size} freed, {count} files.",
+];
+pub const CLEAN_NO_ADMIN: Both = [
+    "Le voci di Windows sono rimaste: l'icona vicino all'orologio non era attiva come amministratore.",
+    "Windows' items stayed: the icon near the clock was not running as administrator.",
+];
+pub const KEEP: Both = ["Cartelle da non toccare", "Folders not to touch"];
+pub const KEEP_TEXT: Both = [
+    "Nessuna pulizia dell'app, a mano o programmata, cancella i file in queste cartelle.",
+    "No cleanup of the app, by hand or scheduled, deletes the files in these folders.",
+];
+pub const KEEP_ADD: Both = ["Aggiungi cartella", "Add folder"];
+pub const KEEP_REMOVE: Both = ["Togli dall'elenco", "Remove from the list"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,6 +340,8 @@ mod tests {
             (DELETE_FAILED, "{files}"),
             (TWEAK_EXPORTED, "{count}"),
             (TWEAK_EXPORTED, "{path}"),
+            (CLEAN_FREED, "{size}"),
+            (CLEAN_FREED, "{count}"),
             (TWEAK_ASK_CAREFUL, "{names}"),
             (TWEAK_SKIP_ON, "{count}"),
             (TWEAK_SKIP_PRO, "{names}"),

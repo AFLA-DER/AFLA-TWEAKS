@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use afla_core::startup::{StartupEntry, StartupSource, approved_bytes, program_path};
+use afla_core::startup::{StartupEntry, StartupFacts, StartupSource, approved_bytes, program_path};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
@@ -99,6 +99,67 @@ fn is_windows(source: StartupSource, command: &str) -> bool {
             .company
             .is_some_and(|company| company.contains("Microsoft"))
         && crate::signature::signed_by_microsoft(Path::new(&path))
+}
+
+/// The file an entry really starts: a shortcut's target, a full path for a
+/// name Windows looks up by itself.
+fn program_file(entry: &StartupEntry) -> PathBuf {
+    if folder(entry.source).is_some() {
+        let file = PathBuf::from(&entry.command);
+        return crate::shortcuts::target(&file).unwrap_or(file);
+    }
+    PathBuf::from(expand(program_path(&entry.command)))
+}
+
+/// What each entry is and how much it weighs now, in the entries' order. Call
+/// it from a background thread: it checks every file's signature.
+pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
+    let mut system = sysinfo::System::new().ok();
+    if let Some(system) = &mut system {
+        crate::refresh_processes(system);
+    }
+    let windows = crate::processes::windows_dir();
+    entries
+        .iter()
+        .map(|entry| {
+            let file = program_file(entry);
+            let lower = |name: Option<&std::ffi::OsStr>| {
+                name.map(|name| name.to_string_lossy().to_lowercase())
+                    .unwrap_or_default()
+            };
+            let mut facts = StartupFacts {
+                program: lower(file.file_stem()),
+                folder: lower(file.parent().and_then(Path::file_name)),
+                description: crate::exe_info::description(&file)
+                    .filter(|text| !text.trim().is_empty()),
+                signer: crate::signature::signer(&file).or_else(|| {
+                    crate::signature::signed_by_microsoft(&file)
+                        .then(|| "Microsoft Windows".to_string())
+                }),
+                ..StartupFacts::default()
+            };
+            if facts.is_script() {
+                return facts;
+            }
+            // A program often starts others of its own from its folder; under
+            // Windows' folder live too many different ones.
+            let own_folder = file
+                .parent()
+                .filter(|dir| dir.components().count() > 2)
+                .filter(|_| !afla_core::processes::is_inside(&file, &windows));
+            for process in system.iter().flat_map(|system| system.processes().values()) {
+                let Some(exe) = process.exe() else {
+                    continue;
+                };
+                let same = exe.as_os_str().eq_ignore_ascii_case(file.as_os_str());
+                if same || own_folder.is_some_and(|dir| afla_core::processes::is_inside(exe, dir)) {
+                    facts.memory += process.memory();
+                    facts.cpu_seconds += process.accumulated_cpu_time() / 1000;
+                }
+            }
+            facts
+        })
+        .collect()
 }
 
 /// The program's own icon as PNG, from its file on this PC (for a shortcut,

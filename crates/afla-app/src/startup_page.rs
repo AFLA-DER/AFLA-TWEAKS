@@ -1,20 +1,25 @@
 //! Programs › Startup (PRD §6.4): the programs that start with Windows, each
 //! with an on/off switch like Task Manager's. Nothing is deleted or added.
 
+use afla_core::format::{bytes, duration};
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
-use afla_core::startup::{StartupEntry, StartupFilter, StartupSort, StartupSource, visible};
+use afla_core::startup::{
+    StartupEntry, StartupFacts, StartupFilter, StartupSort, StartupSource, visible,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::app::AflaApp;
-use crate::i18n::Tr;
+use crate::i18n::{Tr, startup as text};
 use crate::pages::Page;
 use crate::settings_store;
+use crate::theme::Palette;
 use crate::widgets::*;
 
 /// Reads the entries again (after a change or the first showing), off the
@@ -29,13 +34,19 @@ fn reload(cx: &mut Context<AflaApp>) {
             .filter(|_| icons)
             .filter_map(|entry| Some((entry.command.clone(), afla_system::startup::icon(entry)?)))
             .collect();
-        (list, icons, afla_system::startup::own_approved())
+        let facts: HashMap<String, StartupFacts> = list
+            .iter()
+            .map(|entry| entry.command.clone())
+            .zip(afla_system::startup::facts(&list))
+            .collect();
+        (list, icons, facts, afla_system::startup::own_approved())
     });
     cx.spawn(async move |this, cx| {
-        let (list, icons, own_approved) = task.await;
+        let (list, icons, facts, own_approved) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.programs.startup = Some(list);
             this.programs.own_approved = own_approved;
+            this.programs.startup_facts = facts;
             this.programs.startup_icons = icons
                 .into_iter()
                 .map(|(command, png)| (command, Arc::new(Image::from_bytes(ImageFormat::Png, png))))
@@ -144,6 +155,49 @@ fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaA
     cx.notify();
 }
 
+/// What the program is for, whether it is worth leaving on, and what it weighs.
+fn explained(facts: &StartupFacts, at: usize, p: &Palette) -> Div {
+    let known = text::known(facts);
+    let purpose = match (known, &facts.description) {
+        _ if facts.is_script() => text::SCRIPT[at].replace("{program}", &facts.program),
+        (Some((purpose, _)), _) => purpose[at].to_string(),
+        (None, Some(description)) => text::FILE_SAYS[at].replace("{text}", description),
+        (None, None) => text::UNKNOWN[at].to_string(),
+    };
+    let signed = match &facts.signer {
+        Some(name) => text::SIGNED[at].replace("{name}", name),
+        None => text::NOT_SIGNED[at].to_string(),
+    };
+    let time = if facts.cpu_seconds < 60 {
+        text::SHORT[at].to_string()
+    } else {
+        duration(facts.cpu_seconds)
+    };
+    let weight = if facts.is_script() {
+        text::SCRIPT_WEIGHT[at].to_string()
+    } else if facts.memory == 0 {
+        text::NOT_RUNNING[at].to_string()
+    } else {
+        format!(
+            "{} · {}",
+            text::MEMORY[at].replace("{size}", &bytes(facts.memory)),
+            text::CPU[at].replace("{time}", &time)
+        )
+    };
+    let line = |said: String, color: Hsla| div().text_xs().text_color(color).child(said);
+    v_flex()
+        .child(line(purpose, p.muted))
+        // Advice only on a file somebody answers for.
+        .children(known.map(|(_, advice)| {
+            if facts.signer.is_some() {
+                line(text::ADVICE[advice as usize][at].to_string(), p.text)
+            } else {
+                line(text::NAME_ONLY[at].to_string(), p.danger_text)
+            }
+        }))
+        .child(line(format!("{weight} · {signed}"), p.dim))
+}
+
 pub fn render(
     app: &mut AflaApp,
     ui: &Ui,
@@ -164,13 +218,20 @@ pub fn render(
     if !reading {
         entries.push(own_entry(app, &s));
     }
-    let list = visible(
+    let mut list = visible(
         &entries,
         pro,
         s.programs.startup_filter,
         &query,
         s.programs.startup_sort,
     );
+    if s.programs.startup_sort == StartupSort::Weight {
+        let facts = &app.programs.startup_facts;
+        // A stable sort: the same weight stays in order of name.
+        list.sort_by_key(|entry| {
+            std::cmp::Reverse(facts.get(&entry.command).map_or(0, |facts| facts.memory))
+        });
+    }
     let info = Page::Programs.info(s.language, s.mode);
     let field = h_flex()
         .flex_1()
@@ -220,6 +281,7 @@ pub fn render(
         vec![
             (StartupSort::Name, tr.startup_by_name.into()),
             (StartupSort::State, tr.startup_by_state.into()),
+            (StartupSort::Weight, text::BY_WEIGHT[tr.at()].into()),
         ],
         s.programs.startup_sort,
         ui,
@@ -276,6 +338,12 @@ pub fn render(
                         .flex_1()
                         .min_w_0()
                         .child(div().text_sm().text_color(p.text).child(entry.name.clone()))
+                        .children(
+                            app.programs
+                                .startup_facts
+                                .get(&entry.command)
+                                .map(|facts| explained(facts, tr.at(), &p)),
+                        )
                         .child(div().text_xs().text_color(p.dim).truncate().child(detail)),
                 )
                 .when(entry.windows, |row| {

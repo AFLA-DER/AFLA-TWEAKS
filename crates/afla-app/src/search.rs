@@ -47,10 +47,13 @@ pub enum SettingAnchor {
     Notifications,
     SettingsFile,
     DeleteData,
+    CleanupAuto,
+    CleanupKeep,
+    DesktopLink,
 }
 
 impl SettingAnchor {
-    pub const ALL: [SettingAnchor; 34] = [
+    pub const ALL: [SettingAnchor; 37] = [
         SettingAnchor::Theme,
         SettingAnchor::Font,
         SettingAnchor::Glow,
@@ -85,6 +88,9 @@ impl SettingAnchor {
         SettingAnchor::Notifications,
         SettingAnchor::SettingsFile,
         SettingAnchor::DeleteData,
+        SettingAnchor::CleanupAuto,
+        SettingAnchor::CleanupKeep,
+        SettingAnchor::DesktopLink,
     ];
 
     /// The part of Settings that holds it.
@@ -116,7 +122,8 @@ impl SettingAnchor {
             | Self::Speed
             | Self::SmoothScroll => SettingsTab::Accessibility,
             Self::Permissions => SettingsTab::Permissions,
-            Self::Startup | Self::Updates => SettingsTab::Startup,
+            Self::Startup | Self::Updates | Self::DesktopLink => SettingsTab::Startup,
+            Self::CleanupAuto | Self::CleanupKeep => SettingsTab::Cleanup,
             Self::SettingsFile | Self::Reset | Self::DeleteData => SettingsTab::Data,
             Self::About => SettingsTab::About,
         }
@@ -136,7 +143,8 @@ impl SettingAnchor {
             | Self::Animations
             | Self::Speed
             | Self::SmoothScroll
-            | Self::Updates => 2,
+            | Self::Updates
+            | Self::CleanupKeep => 2,
             Self::Mode => 3,
             _ => 1,
         }
@@ -163,7 +171,9 @@ impl SettingAnchor {
             Self::Notifications => "settings-notify",
             Self::Permissions => "settings-permissions",
             Self::About => "settings-about",
-            Self::Startup => "settings-startup",
+            Self::Startup | Self::DesktopLink => "settings-startup",
+            Self::CleanupAuto => "settings-cleanup",
+            Self::CleanupKeep => "settings-keep",
             Self::Updates => "settings-updates",
             Self::SettingsFile | Self::Reset | Self::DeleteData => "settings-data",
         }
@@ -205,6 +215,9 @@ impl SettingAnchor {
             Self::Notifications => text::TAB_NOTIFY[tr.at()],
             Self::SettingsFile => text::SAVE_ALL[tr.at()],
             Self::DeleteData => text::DELETE[tr.at()],
+            Self::CleanupAuto => text::CLEAN_AUTO[tr.at()],
+            Self::CleanupKeep => text::KEEP[tr.at()],
+            Self::DesktopLink => text::DESKTOP_LINK[tr.at()],
         }
     }
 
@@ -243,6 +256,9 @@ impl SettingAnchor {
             Self::Notifications => IconName::Bell,
             Self::SettingsFile => IconName::Save,
             Self::DeleteData => IconName::Trash,
+            Self::CleanupAuto => IconName::CalendarClock,
+            Self::CleanupKeep => IconName::Folder,
+            Self::DesktopLink => IconName::Monitor,
         }
     }
 
@@ -338,6 +354,15 @@ impl SettingAnchor {
             }
             Self::DeleteData => {
                 "cancella delete elimina remove dati data privacy azzera wipe profilo profile"
+            }
+            Self::CleanupAuto => {
+                "pulizia cleanup programmata scheduled automatica automatic settimana week mese month orario time temporanei temporary cestino recycle bin"
+            }
+            Self::CleanupKeep => {
+                "cartelle folders escludi exclude escluse excluded proteggi protect pulizia cleanup non toccare keep"
+            }
+            Self::DesktopLink => {
+                "collegamento shortcut link desktop scrivania icona icon apri open"
             }
         }
     }

@@ -41,6 +41,8 @@ pub struct SettingsState {
     ask: Option<Ask>,
     /// The list of parts on the left.
     pub nav: ScrollHandle,
+    /// Windows' task for the cleanup, written once the clicks stop.
+    pub cleanup_sync: Option<Task<()>>,
 }
 
 impl SettingsState {
@@ -64,6 +66,7 @@ impl SettingsState {
                 _ => None,
             },
             nav: ScrollHandle::new(),
+            cleanup_sync: None,
         }
     }
 

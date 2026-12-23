@@ -15,6 +15,8 @@ pub enum NotificationKind {
     UpdateAvailable { version: String },
     /// The Windows drive has little free space left.
     LowDiskSpace { drive: String, free_bytes: u64 },
+    /// The cleanup that starts by itself did its work.
+    CleanupDone { freed_bytes: u64, files: u64 },
     /// No backup yet (`days` None), or the newest is this many days old.
     BackupDue { days: Option<u64> },
     /// An optimization was switched on or off (`ok`), or couldn't be; `detail`

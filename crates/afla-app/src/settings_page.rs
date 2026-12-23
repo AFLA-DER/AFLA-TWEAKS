@@ -217,7 +217,10 @@ pub fn render(
             .into_iter()
             .zip(["settings-optimize", "settings-tweak-file"])
             .collect(),
-        SettingsTab::Cleanup => Vec::new(),
+        SettingsTab::Cleanup => crate::cleanup_plan::sections(ui, tr, s, cx)
+            .into_iter()
+            .zip(["settings-cleanup", "settings-keep"])
+            .collect(),
         SettingsTab::Monitor => vec![(sections::monitoring(ui, tr, s, cx), "settings-monitoring")],
         SettingsTab::Notifications => vec![(sections::notifications(ui, s, cx), "settings-notify")],
         SettingsTab::Startup => vec![

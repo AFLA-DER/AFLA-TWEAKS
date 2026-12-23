@@ -18,7 +18,9 @@
 
 use std::path::{Path, PathBuf};
 
-use afla_core::cleanup::{CleanupItem, CleanupReport, SkipReason, Skipped, Sweep, Tally};
+use afla_core::cleanup::{
+    CleanupItem, CleanupReport, CleanupRules, SkipReason, Skipped, Sweep, Tally, is_inside,
+};
 
 /// At most this many files in use get the names of the programs holding
 /// them: each lookup asks Windows once.
@@ -40,12 +42,15 @@ pub fn stops_service(name: &str) -> bool {
         })
 }
 
+/// How recent a temporary file is when a cleanup by itself leaves it.
+const RECENT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// A Windows program the cleanup runs (PowerShell, ipconfig) is stopped
 /// after this long.
 const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// What deleting the item would free now (nothing is deleted).
-pub fn scan(item: CleanupItem) -> Sweep {
+pub fn scan(item: CleanupItem, rules: &CleanupRules) -> Sweep {
     match item {
         CleanupItem::RecycleBin => Sweep {
             free: imp::recycle_bin(),
@@ -59,7 +64,8 @@ pub fn scan(item: CleanupItem) -> Sweep {
         _ => {
             let mut sweep = Sweep::default();
             for root in roots(item) {
-                walk(item, &root, &mut |path, meta| {
+                let guard = Guard::new(item, &root, rules);
+                walk(item, &root, &guard, &mut |path, meta| {
                     if can_delete(path) {
                         sweep.free.add(meta.len());
                     } else {
@@ -74,7 +80,7 @@ pub fn scan(item: CleanupItem) -> Sweep {
 
 /// Cleans the item and adds what went, and what stayed and why, to `report`.
 /// Folders left empty go too.
-pub fn run(item: CleanupItem, report: &mut CleanupReport) {
+pub fn run(item: CleanupItem, rules: &CleanupRules, report: &mut CleanupReport) {
     match item {
         CleanupItem::RecycleBin => {
             let before = imp::recycle_bin();
@@ -86,7 +92,7 @@ pub fn run(item: CleanupItem, report: &mut CleanupReport) {
             }
         }
         CleanupItem::RecentFiles => {
-            run_files(item, report);
+            run_files(item, rules, report);
             if let Err(error) = imp::clear_run_lists() {
                 failed(report, "Run", error);
             }
@@ -98,7 +104,7 @@ pub fn run(item: CleanupItem, report: &mut CleanupReport) {
                     failed(report, &name, error);
                 }
             }
-            run_files(item, report);
+            run_files(item, rules, report);
             for error in stopped.start_again() {
                 failed(report, "CDPUserSvc", error);
             }
@@ -122,7 +128,7 @@ pub fn run(item: CleanupItem, report: &mut CleanupReport) {
                 }
             }
             if ready {
-                run_files(item, report);
+                run_files(item, rules, report);
             }
             // Started again in the opposite order, and only those that ran.
             for error in stopped.start_again() {
@@ -151,17 +157,17 @@ pub fn run(item: CleanupItem, report: &mut CleanupReport) {
                 failed(report, "ipconfig /flushdns", error);
             }
         }
-        _ => run_files(item, report),
+        _ => run_files(item, rules, report),
     }
 }
 
-fn run_files(item: CleanupItem, report: &mut CleanupReport) {
+fn run_files(item: CleanupItem, rules: &CleanupRules, report: &mut CleanupReport) {
     for root in roots(item) {
-        run_in(item, &root, report);
+        run_in(item, &root, rules, report);
     }
 }
 
-fn run_in(item: CleanupItem, root: &Path, report: &mut CleanupReport) {
+fn run_in(item: CleanupItem, root: &Path, rules: &CleanupRules, report: &mut CleanupReport) {
     let Some(inside) = imp::final_path(root) else {
         return;
     };
@@ -176,9 +182,11 @@ fn run_in(item: CleanupItem, root: &Path, report: &mut CleanupReport) {
         return;
     }
     let mut lookups = 0;
+    let guard = Guard::new(item, root, rules);
     walk(
         item,
         root,
+        &guard,
         &mut |path, meta| match imp::remove_inside(path, &inside) {
             Ok(()) => report.freed.add(meta.len()),
             Err(error) => {
@@ -192,7 +200,7 @@ fn run_in(item: CleanupItem, root: &Path, report: &mut CleanupReport) {
         },
     );
     if matches!(shape(item), Shape::Tree) {
-        remove_empty_folders(root, &inside);
+        remove_empty_folders(root, &inside, &guard);
     }
 }
 
@@ -343,8 +351,71 @@ fn is_activity_file(name: &str) -> bool {
     name.to_lowercase().starts_with("activitiescache.db")
 }
 
-/// Calls `each` for every file of the item under `root`, links left out.
-fn walk(item: CleanupItem, root: &Path, each: &mut dyn FnMut(&Path, &std::fs::Metadata)) {
+/// The rules of a cleanup, ready for one of the item's folders.
+struct Guard {
+    root: PathBuf,
+    /// The root as Windows names it: %TEMP% can hold short names (USERNA~1),
+    /// which the folders picked by the user don't.
+    real: String,
+    keep: Vec<String>,
+    /// Files made or changed after this stay.
+    since: Option<std::time::SystemTime>,
+}
+
+impl Guard {
+    fn new(item: CleanupItem, root: &Path, rules: &CleanupRules) -> Self {
+        let real = |path: &Path| {
+            imp::final_path(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
+        };
+        let temporary = matches!(item, CleanupItem::UserTemp | CleanupItem::WindowsTemp);
+        Self {
+            root: root.to_path_buf(),
+            real: real(root),
+            keep: rules
+                .keep
+                .iter()
+                .map(|path| real(Path::new(path)))
+                .collect(),
+            since: (rules.spare_recent && temporary)
+                .then(|| std::time::SystemTime::now().checked_sub(RECENT))
+                .flatten(),
+        }
+    }
+
+    /// Whether `folder` (the root or one below it) is on the user's list.
+    fn keeps(&self, folder: &Path) -> bool {
+        if self.keep.is_empty() {
+            return false;
+        }
+        let below = folder.strip_prefix(&self.root).unwrap_or(folder);
+        let folder = Path::new(&self.real).join(below);
+        let folder = folder.to_string_lossy();
+        self.keep.iter().any(|kept| is_inside(&folder, kept))
+    }
+
+    /// Whether it is too recent. An unpacked file keeps the date it had in the
+    /// package: when it was made here counts too.
+    fn spares(&self, meta: &std::fs::Metadata) -> bool {
+        self.since.is_some_and(|since| {
+            [meta.created(), meta.modified()]
+                .into_iter()
+                .flatten()
+                .any(|time| time > since)
+        })
+    }
+}
+
+/// Calls `each` for every file of the item under `root`, links and what the
+/// rules keep left out.
+fn walk(
+    item: CleanupItem,
+    root: &Path,
+    guard: &Guard,
+    each: &mut dyn FnMut(&Path, &std::fs::Metadata),
+) {
+    if guard.keeps(root) {
+        return;
+    }
     let shape = shape(item);
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -368,12 +439,16 @@ fn walk(item: CleanupItem, root: &Path, each: &mut dyn FnMut(&Path, &std::fs::Me
                 }
                 Shape::Tree => {
                     if meta.is_dir() {
-                        folders.push(path);
+                        if !guard.keeps(&path) {
+                            folders.push(path);
+                        }
                         continue;
                     }
                 }
             }
-            each(&path, &meta);
+            if !guard.spares(&meta) {
+                each(&path, &meta);
+            }
         }
     }
 }
@@ -523,7 +598,7 @@ pub(crate) fn run_quietly(
 
 /// Removes every folder under `root` that is empty, deepest first; the root
 /// itself stays. Links are never entered.
-fn remove_empty_folders(root: &Path, inside: &str) {
+fn remove_empty_folders(root: &Path, inside: &str, guard: &Guard) {
     let mut all = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(folder) = stack.pop() {
@@ -534,9 +609,12 @@ fn remove_empty_folders(root: &Path, inside: &str) {
             if let Ok(meta) = entry.metadata()
                 && meta.is_dir()
                 && !is_link(&meta)
+                && !guard.keeps(&entry.path())
             {
                 stack.push(entry.path());
-                all.push(entry.path());
+                if !guard.spares(&meta) {
+                    all.push(entry.path());
+                }
             }
         }
     }
@@ -966,7 +1044,8 @@ mod tests {
 
     fn scan_in(item: CleanupItem, root: &Path) -> Sweep {
         let mut sweep = Sweep::default();
-        walk(item, root, &mut |path, meta| {
+        let guard = Guard::new(item, root, &CleanupRules::default());
+        walk(item, root, &guard, &mut |path, meta| {
             if can_delete(path) {
                 sweep.free.add(meta.len());
             } else {
@@ -1028,7 +1107,12 @@ mod tests {
             }
         );
         let mut report = CleanupReport::default();
-        run_in(CleanupItem::UserTemp, &root, &mut report);
+        run_in(
+            CleanupItem::UserTemp,
+            &root,
+            &CleanupRules::default(),
+            &mut report,
+        );
         assert_eq!(report.freed, estimate.free);
         assert_eq!(report.skipped.len(), 1);
         assert!(report.skipped[0].path.ends_with("locked.txt"));
@@ -1058,6 +1142,36 @@ mod tests {
     }
 
     #[test]
+    fn kept_folders_and_recent_files_stay() {
+        let root = std::env::temp_dir().join(format!("afla-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in ["Keep\\inside", "Keep2", "empty"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for name in ["Keep\\inside\\a.txt", "Keep2\\b.txt", "c.txt"] {
+            write(&root.join(name), 10);
+        }
+        // The user's list has the long name in another case; %TEMP% may not.
+        let long = imp::final_path(&root).unwrap();
+        let mut rules = CleanupRules {
+            keep: vec![format!(r"{}KEEP", long.trim_start_matches(r"\\?\"))],
+            spare_recent: true,
+        };
+        // Everything was made just now: a cleanup by itself takes nothing.
+        let mut report = CleanupReport::default();
+        run_in(CleanupItem::UserTemp, &root, &rules, &mut report);
+        assert_eq!(report, CleanupReport::default());
+        assert!(root.join("empty").exists());
+        // By hand the age doesn't count, the list does.
+        rules.spare_recent = false;
+        run_in(CleanupItem::UserTemp, &root, &rules, &mut report);
+        assert_eq!(report.freed.files, 2);
+        assert!(root.join(r"Keep\inside\a.txt").exists());
+        assert!(!root.join("Keep2").exists() && !root.join("empty").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_file_held_by_this_process_names_it() {
         let path = std::env::temp_dir().join(format!("afla-holder-{}.txt", std::process::id()));
         write(&path, 3);
@@ -1080,7 +1194,12 @@ mod tests {
         write(&root.join("thumbcache_256.db"), 40);
         write(&root.join("iconcache_16.db"), 11);
         let mut report = CleanupReport::default();
-        run_in(CleanupItem::Thumbnails, &root, &mut report);
+        run_in(
+            CleanupItem::Thumbnails,
+            &root,
+            &CleanupRules::default(),
+            &mut report,
+        );
         assert_eq!(
             report.freed,
             Tally {
@@ -1133,7 +1252,12 @@ mod tests {
             4,
         );
         let mut report = CleanupReport::default();
-        run_in(CleanupItem::RecentFiles, &root, &mut report);
+        run_in(
+            CleanupItem::RecentFiles,
+            &root,
+            &CleanupRules::default(),
+            &mut report,
+        );
         assert_eq!(report.freed, Tally { files: 1, bytes: 8 });
         assert!(root.join("desktop.ini").exists());
         assert!(
