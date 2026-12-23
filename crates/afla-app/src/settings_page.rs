@@ -1184,11 +1184,13 @@ fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
         cx,
         |single, cx| settings_store::update(cx, |s| s.tray_single_click = single),
     );
-    let [start, confirm] = sections::opening_rows(ui, s, cx);
+    let [start, confirm, desktop] = sections::opening_rows(ui, s, cx);
     part.child(start)
         .child(row(tr.close_action_title, tr.close_action_desc, close, &p))
         .child(confirm)
         .child(row(tr.tray_click_title, tr.tray_click_desc, click, &p))
+        .child(desktop)
+        .child(notice_banner(notice(cx), &p))
 }
 
 fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {

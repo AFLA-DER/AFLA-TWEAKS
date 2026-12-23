@@ -253,6 +253,31 @@ pub const TWEAK_SKIP_UNKNOWN: Both = [
     "Unknown to this version of the app: {count}",
 ];
 
+// The shortcut on the desktop.
+pub const DESKTOP_TICK: Both = [
+    "Crea un collegamento sul desktop",
+    "Create a desktop shortcut",
+];
+pub const DESKTOP_CREATE: Both = ["Crea collegamento sul desktop", "Create a desktop shortcut"];
+pub const DESKTOP_LINK: Both = ["Collegamento sul desktop", "Desktop shortcut"];
+pub const DESKTOP_LINK_TEXT: Both = [
+    "Per aprire l'app dal desktop. Si crea anche da Start, sotto il nome dell'app.",
+    "To open the app from the desktop. Start can create it too, under the app's name.",
+];
+pub const DESKTOP_BUTTON: Both = ["Crea", "Create"];
+pub const DESKTOP_DONE: Both = [
+    "Collegamento creato sul desktop.",
+    "Shortcut created on the desktop.",
+];
+pub const DESKTOP_ALREADY: Both = [
+    "Il collegamento è già sul desktop.",
+    "The shortcut is on the desktop already.",
+];
+pub const DESKTOP_FAILED: Both = [
+    "Collegamento non creato: {error}",
+    "Shortcut not created: {error}",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

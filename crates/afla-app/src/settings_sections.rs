@@ -356,7 +356,7 @@ pub fn density(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
 }
 
 /// The page shown first, and the question before closing on a job.
-pub fn opening_rows(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 2] {
+pub fn opening_rows(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 3] {
     let at = s.language as usize;
     let start = segmented(
         "start-page",
@@ -377,6 +377,21 @@ pub fn opening_rows(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 2]
         ui,
         cx,
     );
+    let desktop = button(
+        "desktop-link",
+        text::DESKTOP_BUTTON[at],
+        Some(IconName::Monitor),
+        ButtonKind::Secondary,
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            let made = std::env::current_exe()
+                .map_err(|error| error.to_string())
+                .and_then(|exe| afla_system::install::add_desktop_link(&exe));
+            let said = crate::desktop_link::said(&made, at);
+            settings_store::set_notice(cx, said, made.is_ok());
+        }),
+        ui,
+        cx,
+    );
     [
         row(
             text::START_PAGE[at],
@@ -388,6 +403,12 @@ pub fn opening_rows(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 2]
             text::CONFIRM_CLOSE[at],
             text::CONFIRM_CLOSE_TEXT[at],
             confirm,
+            &ui.p,
+        ),
+        row(
+            text::DESKTOP_LINK[at],
+            text::DESKTOP_LINK_TEXT[at],
+            desktop,
             &ui.p,
         ),
     ]

@@ -5,6 +5,7 @@ mod app;
 mod assets;
 mod backup_page;
 mod cleanup_page;
+mod desktop_link;
 mod diagnostics_page;
 mod downloads;
 mod downloads_page;
@@ -679,6 +680,7 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     if app::dev_env("AFLA_DEV_CRASH").is_some() {
         panic!("test crash (AFLA_DEV_CRASH)");
     }
+    desktop_link::init(cx);
     profile::init(cx);
     notifications::init(cx);
     // With automatic updates (the default) asks GitHub once, if the address is set.
@@ -774,6 +776,10 @@ fn main() {
             std::process::exit(code);
         }
         return;
+    }
+    // No window: "Create a desktop shortcut", chosen in Start (desktop_link.rs).
+    if all_args.iter().any(|arg| arg == desktop_link::ARG) {
+        std::process::exit(desktop_link::run());
     }
     // The protected copy's elevated setup and removal (afla_system::protected).
     if let Some(at) = all_args

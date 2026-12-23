@@ -241,6 +241,54 @@ pub fn register(folder: &Path, version: &str, source: Option<&Path>) -> Result<(
     crate::shortcuts::create_in(&exe, FOLDER_NAME, &links).map(|_| ())
 }
 
+/// In the "Installed apps" entry: an installation already offered the desktop
+/// shortcut.
+const DESKTOP_LINK_VALUE: &str = "AflaDesktopShortcut";
+
+/// Whether the installer's box for the desktop shortcut starts ticked: yes,
+/// unless it was offered before and the shortcut isn't there. The user didn't
+/// want it, or deleted it: an update never brings it back by itself.
+pub fn proposes_desktop_link() -> bool {
+    #[cfg(windows)]
+    {
+        let offered = crate::tweaks::read_dword(UNINSTALL_KEY, DESKTOP_LINK_VALUE)
+            .is_ok_and(|value| value == Some(1));
+        !offered || installed_exe().is_some_and(|exe| !desktop_links(&exe).is_empty())
+    }
+    #[cfg(not(windows))]
+    true
+}
+
+fn desktop_links(exe: &Path) -> Vec<PathBuf> {
+    crate::shortcuts::folder_of(crate::shortcuts::Place::Desktop)
+        .map(|desktop| crate::shortcuts::links_to(&desktop, exe))
+        .unwrap_or_default()
+}
+
+/// Puts a shortcut to the app on the desktop. False when there is one already.
+pub fn add_desktop_link(exe: &Path) -> Result<bool, String> {
+    if !desktop_links(exe).is_empty() {
+        return Ok(false);
+    }
+    crate::shortcuts::create(exe, FOLDER_NAME, crate::shortcuts::Place::Desktop).map(|_| true)
+}
+
+/// The desktop after an installation: a new shortcut when `wanted`, and none
+/// left to the `old` program when the app changed folder.
+pub fn settle_desktop_link(exe: &Path, old: Option<&Path>, wanted: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    crate::tweaks::write_dword(UNINSTALL_KEY, DESKTOP_LINK_VALUE, Some(1))?;
+    if let Some(old) = old.filter(|old| !same_path(old, exe)) {
+        for link in desktop_links(old) {
+            let _ = std::fs::remove_file(link);
+        }
+    }
+    if wanted {
+        add_desktop_link(exe)?;
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn write_entry(
     key: &str,
@@ -277,6 +325,16 @@ fn write_entry(_: &str, _: &Path, _: &Path, _: &str, _: u32) -> Result<(), Strin
 /// another fails; the errors come back together.
 pub fn unregister() -> Result<(), String> {
     let mut errors = Vec::new();
+    // Before the entry that says where the program is goes away.
+    for link in installed_exe()
+        .map(|exe| desktop_links(&exe))
+        .unwrap_or_default()
+    {
+        if let Err(error) = std::fs::remove_file(link) {
+            errors.push(error.to_string());
+        }
+    }
+    crate::shortcuts::forget_actions();
     #[cfg(windows)]
     {
         use crate::tweaks::{delete_key, write_dword};

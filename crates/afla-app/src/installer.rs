@@ -199,6 +199,8 @@ pub struct Installer {
     nudges: u32,
     nudged_at: Option<Instant>,
     clean: bool,
+    /// Install: a shortcut on the desktop too.
+    desktop_link: bool,
     delete_data: bool,
     /// Uninstall: the downloaded file the app was installed from, recorded
     /// by the installer and still there when this window opened.
@@ -281,6 +283,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 nudges: 0,
                 nudged_at: None,
                 clean: false,
+                desktop_link: install::proposes_desktop_link(),
                 delete_data: false,
                 download,
                 delete_download: true,
@@ -525,6 +528,17 @@ impl Installer {
         // the uninstaller must never offer to delete it.
         let source = (!cfg!(debug_assertions)).then_some(exe.as_path());
         install::register(&target, env!("CARGO_PKG_VERSION"), source)?;
+        // The app works without it, and Start and Settings can make it later:
+        // a desktop that can't be written never stops the installation.
+        let old = self
+            .existing
+            .as_ref()
+            .map(|old| old.join(install::EXE_NAME));
+        if let Err(error) =
+            install::settle_desktop_link(&program, old.as_deref(), self.desktop_link)
+        {
+            eprintln!("Desktop shortcut not made: {error}");
+        }
         // A different folder than before: the old program goes.
         if let Some(old) = &self.existing
             && !self.clean
@@ -808,6 +822,15 @@ impl Installer {
                         .child(tr.inst_folder_refused),
                 );
             }
+            folder = folder.child(tick_row(
+                "inst-desktop",
+                crate::i18n::settings::DESKTOP_TICK[tr.at()],
+                None::<&str>,
+                self.desktop_link,
+                |this| this.desktop_link = !this.desktop_link,
+                &p,
+                cx,
+            ));
             blocks.push(card(&p).child(folder).into_any_element());
             if let Some(existing) = &self.existing {
                 blocks.push(

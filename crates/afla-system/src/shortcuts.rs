@@ -103,6 +103,28 @@ pub fn existing(target: &Path, name: &str) -> Existing {
 }
 
 /// The .lnk files in a folder (and its subfolders, with `deep`).
+/// The shortcuts in `dir` that open `target`, whatever they are called.
+pub fn links_to(dir: &Path, target: &Path) -> Vec<PathBuf> {
+    let target = target.to_string_lossy().to_lowercase();
+    let links = lnk_files(dir, false);
+    let targets = imp::link_targets(&links);
+    links
+        .into_iter()
+        .zip(targets)
+        .filter(|(_, to)| {
+            to.as_ref()
+                .is_some_and(|to| to.to_string_lossy().to_lowercase() == target)
+        })
+        .map(|(link, _)| link)
+        .collect()
+}
+
+/// Removes this program's list of actions from Windows (the ones Start and the
+/// taskbar show next to its name).
+pub fn forget_actions() {
+    imp::forget_actions();
+}
+
 /// Every shortcut on the desktops (the user's and everyone's) and in the
 /// Start menus (their folders too), with what each opens (`None`: unreadable).
 pub fn every_link() -> Vec<(PathBuf, Option<PathBuf>)> {
@@ -188,8 +210,8 @@ mod imp {
         CoTaskMemFree, CoUninitialize, IPersistFile,
     };
     use windows::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath,
-        ShellLink,
+        DestinationList, FOLDERID_Desktop, FOLDERID_Programs, ICustomDestinationList, IShellLinkW,
+        KNOWN_FOLDER_FLAG, SHGetKnownFolderPath, ShellLink,
     };
     use windows::core::{HSTRING, Interface};
 
@@ -357,6 +379,27 @@ mod imp {
         out
     }
 
+    pub fn forget_actions() {
+        let _ = std::thread::spawn(|| {
+            // SAFETY: COM is started and stopped on this thread only; no name
+            // means this program's own list.
+            unsafe {
+                let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                if let Ok(list) = CoCreateInstance::<_, ICustomDestinationList>(
+                    &DestinationList,
+                    None,
+                    CLSCTX_INPROC_SERVER,
+                ) {
+                    let _ = list.DeleteList(windows::core::PCWSTR::null());
+                }
+                if started {
+                    CoUninitialize();
+                }
+            }
+        })
+        .join();
+    }
+
     /// Writes the .lnk on a thread of its own, in the single-threaded apartment
     /// the shell's objects expect.
     pub fn write_link(target: &Path, link: &Path) -> Result<(), String> {
@@ -416,6 +459,8 @@ mod imp {
         vec![None; links.len()]
     }
 
+    pub fn forget_actions() {}
+
     pub fn unpin(_: &Path) -> Result<(), String> {
         Err("Windows only".into())
     }
@@ -465,6 +510,11 @@ mod tests {
                 .map(|t| t.to_string_lossy().to_lowercase()),
             Some(target.to_string_lossy().to_lowercase())
         );
+        // Found by what they open, not by name; another program has none.
+        let mut found = links_to(&dir, &target);
+        found.sort();
+        assert_eq!(found, [second, first]);
+        assert!(links_to(&dir, &dir.join("other.exe")).is_empty());
         assert!(create_in(&dir.join("missing.exe"), "X", &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
