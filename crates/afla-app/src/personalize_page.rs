@@ -38,7 +38,7 @@ const FILES_CARD: &str = "look/files/";
 const PERFORMANCE_CARD: &str = "look/performance/";
 
 /// The width in pixels of a background's preview.
-const PREVIEW: u32 = 480;
+const PREVIEW: u32 = 960;
 
 struct Read {
     wallpaper: Result<Wallpaper, String>,
@@ -604,6 +604,22 @@ fn object_fit(fit: Fit) -> ObjectFit {
     }
 }
 
+/// The picture as `screen` shows it, in a box that stands for the screen.
+fn laid(image: Arc<Image>, screen: &Screen, found: &Wallpaper) -> impl IntoElement + use<> {
+    let part = match found.fit {
+        Fit::Span => afla_core::look::span(screen, &found.screens),
+        _ => [0., 0., 1., 1.],
+    };
+    let [left, top, wide, high] = part.map(relative);
+    img(image)
+        .absolute()
+        .left(left)
+        .top(top)
+        .w(wide)
+        .h(high)
+        .object_fit(object_fit(found.fit))
+}
+
 fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let panel = card(&p).child(head(
@@ -631,6 +647,7 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
                 .gap_3()
                 .child(
                     div()
+                        .relative()
                         .w_full()
                         .h(size_px(170.))
                         .rounded(px(R_TILE))
@@ -638,11 +655,11 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
                         .border_1()
                         .border_color(p.border)
                         .bg(rgb(found.color.number()))
-                        .children(read.previews.get(&screen.picture).map(|image| {
-                            img(image.clone())
-                                .size_full()
-                                .object_fit(object_fit(found.fit))
-                        })),
+                        .children(
+                            read.previews
+                                .get(&screen.picture)
+                                .map(|image| laid(image.clone(), screen, found)),
+                        ),
                 )
                 .child(row_text(
                     format!(

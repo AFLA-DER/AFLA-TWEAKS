@@ -144,7 +144,8 @@ pub struct Storage {
     pub make_shortcut: &'static str,
     pub shortcut_name: &'static str,
     /// "N items".
-    pub items: &'static str,
+    /// One, then more.
+    pub items: [&'static str; 2],
     /// Enter, Delete and Shift as the keyboard writes them.
     pub keys: [&'static str; 3],
     pub show: &'static str,
@@ -542,7 +543,7 @@ static IT: Tools = Tools {
         properties: "Proprietà",
         make_shortcut: "Crea collegamento",
         shortcut_name: "collegamento",
-        items: "elementi",
+        items: ["elemento", "elementi"],
         keys: ["Invio", "Canc", "Maiusc"],
         show: "Mostra in Esplora file",
         copy: "Copia",
@@ -1080,7 +1081,7 @@ static EN: Tools = Tools {
         properties: "Properties",
         make_shortcut: "Create shortcut",
         shortcut_name: "shortcut",
-        items: "items",
+        items: ["item", "items"],
         keys: ["Enter", "Del", "Shift"],
         show: "Show in File Explorer",
         copy: "Copy",

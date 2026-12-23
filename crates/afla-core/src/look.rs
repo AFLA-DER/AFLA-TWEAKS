@@ -425,9 +425,28 @@ impl Fit {
 pub struct Screen {
     /// Windows' own path of the monitor.
     pub id: String,
+    /// Where it is among the others.
+    pub x: i32,
+    pub y: i32,
     pub width: i32,
     pub height: i32,
     pub picture: String,
+}
+
+/// The picture laid over every screen, seen from `screen`: left, top, width
+/// and height, in parts of that screen.
+pub fn span(screen: &Screen, screens: &[Screen]) -> [f32; 4] {
+    let left = screens.iter().map(|s| s.x).min().unwrap_or(screen.x);
+    let top = screens.iter().map(|s| s.y).min().unwrap_or(screen.y);
+    let right = screens.iter().map(|s| s.x + s.width).max();
+    let bottom = screens.iter().map(|s| s.y + s.height).max();
+    let (wide, high) = (screen.width.max(1) as f32, screen.height.max(1) as f32);
+    [
+        (left - screen.x) as f32 / wide,
+        (top - screen.y) as f32 / high,
+        right.map_or(1., |right| (right - left) as f32 / wide),
+        bottom.map_or(1., |bottom| (bottom - top) as f32 / high),
+    ]
 }
 
 /// The desktop background.
@@ -443,6 +462,22 @@ pub struct Wallpaper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_over_every_screen_shows_each_its_own_part() {
+        let screen = |x, width| Screen {
+            id: String::new(),
+            x,
+            y: 0,
+            width,
+            height: 1080,
+            picture: String::new(),
+        };
+        let screens = [screen(0, 1920), screen(-1920, 1920)];
+        assert_eq!(span(&screens[0], &screens), [-1., 0., 2., 1.]);
+        assert_eq!(span(&screens[1], &screens), [0., 0., 2., 1.]);
+        assert_eq!(span(&screens[0], &screens[..1]), [0., 0., 1., 1.]);
+    }
 
     #[test]
     fn keys_are_unique_and_the_suggested_ones_exist() {

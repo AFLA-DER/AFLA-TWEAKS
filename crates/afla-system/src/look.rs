@@ -177,6 +177,8 @@ mod imp {
                     continue;
                 };
                 screens.push(Screen {
+                    x: area.left,
+                    y: area.top,
                     width: area.right - area.left,
                     height: area.bottom - area.top,
                     picture: desktop.GetWallpaper(&name).map(take).unwrap_or_default(),

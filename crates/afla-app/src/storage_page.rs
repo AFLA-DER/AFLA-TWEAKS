@@ -1758,7 +1758,8 @@ fn status_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
     let left = if state.busy {
         texts.working.to_string()
     } else if tab.selected.is_empty() {
-        format!("{} {}", count(items.len() as u64), texts.items)
+        let name = texts.items[usize::from(items.len() != 1)];
+        format!("{} {name}", count(items.len() as u64))
     } else {
         format!(
             "{}: {} · {}",

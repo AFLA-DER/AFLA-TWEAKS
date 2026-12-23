@@ -367,7 +367,7 @@ pub(super) fn line(
     ui: &Ui,
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
-    let (_, height, side) = cell(s.storage.style)?;
+    let (least, height, side) = cell(s.storage.style)?;
     let p = ui.p;
     let tab = app.storage.tab();
     let columns = tab.columns.max(1);
@@ -401,7 +401,7 @@ pub(super) fn line(
             .items_center()
             .justify_center()
             .child(match picture {
-                Some(picture) => fitted(picture, side * 1.4, side).into_any_element(),
+                Some(picture) => fitted(picture, least - 26., side).into_any_element(),
                 None => Icon::new(icon)
                     .size(size_px(side * 0.6))
                     .text_color(color)

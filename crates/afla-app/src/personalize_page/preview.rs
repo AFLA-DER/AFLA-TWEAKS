@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use afla_core::look::{COLORS, Fit, Part, Place, Rgb};
+use afla_core::look::{COLORS, Part, Place, Rgb, Wallpaper};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{FILES_CARD, PERFORMANCE_CARD, Read, TASKBAR_CARD, WINDOWS_CARD, is_on, object_fit};
+use super::{FILES_CARD, PERFORMANCE_CARD, Read, TASKBAR_CARD, WINDOWS_CARD, is_on, laid};
 use crate::app::AflaApp;
 use crate::i18n::Both;
 use crate::i18n::personalize as text;
@@ -37,7 +37,8 @@ pub struct Look {
     values: HashMap<&'static str, u32>,
     accent: Hsla,
     selection: [Hsla; 2],
-    wallpaper: Option<(Arc<Image>, Fit)>,
+    wallpaper: Option<Wallpaper>,
+    previews: HashMap<String, Arc<Image>>,
     behind: Hsla,
     at: usize,
     m: Motion,
@@ -96,10 +97,8 @@ impl Look {
             accent: color(read.accent.unwrap_or(COLORS[0])),
             selection: Part::BOTH
                 .map(|part| color(read.selection[part as usize].unwrap_or(part.default()))),
-            wallpaper: found.and_then(|found| {
-                let image = read.previews.get(&found.screens.first()?.picture)?.clone();
-                Some((image, found.fit))
-            }),
+            wallpaper: found.cloned(),
+            previews: read.previews.clone(),
             behind: found.map_or(hex(0x2B4A6B), |found| color(found.color)),
             at,
             m,
@@ -210,8 +209,18 @@ fn line(width: f32, color: Hsla) -> Div {
         .bg(color)
 }
 
-/// A screen with the user's own background.
+/// The first screen with the user's own background.
 fn desktop(look: &Look) -> Div {
+    screen(look, 0)
+}
+
+/// A screen with its background; the first one's when it isn't there.
+fn screen(look: &Look, index: usize) -> Div {
+    let picture = look.wallpaper.as_ref().and_then(|found| {
+        let screen = found.screens.get(index).or(found.screens.first())?;
+        let image = look.previews.get(&screen.picture)?.clone();
+        Some(laid(image, screen, found))
+    });
     div()
         .relative()
         .w_full()
@@ -221,14 +230,7 @@ fn desktop(look: &Look) -> Div {
         .border_1()
         .border_color(black().opacity(0.4))
         .bg(look.behind)
-        .children(look.wallpaper.clone().map(|(image, fit)| {
-            img(image)
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .object_fit(object_fit(fit))
-        }))
+        .children(picture)
 }
 
 /// A program's window with its title bar.
@@ -479,8 +481,8 @@ fn taskbars(look: &Look) -> Div {
             menu.child(entry(IconName::Ban, text::PIC_END))
         })
         .child(entry(IconName::X, text::PIC_CLOSE));
-    let screen = |number: &'static str| {
-        desktop(look).child(
+    let screen = |number: usize| {
+        screen(look, number - 1).child(
             div()
                 .absolute()
                 .top(size_px(8.))
@@ -503,7 +505,7 @@ fn taskbars(look: &Look) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(screen("1").child(menu).child(taskbar(
+                .child(screen(1).child(menu).child(taskbar(
                     look,
                     first,
                     apart("taskbar_buttons"),
@@ -511,7 +513,7 @@ fn taskbars(look: &Look) -> Div {
                 ))),
         )
         .child(div().w(relative(0.36)).flex_shrink_0().child(
-            screen("2").h(size_px(HEIGHT * 0.7)).when(second, |screen| {
+            screen(2).h(size_px(HEIGHT * 0.7)).when(second, |screen| {
                 screen.child(taskbar(look, other, apart("taskbar_other_buttons"), false))
             }),
         ))
@@ -1010,7 +1012,7 @@ fn animations(look: &Look) -> Div {
 #[cfg(test)]
 mod tests {
     use super::super::{FILES_CARD, PERFORMANCE_CARD, SELECTION, TASKBAR_CARD, WINDOWS_CARD};
-    use super::{Look, black, contrast, hex, paint, picture, text};
+    use super::{HashMap, Look, black, contrast, hex, paint, picture, text};
     use crate::motion::Motion;
 
     fn look(values: &[(&'static str, u32)]) -> Look {
@@ -1019,6 +1021,7 @@ mod tests {
             accent: hex(0x0078D7),
             selection: [hex(0x0078D7); 2],
             wallpaper: None,
+            previews: HashMap::new(),
             behind: black(),
             at: 0,
             m: Motion {
