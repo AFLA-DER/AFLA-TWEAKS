@@ -3,7 +3,8 @@
 
 #[cfg(windows)]
 pub use imp::{
-    read, refresh, selection, set_background, set_fit, set_picture, set_selection, wallpaper, write,
+    accent, read, refresh, selection, set_background, set_fit, set_picture, set_selection,
+    wallpaper, write,
 };
 
 #[cfg(windows)]
@@ -112,6 +113,13 @@ mod imp {
         }
         // SAFETY: this event has no items.
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+
+    /// Windows' accent color; none when it can't be read.
+    pub fn accent() -> Option<Rgb> {
+        let color = read_dword(r"Software\Microsoft\Windows\DWM", "AccentColor");
+        // The color as Windows writes it (red in the lowest byte), and its opacity.
+        color.ok().flatten().map(Rgb::from_colorref)
     }
 
     /// The color of the selection rectangle as the registry has it.

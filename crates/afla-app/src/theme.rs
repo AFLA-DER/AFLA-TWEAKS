@@ -50,7 +50,7 @@ pub struct Palette {
     /// How much of the accent goes into a fill under some text, 0 to 1: a
     /// bright accent lights the fill more than the red, so it needs less.
     pub wash: f32,
-    /// Red, whatever the accent: errors, and what can't be taken back.
+    /// Red, whatever the accent: errors and warnings.
     pub danger: Hsla,
     /// The same for small text.
     pub danger_text: Hsla,
@@ -199,7 +199,23 @@ impl Palette {
 
     /// The same theme with `accent` in place of the red, and every variant of
     /// it worked out so that the texts keep their contrast.
-    fn painted(mut self, accent: Hsla) -> Self {
+    fn painted(self, accent: Hsla) -> Self {
+        let mut painted = self.filled(accent);
+        // Less of the accent in the fills, then lighter (or darker) words,
+        // until every text on them reads.
+        painted.accent_text = accent;
+        while painted.wash > 0.1 && !painted.texts_read(false) {
+            painted.wash -= 0.05;
+        }
+        while (0.02..=0.98).contains(&painted.accent_text.l) && !painted.texts_read(true) {
+            painted.accent_text.l += painted.away();
+        }
+        painted
+    }
+
+    /// The same theme with its main button in `accent`, and the text that
+    /// reads on it.
+    fn filled(mut self, accent: Hsla) -> Self {
         self.accent = accent;
         // The fill keeps the color and takes the text that reads best on it;
         // then it moves away from the text until that reads when held down too.
@@ -223,16 +239,22 @@ impl Palette {
             }
             self.accent_fill.l += step;
         }
-        // Less of the accent in the fills, then lighter (or darker) words,
-        // until every text on them reads.
-        self.accent_text = accent;
-        while self.wash > 0.1 && !self.texts_read(false) {
-            self.wash -= 0.05;
-        }
-        while (0.02..=0.98).contains(&self.accent_text.l) && !self.texts_read(true) {
-            self.accent_text.l += self.away();
-        }
         self
+    }
+
+    /// The same theme with its main button in the color of a risk level. The
+    /// high one takes the brand's red button, with its white text.
+    pub fn risk_button(self, level: usize) -> Self {
+        if level < 3 {
+            return self.filled(self.risk[level]);
+        }
+        Self {
+            accent: self.danger,
+            accent_fill: color(0xE6002E),
+            accent_hover: color(0xEA002F),
+            on_accent: color(0xFFFFFF),
+            ..self
+        }
     }
 
     /// Whether every text reads: the ones in the accent, or all the others.
@@ -637,11 +659,11 @@ fn pairs(p: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
             tint(p.accent_fill, p.accent_hover, 1.0),
         ),
         ("secondary button under the mouse", p.text, lit(p.raised)),
-        ("danger button", p.text, over(p.surface, p.danger, 0.08)),
+        ("danger button", p.text, wash(p.surface, 0.08)),
         (
             "danger button under the mouse",
             p.text,
-            lit(over(p.surface, p.danger, 0.08)),
+            lit(wash(p.surface, 0.08)),
         ),
         ("ghost button under the mouse", p.text, lit(p.surface)),
         ("link button under the mouse", p.text, lit(p.background)),
@@ -663,7 +685,7 @@ fn pairs(p: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
         (
             "danger button held down",
             p.text,
-            pressed(lit(over(p.surface, p.danger, 0.08)), p),
+            pressed(lit(wash(p.surface, 0.08)), p),
         ),
         ("ghost button held down", p.text, pressed(lit(p.surface), p)),
         ("option held down", p.muted, pressed(lit(p.background), p)),
@@ -765,6 +787,20 @@ mod contrast_tests {
 
     fn ratio(a: Hsla, b: Hsla) -> f32 {
         contrast(a, b)
+    }
+
+    #[test]
+    fn the_button_of_each_risk_level_reads() {
+        for choice in THEMES {
+            for risk in 0..4 {
+                let p = Palette::with_accent(choice, Accent::Green).risk_button(risk);
+                for fill in [p.accent_fill, p.accent_hover] {
+                    let held = crate::widgets::pressed(fill, &p);
+                    assert!(ratio(p.on_accent, fill) >= TEXT, "{choice:?} {risk:?}");
+                    assert!(ratio(p.on_accent, held) >= TEXT, "{choice:?} {risk:?}");
+                }
+            }
+        }
     }
 
     #[test]

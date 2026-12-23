@@ -64,6 +64,19 @@ pub fn median(mut values: Vec<f32>) -> Option<f32> {
     values.get(values.len() / 2).copied()
 }
 
+/// What a DNS service does besides finding addresses, as its own site says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DnsTrait {
+    /// Leaves out ads and trackers.
+    Ads,
+    /// Refuses dangerous sites.
+    Security,
+    /// Says what it forgets about who asks.
+    Privacy,
+    /// Blocks nothing, so games and their launchers always connect.
+    Games,
+}
+
 /// A public DNS service, with the addresses its own site gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DnsServer {
@@ -72,6 +85,7 @@ pub struct DnsServer {
     /// Asked when the first doesn't answer.
     pub second: Ipv4Addr,
     pub v6: [Ipv6Addr; 2],
+    pub traits: &'static [DnsTrait],
 }
 
 pub const PUBLIC_DNS: [DnsServer; 5] = [
@@ -83,6 +97,7 @@ pub const PUBLIC_DNS: [DnsServer; 5] = [
             Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111),
             Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1001),
         ],
+        traits: &[DnsTrait::Privacy, DnsTrait::Games],
     },
     DnsServer {
         name: "Google",
@@ -92,6 +107,7 @@ pub const PUBLIC_DNS: [DnsServer; 5] = [
             Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888),
             Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8844),
         ],
+        traits: &[DnsTrait::Games],
     },
     DnsServer {
         name: "Quad9",
@@ -101,6 +117,7 @@ pub const PUBLIC_DNS: [DnsServer; 5] = [
             Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0xfe),
             Ipv6Addr::new(0x2620, 0xfe, 0, 0, 0, 0, 0, 0x9),
         ],
+        traits: &[DnsTrait::Security, DnsTrait::Privacy],
     },
     DnsServer {
         name: "OpenDNS",
@@ -110,6 +127,7 @@ pub const PUBLIC_DNS: [DnsServer; 5] = [
             Ipv6Addr::new(0x2620, 0x119, 0x35, 0, 0, 0, 0, 0x35),
             Ipv6Addr::new(0x2620, 0x119, 0x53, 0, 0, 0, 0, 0x53),
         ],
+        traits: &[DnsTrait::Security],
     },
     DnsServer {
         name: "AdGuard",
@@ -119,6 +137,7 @@ pub const PUBLIC_DNS: [DnsServer; 5] = [
             Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad1, 0xff),
             Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad2, 0xff),
         ],
+        traits: &[DnsTrait::Ads, DnsTrait::Security],
     },
 ];
 

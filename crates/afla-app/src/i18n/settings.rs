@@ -27,7 +27,7 @@ pub const TAB_NOTIFY_TEXT: Both = [
     "Quali avvisi ricevere, e se mostrarli anche fuori dall'app.",
     "Which notices to get, and whether to show them outside the app too.",
 ];
-pub const TAB_STARTUP: Both = ["Avvio e aggiornamenti", "Startup and updates"];
+pub const TAB_STARTUP: Both = ["Avvio e update", "Startup, updates"];
 pub const TAB_STARTUP_TEXT: Both = [
     "Quando si apre e si chiude l'app, e come si aggiorna.",
     "When the app opens and closes, and how it updates.",

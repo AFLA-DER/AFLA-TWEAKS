@@ -19,6 +19,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+mod preview;
+
 use crate::app::AflaApp;
 use crate::i18n::personalize as text;
 use crate::pages::Page;
@@ -44,6 +46,8 @@ struct Read {
     previews: HashMap<String, Arc<Image>>,
     /// Fill and border; none: Windows' own.
     selection: [Option<Rgb>; 2],
+    /// Windows' accent color, for the pictures.
+    accent: Option<Rgb>,
     /// The value of each one that isn't an optimization; none: missing.
     switches: HashMap<&'static str, Result<Option<u32>, String>>,
     originals: Originals,
@@ -130,6 +134,7 @@ fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
                 let text = afla_system::look::selection(part).ok().flatten()?;
                 Rgb::from_registry(&text)
             }),
+            accent: afla_system::look::accent(),
             switches: afla_core::look::all()
                 .filter(|switch| !matches!(switch.place, Place::Tweak { .. }))
                 .map(|switch| (switch.key, afla_system::look::read(switch)))
@@ -528,14 +533,16 @@ pub fn render(
     };
     blocks.push(background_card(read, ui, at, cx).into_any_element());
     blocks.push(selection_card(app, read, window, ui, at, cx).into_any_element());
+    let look = preview::Look::new(app, read, at, ui.m);
     for (name, title, switches) in [
         (WINDOWS_CARD, text::WINDOWS[at], &WINDOWS[..]),
         (TASKBAR_CARD, text::TASKBAR[at], &TASKBAR[..]),
         (FILES_CARD, text::FILES[at], &FILES[..]),
         (PERFORMANCE_CARD, text::PERFORMANCE[at], &PERFORMANCE[..]),
     ] {
-        blocks
-            .push(switches_card(app, read, (name, title, switches), ui, s, cx).into_any_element());
+        blocks.push(
+            switches_card(app, read, (name, title, switches), &look, ui, s, cx).into_any_element(),
+        );
     }
     blocks.push(
         h_flex()
@@ -587,6 +594,16 @@ fn head(
         })
 }
 
+/// How Windows lays a background, as GPUI draws it.
+fn object_fit(fit: Fit) -> ObjectFit {
+    match fit {
+        Fit::Stretch => ObjectFit::Fill,
+        Fit::Fit => ObjectFit::Contain,
+        Fit::Center => ObjectFit::ScaleDown,
+        _ => ObjectFit::Cover,
+    }
+}
+
 fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let panel = card(&p).child(head(
@@ -622,12 +639,9 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
                         .border_color(p.border)
                         .bg(rgb(found.color.number()))
                         .children(read.previews.get(&screen.picture).map(|image| {
-                            img(image.clone()).size_full().object_fit(match found.fit {
-                                Fit::Stretch => ObjectFit::Fill,
-                                Fit::Fit => ObjectFit::Contain,
-                                Fit::Center => ObjectFit::ScaleDown,
-                                _ => ObjectFit::Cover,
-                            })
+                            img(image.clone())
+                                .size_full()
+                                .object_fit(object_fit(found.fit))
                         })),
                 )
                 .child(row_text(
@@ -871,6 +885,7 @@ fn switches_card(
     app: &AflaApp,
     read: &Read,
     group: (&'static str, &'static str, &'static [Switch]),
+    look: &preview::Look,
     ui: &Ui,
     s: Settings,
     cx: &mut Context<AflaApp>,
@@ -957,7 +972,18 @@ fn switches_card(
                 )),
         );
     }
-    panel.child(choices).child(grid)
+    panel
+        .children(preview::picture(look, name))
+        .when(name == PERFORMANCE_CARD, |panel| {
+            panel.child(
+                div()
+                    .text_xs()
+                    .text_color(p.dim)
+                    .child(text::PIC_UNSEEN[at]),
+            )
+        })
+        .child(choices)
+        .child(grid)
 }
 
 /// A value with more than two choices, on a row of its own.

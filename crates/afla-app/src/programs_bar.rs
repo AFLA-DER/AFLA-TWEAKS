@@ -445,7 +445,7 @@ fn uninstall_question(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Trash, p.danger, 40., &p))
+                .child(icon_badge(IconName::Trash, p.accent, 40., &p))
                 .child(
                     div()
                         .flex_1()

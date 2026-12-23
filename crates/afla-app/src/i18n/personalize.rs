@@ -87,6 +87,54 @@ pub const WINDOWS_SETTINGS: Both = [
 ];
 pub const OPEN_WINDOWS: Both = ["Apri le impostazioni", "Open settings"];
 
+/// The words inside the small pictures of Windows.
+pub const PREVIEW: Both = ["Anteprima", "Preview"];
+pub const PIC_FILES: Both = ["Esplora file", "File Explorer"];
+pub const PIC_BROWSER: Both = ["Browser", "Browser"];
+pub const PIC_CHAT: Both = ["Chat", "Chat"];
+pub const PIC_SEARCH: Both = ["Cerca", "Search"];
+pub const PIC_WINDOW: Both = ["Una finestra", "A window"];
+pub const PIC_NOTICE: Both = ["Notifica", "Notification"];
+pub const PIC_RECENT: Both = ["Recenti", "Recent"];
+pub const PIC_REPORT: Both = ["Relazione", "Report"];
+pub const PIC_PHOTO: Both = ["Foto", "Photo"];
+pub const PIC_NOTES: Both = ["Appunti", "Notes"];
+pub const PIC_NEW_APP: Both = ["App nuova", "New app"];
+pub const PIC_END: Both = ["Termina attività", "End task"];
+pub const PIC_CLOSE: Both = ["Chiudi finestra", "Close window"];
+pub const PIC_PINNED: Both = ["Aggiunte", "Pinned"];
+pub const PIC_ALL: Both = ["Mostra tutto", "Show all"];
+pub const PIC_ADVICE: Both = ["Consigliati", "Recommended"];
+pub const PIC_NOTHING: Both = ["Nessun consiglio.", "Nothing to recommend."];
+pub const PIC_HOME: Both = ["Home", "Home"];
+pub const PIC_THIS_PC: Both = ["Questo PC", "This PC"];
+pub const PIC_FOLDER_OPEN: Both = ["Documenti", "Documents"];
+pub const PIC_FOLDER: Both = ["Lavoro", "Work"];
+pub const PIC_HOLIDAY: Both = ["Vacanza", "Holiday"];
+pub const PIC_DOCUMENT: Both = ["Contratto", "Contract"];
+pub const PIC_GAME: Both = ["Gioco", "Game"];
+pub const PIC_SECRET: Both = ["File nascosto", "Hidden file"];
+pub const PIC_STATUS: Both = [
+    "{count} elementi · 1 selezionato",
+    "{count} items · 1 selected",
+];
+pub const PIC_DRAG: Both = ["Trascinata", "Dragged"];
+/// The effects that are only movement, with a short name.
+pub const PIC_MOTION: [(&str, Both); 8] = [
+    ("controls", ["Controlli", "Controls"]),
+    ("minimize", ["Riduci e ingrandisci", "Minimize, maximize"]),
+    ("taskbar", ["Barra", "Taskbar"]),
+    ("menus", ["Menu", "Menus"]),
+    ("tooltips", ["Suggerimenti", "Tooltips"]),
+    ("selection_fade", ["Voce scelta", "Chosen item"]),
+    ("combo_boxes", ["Caselle combinate", "Combo boxes"]),
+    ("list_boxes", ["Elenchi", "Lists"]),
+];
+pub const PIC_UNSEEN: Both = [
+    "Le barrette piene sono le animazioni accese. Peek e le anteprime salvate della barra non si vedono in un'immagine.",
+    "The full bars are the animations turned on. Peek and the saved taskbar previews can't be shown in a picture.",
+];
+
 const COMBINE: [Both; 3] = [
     ["Sempre", "Always"],
     ["Quando è piena", "When it is full"],

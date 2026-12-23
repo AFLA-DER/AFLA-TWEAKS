@@ -1285,6 +1285,13 @@ fn apply_panel(
             .child(tr.opt_bulk_nothing)
             .into_any_element()
     } else {
+        // In the color of the chosen level, like the bar beside it.
+        let ui = &Ui {
+            p: p.risk_button(level),
+            m,
+            hover: ui.hover.clone(),
+            scroll: ui.scroll.clone(),
+        };
         button(
             "opt-bulk-apply",
             format!("{} {}", tr.opt_bulk_apply, ids.len()),

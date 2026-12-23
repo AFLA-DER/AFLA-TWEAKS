@@ -1343,7 +1343,7 @@ pub enum ButtonKind {
     Primary,
     /// Every other action: raised fill, strong border.
     Secondary,
-    /// Destructive actions (delete, clear): red border and tint, red icon.
+    /// Destructive actions (delete, clear): border, tint and icon in the accent.
     Danger,
     /// Light actions inside panels and lists: no fill or border until the mouse
     /// is over it, red icon.
@@ -1420,12 +1420,12 @@ fn sized_button<T: HoverHost>(
         ),
         ButtonKind::Danger => (
             Rest {
-                bg: p.surface.blend(p.danger.opacity(0.08)),
-                border: p.danger.opacity(0.55),
+                bg: p.surface.blend(p.accent_wash(0.08)),
+                border: p.accent.opacity(0.55),
                 shadow: Vec::new(),
             },
             p.text,
-            p.danger,
+            p.accent,
         ),
         ButtonKind::Ghost => (Rest::on(p.surface), p.text, p.accent),
         ButtonKind::Link => (Rest::on(p.background), p.text, p.accent),

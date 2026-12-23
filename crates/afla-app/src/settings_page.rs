@@ -26,14 +26,16 @@ use crate::settings_store::{self, SETTINGS_FILE_HINT, format_time, notice, prese
 use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, Rest, Tone, Ui, at_base_size, badge,
-    body_text, button, card, choice_card, eyebrow, flash_card, glow, icon_badge, id2, link_button,
-    list_row, notice_banner, page, page_header, row_text, scroll_frame, section_title, segmented,
-    segmented_with_fonts, size_px,
+    ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, Rest, Tone, Ui, at_base_size,
+    badge, body_text, button, card, choice_card, eyebrow, flash_card, glow, icon_badge, id2,
+    link_button, list_row, notice_banner, page, page_header, row_text, scroll_frame, section_title,
+    segmented, segmented_with_fonts, size_px,
 };
 
 /// Width of the list of parts on the left.
 const NAV_WIDTH: f32 = 228.;
+/// The least height of a row of that list.
+const NAV_ROW_MIN: f32 = 23.;
 /// Widest the panels on the right get.
 const CONTENT_MAX_WIDTH: f32 = 860.;
 
@@ -270,17 +272,24 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    // The list and the panels stand together in the middle of the space beside the menu.
+    // One card: the list on the left stays still, the open part scrolls.
     h_flex()
         .size_full()
         .justify_center()
+        .px_7()
+        .py_4()
         .child(
             h_flex()
                 .h_full()
                 .w_full()
                 .max_w(size_px(NAV_WIDTH + CONTENT_MAX_WIDTH + 56.))
                 .items_start()
-                .child(nav(tab, ui, tr, s, &app.settings_state.nav, cx))
+                .rounded(px(R_PANEL))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border)
+                .shadow(p.card_shadow())
+                .child(nav(tab, ui, tr, &app.settings_state.nav, cx))
                 .child(div().flex_1().min_w_0().h_full().child(page(
                     "settings",
                     Some(CONTENT_MAX_WIDTH),
@@ -291,12 +300,13 @@ pub fn render(
         .into_any_element()
 }
 
-/// The list of parts on the left, under the page title.
+/// The list of parts on the left. In a low window its rows get closer, down to
+/// `NAV_ROW_MIN`, so that all of them show; it scrolls only when even so they
+/// don't fit (a bigger text size).
 fn nav(
     current: SettingsTab,
     ui: &Ui,
     tr: &'static Tr,
-    s: Settings,
     scroll: &ScrollHandle,
     cx: &mut Context<AflaApp>,
 ) -> impl IntoElement {
@@ -305,8 +315,8 @@ fn nav(
         .id("settings-nav")
         .size_full()
         // Room for the scrollbar, which would cover the chosen part's edge.
-        .pr(size_px(12.))
-        .gap(size_px(2.))
+        .px(size_px(12.))
+        .py_2()
         .overflow_y_scroll()
         .track_scroll(scroll);
     for (at, (group, tabs)) in SettingsTab::groups(tr).into_iter().enumerate() {
@@ -314,8 +324,8 @@ fn nav(
             eyebrow(group, &p)
                 .flex_shrink_0()
                 .px_3()
-                .pb_1()
-                .when(at > 0, |title| title.pt_3()),
+                .pb(size_px(2.))
+                .when(at > 0, |title| title.pt(size_px(6.))),
         );
         for &tab in tabs {
             let key = format!("settings-tab-{}", tab.id());
@@ -323,8 +333,8 @@ fn nav(
             let lit = active || ui.hover.is(&key);
             let item = h_flex()
                 .id(ElementId::Name(key.clone().into()))
-                .flex_shrink_0()
                 .h(size_px(if p.compact { 32. } else { 36. }))
+                .min_h(size_px(NAV_ROW_MIN))
                 .px_3()
                 .gap_3()
                 .items_center()
@@ -351,34 +361,15 @@ fn nav(
             list = list.child(glow(item, key, GlowKind::Control, rest, ui, cx));
         }
     }
-    let title = Page::Settings.info(s.language, s.mode).title;
-    // As tall as its names, and at most as the window: then it scrolls.
-    v_flex()
+    div()
         .flex_shrink_0()
         .w(size_px(NAV_WIDTH))
         .h_full()
-        .py_7()
-        .pl_7()
-        .child(
-            card(&p)
-                .min_h_0()
-                .p_2()
-                .gap_2()
-                .child(
-                    div()
-                        .px_3()
-                        .pt_2()
-                        .pb_1()
-                        .text_lg()
-                        .font_weight(FontWeight::BOLD)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .min_h_0()
-                        .child(scroll_frame("settings-nav", list, scroll)),
-                ),
-        )
+        .rounded_l(px(R_PANEL))
+        .bg(p.surface)
+        .border_r_1()
+        .border_color(p.border)
+        .child(scroll_frame("settings-nav", list, scroll))
 }
 
 /// The part's name, icon and what it holds.

@@ -333,7 +333,7 @@ fn delete_first_box(
         .rounded(px(R_CONTROL))
         .bg(p.background)
         .border_1()
-        .border_color(p.danger.opacity(0.55))
+        .border_color(p.accent.opacity(0.55))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)

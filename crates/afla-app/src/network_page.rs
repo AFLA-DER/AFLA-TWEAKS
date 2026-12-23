@@ -9,14 +9,15 @@ use std::time::Duration;
 
 use afla_core::log::LogTag;
 use afla_core::network::{
-    Advice, DnsChoice, DnsTime, Link, Medium, PUBLIC_DNS, Report, advice, bufferbloat_grade,
-    dns_in_use, dns_to_compare,
+    Advice, DnsChoice, DnsTime, DnsTrait, Link, Medium, PUBLIC_DNS, Report, advice,
+    bufferbloat_grade, dns_in_use, dns_to_compare,
 };
 use afla_core::settings::{InternetUse, Settings, UiMode};
 use afla_core::tweaks::{TweakCategory, TweakFilter};
 use afla_system::network::{self, Phase, Step};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -563,6 +564,28 @@ fn dns_rows(report: Option<&Report>, in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
         .collect()
 }
 
+/// What a DNS service does, as an icon that explains itself under the mouse.
+fn trait_icon(
+    row: usize,
+    one: DnsTrait,
+    about: &'static str,
+    p: &Palette,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let icon = match one {
+        DnsTrait::Ads => IconName::Ban,
+        DnsTrait::Security => IconName::ShieldCheck,
+        DnsTrait::Privacy => IconName::Lock,
+        DnsTrait::Games => IconName::Gamepad2,
+    };
+    div()
+        .id(ElementId::Name(format!("network-dns-{row}-{one:?}").into()))
+        .role(Role::Image)
+        .aria_label(about)
+        .child(Icon::new(icon).size(size_px(15.)).text_color(p.muted))
+        .safe_tooltip(cx, move |window, cx| Tooltip::new(about).build(window, cx))
+}
+
 fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let texts = &tools(cx).network;
@@ -652,7 +675,17 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                     v_flex()
                         .w(size_px(150.))
                         .flex_shrink_0()
-                        .child(dns.name().unwrap_or(texts.local_dns))
+                        .child(
+                            h_flex()
+                                .gap(size_px(7.))
+                                .items_center()
+                                .child(dns.name().unwrap_or(texts.local_dns))
+                                .children(known.into_iter().flat_map(|server| {
+                                    server.traits.iter().map(|&one| {
+                                        trait_icon(at, one, texts.traits[one as usize], &p, cx)
+                                    })
+                                })),
+                        )
                         .child(div().text_xs().text_color(p.dim).child(address)),
                 )
                 .child(div().flex_1().when(report.is_some(), |bar| {
