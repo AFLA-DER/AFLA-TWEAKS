@@ -22,7 +22,8 @@ pub struct Device {
     pub inf: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Vendor {
     Nvidia,
     Amd,
@@ -192,13 +193,13 @@ pub struct InstallReport {
     pub reboot: bool,
 }
 
-/// NVIDIA's latest driver for a card.
+/// A maker's latest driver for a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Latest {
     pub version: String,
     pub page: String,
     pub download: String,
-    /// As NVIDIA writes it: "1.04 GB".
+    /// As NVIDIA writes it: "1.04 GB"; empty where the maker doesn't say.
     pub size: String,
 }
 
@@ -273,6 +274,35 @@ pub fn product(products: &[Entry], series: &[Entry], name: &str, laptop: bool) -
     }
 }
 
+/// The address of AMD's drivers, for the browser too.
+pub const AMD_PAGE: &str = "https://www.amd.com/en/support/download/drivers.html";
+
+/// AMD's latest, from its page: the small installer that recognizes the card
+/// and downloads the rest by itself. Its name carries the version:
+/// "amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe".
+pub fn amd_latest(page: &str) -> Option<Latest> {
+    const START: &str = "https://drivers.amd.com/drivers/installer/";
+    const NAME: &str = "amd-software-adrenalin-edition-";
+    page.match_indices(START).find_map(|(at, _)| {
+        let end = page[at..].find(['"', '\'', '<', ' ', '\\', '&'])? + at;
+        let url = &page[at..end];
+        let (version, rest) = url.split_once(NAME)?.1.split_once("-minimalsetup-")?;
+        let numeric = |c: char| c.is_ascii_digit() || c == '.';
+        let plain = |c: char| c.is_ascii_alphanumeric() || ":/.-_".contains(c);
+        (rest.ends_with("_web.exe")
+            && !url.contains("..")
+            && url.chars().all(plain)
+            && !version.is_empty()
+            && version.chars().all(numeric))
+        .then(|| Latest {
+            version: version.to_string(),
+            page: AMD_PAGE.to_string(),
+            download: url.to_string(),
+            size: String::new(),
+        })
+    })
+}
+
 /// Only NVIDIA's own servers, only encrypted.
 pub fn nvidia_address(url: &str) -> bool {
     url.strip_prefix("https://")
@@ -288,6 +318,28 @@ pub fn nvidia_address(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amds_installer_is_found_in_its_page() {
+        let link = |rest: &str| format!(r#"<a href="https://drivers.amd.com/drivers/{rest}">"#);
+        let good = "installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe";
+        let page = format!("{}{}", link("relnotes/a.pdf"), link(good));
+        let latest = amd_latest(&page).unwrap();
+        assert_eq!(latest.version, "26.12.1");
+        assert_eq!(
+            latest.download,
+            format!("https://drivers.amd.com/drivers/{good}")
+        );
+        for wrong in [
+            "installer/../../x/amd-software-adrenalin-edition-1-minimalsetup-1_web.exe",
+            "installer/amd-software-adrenalin-edition-x-minimalsetup-1_web.exe",
+            "installer/amd-software-adrenalin-edition-1-minimalsetup-1_web.msi",
+            "installer/amd-software-adrenalin-edition-1-minimalsetup-1%20_web.exe",
+        ] {
+            assert_eq!(amd_latest(&link(wrong)), None, "{wrong}");
+        }
+        assert_eq!(amd_latest(""), None);
+    }
 
     fn device(id: &str, provider: &str, date: i64) -> Device {
         Device {

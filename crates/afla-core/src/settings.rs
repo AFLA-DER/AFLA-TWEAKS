@@ -1424,7 +1424,7 @@ pub struct InternetPermissions {
     pub icons: Consent,
     /// Cloudflare's speed test and the DNS servers compared (since 0.3.0).
     pub network: Consent,
-    /// Windows Update and NVIDIA, asked about drivers (since 0.3.0).
+    /// Windows Update, NVIDIA and AMD, asked about drivers (since 0.3.0).
     pub drivers: Consent,
 }
 

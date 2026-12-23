@@ -361,7 +361,7 @@ impl World for Pc {
     }
 
     fn install(&mut self) -> Result<(), String> {
-        crate::drivers::run_package()
+        crate::drivers::run_package(afla_core::drivers::Vendor::Nvidia)
     }
 }
 
@@ -456,9 +456,9 @@ pub fn prepare(step: impl Fn(&'static str)) -> Result<bool, String> {
             return Err("bcdedit /delete".into());
         }
     }
-    step("nvidia_download");
-    crate::drivers::nvidia_package()?;
-    step("nvidia_backup");
+    step("driver_download");
+    crate::drivers::get_package(afla_core::drivers::Vendor::Nvidia)?;
+    step("driver_backup");
     let done = keep_old(&mut world, &packages).and_then(|()| {
         world.save(Some(&State {
             packages,
@@ -499,7 +499,7 @@ pub fn restart_to_remove() -> Result<(), String> {
     let mut state = load()
         .filter(|state| state.phase == Phase::Ready)
         .ok_or("not prepared")?;
-    crate::drivers::check_package()?;
+    crate::drivers::check_package(afla_core::drivers::Vendor::Nvidia)?;
     arm(&mut Pc, &mut state, &windows_drive())
 }
 
@@ -507,7 +507,7 @@ pub fn restart_to_remove() -> Result<(), String> {
 fn forget() {
     let _ = std::fs::remove_file(state_file());
     let _ = std::fs::remove_file(program());
-    crate::drivers::discard_package();
+    crate::drivers::discard_package(afla_core::drivers::Vendor::Nvidia);
 }
 
 /// When the resident starts: deletes a boot entry left behind and what an
@@ -543,7 +543,7 @@ pub fn run(texts: &Texts) -> i32 {
     }
     go_on(&mut Pc, &mut state, texts);
     if load().is_none() {
-        crate::drivers::discard_package();
+        crate::drivers::discard_package(afla_core::drivers::Vendor::Nvidia);
     }
     0
 }

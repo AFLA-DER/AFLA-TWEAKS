@@ -1,5 +1,5 @@
 //! Reads and installs drivers (PRD §6.2): Windows Update for every device,
-//! NVIDIA's own package for its cards. Reading needs no administrator;
+//! NVIDIA's and AMD's own packages for their cards. Reading needs no administrator;
 //! installing does, so it runs in the resident, which searches again by
 //! itself: the window only says which update, never an address or a file.
 
@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use afla_core::drivers::{
-    Device, Entry, InstallReport, Latest, Update, UpdateRef, Vendor, entries, nvidia_address,
-    product,
+    AMD_PAGE, Device, Entry, InstallReport, Latest, Update, UpdateRef, Vendor, amd_latest, entries,
+    nvidia_address, product,
 };
 
 use crate::cleanup::run_quietly;
@@ -18,8 +18,17 @@ const LISTS: &str = "https://www.nvidia.com/Download/API/lookupValueSearch.aspx?
 const LOOKUP: &str = "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup";
 /// Windows 11, 64 bit, in NVIDIA's lists.
 const WINDOWS_11: u32 = 135;
-/// The name on NVIDIA's certificate.
+/// The names on the makers' certificates.
 const NVIDIA: &str = "NVIDIA Corporation";
+const AMD: &str = "Advanced Micro Devices";
+/// AMD's servers never answer without a browser's name, nor give the file
+/// to who doesn't come from AMD's site.
+const AMD_ASKS: [&str; 4] = [
+    "--user-agent",
+    "Mozilla/5.0",
+    "--referer",
+    "https://www.amd.com/",
+];
 /// The driver NVIDIA gives is about 1 GB: slow lines need time.
 const DOWNLOAD: Duration = Duration::from_secs(90 * 60);
 
@@ -64,16 +73,11 @@ fn signer_in(xml: &str, inf: &str) -> Option<String> {
     Some(driver[start..end].to_string())
 }
 
-/// A page of NVIDIA's servers as text.
-fn read(url: &str) -> Result<String, String> {
-    let args = [
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--max-time",
-        "20",
-        url,
-    ];
+/// A page of the makers' servers as text; `more`: options for that server.
+fn read(url: &str, more: &[&str]) -> Result<String, String> {
+    let mut args = vec!["--silent", "--show-error", "--fail", "--max-time", "20"];
+    args.extend(more);
+    args.push(url);
     let within = Duration::from_secs(25);
     let (code, text, error) = run_quietly(&system32("curl.exe"), None, &args, within)?;
     if code == 0 {
@@ -86,16 +90,36 @@ fn read(url: &str) -> Result<String, String> {
 /// NVIDIA's latest driver for a card; `None`: its name is not in NVIDIA's
 /// lists, or is there more than once.
 pub fn nvidia_latest(card: &str) -> Result<Option<Latest>, String> {
-    let list = |kind: u32| read(&format!("{LISTS}{kind}")).map(|xml| entries(&xml));
+    let list = |kind: u32| read(&format!("{LISTS}{kind}"), &[]).map(|xml| entries(&xml));
     let (products, series) = (list(3)?, list(2)?);
     let Some(Entry { parent, value, .. }) = product(&products, &series, card, laptop()) else {
         return Ok(None);
     };
-    let answer = read(&format!(
+    let question = format!(
         "{LOOKUP}&psfid={parent}&pfid={value}&osID={WINDOWS_11}&languageCode=1033&beta=0&isWHQL=1\
          &dltype=-1&dch=1&upCRD=0&sort1=0&numberOfResults=1"
-    ))?;
-    Ok(latest_in(&answer))
+    );
+    Ok(latest_in(&read(&question, &[])?))
+}
+
+/// The maker's latest driver for a card; `None`: the maker doesn't list it.
+pub fn latest(vendor: Vendor, card: &str) -> Result<Option<Latest>, String> {
+    match vendor {
+        Vendor::Nvidia => nvidia_latest(card),
+        Vendor::Amd => read(AMD_PAGE, &AMD_ASKS).map(|page| amd_latest(&page)),
+        Vendor::Intel => Ok(None),
+    }
+}
+
+/// The version of AMD's program that came with the driver in use, like
+/// "26.12.1": Windows only knows the driver's own number.
+pub fn adrenalin_version() -> Option<String> {
+    const DISPLAY: &str =
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    (0..10).find_map(|at| {
+        crate::installed::machine_text(&format!(r"{DISPLAY}\{at:04}"), "RadeonSoftwareVersion")
+            .filter(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 fn latest_in(answer: &str) -> Option<Latest> {
@@ -127,40 +151,51 @@ fn laptop() -> bool {
     false
 }
 
-/// Where the resident keeps NVIDIA's package: only administrators write
+/// Where the resident keeps the maker's package: only administrators write
 /// there, everyone reads, so the window can show how much arrived.
-fn package() -> PathBuf {
-    crate::recovery::kit_dir().join("Driver").join("nvidia.exe")
+fn package(vendor: Vendor) -> PathBuf {
+    let name = match vendor {
+        Vendor::Amd => "amd.exe",
+        _ => "nvidia.exe",
+    };
+    crate::recovery::kit_dir().join("Driver").join(name)
 }
 
 /// How many bytes of the package arrived.
-pub fn arrived() -> u64 {
-    std::fs::metadata(package()).map_or(0, |file| file.len())
+pub fn arrived(vendor: Vendor) -> u64 {
+    std::fs::metadata(package(vendor)).map_or(0, |file| file.len())
 }
 
-/// Downloads NVIDIA's latest driver in the protected folder and checks that
-/// NVIDIA signed it. Nothing stays when it fails.
-pub(crate) fn nvidia_package() -> Result<(), String> {
+/// Downloads the maker's latest driver in the protected folder and checks
+/// that the maker signed it. Nothing stays when it fails.
+pub(crate) fn get_package(vendor: Vendor) -> Result<(), String> {
+    let name = vendor.name();
     let card = devices()
         .into_iter()
-        .find(|device| device.vendor() == Some(Vendor::Nvidia) && device.display)
-        .ok_or("no NVIDIA card")?;
-    let latest = nvidia_latest(&card.name)?.ok_or("not in NVIDIA's list")?;
-    let file = package();
+        .find(|device| device.vendor() == Some(vendor) && device.display)
+        .ok_or_else(|| format!("no {name} card"))?;
+    let latest = latest(vendor, &card.name)?.ok_or_else(|| format!("not in {name}'s list"))?;
+    let file = package(vendor);
     let folder = file.parent().ok_or("no folder")?;
     crate::recovery::secure_folder(&crate::recovery::kit_dir())?;
     crate::recovery::secure_folder(folder)?;
     let _ = std::fs::remove_file(&file);
-    let done = download(&latest.download, &file).and_then(|()| check_package());
+    let more: &[&str] = if vendor == Vendor::Amd {
+        &AMD_ASKS
+    } else {
+        &[]
+    };
+    let done = download(&latest.download, &file, more).and_then(|()| check_package(vendor));
     if done.is_err() {
-        discard_package();
+        discard_package(vendor);
     }
     done
 }
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+/// A file from the Internet, only encrypted; `more`: options for that server.
+pub(crate) fn download(url: &str, to: &Path, more: &[&str]) -> Result<(), String> {
     let path = to.to_string_lossy();
-    let args = [
+    let mut args = vec![
         "--silent",
         "--show-error",
         "--fail",
@@ -168,8 +203,9 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
         "=https",
         "--output",
         &path,
-        url,
     ];
+    args.extend(more);
+    args.push(url);
     let (code, _, error) = run_quietly(&system32("curl.exe"), None, &args, DOWNLOAD)?;
     if code == 0 {
         Ok(())
@@ -178,39 +214,43 @@ fn download(url: &str, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether the package is there and NVIDIA signed it.
-pub(crate) fn check_package() -> Result<(), String> {
-    crate::signature::signed_by(&package(), NVIDIA)
+/// Whether the package is there and its maker signed it.
+pub(crate) fn check_package(vendor: Vendor) -> Result<(), String> {
+    let signer = match vendor {
+        Vendor::Amd => AMD,
+        _ => NVIDIA,
+    };
+    crate::signature::signed_by(&package(vendor), signer)
         .then_some(())
-        .ok_or_else(|| "the file is not signed by NVIDIA".into())
+        .ok_or_else(|| format!("the file is not signed by {}", vendor.name()))
 }
 
 /// Checks the package once more and opens its installer; ends with it.
-pub(crate) fn run_package() -> Result<(), String> {
-    check_package()?;
-    std::process::Command::new(package())
+pub(crate) fn run_package(vendor: Vendor) -> Result<(), String> {
+    check_package(vendor)?;
+    std::process::Command::new(package(vendor))
         .status()
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn discard_package() {
-    let file = package();
+pub(crate) fn discard_package(vendor: Vendor) {
+    let file = package(vendor);
     let _ = std::fs::remove_file(&file);
     if let Some(folder) = file.parent() {
         let _ = std::fs::remove_dir(folder);
     }
 }
 
-/// Downloads NVIDIA's latest driver, checks it and opens its installer: its
+/// Downloads the maker's latest driver, checks it and opens its installer: its
 /// window asks for the license and the options. Ends when the installer does.
 /// `step` tells what it is doing.
-pub fn nvidia_install(step: impl Fn(&'static str)) -> Result<(), String> {
-    step("nvidia_download");
-    nvidia_package()?;
-    step("nvidia_install");
-    let ended = run_package();
-    discard_package();
+pub fn maker_install(vendor: Vendor, step: impl Fn(&'static str)) -> Result<(), String> {
+    step("driver_download");
+    get_package(vendor)?;
+    step("driver_installer");
+    let ended = run_package(vendor);
+    discard_package(vendor);
     ended
 }
 
@@ -399,6 +439,14 @@ mod tests {
         };
         assert!(install(&[wanted]).is_err());
         assert!(install(&[]).is_err());
+    }
+
+    /// Only reads, but asks AMD's server.
+    #[test]
+    #[ignore]
+    fn amds_page_has_its_latest_driver() {
+        let latest = latest(Vendor::Amd, "any").unwrap().unwrap();
+        println!("{latest:?}, in use {:?}", adrenalin_version());
     }
 
     /// Only reads, but asks NVIDIA's servers.

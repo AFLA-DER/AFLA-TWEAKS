@@ -390,11 +390,12 @@ pub fn install_drivers(cx: &App, updates: &[afla_core::drivers::UpdateRef], titl
     send_job(cx, "drivers_install", fields, true)
 }
 
-/// Downloads NVIDIA's latest driver and opens its installer.
-pub fn install_nvidia(cx: &App) -> Long {
-    let point = format!("{} NVIDIA", crate::i18n::tr(cx).restore_point_before);
-    let fields = serde_json::json!({ "restore_point": point });
-    send_job(cx, "nvidia_install", fields, true)
+/// Downloads the maker's latest driver and opens its installer.
+pub fn install_maker(cx: &App, vendor: afla_core::drivers::Vendor) -> Long {
+    let before = crate::i18n::tr(cx).restore_point_before;
+    let point = format!("{before} {}", vendor.name());
+    let fields = serde_json::json!({ "maker": vendor, "restore_point": point });
+    send_job(cx, "maker_install", fields, true)
 }
 
 /// Windows' restore points: the newest one ("last"), one made now ("make"),
@@ -751,7 +752,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             let title = Repair::from_key(key).map_or(key, |repair| texts.of(repair).title);
             format!("{}: {title}", texts.elsewhere)
         }
-        "drivers_install" | "nvidia_install" | "driver_clean_restart" => {
+        "drivers_install" | "maker_install" | "driver_clean_restart" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
         }
         "restore_point" => {

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use afla_core::drivers::{
-    Device, InstallReport, Latest, Offer, UpdateRef, Vendor, newer, nvidia_version, offers,
+    AMD_PAGE, Device, InstallReport, Latest, Offer, UpdateRef, Vendor, newer, nvidia_version,
+    offers,
 };
 use afla_core::log::LogTag;
 use afla_core::settings::{InternetUse, Settings, UiMode};
@@ -29,15 +30,19 @@ use crate::settings_store;
 use crate::widgets::*;
 
 const WINDOWS_UPDATE: &str = "ms-settings:windowsupdate-optionalupdates";
-/// How often the page reads how much of NVIDIA's package arrived.
+/// How often the page reads how much of the maker's package arrived.
 const TICK: Duration = Duration::from_millis(500);
+
+/// The makers whose latest driver the app looks for and installs.
+const MAKERS: [Vendor; 2] = [Vendor::Nvidia, Vendor::Amd];
 
 /// What waits for a yes.
 #[derive(Clone, PartialEq)]
 enum Ask {
     /// Drivers of Windows Update, with the names to show.
     Updates(Vec<UpdateRef>, Vec<String>),
-    Nvidia,
+    /// The latest driver of the graphics card's maker.
+    Maker(Vendor),
     /// Get the clean installation ready.
     Clean,
     /// It is ready: restart in safe mode.
@@ -49,9 +54,9 @@ enum Ask {
 enum Work {
     Updates,
     /// How many bytes arrived.
-    Download(u64),
+    Download(Vendor, u64),
     Backup,
-    Installer,
+    Installer(Vendor),
     Restarting,
 }
 
@@ -66,8 +71,11 @@ pub struct DriversState {
     checking: bool,
     /// What Windows Update has; `None`: not asked yet.
     offers: Option<Result<Vec<Offer>, String>>,
-    /// NVIDIA's latest; the inner `None`: the card is not in its lists.
-    latest: Option<Result<Option<Latest>, String>>,
+    /// NVIDIA's and AMD's latest, for the cards of this PC; the inner
+    /// `None`: the card is not in the maker's lists.
+    latest: [Option<Result<Option<Latest>, String>>; 2],
+    /// The version of AMD's program in use.
+    adrenalin: Option<String>,
     ask: Option<Ask>,
     work: Option<Work>,
     /// The clean installation is ready; whether BitLocker is on.
@@ -87,10 +95,24 @@ impl DriversState {
         self.ask.take().is_some()
     }
 
-    fn nvidia(&self) -> Option<&Device> {
+    fn card(&self, vendor: Vendor) -> Option<&Device> {
         self.devices
             .iter()
-            .find(|device| device.display && device.vendor() == Some(Vendor::Nvidia))
+            .find(|device| device.display && device.vendor() == Some(vendor))
+    }
+
+    fn latest(&self, vendor: Vendor) -> Option<&Result<Option<Latest>, String>> {
+        let at = MAKERS.iter().position(|maker| *maker == vendor)?;
+        self.latest[at].as_ref()
+    }
+
+    /// The driver's version as its maker writes it.
+    fn version(&self, device: &Device) -> Option<String> {
+        match device.vendor().filter(|_| device.display)? {
+            Vendor::Nvidia => nvidia_version(&device.version),
+            Vendor::Amd => self.adrenalin.clone(),
+            Vendor::Intel => None,
+        }
     }
 }
 
@@ -104,13 +126,14 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             .filter(|device| device.display && !device.basic())
             .filter_map(|device| Some((device.inf.clone(), drivers::signer(&device.inf)?)))
             .collect();
-        (devices, signers)
+        (devices, signers, drivers::adrenalin_version())
     });
     cx.spawn(async move |this, cx| {
-        let (devices, signers) = task.await;
+        let (devices, signers, adrenalin) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.devices = devices;
             this.drivers.signers = signers;
+            this.drivers.adrenalin = adrenalin;
             // Development builds only: AFLA_DEV_DRIVERS=1 checks at once.
             if crate::app::dev_env("AFLA_DEV_DRIVERS").is_some()
                 && this.drivers.offers.is_none()
@@ -133,17 +156,18 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// Asks NVIDIA and Windows Update.
+/// Asks the graphics cards' makers and Windows Update.
 fn check(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if app.drivers.checking {
         return;
     }
     app.drivers.checking = true;
     cx.notify();
-    let card = app.drivers.nvidia().map(|device| device.name.clone());
-    let nvidia = cx
-        .background_executor()
-        .spawn(async move { card.map(|card| drivers::nvidia_latest(&card)) });
+    let makers = MAKERS.map(|vendor| {
+        let card = app.drivers.card(vendor).map(|device| device.name.clone());
+        cx.background_executor()
+            .spawn(async move { card.map(|card| drivers::latest(vendor, &card)) })
+    });
     let windows = cx.background_executor().spawn(async {
         // Read again: one may have been installed meanwhile.
         let devices = drivers::devices();
@@ -151,8 +175,9 @@ fn check(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         (devices, offers)
     });
     cx.spawn(async move |this, cx| {
-        // NVIDIA answers in a second, Windows Update can take a minute.
-        let latest = nvidia.await;
+        // The makers answer in a second, Windows Update can take a minute.
+        let [nvidia, amd] = makers;
+        let latest = [nvidia.await, amd.await];
         let _ = this.update(cx, |this, cx| {
             this.drivers.latest = latest;
             cx.notify();
@@ -178,33 +203,35 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
     let texts = &tools(cx).drivers;
     app.drivers.ended = None;
-    let (mut job, nvidia) = match &ask {
+    let (mut job, maker) = match &ask {
         Ask::Updates(updates, _) => {
             app.drivers.work = Some(Work::Updates);
             let job = crate::resident_link::install_drivers(cx, updates, texts.title);
-            (job, false)
+            (job, None)
         }
-        Ask::Nvidia => {
-            app.drivers.work = Some(Work::Download(0));
-            (crate::resident_link::install_nvidia(cx), true)
+        Ask::Maker(vendor) => {
+            app.drivers.work = Some(Work::Download(*vendor, 0));
+            let job = crate::resident_link::install_maker(cx, *vendor);
+            (job, Some(*vendor))
         }
         Ask::Clean => {
-            app.drivers.work = Some(Work::Download(0));
-            (crate::resident_link::clean_nvidia(cx, false), true)
+            app.drivers.work = Some(Work::Download(Vendor::Nvidia, 0));
+            let job = crate::resident_link::clean_nvidia(cx, false);
+            (job, Some(Vendor::Nvidia))
         }
         Ask::Restart => {
             app.drivers.work = Some(Work::Restarting);
-            (crate::resident_link::clean_nvidia(cx, true), false)
+            (crate::resident_link::clean_nvidia(cx, true), None)
         }
     };
     cx.notify();
-    if nvidia {
-        follow_download(cx);
+    if let Some(vendor) = maker {
+        follow_download(vendor, cx);
         cx.spawn(async move |this, cx| {
             while let Some(step) = job.progress.next().await {
                 let work = match step.as_str() {
-                    "nvidia_install" => Work::Installer,
-                    "nvidia_backup" => Work::Backup,
+                    "driver_installer" => Work::Installer(vendor),
+                    "driver_backup" => Work::Backup,
                     _ => continue,
                 };
                 let _ = this.update(cx, |this, cx| {
@@ -220,13 +247,14 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let answer = job.answer;
     cx.spawn(async move |this, cx| {
         let result = answer.await.unwrap_or(Err(TweakError::NoResident));
-        let devices = cx
+        let (devices, adrenalin) = cx
             .background_executor()
-            .spawn(async { drivers::devices() })
+            .spawn(async { (drivers::devices(), drivers::adrenalin_version()) })
             .await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.work = None;
             this.drivers.devices = devices;
+            this.drivers.adrenalin = adrenalin;
             let (text, well) = match result {
                 Err(error) => {
                     // What was prepared may be gone: the next click starts over.
@@ -246,11 +274,17 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     cx.notify();
                     return;
                 }
-                Ok(_) if nvidia => {
-                    let version = this.drivers.nvidia().map(version).unwrap_or_default();
-                    (format!("{} {version}", texts.done_nvidia), true)
-                }
                 Ok(reply) => {
+                    if let Some(vendor) = maker {
+                        let state = &this.drivers;
+                        let version = state.card(vendor).map(|card| shown_version(state, card));
+                        let done = texts.done_maker.replace("{maker}", vendor.name());
+                        let done = format!("{done} {}", version.unwrap_or_default());
+                        settings_store::set_notice_in(cx, LogTag::Windows, done.clone(), true);
+                        this.drivers.ended = Some((done, true));
+                        cx.notify();
+                        return;
+                    }
                     let report: InstallReport =
                         serde_json::from_value(reply["report"].clone()).unwrap_or_default();
                     let mut text = format!("{}: {}.", texts.done, report.installed);
@@ -265,9 +299,7 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             };
             if well {
                 settings_store::set_notice_in(cx, LogTag::Windows, text.clone(), true);
-                if !nvidia {
-                    check(this, cx);
-                }
+                check(this, cx);
             } else {
                 settings_store::set_failure_in(cx, LogTag::Windows, text.clone());
             }
@@ -278,16 +310,16 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// While NVIDIA's package arrives, how much of it there is.
-fn follow_download(cx: &mut Context<AflaApp>) {
+/// While the maker's package arrives, how much of it there is.
+fn follow_download(vendor: Vendor, cx: &mut Context<AflaApp>) {
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(TICK).await;
-            let bytes = drivers::arrived();
+            let bytes = drivers::arrived(vendor);
             let more = this.update(cx, |this, cx| {
-                let going = matches!(this.drivers.work, Some(Work::Download(_)));
+                let going = matches!(this.drivers.work, Some(Work::Download(..)));
                 if going {
-                    this.drivers.work = Some(Work::Download(bytes));
+                    this.drivers.work = Some(Work::Download(vendor, bytes));
                     cx.notify();
                 }
                 going
@@ -300,20 +332,19 @@ fn follow_download(cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// A driver's version as its maker writes it.
-fn version(device: &Device) -> String {
-    (device.vendor() == Some(Vendor::Nvidia) && device.display)
-        .then(|| nvidia_version(&device.version))
-        .flatten()
+/// The maker's version, or Windows' number where the maker has none.
+fn shown_version(state: &DriversState, device: &Device) -> String {
+    state
+        .version(device)
         .unwrap_or_else(|| device.version.clone())
 }
 
-fn installed(device: &Device, cx: &App) -> String {
+fn installed(state: &DriversState, device: &Device, cx: &App) -> String {
     let texts = &tools(cx).drivers;
     format!(
         "{} {} {} {}",
         texts.installed,
-        version(device),
+        shown_version(state, device),
         texts.of,
         date_text(device.date)
     )
@@ -325,7 +356,7 @@ fn official_page(vendor: Vendor, latest: Option<&Latest>) -> String {
         Vendor::Nvidia => latest.map_or("https://www.nvidia.com/en-us/drivers/", |latest| {
             latest.page.as_str()
         }),
-        Vendor::Amd => "https://www.amd.com/en/support/download/drivers.html",
+        Vendor::Amd => AMD_PAGE,
         Vendor::Intel => "https://www.intel.com/content/www/us/en/support/detect.html",
     }
     .to_string()
@@ -359,12 +390,20 @@ pub fn render(
     });
     let status = match (state.work, state.checking) {
         (Some(Work::Updates), _) => Some(texts.working.to_string()),
-        (Some(Work::Installer), _) => Some(texts.installer_open.to_string()),
+        (Some(Work::Installer(vendor)), _) => {
+            Some(texts.installer_open.replace("{maker}", vendor.name()))
+        }
         (Some(Work::Backup), _) => Some(texts.backing_up.to_string()),
         (Some(Work::Restarting), _) => Some(texts.restarting.to_string()),
-        (Some(Work::Download(bytes)), _) => {
-            let mut text = format!("{} {}", texts.downloading, afla_core::format::bytes(bytes));
-            if let Some(Ok(Some(latest))) = &state.latest {
+        (Some(Work::Download(vendor, bytes)), _) => {
+            let mut text = format!(
+                "{} {}",
+                texts.downloading.replace("{maker}", vendor.name()),
+                afla_core::format::bytes(bytes)
+            );
+            if let Some(Ok(Some(latest))) = state.latest(vendor)
+                && !latest.size.is_empty()
+            {
                 text.push_str(&format!(" / {}", latest.size));
             }
             Some(text)
@@ -428,22 +467,25 @@ fn graphics_card(
     let state = &app.drivers;
     let vendor = device.vendor().unwrap_or(Vendor::Nvidia);
     let nvidia = vendor == Vendor::Nvidia;
-    let latest = match &state.latest {
-        Some(Ok(latest)) if nvidia => latest.as_ref(),
+    let latest = match state.latest(vendor) {
+        Some(Ok(latest)) => latest.as_ref(),
         _ => None,
     };
     let update = latest.is_some_and(|latest| {
-        nvidia_version(&device.version).is_none_or(|installed| newer(&latest.version, &installed))
+        (state.version(device)).is_none_or(|installed| newer(&latest.version, &installed))
     });
-    let status = match &state.latest {
-        Some(Ok(Some(latest))) if nvidia => Some(if update {
+    let status = match state.latest(vendor) {
+        Some(Ok(Some(latest))) => Some(if update {
             (format!("{} {}", texts.latest, latest.version), p.text)
         } else {
             (texts.newest.to_string(), p.green_text)
         }),
-        Some(Ok(None)) if nvidia => Some((texts.unknown_card.to_string(), p.muted)),
-        Some(Err(error)) if nvidia => Some((format!("NVIDIA: {error}"), p.danger_text)),
-        _ => None,
+        Some(Ok(None)) => {
+            let text = texts.unknown_card.replace("{maker}", vendor.name());
+            Some((text, p.muted))
+        }
+        Some(Err(error)) => Some((format!("{}: {error}", vendor.name()), p.danger_text)),
+        None => None,
     };
     let warning = if device.basic() {
         Some(texts.basic.to_string())
@@ -463,7 +505,7 @@ fn graphics_card(
     let page = official_page(vendor, latest);
     let install = (latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
         small_button(
-            "drivers-nvidia",
+            format!("drivers-install-{}", vendor.name()),
             texts.download,
             Some(IconName::Download),
             if update {
@@ -471,15 +513,15 @@ fn graphics_card(
             } else {
                 ButtonKind::Secondary
             },
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.drivers.ask = Some(Ask::Nvidia);
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.drivers.ask = Some(Ask::Maker(vendor));
                 cx.notify();
             }),
             ui,
             cx,
         )
     });
-    let clean = (latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
+    let clean = (nvidia && latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
         small_button(
             "drivers-clean",
             texts.clean_button,
@@ -519,7 +561,7 @@ fn graphics_card(
                         }),
                 )
                 .when(!device.basic(), |info| {
-                    info.child(body_text(installed(device, cx), &p))
+                    info.child(body_text(installed(state, device, cx), &p))
                 })
                 .children(status.map(|(text, color)| div().text_sm().text_color(color).child(text)))
                 .children(
@@ -616,7 +658,9 @@ fn updates(
     );
     for (at, offer) in offers.iter().enumerate() {
         let now = match offer.device.map(|at| app.drivers.devices.get(at)) {
-            Some(Some(device)) if device.provider != "Microsoft" => installed(device, cx),
+            Some(Some(device)) if device.provider != "Microsoft" => {
+                installed(&app.drivers, device, cx)
+            }
             Some(Some(_)) if !offer.firmware => texts.generic.to_string(),
             _ => String::new(),
         };
@@ -746,10 +790,16 @@ pub fn dialog(
     let ask = app.drivers.ask.as_ref()?;
     let (title, text, yes) = match ask {
         Ask::Updates(..) => (texts.ask_updates, texts.ask_updates_text, texts.install),
-        Ask::Nvidia => (texts.ask_nvidia, texts.ask_nvidia_text, texts.install),
+        Ask::Maker(_) => (texts.ask_maker, texts.ask_maker_text, texts.install),
         Ask::Clean => (texts.ask_clean, texts.ask_clean_text, texts.prepare),
         Ask::Restart => (texts.ask_restart, texts.ask_restart_text, texts.restart_now),
     };
+    let maker = match ask {
+        Ask::Maker(vendor) => *vendor,
+        _ => Vendor::Nvidia,
+    };
+    let title = title.replace("{maker}", maker.name());
+    let text = text.replace("{maker}", maker.name());
     let names = match ask {
         Ask::Updates(_, names) => names.join(", "),
         _ => String::new(),

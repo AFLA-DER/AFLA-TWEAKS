@@ -17,7 +17,7 @@
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
-use afla_core::drivers::UpdateRef;
+use afla_core::drivers::{UpdateRef, Vendor};
 use afla_core::events::LogChoice;
 use afla_core::network::DnsChoice;
 use afla_core::repairs::Repair;
@@ -59,6 +59,13 @@ pub fn write_report() -> i32 {
         std::process::id()
     );
     i32::from(std::fs::write(report_path(), text).is_err())
+}
+
+/// The makers whose driver the app installs.
+fn maker(request: &serde_json::Value) -> Option<Vendor> {
+    serde_json::from_value(request.get("maker")?.clone())
+        .ok()
+        .filter(|vendor| *vendor != Vendor::Intel)
 }
 
 /// One answer to one request, as the line the resident writes.
@@ -400,15 +407,18 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
-        // Nothing but the wish: the resident finds the card, the version and
-        // the address by itself.
-        Some("nvidia_install") => {
-            let result = admin
-                .restore_point_if_on(&point("prima del driver NVIDIA"))
-                .and_then(|_| {
-                    crate::drivers::nvidia_install(|step| working_on(Some(step)))
-                        .map_err(AdminError::Failed)
-                });
+        // Only which maker: the resident finds the card, the version and the
+        // address by itself.
+        Some("maker_install") => {
+            let result = match maker(&request) {
+                Some(vendor) => admin
+                    .restore_point_if_on(&point("prima del driver video"))
+                    .and_then(|_| {
+                        crate::drivers::maker_install(vendor, |step| working_on(Some(step)))
+                            .map_err(AdminError::Failed)
+                    }),
+                None => Err(AdminError::Failed("unknown maker".into())),
+            };
             working_on(None);
             let body = match result {
                 Ok(()) => serde_json::json!({ "ok": true }),
@@ -548,7 +558,8 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|updates| updates.as_array())
             .map_or(0, Vec::len)
             .into(),
-        "nvidia_install" | "driver_clean_restart" => "NVIDIA".into(),
+        "maker_install" => maker(&request)?.name().into(),
+        "driver_clean_restart" => "NVIDIA".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
             (reply["made"].as_bool() == Some(true)).then(|| "restore point".into())?
@@ -3405,6 +3416,8 @@ mod audit_tests {
             r#"{"kind":"log_restore","log":"Security"}"#,
             r#"{"kind":"log_set","log":"Security","max_bytes":1048576}"#,
             r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
+            r#"{"kind":"maker_install"}"#,
+            r#"{"kind":"maker_install","maker":"intel"}"#,
             r#"{"kind":"driver_copy"}"#,
             r#"{"kind":"driver_copy","what":"C:\\x"}"#,
         ] {
