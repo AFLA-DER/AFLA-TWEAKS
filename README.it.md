@@ -22,7 +22,7 @@ AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, liber
 > **Alpha.** In modalità Base AFLA TWEAKS cambia solo ciò che Windows lascia cambiare al tuo account senza amministratore: le tue impostazioni e i piani di energia, che sono gli stessi per tutto il PC. Dalla 0.2.0 la modalità Pro può cambiare anche impostazioni di sistema con l'amministratore: le modifiche le fa un processo a parte, mai la finestra. Prima di ognuna l'app salva i valori originali in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa. Dalla 0.3.0 Pro può anche cambiare servizi, attività pianificate e DNS, svuotare i registri eventi, avviare riparazioni e installare driver. Le [note della 0.3.0](docs/release-notes/0.3.0.md) elencano le novità e che cosa non è ancora stato provato.
 
 <p align="center">
-  <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: ottimizzazioni attive (15 su 16), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">
+  <img src="assets/readme/it-home.png" width="100%" alt="La Home in modalità Pro: tweak attivi (31 su 39), download, una notifica di poco spazio libero, il saluto e la casella di ricerca.">
 </p>
 
 ## Base o Pro
@@ -32,7 +32,7 @@ Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Imp
 **Base** è pensata per chi inizia: pagine semplici, ogni opzione spiegata con parole chiare. **Pro** è per gli esperti e mostra ogni dettaglio tecnico, come la chiave e il valore di registro sotto ogni tweak, e tre menu in più: Servizi, Attività pianificate e Log.
 
 <p align="center">
-  <img src="assets/readme/it-base-vs-pro.svg" width="100%" alt="La pagina Ottimizzazione in modalità Base e in modalità Pro, con un divisore che scorre tra le due. Pro aggiunge i menu Panoramica e Diagnostica e mostra il valore di registro sotto ogni ottimizzazione.">
+  <img src="assets/readme/it-base-vs-pro.svg" width="100%" alt="La pagina Tweak in modalità Base e in modalità Pro, con un divisore che scorre tra le due. Pro mostra più tweak e il valore di registro sotto ognuno.">
 </p>
 
 <details>
@@ -40,8 +40,8 @@ Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Imp
 <br>
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme/it-base.png" alt="Modalità Base, per chi inizia: la pagina Ottimizzazione con una breve spiegazione sotto ogni ottimizzazione."><br><b>Base</b>, per chi inizia</td>
-    <td width="50%"><img src="assets/readme/it-pro.png" alt="Modalità Pro, per gli esperti: la stessa pagina con chiave e valore di registro sotto ogni ottimizzazione."><br><b>Pro</b>, per gli esperti</td>
+    <td width="50%"><img src="assets/readme/it-base.png" alt="Modalità Base, per chi inizia: la pagina Tweak con una breve spiegazione sotto ogni tweak."><br><b>Base</b>, per chi inizia</td>
+    <td width="50%"><img src="assets/readme/it-pro.png" alt="Modalità Pro, per gli esperti: la stessa pagina con chiave e valore di registro sotto ogni tweak."><br><b>Pro</b>, per gli esperti</td>
   </tr>
 </table>
 </details>

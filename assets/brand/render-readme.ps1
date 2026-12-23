@@ -131,7 +131,7 @@ $text = @{
         discord = @("Need a hand?", "Ask anything on the Discord server.")
         kofi = @('<Run Text="Support "/><Run Text="AFLA TWEAKS" Foreground="#FF0033"/>', "It's free. Ko-fi keeps it going.")
         svgTitle = "AFLA TWEAKS: Base mode compared with Pro mode"
-        svgDesc = "The Optimization page in Base mode, for new users, and in Pro mode, for experts. A divider moves between them: Pro adds the Overview and Diagnostics menus and shows the registry value under each optimization."
+        svgDesc = "The Tweaks page in Base mode, for new users, and in Pro mode, for experts. A divider moves between them: Pro shows more tweaks and the registry value under each one."
     }
     it = @{
         base = "Per chi inizia"; pro = "Per gli esperti"
@@ -140,7 +140,7 @@ $text = @{
         discord = @("Serve una mano?", "Chiedi pure sul server Discord.")
         kofi = @('<Run Text="Sostieni "/><Run Text="AFLA TWEAKS" Foreground="#FF0033"/>', "È gratis. Ko-fi lo tiene in vita.")
         svgTitle = "AFLA TWEAKS: la modalità Base a confronto con la modalità Pro"
-        svgDesc = "La pagina Ottimizzazione in modalità Base, per chi inizia, e in modalità Pro, per gli esperti. Un divisore scorre tra le due: Pro aggiunge i menu Panoramica e Diagnostica e mostra il valore di registro sotto ogni ottimizzazione."
+        svgDesc = "La pagina Tweak in modalità Base, per chi inizia, e in modalità Pro, per gli esperti. Un divisore scorre tra le due: Pro mostra più tweak e il valore di registro sotto ognuno."
     }
 }
 

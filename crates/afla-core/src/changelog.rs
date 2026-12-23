@@ -100,6 +100,14 @@ pub const RELEASES: &[Release] = &[
                 "Diagnostica: l'affidabilità giorno per giorno e tutti i registri eventi di Windows.",
                 "Diagnostics: reliability day by day and all of Windows' event logs.",
             ),
+            text(
+                "L'icona vicino all'orologio apre l'app con un doppio clic; in Impostazioni si può scegliere un clic solo.",
+                "The icon by the clock opens the app with a double click; a single click can be chosen in Settings.",
+            ),
+            text(
+                "Disinstallazione: i programmi ancora aperti vengono indicati e si chiudono con un tasto.",
+                "Uninstalling: programs still open are named, and a button closes them.",
+            ),
         ],
     },
     Release {
@@ -289,5 +297,15 @@ mod tests {
             "Eleven new or rebuilt pages: every menu works"
         );
         assert_eq!(older().len(), 3);
+    }
+
+    /// The release workflow runs the tests from the version's tag: without
+    /// its date, the version's GitHub button would lead to the list of
+    /// versions instead of its own page.
+    #[test]
+    fn a_tagged_version_has_its_date() {
+        if std::env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag") {
+            assert!(latest().date.is_some(), "{} has no date", latest().version);
+        }
     }
 }

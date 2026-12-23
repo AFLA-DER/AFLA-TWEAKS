@@ -214,6 +214,22 @@ pub const HISTORY: &[Release] = &[
                         "The Startup tab shows the apps' icons.",
                     ),
                     t(
+                        "L'icona vicino all'orologio apre l'app con un doppio clic. In Impostazioni puoi tornare a uno solo.",
+                        "The icon by the clock opens the app with a double click. In Settings you can go back to a single one.",
+                    ),
+                    t(
+                        "Disinstallando un programma ancora aperto, l'app te lo dice e lo chiudi da lì con un tasto.",
+                        "When you uninstall a program that is still open, the app tells you and you close it from there with a button.",
+                    ),
+                    t(
+                        "Le Impostazioni hanno un pulsante accanto al profilo; i Download si aprono dal menu del profilo.",
+                        "Settings has a button next to the profile; Downloads open from the profile menu.",
+                    ),
+                    t(
+                        "Ogni versione ha il collegamento alla sua pagina su GitHub.",
+                        "Each version has a link to its page on GitHub.",
+                    ),
+                    t(
                         "L'app cerca i suoi aggiornamenti una volta al giorno, a ogni avvio o con il pulsante in Impostazioni › Info. Le note di ogni versione si leggono in Impostazioni.",
                         "The app checks for its updates once a day, at every launch or with the button in Settings › About. The notes of each version can be read in Settings.",
                     ),
@@ -229,6 +245,22 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "Programmi mostra il peso dei giochi di Steam e di molti altri programmi che prima non lo avevano.",
                         "Programs shows the size of Steam games and of many other programs that had none.",
+                    ),
+                    t(
+                        "L'immagine del profilo trascinata viene sempre presa, in tutta la finestra e anche al primo avvio.",
+                        "A dropped profile picture is always taken, anywhere in the window and on the first start too.",
+                    ),
+                    t(
+                        "Il menu dell'icona vicino all'orologio compare già pronto, senza riquadri per un attimo.",
+                        "The menu of the icon by the clock appears ready, with no box showing for a moment.",
+                    ),
+                    t(
+                        "\"Se Windows non si avvia\", in Impostazioni › Info, spiega come usare il kit d'emergenza.",
+                        "\"If Windows won't start\", in Settings › About, explains how to use the emergency kit.",
+                    ),
+                    t(
+                        "Un programma disinstallato sparisce subito dall'elenco.",
+                        "An uninstalled program leaves the list at once.",
                     ),
                     t(
                         "Il test della rete non misura due volte il DNS che stai già usando.",
