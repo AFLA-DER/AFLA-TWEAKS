@@ -10,7 +10,9 @@
 //! Development builds only: `AFLA_DEV_CATALOG=dark|oled|light` opens it at
 //! once with that preview theme, for screenshots.
 
-use afla_core::settings::{ANIMATION_SPEEDS, AnimationLevel, FontChoice, ThemeChoice, ViewLayout};
+use afla_core::settings::{
+    ANIMATION_SPEEDS, Accent, AnimationLevel, FontChoice, ThemeChoice, ViewLayout,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -21,6 +23,7 @@ use gpui_kit::*;
 
 use super::{AflaApp, dev_env, emblem, home_logo};
 use crate::assets::DISCORD_ICON;
+use crate::i18n::settings::ACCENT;
 use crate::i18n::{Tr, tr};
 use crate::motion::{Motion, reveal};
 use crate::pages::Page;
@@ -399,9 +402,9 @@ fn on_catalog<V: 'static>(
     }
 }
 
-/// The preview: the chosen theme, glow and motion.
-fn preview(c: &Catalog, ui: &Ui) -> Ui {
-    let mut p = Palette::new(c.theme);
+/// The preview: the chosen theme, glow and motion, with the app's own color.
+fn preview(c: &Catalog, accent: Accent, ui: &Ui) -> Ui {
+    let mut p = Palette::with_accent(c.theme, accent);
     p.glow_factor = f32::from(c.glow) / 100.;
     Ui {
         p,
@@ -463,13 +466,18 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     tick(app, window);
-    let pui = preview(&app.catalog, ui);
+    let s = settings(cx);
+    let pui = preview(&app.catalog, s.accent, ui);
     let pp = pui.p;
     let blocks = vec![
         page_header(tr.catalog_title, tr.catalog_intro, &pp).into_any_element(),
         controls(app, ui, tr, cx),
         skills(tr, &pp),
         colors(tr, &pp),
+        card(&pp)
+            .child(section_title(ACCENT[s.language as usize]))
+            .child(crate::settings_sections::picker(app, &pui, s, cx))
+            .into_any_element(),
         contrast_roles(tr, &pp),
         coherence(tr, &pp),
         type_scale(tr, &pp),

@@ -220,7 +220,7 @@ pub fn accent(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
 
 /// Hue, strength and lightness, the color's code, and whether it shows well
 /// enough: a color that doesn't can't be used.
-fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let at = s.language as usize;
     let state = app.settings_state.picker.read(cx);
