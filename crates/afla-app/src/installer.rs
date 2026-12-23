@@ -70,7 +70,7 @@ fn end_resident() {
 }
 
 /// The version of the legal notice (PRD §6.10); a new text gets a new number.
-pub const LEGAL_VERSION: u32 = 2;
+pub const LEGAL_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {

@@ -41,6 +41,60 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.4.0",
+        date: None,
+        title: text(
+            "Impostazioni rifatte, backup del sistema e il tuo colore",
+            "Settings rebuilt, system backup and your own color",
+        ),
+        changes: &[
+            text(
+                "Colore dell'app rosso, verde o a scelta, solo tra quelli che si vedono bene, e righe compatte.",
+                "App color red, green or your own, only among those that show well, and compact rows.",
+            ),
+            text(
+                "Impostazioni in diciassette parti, con notifiche, dati e ripristino, °C o °F e pagina all'apertura.",
+                "Settings in seventeen parts, with notifications, data and recovery, °C or °F and the page it opens with.",
+            ),
+            text(
+                "Esporta e importa tutti i tweak attivi con un file.",
+                "Export and import every tweak that is on with a file.",
+            ),
+            text(
+                "Backup del sistema: punti di ripristino, copia dei driver e modifiche annullate una alla volta.",
+                "System backup: restore points, a copy of the drivers and changes undone one at a time.",
+            ),
+            text(
+                "Programmi › Avvio spiega ogni voce: a cosa serve, chi l'ha firmata e quanto pesa.",
+                "Programs › Startup explains each entry: what it is for, who signed it and what it weighs.",
+            ),
+            text(
+                "Personalizzazione cambia anche la barra delle applicazioni e il menu Start.",
+                "Personalization also changes the taskbar and the Start menu.",
+            ),
+            text(
+                "Pulizia programmata ogni settimana o ogni mese, e cartelle da non toccare mai.",
+                "Scheduled cleanup every week or every month, and folders never to touch.",
+            ),
+            text(
+                "Driver AMD trovati, scaricati e controllati come quelli NVIDIA.",
+                "AMD drivers found, downloaded and checked like NVIDIA's.",
+            ),
+            text(
+                "Temperatura di ogni core in Monitor live, con PawnIO, che si installa solo dopo un sì.",
+                "Temperature of each core in Live monitor, with PawnIO, installed only after a yes.",
+            ),
+            text(
+                "Collegamento sul desktop dall'installer, da Start e dalle Impostazioni.",
+                "Desktop shortcut from the installer, from Start and from Settings.",
+            ),
+            text(
+                "Corretta la chiusura improvvisa durante la Pulizia.",
+                "Fixed the sudden closing during Cleanup.",
+            ),
+        ],
+    },
+    Release {
         version: "0.3.0",
         date: Some("2026-12-23"),
         title: text(
@@ -294,9 +348,9 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Eleven new or rebuilt pages: every menu works"
+            "Settings rebuilt, system backup and your own color"
         );
-        assert_eq!(older().len(), 3);
+        assert_eq!(older().len(), 4);
     }
 
     /// The release workflow runs the tests from the version's tag: without

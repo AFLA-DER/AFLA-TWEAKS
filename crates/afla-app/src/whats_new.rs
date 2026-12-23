@@ -75,6 +75,128 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.4.0",
+        changes: &[
+            new(
+                IconName::Palette,
+                0,
+                t("Il tuo colore", "Your color"),
+                t(
+                    "Rosso, verde o un colore scelto da te. Se non si vedrebbe bene sul tema l'app lo dice, non lo usa e propone il più simile che va bene. Con le righe compatte entrano più cose sullo schermo.",
+                    "Red, green or a color of your choice. If it wouldn't show well on the theme the app says so, doesn't use it and suggests the closest one that does. With compact rows more things fit on the screen.",
+                ),
+            ),
+            new(
+                IconName::Settings,
+                1,
+                t("Impostazioni rifatte", "Settings rebuilt"),
+                t(
+                    "Diciassette parti in tre gruppi. Nuove: notifiche, pulizia, monitoraggio, tweak, avvio, dati e ripristino. Puoi salvare tutto in un file, scegliere °C o °F e la pagina con cui si apre l'app.",
+                    "Seventeen parts in three groups. New ones: notifications, cleanup, monitoring, tweaks, startup, data and recovery. You can save everything to a file, pick °C or °F and the page the app opens with.",
+                ),
+            ),
+            new(
+                IconName::Upload,
+                2,
+                t("Porta i tuoi tweak con te", "Take your tweaks with you"),
+                t(
+                    "Esporta tweak salva in un file l'elenco di quelli attivi. Importa tweak lo legge, anche su un altro PC, ti mostra quali sono e li attiva tutti insieme.",
+                    "Export tweaks saves the list of the ones that are on to a file. Import tweaks reads it, on another PC too, shows you which ones they are and turns them all on together.",
+                ),
+            ),
+            new(
+                IconName::DatabaseBackup,
+                3,
+                t("Backup del sistema", "System backup"),
+                t(
+                    "Punti di ripristino di Windows e copia di tutti i driver, in Pro. Se qualcosa non funziona più, una guida annulla le modifiche dell'app una alla volta finché trovi quale è stata.",
+                    "Windows restore points and a copy of every driver, in Pro. If something stopped working, a guide undoes the app's changes one at a time until you find which one it was.",
+                ),
+            ),
+            new(
+                IconName::Power,
+                0,
+                t("Avvio spiegato", "Startup explained"),
+                t(
+                    "Per ogni programma che parte con Windows: a cosa serve, se conviene spegnerlo, chi l'ha firmato e quanta memoria e processore sta usando.",
+                    "For each program that starts with Windows: what it is for, whether to turn it off, who signed it and how much memory and processor it is using.",
+                ),
+            ),
+            new(
+                IconName::PanelTop,
+                1,
+                t("Barra delle applicazioni e Start", "Taskbar and Start"),
+                t(
+                    "In Personalizzazione: ricerca, pulsanti, più schermi, numeri sulle icone, spazio nel menu Start ed elenchi. Ogni modifica si annulla.",
+                    "In Personalization: search, buttons, several screens, badges on icons, space in the Start menu and lists. Every change can be undone.",
+                ),
+            ),
+            new(
+                IconName::CalendarClock,
+                2,
+                t("Pulizia programmata", "Scheduled cleanup"),
+                t(
+                    "Ogni settimana o ogni mese, all'ora che vuoi, anche con l'app chiusa. Le cartelle che indichi non vengono mai toccate, da nessuna pulizia.",
+                    "Every week or every month, at the time you like, even with the app closed. The folders you name are never touched, by any cleanup.",
+                ),
+            ),
+            new(
+                IconName::Cpu,
+                3,
+                t("Driver AMD", "AMD drivers"),
+                t(
+                    "Come per NVIDIA: l'app trova l'ultima versione sul sito di AMD e, in Pro, la scarica, controlla la firma e apre l'installazione.",
+                    "As for NVIDIA: the app finds the latest version on AMD's site and, in Pro, downloads it, checks the signature and opens its installer.",
+                ),
+            ),
+            new(
+                IconName::Thermometer,
+                0,
+                t("Temperatura di ogni core", "Temperature of each core"),
+                t(
+                    "In Monitor live, in Pro. Serve PawnIO, un driver gratuito e aperto che l'app installa solo dopo il tuo sì. Se il processore non è ancora noto all'app, vedi quella complessiva.",
+                    "In Live monitor, in Pro. It needs PawnIO, a free and open driver the app installs only after your yes. If the app doesn't know your processor yet, you see the overall one.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Miglioramenti", "Improvements"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "L'installer crea il collegamento sul desktop, con una casella già accesa. Lo crei anche da Start, sotto il nome dell'app.",
+                        "The installer creates a desktop shortcut, with a box already ticked. Start can create it too, under the app's name.",
+                    ),
+                    t(
+                        "In Pro puoi avere un punto di ripristino al giorno anche prima dei tweak che non chiedono l'amministratore.",
+                        "In Pro you can have a restore point a day before the tweaks that don't need the administrator too.",
+                    ),
+                    t(
+                        "Se chiudi la finestra durante un'installazione, una pulizia o una riparazione, l'app chiede conferma.",
+                        "If you close the window during an installation, a cleanup or a repair, the app asks first.",
+                    ),
+                    t(
+                        "Scegli quali notifiche ricevere, con o senza suono, e per quanto tenere il registro delle attività.",
+                        "Pick which notifications to get, with or without sound, and how long to keep the activity log.",
+                    ),
+                ],
+            },
+            Change {
+                kind: Kind::Fixed,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Correzioni", "Fixes"),
+                text: t("", ""),
+                points: &[t(
+                    "La Pulizia non chiude più l'app all'improvviso mentre cerca quale programma tiene aperto un file.",
+                    "Cleanup no longer closes the app suddenly while it looks for the program that keeps a file open.",
+                )],
+            },
+        ],
+    },
+    Release {
         version: "0.3.0",
         changes: &[
             new(
