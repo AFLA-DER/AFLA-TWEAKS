@@ -33,14 +33,56 @@ const GROUPS: [Group; 2] = [
             "Le prime cose su cui si lavora dopo questa versione.",
             "The first things to work on after this version.",
         ],
-        items: &[item(
-            IconName::Gauge,
-            ["FPS nei giochi", "FPS in games"],
-            [
-                "Fotogrammi al secondo e scatti dentro Monitor live, anche nella registrazione.",
-                "Frames per second and stutters in Live monitor, in its recording too.",
-            ],
-        )],
+        items: &[
+            item(
+                IconName::Gauge,
+                ["Overlay nei giochi", "Overlay in games"],
+                [
+                    "FPS, scatti, uso e temperature sopra il gioco. Scegli tu cosa mostrare, dove, con quali colori e grandezza.",
+                    "FPS, stutters, usage and temperatures over the game. You choose what to show, where, in which colors and size.",
+                ],
+            ),
+            item(
+                IconName::Gamepad2,
+                ["Ottimizza i giochi", "Optimize games"],
+                [
+                    "Le impostazioni grafiche di giochi come Apex Legends, con tre scelte: qualità, prestazioni o suggerite per il tuo PC. Quelle di prima si rimettono con un clic.",
+                    "The graphics settings of games such as Apex Legends, in three choices: quality, performance or suggested for your PC. The ones from before come back with a click.",
+                ],
+            ),
+            item(
+                IconName::MonitorCog,
+                ["Impostazioni della scheda video", "Graphics card settings"],
+                [
+                    "Le voci del driver NVIDIA o AMD spiegate una per una, con quelle consigliate e il ritorno ai valori di prima.",
+                    "The NVIDIA or AMD driver's settings explained one by one, with the suggested ones and a way back to the values from before.",
+                ],
+            ),
+            item(
+                IconName::TrendingDown,
+                ["Prestazioni perse", "Lost performance"],
+                [
+                    "Trova ciò che frena il PC: uno schermo da 144 Hz rimasto a 60, la memoria sotto la sua velocità.",
+                    "Finds what holds the PC back: a 144 Hz display left at 60, memory below its speed.",
+                ],
+            ),
+            item(
+                IconName::HeartPulse,
+                ["Salute dei dischi", "Disk health"],
+                [
+                    "Usura, ore d'uso e temperatura di SSD e dischi, con un avviso prima che si rompano.",
+                    "Wear, hours of use and temperature of SSDs and disks, with a warning before they fail.",
+                ],
+            ),
+            item(
+                IconName::Thermometer,
+                ["Avviso di temperatura", "Temperature warning"],
+                [
+                    "Una notifica se il processore o la scheda video restano troppo caldi.",
+                    "A notification if the processor or the graphics card stays too hot.",
+                ],
+            ),
+        ],
     },
     Group {
         title: ["Più avanti", "Further ahead"],
@@ -48,14 +90,64 @@ const GROUPS: [Group; 2] = [
             "Idee già decise, che chiedono più prove prima di arrivare su un PC vero.",
             "Ideas already decided that need more testing before they reach a real PC.",
         ],
-        items: &[item(
-            IconName::Microchip,
-            ["BIOS, UEFI e firmware", "BIOS, UEFI and firmware"],
-            [
-                "Impostazioni e aggiornamento dove il produttore del PC lo permette, con i rischi scritti prima.",
-                "Settings and updates where the PC's maker allows it, with the risks written first.",
-            ],
-        )],
+        items: &[
+            item(
+                IconName::Trophy,
+                ["Riepilogo della partita", "Game summary"],
+                [
+                    "Alla fine del gioco: FPS medi, momenti peggiori, temperature e confronto con la volta prima.",
+                    "When the game ends: average FPS, worst moments, temperatures and a comparison with the last time.",
+                ],
+            ),
+            item(
+                IconName::Rocket,
+                ["Profili dei giochi", "Game profiles"],
+                [
+                    "All'avvio di un gioco cambia piano di energia, notifiche e overlay. Alla fine rimette tutto com'era.",
+                    "When a game starts it changes power plan, notifications and overlay. When it ends, everything goes back.",
+                ],
+            ),
+            item(
+                IconName::Turtle,
+                ["Perché il PC è lento adesso", "Why the PC is slow now"],
+                [
+                    "Guarda processore, memoria, disco, temperature e avvio, e dice la causa più probabile.",
+                    "Looks at processor, memory, disk, temperatures and startup, and says the most likely cause.",
+                ],
+            ),
+            item(
+                IconName::ListClock,
+                ["Cosa è cambiato", "What changed"],
+                [
+                    "Un diario di programmi, driver e aggiornamenti installati, accanto agli errori.",
+                    "A diary of the programs, drivers and updates installed, next to the errors.",
+                ],
+            ),
+            item(
+                IconName::Wifi,
+                ["Chi usa Internet", "Who uses the Internet"],
+                [
+                    "Quale programma sta scaricando o caricando in questo momento.",
+                    "Which program is downloading or uploading right now.",
+                ],
+            ),
+            item(
+                IconName::ListChecks,
+                ["PC nuovo in pochi passi", "New PC in a few steps"],
+                [
+                    "Una guida tra driver, programmi, tweak e backup, con un sì per ogni passo.",
+                    "A guide through drivers, programs, tweaks and backup, with a yes for each step.",
+                ],
+            ),
+            item(
+                IconName::Microchip,
+                ["BIOS, UEFI e firmware", "BIOS, UEFI and firmware"],
+                [
+                    "Impostazioni e aggiornamento dove il produttore del PC lo permette, con i rischi scritti prima.",
+                    "Settings and updates where the PC's maker allows it, with the risks written first.",
+                ],
+            ),
+        ],
     },
 ];
 

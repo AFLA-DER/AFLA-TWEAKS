@@ -280,9 +280,15 @@ pub fn preview_glow(cx: &mut App, percent: u16) {
 }
 
 fn put_settings(cx: &mut App, settings: Settings) {
+    let before = self::settings(cx);
     use_unit(&settings);
     cx.set_global(AppSettings(settings));
     crate::theme::apply(&settings, cx);
+    if (before.theme, before.accent) != (settings.theme, settings.accent)
+        && crate::theme::accent_refused(settings.theme, settings.accent)
+    {
+        crate::notifications::report_accent_refused(cx, settings.theme);
+    }
     if let Some(path) = settings_path()
         && let Err(error) = write(&path, &settings.to_json())
     {

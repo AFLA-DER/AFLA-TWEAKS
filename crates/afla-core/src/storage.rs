@@ -165,6 +165,22 @@ pub struct Item {
     pub bytes: u64,
     /// Seconds since 1970, zero when unknown.
     pub modified: u64,
+    /// Windows marks it as hidden, and as its own.
+    pub hidden: bool,
+    pub system: bool,
+}
+
+/// How the items of a folder are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageStyle {
+    #[default]
+    Details,
+    Icons,
+    /// Icons twice as big.
+    Large,
+    /// One block per item, as big as the space it takes.
+    Map,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +202,85 @@ pub struct StorageView {
     pub drive: Option<char>,
     /// The drives of the tabs opened with "+", next to one tab per drive.
     pub extra: [Option<char>; 8],
+    pub style: StorageStyle,
+    /// What the chosen file holds, at the side.
+    pub preview: bool,
+    /// Without the app's menu and the page's title.
+    pub full: bool,
+    pub hide_extensions: bool,
+    pub hide_hidden: bool,
+    pub hide_system: bool,
+}
+
+impl StorageView {
+    /// As File Explorer: what is hidden and of Windows at once is a protected
+    /// file, which goes away with the hidden ones too.
+    pub fn shows(&self, item: &Item) -> bool {
+        !(item.hidden && (self.hide_hidden || self.hide_system && item.system))
+    }
+
+    /// The name on screen.
+    pub fn name(&self, item: &Item) -> String {
+        let whole = item.name.to_string_lossy();
+        if !self.hide_extensions || item.folder {
+            return whole.into_owned();
+        }
+        let stem = Path::new(&item.name).file_stem();
+        stem.map_or(whole.into_owned(), |stem| {
+            stem.to_string_lossy().into_owned()
+        })
+    }
+}
+
+/// Places `sizes` (the biggest first, none zero) as blocks that fill `width`
+/// by `height`, as square as they can be: left, top, width and height of each.
+pub fn blocks(sizes: &[u64], width: f32, height: f32) -> Vec<[f32; 4]> {
+    let all: f64 = sizes.iter().map(|size| *size as f64).sum();
+    if all <= 0. || width <= 0. || height <= 0. {
+        return Vec::new();
+    }
+    let scale = f64::from(width) * f64::from(height) / all;
+    let areas: Vec<f64> = sizes.iter().map(|size| *size as f64 * scale).collect();
+    let [mut left, mut top] = [0f64; 2];
+    let [mut wide, mut high] = [f64::from(width), f64::from(height)];
+    let mut placed = Vec::with_capacity(sizes.len());
+    let mut from = 0;
+    while from < areas.len() {
+        // A strip along the short side takes blocks while they get squarer.
+        let side = wide.min(high).max(f64::EPSILON);
+        let worst = |sum: f64, biggest: f64, smallest: f64| {
+            let deep = sum / side;
+            (deep * deep / smallest).max(biggest / (deep * deep))
+        };
+        let (mut to, mut sum) = (from + 1, areas[from]);
+        while to < areas.len()
+            && worst(sum + areas[to], areas[from], areas[to])
+                <= worst(sum, areas[from], areas[to - 1])
+        {
+            sum += areas[to];
+            to += 1;
+        }
+        let deep = sum / side;
+        let mut along = 0.;
+        for area in &areas[from..to] {
+            let long = area / deep;
+            placed.push(if wide >= high {
+                [left, top + along, deep, long].map(|n| n as f32)
+            } else {
+                [left + along, top, long, deep].map(|n| n as f32)
+            });
+            along += long;
+        }
+        if wide >= high {
+            left += deep;
+            wide -= deep;
+        } else {
+            top += deep;
+            high -= deep;
+        }
+        from = to;
+    }
+    placed
 }
 
 /// The rows, `height` tall each, that a rectangle drawn from `from` to `to`
@@ -342,7 +437,57 @@ mod tests {
             cloud: false,
             bytes,
             modified,
+            hidden: false,
+            system: false,
         }
+    }
+
+    #[test]
+    fn hidden_items_and_endings_follow_the_choices() {
+        let marked = |hidden, system| Item {
+            hidden,
+            system,
+            ..item("nota.pdf.exe", false, 1, 1)
+        };
+        let all = StorageView::default();
+        assert!(all.shows(&marked(true, true)));
+        assert_eq!(all.name(&marked(false, false)), "nota.pdf.exe");
+        let system = StorageView {
+            hide_system: true,
+            hide_extensions: true,
+            ..all
+        };
+        assert!(system.shows(&marked(true, false)) && !system.shows(&marked(true, true)));
+        // A folder with only the system mark (a custom icon) always shows.
+        assert!(system.shows(&marked(false, true)));
+        assert_eq!(system.name(&marked(false, false)), "nota.pdf");
+        assert_eq!(system.name(&item("v1.2", true, 1, 1)), "v1.2");
+        assert_eq!(system.name(&item(".gitignore", false, 1, 1)), ".gitignore");
+        let hidden = StorageView {
+            hide_hidden: true,
+            ..all
+        };
+        assert!(!hidden.shows(&marked(true, false)) && !hidden.shows(&marked(true, true)));
+    }
+
+    #[test]
+    fn blocks_fill_the_space_in_proportion() {
+        let sizes = [600, 600, 400, 300, 200, 200, 100];
+        let placed = blocks(&sizes, 600., 400.);
+        assert_eq!(placed.len(), sizes.len());
+        for ([left, top, width, height], size) in placed.iter().zip(sizes) {
+            assert!((width * height - size as f32 * 100.).abs() < 1.);
+            assert!(*left >= -0.1 && left + width <= 600.1);
+            assert!(*top >= -0.1 && top + height <= 400.1);
+        }
+        for (at, a) in placed.iter().enumerate() {
+            for b in &placed[at + 1..] {
+                let apart =
+                    |i: usize| a[i] + a[i + 2] <= b[i] + 0.1 || b[i] + b[i + 2] <= a[i] + 0.1;
+                assert!(apart(0) || apart(1), "{a:?} {b:?}");
+            }
+        }
+        assert!(blocks(&[], 10., 10.).is_empty() && blocks(&[1], 0., 10.).is_empty());
     }
 
     #[test]
@@ -362,8 +507,7 @@ mod tests {
         let view = |sort, reversed| StorageView {
             sort,
             reversed,
-            drive: None,
-            extra: [None; 8],
+            ..Default::default()
         };
         assert_eq!(
             names(view(StorageSort::Size, false)),

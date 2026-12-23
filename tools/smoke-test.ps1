@@ -73,6 +73,11 @@ $startupPro = New-DataFolder 'pro-startup' '{"mode": "pro", "intro": false, "pro
 $startupBase = New-DataFolder 'base-startup' '{"mode": "base", "intro": false, "programs": {"startup_view": true}}'
 # The app's own color with compact rows (0.4.0).
 $compact = New-DataFolder 'pro-compact' '{"mode": "pro", "intro": false, "accent": "green", "compact_rows": true}'
+# Disk space in each style, with the preview and in full view.
+$disk = @{}
+foreach ($style in 'icons', 'large', 'map') {
+    $disk[$style] = New-DataFolder "pro-disk-$style" ('{"mode": "pro", "intro": false, "storage": {"style": "' + $style + '", "preview": true, "full": true, "hide_hidden": true, "hide_extensions": true}}')
+}
 $fresh = Join-Path $work 'fresh'
 New-Item -ItemType Directory -Force $fresh | Out-Null
 
@@ -143,6 +148,10 @@ Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS
 Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }
 Add-Case 'settings, big text' $bigText @{ AFLA_DEV_PAGE = 'settings' }
 Add-Case 'backup, big text' $bigText @{ AFLA_DEV_PAGE = 'backup' }
+foreach ($style in 'icons', 'large', 'map') {
+    Add-Case "disk space, $style" $disk[$style] @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'C:\Windows'; AFLA_DEV_STORAGE = 'explorer.exe' }
+}
+Add-Case 'disk space, what is shown' $pro @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'shown' }
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
 # The hidden design catalog, in each preview theme and with the biggest text.
 foreach ($theme in 'dark', 'oled', 'light') {

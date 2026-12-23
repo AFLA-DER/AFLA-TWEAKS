@@ -42,6 +42,7 @@ pub mod signature;
 pub mod startup;
 pub mod storage;
 pub mod tasks;
+pub mod thumbnails;
 pub mod toast;
 pub mod tray;
 pub mod tweaks;

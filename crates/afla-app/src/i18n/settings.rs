@@ -68,8 +68,15 @@ pub const PICK_NEAREST: Both = [
     "Use the closest that shows",
 ];
 pub const PICK_NOTE: Both = [
-    "Se cambi tema e il colore non si vede più bene, l'app lo schiarisce o lo scurisce da sola.",
-    "If you change theme and the color no longer shows well, the app makes it lighter or darker by itself.",
+    "Se cambi tema e il colore non si vede più bene, l'app usa il rosso e ti avvisa. Il tuo colore resta salvato per gli altri temi.",
+    "If you change theme and the color no longer shows well, the app uses red and tells you. Your color stays saved for the other themes.",
+];
+/// In the order of `ThemeChoice`.
+pub const THEME_NAMES: [Both; 3] = [["Scuro", "Dark"], ["OLED", "OLED"], ["Chiaro", "Light"]];
+pub const ACCENT_REFUSED: Both = ["Colore non adatto al tema", "Color not suited to the theme"];
+pub const ACCENT_REFUSED_TEXT: Both = [
+    "Sul tema {theme} il tuo colore non si vede abbastanza: qui l'app usa il rosso. Puoi sceglierne un altro in Impostazioni › Aspetto.",
+    "On the {theme} theme your color doesn't show well enough: here the app uses red. You can pick another in Settings › Appearance.",
 ];
 pub const DENSITY: Both = ["Righe compatte", "Compact rows"];
 pub const DENSITY_TEXT: Both = [

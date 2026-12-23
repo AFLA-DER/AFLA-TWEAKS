@@ -51,6 +51,9 @@ pub enum NotificationKind {
     /// The first time the window's X kept AFLA TWEAKS running: where to find
     /// it, and how to close it completely.
     TrayHint,
+    /// The user's own color does not read on the theme just chosen: the red
+    /// stands in for it there.
+    AccentRefused { theme: crate::settings::ThemeChoice },
 }
 
 /// What was done to programs.

@@ -3,6 +3,8 @@
 //! the whole drive is measured (`afla_system::storage`). Each drive has its
 //! tab, and "+" opens more; tabs on the same drive share its measure.
 
+mod look;
+
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,7 +14,9 @@ use std::time::{Duration, Instant};
 use afla_core::format::{bytes, count};
 use afla_core::log::LogTag;
 use afla_core::settings::Settings;
-use afla_core::storage::{Item, StorageSort, can_change, rows_touched, sort, valid_name};
+use afla_core::storage::{
+    Item, StorageSort, StorageStyle, can_change, rows_touched, sort, valid_name,
+};
 use afla_system::file_clipboard;
 use afla_system::storage::{self, Drive, Job, Scan};
 use gpui_kit::assets::IconName;
@@ -56,6 +60,10 @@ struct Tab {
     folder: PathBuf,
     /// `None` while the folder is being read.
     items: Option<Result<Vec<Item>, String>>,
+    /// How many the user chose not to see.
+    hidden: usize,
+    /// Items next to each other, with the icons.
+    columns: usize,
     selected: HashSet<OsString>,
     /// Where a selection with Shift starts, and where the arrows are.
     anchor: Option<OsString>,
@@ -113,7 +121,17 @@ impl Tab {
     fn row_height(&self) -> f32 {
         let size = self.scroll.0.borrow().last_item_size;
         let all = size.map_or(0., |size| f32::from(size.contents.height));
-        all / self.items().len().max(1) as f32
+        all / self.lines().max(1) as f32
+    }
+
+    fn lines(&self) -> usize {
+        self.items().len().div_ceil(self.columns.max(1))
+    }
+
+    /// Brings an item into view.
+    fn reach(&self, at: usize) {
+        let line = at / self.columns.max(1);
+        self.scroll.scroll_to_item(line, ScrollStrategy::Nearest);
     }
 
     fn at(&self, name: &Option<OsString>) -> Option<usize> {
@@ -141,6 +159,8 @@ enum MenuKind {
     Items,
     /// The drives, for a new tab.
     Drives,
+    /// What the list shows and what it leaves out.
+    Shown,
 }
 
 /// The page's state while the app runs. The measures stay when another page
@@ -178,6 +198,9 @@ pub struct StorageState {
     show_tab: Reveal,
     trail: ScrollHandle,
     show_part: Reveal,
+    area: look::Area,
+    pictures: look::Pictures,
+    side: Option<look::Side>,
 }
 
 impl StorageState {
@@ -414,6 +437,14 @@ fn read(app: &mut AflaApp, id: u64, to: Option<PathBuf>, cx: &mut Context<AflaAp
             if let (Some(scan), Ok(items)) = (&tab.scan, &items) {
                 scan.sync(&folder, items, &[]);
             }
+            let view = settings(cx).storage;
+            let mut items = items;
+            tab.hidden = 0;
+            if let Ok(items) = &mut items {
+                let all = items.len();
+                items.retain(|item| view.shows(item));
+                tab.hidden = all - items.len();
+            }
             tab.items = Some(items);
             let names: HashSet<OsString> =
                 tab.items().iter().map(|item| item.name.clone()).collect();
@@ -425,7 +456,7 @@ fn read(app: &mut AflaApp, id: u64, to: Option<PathBuf>, cx: &mut Context<AflaAp
             tab.arrange(settings(cx));
             // The one a written path named, or the last chosen: in view.
             if let Some(at) = tab.at(&tab.cursor) {
-                tab.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+                tab.reach(at);
             }
             tick(this, cx);
             cx.notify();
@@ -824,29 +855,35 @@ fn walk(app: &mut AflaApp, key: &str, shift: bool, cx: &mut Context<AflaApp>) {
         return;
     };
     let height = f32::from(tab.list().bounds().size.height);
-    let page = (height / tab.row_height().max(1.)).max(1.) as usize;
+    let columns = tab.columns.max(1);
+    let page = (height / tab.row_height().max(1.)).max(1.) as usize * columns;
     let at = match (key, tab.at(&tab.cursor)) {
         ("home", _) => 0,
         ("end", _) => last,
         (_, None) => 0,
-        ("up", Some(at)) => at.saturating_sub(1),
+        ("left", Some(at)) => at.saturating_sub(1),
+        ("right", Some(at)) => (at + 1).min(last),
+        ("up", Some(at)) => at.saturating_sub(columns),
         ("pageup", Some(at)) => at.saturating_sub(page),
         ("pagedown", Some(at)) => (at + page).min(last),
-        (_, Some(at)) => (at + 1).min(last),
+        (_, Some(at)) => (at + columns).min(last),
     };
     let held = Modifiers {
         shift,
         ..Default::default()
     };
     select(app, at, held, cx);
-    let scroll = &app.storage.tab().scroll;
-    scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+    app.storage.tab().reach(at);
 }
 
 /// The left button went down on the list: a click, or a rectangle's corner.
 fn sweep_from(app: &mut AflaApp, event: &MouseDownEvent, cx: &mut Context<AflaApp>) {
     let state = &mut app.storage;
     state.swept = false;
+    // The blocks of the map leave no room to start from.
+    if settings(cx).storage.style == StorageStyle::Map {
+        return;
+    }
     let list = state.tab().list();
     let view = list.bounds();
     // The scrollbar is along the right edge.
@@ -877,14 +914,29 @@ fn sweep(state: &mut StorageState) {
         return;
     };
     let to = sweep.now.y - list.bounds().top() - list.offset().y;
-    let rows = rows_touched(
-        sweep.y.into(),
-        to.into(),
-        tab.row_height(),
-        tab.items().len(),
-    );
+    let rows = rows_touched(sweep.y.into(), to.into(), tab.row_height(), tab.lines());
+    let columns = tab.columns.max(1);
+    let left = list.bounds().left();
+    let across = if columns == 1 {
+        0..1
+    } else {
+        let width = f32::from(list.bounds().size.width) - SCROLL_ARROW;
+        rows_touched(
+            (sweep.x - left).into(),
+            (sweep.now.x - left).into(),
+            width / columns as f32,
+            columns,
+        )
+    };
     let mut selected = sweep.kept.clone();
-    selected.extend(tab.items()[rows].iter().map(|item| item.name.clone()));
+    for line in rows {
+        let touched = across.clone().map(|column| line * columns + column);
+        selected.extend(
+            touched
+                .filter_map(|at| tab.items().get(at))
+                .map(|item| item.name.clone()),
+        );
+    }
     state.tab_mut().selected = selected;
 }
 
@@ -911,7 +963,7 @@ fn sweep_end(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     };
     // A click under the last row lets go of what was chosen.
     let tab = state.tab_mut();
-    let rows = tab.row_height() * tab.items().len() as f32;
+    let rows = tab.row_height() * tab.lines() as f32;
     if !sweep.moved && f32::from(sweep.y) > rows {
         tab.selected = sweep.kept;
     }
@@ -969,6 +1021,8 @@ enum Act {
     Up,
     WritePath,
     CloseTab,
+    /// The full view, on or off.
+    Full,
     /// The tab after the one on screen, or the one before.
     Turn(bool),
 }
@@ -987,6 +1041,7 @@ fn act_for(keys: &Keystroke) -> Option<Act> {
             (false, false, false, "f2") => Act::Rename,
             (false, false, false, "f5") | (true, false, false, "r") => Act::Refresh,
             (false, false, false, "escape") => Act::Unselect,
+            (false, false, false, "f11") => Act::Full,
             (true, false, false, "a") => Act::SelectAll,
             (true, false, false, "c" | "insert") => Act::Copy,
             (true, false, false, "x") => Act::Cut,
@@ -1080,7 +1135,12 @@ fn act(app: &mut AflaApp, what: Act, window: &mut Window, cx: &mut Context<AflaA
             let names = tab.items().iter().map(|item| item.name.clone()).collect();
             app.storage.tab_mut().selected = names;
         }
+        // With nothing chosen, Esc leaves the full view.
+        Act::Unselect if tab.selected.is_empty() => {
+            settings_store::save_view(cx, |s| s.storage.full = false);
+        }
         Act::Unselect => app.storage.tab_mut().selected.clear(),
+        Act::Full => settings_store::save_view(cx, |s| s.storage.full = !s.storage.full),
         Act::Refresh => measure(app, cx),
         Act::Properties => {
             let path = tab.chosen_or_folder()[0].clone();
@@ -1147,7 +1207,11 @@ pub fn key(
         return false;
     }
     let held = keys.modifiers;
-    if let "up" | "down" | "home" | "end" | "pageup" | "pagedown" = keys.key.as_str()
+    let sideways = settings(cx).storage.style != StorageStyle::Details;
+    if (matches!(
+        keys.key.as_str(),
+        "up" | "down" | "home" | "end" | "pageup" | "pagedown"
+    ) || sideways && matches!(keys.key.as_str(), "left" | "right"))
         && !held.control
         && !held.alt
         && !held.platform
@@ -1189,11 +1253,14 @@ pub fn render(
     }
     dev_view(app, window, cx);
     sweep_step(app, window);
+    look::follow_chosen(app, s, window, cx);
     let p = ui.p;
     let texts = &tools(cx).storage;
+    let view = s.storage;
+    app.storage.tab_mut().columns = look::columns(&app.storage.area, s);
     let tab = app.storage.tab();
     let info = Page::Storage.info(s.language, s.mode);
-    let rows = tab.items().len();
+    let rows = tab.lines();
     let message = match &tab.items {
         None => Some(texts.reading.to_string()),
         Some(Err(error)) => Some(format!("{}: {error}", texts.unreadable)),
@@ -1206,6 +1273,11 @@ pub fn render(
         "storage-list",
         rows,
         cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            if matches!(view.style, StorageStyle::Icons | StorageStyle::Large) {
+                return range
+                    .filter_map(|at| look::line(this, at, s, &row_ui, cx))
+                    .collect::<Vec<_>>();
+            }
             // Bars are as long as the part of the folder each one takes.
             let all: u64 = this.storage.tab().items().iter().map(|i| i.bytes).sum();
             range
@@ -1213,6 +1285,11 @@ pub fn render(
                 .collect::<Vec<_>>()
         }),
     );
+    let items = if view.style == StorageStyle::Map && rows > 0 {
+        look::map(app, s, ui, cx)
+    } else {
+        fast_list("storage", list, &scroll)
+    };
     let list = v_flex()
         .id("storage-area")
         .relative()
@@ -1236,13 +1313,19 @@ pub fn render(
                 cx.notify();
             }),
         )
-        .child(fast_list("storage", list, &scroll))
+        .child(look::measured(&app.storage.area))
+        .child(items)
         .children(sweep_mark(&app.storage, &p, cx));
     v_flex()
         .size_full()
-        .p_7()
-        .gap_4()
-        .child(page_header(info.title, s.explain.pick(texts.subtitle), &p))
+        .map(|page| {
+            if view.full {
+                page.p_3().gap_3()
+            } else {
+                let header = page_header(info.title, s.explain.pick(texts.subtitle), &p);
+                page.p_7().gap_4().child(header)
+            }
+        })
         .child(tab_bar(app, ui, cx))
         .child(
             card(&p)
@@ -1250,15 +1333,33 @@ pub fn render(
                 .min_h_0()
                 .gap_3()
                 .child(path_bar(app, ui, cx))
-                .child(titles(app, s, ui, cx))
-                .children(message.map(|text| body_text(text, &p)))
-                .child(list)
+                .child(look::tool_bar(s, ui, cx))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .gap_4()
+                        .items_stretch()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_3()
+                                .when(view.style != StorageStyle::Map, |part| {
+                                    part.child(titles(app, s, ui, cx))
+                                })
+                                .children(message.map(|text| body_text(text, &p)))
+                                .child(list),
+                        )
+                        .when(view.preview, |row| row.child(look::side(app, s, ui))),
+                )
                 .child(status_bar(app, ui, cx)),
         )
         .into_any_element()
 }
 
-/// Development builds only: AFLA_DEV_STORAGE_VIEW=menu|path|tabs|sweep shows
+/// Development builds only: AFLA_DEV_STORAGE_VIEW=menu|shown|path|tabs|sweep shows
 /// that part once, and a folder's path goes there, for screenshots.
 fn dev_view(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
     static DONE: std::sync::Once = std::sync::Once::new();
@@ -1271,6 +1372,9 @@ fn dev_view(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
     match view.as_deref().filter(|_| first) {
         Some("menu") => {
             app.storage.menu = Some((MenuKind::Items, point(px(700.), px(420.))));
+        }
+        Some("shown") => {
+            app.storage.menu = Some((MenuKind::Shown, point(px(900.), px(420.))));
         }
         Some("path") => act(app, Act::WritePath, window, cx),
         Some(folder) if folder.contains(':') => go(app, Some(folder.into()), cx),
@@ -1663,6 +1767,12 @@ fn status_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
             bytes(chosen().map(|item| item.bytes).sum())
         )
     };
+    let left = if tab.hidden > 0 {
+        let hidden = crate::i18n::storage::HIDDEN[crate::i18n::at(cx)];
+        format!("{left} · {} {hidden}", count(tab.hidden as u64))
+    } else {
+        left
+    };
     let measured = tab.scan.as_ref().map(|scan| {
         let progress = scan.progress();
         let mut text = match progress.took {
@@ -1883,6 +1993,10 @@ fn menu(app: &AflaApp, window: &Window, ui: &Ui, cx: &mut Context<AflaApp>) -> O
                 height += 38.;
             }
         }
+        MenuKind::Shown => {
+            rows = look::shown_rows(settings(cx), ui, cx);
+            height += 38. * rows.len() as f32;
+        }
         MenuKind::Items => {
             for (at, group) in entries(state, texts).into_iter().enumerate() {
                 if at > 0 {
@@ -2049,6 +2163,43 @@ fn when(modified: u64) -> String {
     )
 }
 
+/// What the mouse does on an item, however it is drawn.
+fn handled(
+    element: Stateful<Div>,
+    at: usize,
+    name: OsString,
+    selected: bool,
+    cx: &mut Context<AflaApp>,
+) -> Stateful<Div> {
+    element
+        .role(Role::Button)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            window.focus(&this.focus, cx);
+            if this.storage.swept {
+                return;
+            }
+            if event.click_count() == 2 {
+                enter(this, &name, cx);
+            } else {
+                select(this, at, event.modifiers(), cx);
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                window.focus(&this.focus, cx);
+                // On what is chosen it is for all of it.
+                if !selected {
+                    select(this, at, Modifiers::default(), cx);
+                }
+                this.storage.menu = Some((MenuKind::Items, event.position));
+                cx.notify();
+            }),
+        )
+}
+
 fn row(
     app: &AflaApp,
     at: usize,
@@ -2062,8 +2213,7 @@ fn row(
     let item = tab.items().get(at)?;
     let selected = tab.selected.contains(&item.name);
     let cut = app.storage.cut.contains(&tab.folder.join(&item.name));
-    let title = item.name.to_string_lossy().into_owned();
-    let name = item.name.clone();
+    let title = settings(cx).storage.name(item);
     let (icon, color) = if item.folder {
         (IconName::Folder, p.accent_text)
     } else {
@@ -2075,95 +2225,74 @@ fn row(
         item.cloud.then_some(texts.cloud)
     };
     Some(
-        h_flex()
-            .id(("storage-item", at))
-            .role(Role::Button)
-            .aria_label(title.clone())
-            .w_full()
-            .h(size_px(if p.compact { 34. } else { ROW_HEIGHT }))
-            .pr_4()
-            .gap_4()
-            .items_center()
-            .border_t_1()
-            .border_color(p.border)
-            .cursor_pointer()
-            .when(cut, |row| row.opacity(0.5))
-            .when(selected, |row| row.bg(p.accent_wash(0.14)))
-            .when(!selected, |row| row.hover(|row| row.bg(p.raised)))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                window.focus(&this.focus, cx);
-                if this.storage.swept {
-                    return;
-                }
-                if event.click_count() == 2 {
-                    enter(this, &name, cx);
-                } else {
-                    select(this, at, event.modifiers(), cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+        handled(
+            h_flex().id(("storage-item", at)),
+            at,
+            item.name.clone(),
+            selected,
+            cx,
+        )
+        .aria_label(title.clone())
+        .w_full()
+        .h(size_px(if p.compact { 34. } else { ROW_HEIGHT }))
+        .pr_4()
+        .gap_4()
+        .items_center()
+        .border_t_1()
+        .border_color(p.border)
+        .when(cut, |row| row.opacity(0.5))
+        .when(selected, |row| row.bg(p.accent_wash(0.14)))
+        .when(!selected, |row| row.hover(|row| row.bg(p.raised)))
+        .child(
+            tick_cell(("storage-tick", at).into(), title.clone(), selected, &p)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     window.focus(&this.focus, cx);
-                    // On what is chosen it is for all of it.
-                    if !selected {
-                        select(this, at, Modifiers::default(), cx);
-                    }
-                    this.storage.menu = Some((MenuKind::Items, event.position));
-                    cx.notify();
-                }),
-            )
-            .child(
-                tick_cell(("storage-tick", at).into(), title.clone(), selected, &p)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        window.focus(&this.focus, cx);
-                        let mut held = event.modifiers();
-                        held.control = !held.shift;
-                        select(this, at, held, cx);
-                    })),
-            )
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_3()
-                    .items_center()
-                    .child(Icon::new(icon).size(size_px(17.)).text_color(color))
-                    .child(div().min_w_0().truncate().text_sm().child(title))
-                    .children(label.map(|label| badge(label, Tone::Neutral, &p))),
-            )
-            .child(
-                h_flex()
-                    .w(size_px(SIZE_COLUMN))
-                    .flex_shrink_0()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(size_px(84.))
-                            .flex_shrink_0()
-                            .text_sm()
-                            .child(bytes(item.bytes)),
-                    )
-                    .child(div().flex_1().child(usage_bar(
-                        item.bytes as f32 / all as f32 * 100.,
-                        p.accent,
-                        4.,
-                        &p,
-                    ))),
-            )
-            .child(
-                div()
-                    .w(size_px(MODIFIED_COLUMN))
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child(when(item.modified)),
-            )
-            .into_any_element(),
+                    let mut held = event.modifiers();
+                    held.control = !held.shift;
+                    select(this, at, held, cx);
+                })),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .items_center()
+                .child(Icon::new(icon).size(size_px(17.)).text_color(color))
+                .child(div().min_w_0().truncate().text_sm().child(title))
+                .children(label.map(|label| badge(label, Tone::Neutral, &p))),
+        )
+        .child(
+            h_flex()
+                .w(size_px(SIZE_COLUMN))
+                .flex_shrink_0()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .w(size_px(84.))
+                        .flex_shrink_0()
+                        .text_sm()
+                        .child(bytes(item.bytes)),
+                )
+                .child(div().flex_1().child(usage_bar(
+                    item.bytes as f32 / all as f32 * 100.,
+                    p.accent,
+                    4.,
+                    &p,
+                ))),
+        )
+        .child(
+            div()
+                .w(size_px(MODIFIED_COLUMN))
+                .flex_shrink_0()
+                .text_xs()
+                .text_color(p.muted)
+                .child(when(item.modified)),
+        )
+        .into_any_element(),
     )
 }
 
@@ -2274,6 +2403,7 @@ mod tests {
             ("alt-up", Some(Act::Up)),
             ("f2", Some(Act::Rename)),
             ("delete", Some(Act::Delete)),
+            ("f11", Some(Act::Full)),
             // In File Explorer it deletes for good: not here.
             ("shift-delete", None),
             ("ctrl-alt-c", None),

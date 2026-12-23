@@ -408,7 +408,7 @@ fn page_keywords(page: Page) -> &'static str {
         }
         Page::Cleaner => "pulizia cleanup cleaner file temporanei temp cache spazio",
         Page::Storage => {
-            "spazio disco storage disk cartelle folders grandi large file files copia copy sposta move elimina delete rinomina rename esplora explorer unita drive percorso path scheda tab"
+            "spazio disco storage disk cartelle folders grandi large file files copia copy sposta move elimina delete rinomina rename esplora explorer unita drive percorso path scheda tab estensioni extensions nascosti hidden sistema system anteprima preview icone icons mappa map vista piena full view"
         }
         Page::Optimize => {
             "ottimizzazione optimization ottimizza tweak tweaks debloat bloatware prestazioni performance gaming gioco veloce fast"

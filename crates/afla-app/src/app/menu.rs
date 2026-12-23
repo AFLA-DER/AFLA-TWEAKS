@@ -127,6 +127,10 @@ impl AflaApp {
     ) -> AnyElement {
         let p = ui.p;
         let page = div().flex_1().min_w_0().min_h_0().child(content);
+        // Disk space can take the menu's room too.
+        if self.page == Page::Storage && s.storage.full && !self.catalog.open {
+            return page.w_full().into_any_element();
+        }
 
         if s.sidebar == SidebarMode::Floating {
             let body = div()

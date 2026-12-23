@@ -237,6 +237,14 @@ pub fn report_tray_hint(cx: &mut App) {
     crate::schedule::windows_notice_now(cx, title.to_string(), text);
 }
 
+/// The user's own color does not read on `theme`: in the bell and on screen.
+pub fn report_accent_refused(cx: &mut App, theme: afla_core::settings::ThemeChoice) {
+    let kind = NotificationKind::AccentRefused { theme };
+    let (_, _, text) = describe(&kind, crate::i18n::tr(cx), false);
+    push(cx, kind);
+    crate::settings_store::show_tip(cx, text);
+}
+
 /// The profile editor saved, or couldn't (`problem`).
 pub fn report_profile(cx: &mut App, problem: Option<ProfileProblem>) {
     update(cx, |list| {
@@ -373,6 +381,16 @@ pub fn describe(
                 .replace("{what}", what)
                 .replace("{program}", program),
         ),
+        NotificationKind::AccentRefused { theme } => {
+            use crate::i18n::settings as text;
+            let at = tr.at();
+            (
+                IconName::Palette,
+                text::ACCENT_REFUSED[at],
+                text::ACCENT_REFUSED_TEXT[at]
+                    .replace("{theme}", text::THEME_NAMES[*theme as usize][at]),
+            )
+        }
         NotificationKind::TrayHint => (
             IconName::Info,
             tr.tray_hint_title,

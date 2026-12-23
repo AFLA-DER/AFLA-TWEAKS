@@ -1032,6 +1032,12 @@ mod tests {
                 reversed: true,
                 drive: Some('D'),
                 extra: [Some('D'), None, None, None, None, None, None, None],
+                style: crate::storage::StorageStyle::Map,
+                preview: true,
+                full: true,
+                hide_extensions: true,
+                hide_hidden: true,
+                hide_system: true,
             },
             power: crate::power::PowerView {
                 all: true,

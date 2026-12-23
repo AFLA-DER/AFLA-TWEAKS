@@ -15,6 +15,7 @@ pub mod personalize;
 pub mod power;
 pub mod settings;
 pub mod startup;
+pub mod storage;
 pub mod system_backup;
 pub mod tasks;
 pub mod tools;

@@ -98,6 +98,9 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[cfg(windows)]
+pub(crate) use windows_impl::read_bitmap;
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -251,7 +254,7 @@ mod windows_impl {
     }
 
     /// Reads a bitmap as top-down 32-bit BGRA pixels.
-    fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+    pub fn read_bitmap(bitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
         let mut header = BITMAP::default();
         // SAFETY: `header` is a BITMAP and the size matches.
         let read = unsafe {

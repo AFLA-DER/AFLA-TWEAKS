@@ -216,6 +216,8 @@ struct Entry {
     cloud: bool,
     bytes: u64,
     modified: u64,
+    hidden: bool,
+    system: bool,
 }
 
 fn each_entry(folder: &Path, mut found: impl FnMut(&OsStr, Entry)) -> std::io::Result<()> {
@@ -225,6 +227,7 @@ fn each_entry(folder: &Path, mut found: impl FnMut(&OsStr, Entry)) -> std::io::R
             continue;
         };
         let cloud = in_the_cloud(&meta);
+        let (hidden, system) = marks(&meta);
         found(
             &entry.file_name(),
             Entry {
@@ -237,10 +240,29 @@ fn each_entry(folder: &Path, mut found: impl FnMut(&OsStr, Entry)) -> std::io::R
                     .ok()
                     .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |since| since.as_secs()),
+                hidden,
+                system,
             },
         );
     }
     Ok(())
+}
+
+/// Whether Windows marks it as hidden, and as its own.
+fn marks(meta: &std::fs::Metadata) -> (bool, bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const HIDDEN: u32 = 0x2;
+        const SYSTEM: u32 = 0x4;
+        let marks = meta.file_attributes();
+        (marks & HIDDEN != 0, marks & SYSTEM != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        (false, false)
+    }
 }
 
 /// A OneDrive file that is only in the cloud: its size is not on this disk.
@@ -283,6 +305,8 @@ pub fn list(folder: &Path) -> std::io::Result<Vec<Item>> {
             cloud: entry.cloud,
             bytes: entry.bytes,
             modified: entry.modified,
+            hidden: entry.hidden,
+            system: entry.system,
         });
     })?;
     Ok(items)
@@ -548,8 +572,44 @@ pub fn open(path: &Path) -> Result<(), String> {
     crate::processes::open_file(path).map_err(|error| error.to_string())
 }
 
+/// The beginning of a text file; nothing for the other files.
+pub fn text_start(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut start = Vec::new();
+    let file = std::fs::File::open(path).ok()?;
+    file.take(16 * 1024).read_to_end(&mut start).ok()?;
+    let good = match std::str::from_utf8(&start) {
+        Ok(_) => start.len(),
+        // The last letter may be cut in half.
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        Err(_) => return None,
+    };
+    start.truncate(good);
+    let text = String::from_utf8(start).ok()?;
+    let plain = |c: char| !c.is_control() || matches!(c, '\n' | '\r' | '\t');
+    let text = text.trim_start_matches('\u{feff}');
+    (!text.is_empty() && text.chars().all(plain)).then(|| text.replace('\r', ""))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_text_shows_as_text() {
+        let file = std::env::temp_dir().join(format!("afla-text-{}", std::process::id()));
+        let read = |bytes: &[u8]| {
+            std::fs::write(&file, bytes).unwrap();
+            super::text_start(&file)
+        };
+        assert_eq!(read(b"uno\r\ndue").as_deref(), Some("uno\ndue"));
+        assert_eq!(read(b"MZ\x90\0\x03"), None);
+        assert_eq!(read(b"a\0b"), None);
+        assert_eq!(read(b""), None);
+        // Longer than what is read, with a letter cut at the end.
+        let long = format!("a{}", "è".repeat(20_000));
+        assert_eq!(read(long.as_bytes()).unwrap().len(), 16 * 1024 - 1);
+        std::fs::remove_file(&file).unwrap();
+    }
+
     use super::*;
 
     #[cfg(windows)]

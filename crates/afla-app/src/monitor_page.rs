@@ -483,8 +483,14 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
     };
     let facts = stats
         .keys()
-        .filter(|(of, quantity)| *of == part && *quantity != drawn[0] && quantity.core().is_none())
+        .filter(|(of, quantity)| {
+            // The network has two lines: each one's name goes next to its color.
+            let named = part == Part::Network || *quantity != drawn[0];
+            *of == part && named && quantity.core().is_none()
+        })
         .map(|sensor| {
+            let line = drawn.iter().position(|quantity| *quantity == sensor.1);
+            let line = line.filter(|_| part == Part::Network);
             let mut shown = value(*sensor).unwrap_or_default();
             if sensor.1 == Quantity::Used
                 && let Some(total) = monitor.parts.totals.get(&part)
@@ -494,9 +500,15 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
             v_flex()
                 .min_w(size_px(110.))
                 .child(
-                    div()
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
                         .text_xs()
                         .text_color(p.dim)
+                        .children(line.map(|line| {
+                            let color = if line == 0 { color } else { p.muted };
+                            div().size(size_px(8.)).rounded_full().bg(color)
+                        }))
                         .child(sensor_name(sensor.1, at)),
                 )
                 .child(div().font_family(MONO).text_sm().child(shown))

@@ -148,10 +148,17 @@ fn green_accent(dark: bool) -> Hsla {
     color(if dark { 0x00E070 } else { 0x008A43 })
 }
 
+/// Whether the user's own color does not read on `choice`, which then shows
+/// the red.
+pub fn accent_refused(choice: ThemeChoice, accent: Accent) -> bool {
+    matches!(accent, Accent::Custom(color)
+        if Palette::new(choice).accent_contrast(from_rgb(color)) < GRAPHICS)
+}
+
 impl Palette {
     /// The theme with the accent the user chose. A color that does not read on
     /// this theme (the picker refuses it, but the theme can change later)
-    /// becomes the closest one that does.
+    /// gives way to the red: see [`accent_refused`].
     pub fn with_accent(choice: ThemeChoice, accent: Accent) -> Self {
         let p = Self::new(choice);
         let color = match accent {
@@ -159,7 +166,10 @@ impl Palette {
             Accent::Green => green_accent(p.is_dark),
             Accent::Custom(color) => from_rgb(color),
         };
-        p.painted(p.nearest_readable(color))
+        if p.accent_contrast(color) < GRAPHICS {
+            return p;
+        }
+        p.painted(color)
     }
 
     /// The least contrast of `color` with what is behind the app's icons and
@@ -785,11 +795,18 @@ mod contrast_tests {
                     }
                 }
                 let r = p.accent_contrast(p.accent);
-                if r < GRAPHICS && *accent != Accent::Red {
+                let red = *accent == Accent::Red || super::accent_refused(choice, *accent);
+                if r < GRAPHICS && !red {
                     failures.push(format!("{choice:?}, {accent:?}: the accent = {r:.2}:1"));
                 }
             }
         }
+        // A color that does not read gives way to the red, only where it doesn't.
+        let blue = Accent::Custom(to_rgb(super::color(0x1234AB)));
+        assert!(super::accent_refused(ThemeChoice::Dark, blue));
+        assert!(!super::accent_refused(ThemeChoice::Light, blue));
+        let dark = Palette::with_accent(ThemeChoice::Dark, blue);
+        assert_eq!(dark.accent, dark.brand);
         failures.truncate(40);
         assert!(
             failures.is_empty(),
