@@ -154,6 +154,10 @@ pub fn save_last_page(id: &str) {
 /// `piani.json`) and the jobs with a task in Windows (`schedule.json`).
 /// Gives the names it could not delete.
 pub fn delete_data() -> Vec<String> {
+    data_dir().map_or_else(Vec::new, |dir| delete_data_in(&dir))
+}
+
+fn delete_data_in(dir: &Path) -> Vec<String> {
     const FILES: [&str; 14] = [
         "settings.json",
         "presets.json",
@@ -170,14 +174,18 @@ pub fn delete_data() -> Vec<String> {
         "missing.json",
         "notification-icon.png",
     ];
-    let Some(dir) = data_dir() else {
-        return Vec::new();
-    };
+    // The profile's pictures have a number in their name.
+    let pictures = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("avatar-"));
     let mut kept = Vec::new();
-    for name in FILES {
-        let path = dir.join(name);
+    for name in FILES.into_iter().map(str::to_string).chain(pictures) {
+        let path = dir.join(&name);
         if path.exists() && std::fs::remove_file(&path).is_err() {
-            kept.push(name.to_string());
+            kept.push(name);
         }
     }
     let icons = dir.join("icon-cache");
@@ -1595,6 +1603,25 @@ mod tests {
         parsed_backup, reset_settings, restore_failed_reason, restored_settings, undone_settings,
     };
     use crate::i18n::{EN, IT};
+
+    #[test]
+    fn deleting_the_data_takes_the_picture_and_leaves_the_way_back() {
+        let dir = std::env::temp_dir().join(format!("afla-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("backups")).unwrap();
+        for name in ["profile.json", "avatar-17.png", "originali.json"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        assert!(super::delete_data_in(&dir).is_empty());
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["backups", "originali.json"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Settings as they are now: the X exits, the notice about the icon was
     /// shown, WinGet may not use the Internet and the theme is light.

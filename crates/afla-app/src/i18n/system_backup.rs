@@ -116,7 +116,7 @@ pub const GUIDE_END: Both = [
     "There are no more changes. If the problem is still there, it doesn't come from this app: try a restore point.",
 ];
 
-pub const IN_TWEAKS: Both = ["Tweak", "Tweak"];
+pub const IN_TWEAKS: Both = ["Tweak", "Tweaks"];
 pub const IN_LOOK: Both = ["Personalizzazione", "Personalization"];
 pub const IN_POWER: Both = ["Energia", "Power"];
 pub const IN_SERVICES: Both = ["Servizi", "Services"];

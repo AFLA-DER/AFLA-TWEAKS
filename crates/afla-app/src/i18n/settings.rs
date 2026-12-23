@@ -323,6 +323,11 @@ pub const KEEP_TEXT: Both = [
     "Nessuna pulizia dell'app, a mano o programmata, cancella i file in queste cartelle.",
     "No cleanup of the app, by hand or scheduled, deletes the files in these folders.",
 ];
+/// Before a cleanup, when the file with the list could not be read.
+pub const KEEP_LOST: Both = [
+    "L'elenco delle cartelle da non toccare non si legge più. Prima di pulire, controllalo in Impostazioni › Pulizia.",
+    "The list of folders not to touch can't be read any more. Before cleaning, check it in Settings › Cleanup.",
+];
 pub const KEEP_ADD: Both = ["Aggiungi cartella", "Add folder"];
 pub const KEEP_REMOVE: Both = ["Togli dall'elenco", "Remove from the list"];
 

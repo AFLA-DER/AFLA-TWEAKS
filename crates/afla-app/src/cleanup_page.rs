@@ -97,9 +97,20 @@ pub fn run_after_exit(args: &[String]) -> i32 {
     };
     afla_system::cleanup::wait_for_exit(pid);
     let mut report = read_report().unwrap_or_default();
-    let rules = crate::cleanup_plan::rules(&crate::schedule::read_file(), false);
+    let file = crate::schedule::read_file();
+    let rules = crate::cleanup_plan::rules(&file, false);
+    if file.keep_lost {
+        report.skipped.push(Skipped {
+            path: "schedule.json".into(),
+            bytes: 0,
+            reason: SkipReason::Other {
+                message: "the folders not to touch can't be read: nothing deleted".into(),
+            },
+        });
+    }
     for item in args[1..]
         .iter()
+        .filter(|_| !file.keep_lost)
         .filter_map(|key| CleanupItem::from_key(key))
         .filter(|item| !item.needs_admin())
     {
@@ -223,6 +234,10 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     if admin.is_empty() && own.is_empty() {
         cx.notify();
         return;
+    }
+    // Said in the question the user just answered.
+    if crate::schedule::file(cx).keep_lost {
+        crate::schedule::update_file(cx, |file| file.keep_lost = false);
     }
     app.cleanup.busy = true;
     app.cleanup.cleaning = true;
@@ -830,11 +845,20 @@ fn summary_bar(
             )
         });
     let detail = if app.cleanup.confirm {
-        div().text_sm().text_color(p.text).child(if sum.own_ticked {
-            tr.cleanup_confirm
-        } else {
-            tr.cleanup_confirm_now
-        })
+        let lost = crate::schedule::file(cx).keep_lost;
+        div()
+            .text_sm()
+            .text_color(p.text)
+            .children(lost.then(|| {
+                div()
+                    .text_color(p.danger_text)
+                    .child(crate::i18n::settings::KEEP_LOST[tr.at()])
+            }))
+            .child(if sum.own_ticked {
+                tr.cleanup_confirm
+            } else {
+                tr.cleanup_confirm_now
+            })
     } else if let Some(now) = app
         .cleanup
         .working_on

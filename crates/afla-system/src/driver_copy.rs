@@ -137,6 +137,9 @@ pub fn make(now_unix: u64) -> Result<DriverCopy, String> {
         ));
     }
     make_in(&folder(), now_unix, |to| {
+        // Made again with the kit's own permissions and owner.
+        std::fs::remove_dir(to).map_err(|error| error.to_string())?;
+        secure_folder(to)?;
         let args = ["/export-driver", "*", &to.to_string_lossy()];
         let (code, out, error) = run_quietly(&system32("pnputil.exe"), None, &args, WITHIN)?;
         (code == 0)
@@ -168,6 +171,8 @@ pub fn put_back() -> Result<bool, String> {
     if read().is_none() {
         return Err("no copy".into());
     }
+    // Refused when another account made it.
+    secure_folder(&folder())?;
     let all = folder().join("*.inf");
     let args = [
         "/add-driver",

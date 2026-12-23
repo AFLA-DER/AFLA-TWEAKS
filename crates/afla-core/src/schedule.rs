@@ -402,11 +402,14 @@ pub struct ScheduleFile {
     pub cleanup: CleanupPlan,
     /// Folders no cleanup of the app touches, by itself or by hand.
     pub cleanup_keep: Vec<String>,
+    /// The file could not be read, so those folders are no longer known: the
+    /// Cleanup page says it before deleting. Saved, until the user goes on.
+    pub keep_lost: bool,
 }
 
 impl ScheduleFile {
     pub fn from_json(text: &str) -> Self {
-        let mut file: Self = serde_json::from_str(text).unwrap_or_default();
+        let mut file: Self = serde_json::from_str(text).unwrap_or_else(|_| Self::lost());
         file.auto = file.auto.sanitized();
         file.cleanup = file.cleanup.sanitized();
         file.speed.mbps = file
@@ -414,6 +417,14 @@ impl ScheduleFile {
             .mbps
             .clamp(SpeedLimit::MIN_MBPS, SpeedLimit::MAX_MBPS);
         file
+    }
+
+    /// What is left when the file is there and can't be read.
+    pub fn lost() -> Self {
+        Self {
+            keep_lost: true,
+            ..Self::default()
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -596,6 +607,16 @@ pub fn task_xml(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_broken_file_says_the_kept_folders_are_lost() {
+        let broken = ScheduleFile::from_json("{\"cleanup_keep\":7}");
+        assert!(broken.keep_lost && broken.cleanup_keep.is_empty());
+        // Saved again with other choices, it is still known.
+        assert!(ScheduleFile::from_json(&broken.to_json()).keep_lost);
+        // A file from before the list is not a broken one.
+        assert!(!ScheduleFile::from_json("{}").keep_lost);
+    }
+
     /// Saturday 28/11/2026 at 19:30, in Rome (UTC+1).
     const ROME: i64 = 3600;
     fn sat_1930() -> u64 {
@@ -740,7 +761,7 @@ mod tests {
         assert_eq!(file.later.len(), 1);
         assert!(file.is_excluded("valve.steam"));
         assert_eq!(ScheduleFile::from_json(&file.to_json()), file);
-        assert_eq!(ScheduleFile::from_json("not json"), ScheduleFile::default());
+        assert_eq!(ScheduleFile::from_json("not json"), ScheduleFile::lost());
     }
 
     #[test]

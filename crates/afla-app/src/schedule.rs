@@ -31,7 +31,7 @@ use gpui_kit::*;
 use crate::app::{AflaApp, dev_env, modal};
 use crate::i18n::Tr;
 use crate::programs_bar::{LaterPick, check_box, clock, day_name, radio, radio_muted};
-use crate::settings_store::{self, data_dir, read, settings, write};
+use crate::settings_store::{self, data_dir, settings, write};
 use crate::switch::switch;
 use crate::widgets::{
     ButtonKind, GlowKind, R_CONTROL, Rest, Tone, Ui, badge, button, card, glow, icon_badge,
@@ -89,9 +89,11 @@ fn path() -> Option<std::path::PathBuf> {
 
 /// The schedule on disk (for the copies without a window).
 pub fn read_file() -> ScheduleFile {
-    read(path())
-        .map(|text| ScheduleFile::from_json(&text))
-        .unwrap_or_default()
+    match path().map(std::fs::read_to_string) {
+        Some(Ok(text)) => ScheduleFile::from_json(&text),
+        Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => ScheduleFile::lost(),
+        _ => ScheduleFile::default(),
+    }
 }
 
 /// Loads the schedule. Call once at startup.
