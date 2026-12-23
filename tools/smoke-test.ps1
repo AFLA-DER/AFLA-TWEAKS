@@ -71,6 +71,8 @@ $installed = New-DataFolder 'pro-installed' '{"mode": "pro", "intro": false, "in
 # Programs › Startup in both modes (PRD 6.4): needs no Internet permission.
 $startupPro = New-DataFolder 'pro-startup' '{"mode": "pro", "intro": false, "programs": {"startup_view": true}}'
 $startupBase = New-DataFolder 'base-startup' '{"mode": "base", "intro": false, "programs": {"startup_view": true}}'
+# The app's own color with compact rows (0.4.0).
+$compact = New-DataFolder 'pro-compact' '{"mode": "pro", "intro": false, "accent": "green", "compact_rows": true}'
 $fresh = Join-Path $work 'fresh'
 New-Item -ItemType Directory -Force $fresh | Out-Null
 
@@ -84,7 +86,8 @@ $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'account', 'home', 'downloads', 'backup', 'shortcuts', 'accessibility',
-    'permissions', 'news', 'about'
+    'permissions', 'news', 'about', 'menu', 'optimize', 'cleanup', 'monitor', 'notifications',
+    'startup', 'data'
 foreach ($tab in $tabs) {
     Add-Case "settings $tab" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = $tab }
 }
@@ -127,6 +130,20 @@ Add-Case 'base floating menu' $base @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_MENU
 Add-Case 'base top menu' $baseTop @{ AFLA_DEV_PAGE = 'optimize' }
 Add-Case 'base top menu, a section open' $baseTop @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TOP_OPEN = 'problems' }
 Add-Case 'base top icons' $baseRail @{ AFLA_DEV_PAGE = 'optimize' }
+# New in 0.4.0: the color and compact rows, the questions of Settings (nothing
+# is clicked), the core temperatures (made up) and the legal notice.
+foreach ($page in 'dashboard', 'processes', 'services', 'optimize', 'programs', 'backup') {
+    Add-Case "compact rows, $page" $compact @{ AFLA_DEV_PAGE = $page }
+}
+Add-Case 'color picker' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '3366FF' }
+Add-Case 'color picker, low contrast' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '101010' }
+Add-Case 'close question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'startup'; AFLA_DEV_SETTINGS_ASK = 'close' }
+Add-Case 'delete data question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_SETTINGS_ASK = 'delete' }
+Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
+Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }
+Add-Case 'settings, big text' $bigText @{ AFLA_DEV_PAGE = 'settings' }
+Add-Case 'backup, big text' $bigText @{ AFLA_DEV_PAGE = 'backup' }
+Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
 # The hidden design catalog, in each preview theme and with the biggest text.
 foreach ($theme in 'dark', 'oled', 'light') {
     Add-Case "design catalog $theme" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = $theme }
