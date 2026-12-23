@@ -734,6 +734,10 @@ mod imp {
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
         // SAFETY: the buffers live until the calls return; the session ends here.
         unsafe {
+            // Restart Manager names the programs through the shell: without COM
+            // held here, another thread ending its own unloads the shell's DLLs
+            // while they are at work, and the program crashes.
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())).is_err() {
                 return Vec::new();
             }
