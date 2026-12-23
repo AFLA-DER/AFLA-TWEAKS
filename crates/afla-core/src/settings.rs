@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::backup::BackupOptions;
 use crate::home::HomeOptions;
 use crate::log::LogFilter;
+use crate::look::Rgb;
 use crate::processes::ProcessView;
 use crate::title_bar::TitleBarLayout;
 use crate::updates::UpdateMode;
@@ -28,6 +29,39 @@ pub enum ThemeChoice {
     Light,
 }
 
+/// The app's color: buttons, lights and what is chosen. The name AFLA TWEAKS,
+/// errors and dangers stay red. In the file: "red", "green" or "#RRGGBB".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Accent {
+    #[default]
+    Red,
+    Green,
+    /// Chosen by the user among the colors that read on the theme.
+    Custom(Rgb),
+}
+
+impl Serialize for Accent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Red => serializer.serialize_str("red"),
+            Self::Green => serializer.serialize_str("green"),
+            Self::Custom(color) => serializer.serialize_str(&color.hex()),
+        }
+    }
+}
+
+/// An unknown value, of any shape, gives Red and keeps the other settings.
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(match value.as_str() {
+            Some("green") => Self::Green,
+            Some(text) => Rgb::from_hex(text).map_or(Self::Red, Self::Custom),
+            None => Self::Red,
+        })
+    }
+}
+
 /// A line under the title bar, to tell it apart from the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -37,6 +71,60 @@ pub enum TitleLine {
     Grey,
     Red,
 }
+
+/// The page shown when the app opens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartPage {
+    #[default]
+    Home,
+    /// The one open when the app was closed.
+    Last,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemperatureUnit {
+    #[default]
+    Celsius,
+    Fahrenheit,
+}
+
+/// Which notifications the user wants. What the app must say anyway (a change
+/// made with the administrator that no window asked for, an optimization that
+/// failed) is not here: it always arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotifyOptions {
+    /// Windows' own notifications, besides the bell in the title bar.
+    pub windows: bool,
+    pub sound: bool,
+    /// New versions of AFLA TWEAKS.
+    pub updates: bool,
+    /// Programs installed, updated or removed, and updates found for them.
+    pub programs: bool,
+    pub disk_space: bool,
+    pub backup: bool,
+    /// The scheduled cleanup is over.
+    pub cleanup: bool,
+}
+
+impl Default for NotifyOptions {
+    fn default() -> Self {
+        Self {
+            windows: true,
+            sound: true,
+            updates: true,
+            programs: true,
+            disk_space: true,
+            backup: true,
+            cleanup: true,
+        }
+    }
+}
+
+/// How many days the activity log keeps; 0 is every entry it has room for.
+pub const LOG_DAYS: [u16; 4] = [0, 7, 30, 90];
 
 /// Base is simple and guided; Pro shows every technical detail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -546,6 +634,10 @@ pub struct Settings {
     /// How simple or technical the explanations are (since 0.3.0).
     pub explain: ExplainLevel,
     pub theme: ThemeChoice,
+    /// The app's color (since 0.4.0).
+    pub accent: Accent,
+    /// Rows and cards closer together (since 0.4.0).
+    pub compact_rows: bool,
     pub mode: UiMode,
     pub animations: AnimationLevel,
     /// Multiplier for every animation: 2.0 plays twice as fast.
@@ -561,6 +653,15 @@ pub struct Settings {
     pub start_with_windows: bool,
     /// ...and then opens minimized in the taskbar, without the focus.
     pub start_in_background: bool,
+    /// The page shown when the app opens (since 0.4.0).
+    pub start_page: StartPage,
+    /// Closing the window while a job is running asks first (since 0.4.0).
+    pub confirm_close: bool,
+    /// Which notifications arrive (since 0.4.0).
+    pub notify: NotifyOptions,
+    /// Days the activity log keeps, one of [`LOG_DAYS`] (since 0.4.0).
+    pub log_days: u16,
+    pub temperature: TemperatureUnit,
     /// What the window's X does: AFLA TWEAKS stays in the notification area
     /// (the default), or ends, icon included.
     #[serde(deserialize_with = "close_action_from_json")]
@@ -649,12 +750,19 @@ impl Default for Settings {
             language: Language::default(),
             explain: ExplainLevel::default(),
             theme: ThemeChoice::default(),
+            accent: Accent::default(),
+            compact_rows: false,
             mode: UiMode::default(),
             animations: AnimationLevel::default(),
             animation_speed: 1.0,
             smooth_scroll: false,
             start_with_windows: false,
             start_in_background: true,
+            start_page: StartPage::default(),
+            confirm_close: true,
+            notify: NotifyOptions::default(),
+            log_days: 0,
+            temperature: TemperatureUnit::default(),
             close_action: CloseAction::Background,
             tray_single_click: false,
             tray_hint_shown: false,
@@ -709,6 +817,9 @@ impl Settings {
             .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
         if self.docked_style == SidebarMode::Floating {
             self.docked_style = SidebarMode::Expanded;
+        }
+        if !LOG_DAYS.contains(&self.log_days) {
+            self.log_days = 0;
         }
         self.backups = self.backups.sanitized();
         self.monitor = self.monitor.sanitized();
@@ -854,12 +965,23 @@ mod tests {
             language: Language::En,
             explain: ExplainLevel::Technical,
             theme: ThemeChoice::Light,
+            accent: Accent::Custom(Rgb([0x12, 0x34, 0xAB])),
+            compact_rows: true,
             mode: UiMode::Pro,
             animations: AnimationLevel::Minimal,
             animation_speed: 1.5,
             smooth_scroll: true,
             start_with_windows: true,
             start_in_background: false,
+            start_page: StartPage::Last,
+            confirm_close: false,
+            notify: NotifyOptions {
+                sound: false,
+                programs: false,
+                ..NotifyOptions::default()
+            },
+            log_days: 30,
+            temperature: TemperatureUnit::Fahrenheit,
             close_action: CloseAction::Exit,
             tray_single_click: true,
             tray_hint_shown: true,
@@ -1045,6 +1167,25 @@ mod tests {
         assert!(exit.tray_hint_shown);
         let background = Settings::from_json(r#"{ "close_action": "background" }"#);
         assert_eq!(background.close_action, CloseAction::Background);
+    }
+
+    #[test]
+    fn the_accent_is_a_name_or_a_color_and_a_wrong_one_resets_only_itself() {
+        for (value, accent) in [
+            (r#""red""#, Accent::Red),
+            (r#""green""#, Accent::Green),
+            (r##""#3366FF""##, Accent::Custom(Rgb([0x33, 0x66, 0xFF]))),
+            (r#""banana""#, Accent::Red),
+            ("7", Accent::Red),
+            ("null", Accent::Red),
+        ] {
+            let read = Settings::from_json(&format!(
+                r#"{{ "language": "en", "accent": {value}, "compact_rows": true }}"#
+            ));
+            assert_eq!(read.accent, accent, "{value}");
+            assert_eq!(read.language, Language::En);
+            assert!(read.compact_rows);
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
-use afla_core::settings::{AnimationLevel, Settings, UiMode};
+use afla_core::settings::{AnimationLevel, Settings, TemperatureUnit, UiMode};
 use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
 use gpui_kit::{App, Global, PathPromptOptions, SharedString};
@@ -129,6 +129,64 @@ pub fn format_time(unix: u64) -> String {
         .unwrap_or_default()
 }
 
+fn use_unit(settings: &Settings) {
+    afla_core::format::set_fahrenheit(settings.temperature == TemperatureUnit::Fahrenheit);
+}
+
+/// The page open last (Settings › Startup).
+fn last_page_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("last-page.txt"))
+}
+
+pub fn last_page() -> Option<String> {
+    read(last_page_path())
+}
+
+pub fn save_last_page(id: &str) {
+    if let Some(path) = last_page_path() {
+        let _ = write(&path, id);
+    }
+}
+
+/// Settings › Data › "Delete the app's data": what the app keeps about the
+/// user and itself. Never here: the backups, the original values of Windows
+/// (`originali.json`, `tweaks.json`, `first-change.json`, `attivita.json`,
+/// `piani.json`) and the jobs with a task in Windows (`schedule.json`).
+/// Gives the names it could not delete.
+pub fn delete_data() -> Vec<String> {
+    const FILES: [&str; 14] = [
+        "settings.json",
+        "presets.json",
+        "profile.json",
+        "notifications.json",
+        "logs.jsonl",
+        "window.json",
+        "last-page.txt",
+        "welcome.json",
+        "viste-eventi.json",
+        "cleanup-report.json",
+        "update-check.json",
+        "program-sizes.txt",
+        "missing.json",
+        "notification-icon.png",
+    ];
+    let Some(dir) = data_dir() else {
+        return Vec::new();
+    };
+    let mut kept = Vec::new();
+    for name in FILES {
+        let path = dir.join(name);
+        if path.exists() && std::fs::remove_file(&path).is_err() {
+            kept.push(name.to_string());
+        }
+    }
+    let icons = dir.join("icon-cache");
+    if icons.exists() && std::fs::remove_dir_all(&icons).is_err() {
+        kept.push("icon-cache".to_string());
+    }
+    kept
+}
+
 /// Loads saved settings and presets and applies them. Call once at startup.
 pub fn init(cx: &mut App) {
     let settings = read(settings_path())
@@ -137,6 +195,7 @@ pub fn init(cx: &mut App) {
     let presets = read(presets_path())
         .map(|text| PresetList::from_json(&text))
         .unwrap_or_default();
+    use_unit(&settings);
     cx.set_global(AppSettings(settings));
     cx.set_global(AppPresets(presets));
     cx.set_global(AppNotice(None));
@@ -213,6 +272,7 @@ pub fn preview_glow(cx: &mut App, percent: u16) {
 }
 
 fn put_settings(cx: &mut App, settings: Settings) {
+    use_unit(&settings);
     cx.set_global(AppSettings(settings));
     crate::theme::apply(&settings, cx);
     if let Some(path) = settings_path()

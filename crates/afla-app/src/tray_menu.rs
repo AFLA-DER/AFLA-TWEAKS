@@ -406,7 +406,7 @@ fn row(
         .items_center()
         .cursor_pointer()
         .text_sm()
-        .text_color(lit_color(p.text, p.red, lit))
+        .text_color(lit_color(p.text, p.accent, lit))
         .on_hover(cx.listener(move |menu, hovered: &bool, _, cx| {
             if menu.hover.set(key.into(), *hovered) {
                 cx.notify();
@@ -428,7 +428,7 @@ fn row(
         .child(
             Icon::new(icon)
                 .size(size_px(16.))
-                .text_color(lit_color(p.muted, p.red, lit)),
+                .text_color(lit_color(p.muted, p.accent, lit)),
         )
         .child(label)
         .into_any_element()
@@ -589,11 +589,11 @@ mod tests {
     #[test]
     fn a_row_turns_red_under_the_mouse() {
         let p = Palette::new(ThemeChoice::Dark);
-        assert_eq!(lit_color(p.text, p.red, 0.), p.text);
-        assert_eq!(lit_color(p.muted, p.red, 1.), p.red);
-        assert_eq!(lit_color(p.muted, p.red, 3.), p.red);
-        let half = lit_color(p.text, p.red, 0.5);
-        assert!(half != p.text && half != p.red);
+        assert_eq!(lit_color(p.text, p.accent, 0.), p.text);
+        assert_eq!(lit_color(p.muted, p.accent, 1.), p.accent);
+        assert_eq!(lit_color(p.muted, p.accent, 3.), p.accent);
+        let half = lit_color(p.text, p.accent, 0.5);
+        assert!(half != p.text && half != p.accent);
     }
 
     #[test]

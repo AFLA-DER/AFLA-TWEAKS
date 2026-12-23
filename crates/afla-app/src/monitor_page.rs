@@ -192,7 +192,7 @@ pub fn render(
                         .flex_wrap()
                         .gap_4()
                         .items_center()
-                        .child(icon_badge(IconName::Thermometer, p.red, 40., &p))
+                        .child(icon_badge(IconName::Thermometer, p.accent, 40., &p))
                         .child(body_text(text::HOT[at], &p).flex_1().min_w(size_px(240.)))
                         .child(button(
                             "monitor-power",
@@ -371,7 +371,7 @@ fn controls(
                         .child(main),
                 ),
         )
-        .children(progress.map(|percent| usage_bar(percent, p.red, 5., &p)))
+        .children(progress.map(|percent| usage_bar(percent, p.accent, 5., &p)))
         .child(
             h_flex()
                 .flex_wrap()

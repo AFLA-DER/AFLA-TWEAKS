@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use afla_core::history::History;
 use afla_core::settings::{
     ExplainLevel, GLOW_MAX, GLOW_MIN, GLOW_STEP, MenuPosition, SIDEBAR_WIDTH_MIN, SearchBarMode,
-    Settings, Shortcut, SidebarMode, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
+    Settings, Shortcut, SidebarMode, StartPage, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
     TEXT_SCALE_STEP, UiMode,
 };
 use afla_core::tweaks::{TweakCount, TweakId};
@@ -136,6 +136,17 @@ pub fn dev_env(name: &str) -> Option<String> {
 pub fn dev_start_page() -> Option<Page> {
     let id = dev_env("AFLA_DEV_PAGE")?;
     Page::ALL.into_iter().find(|page| page.id() == id)
+}
+
+/// The page open when the app was closed, for who wants to find it again.
+fn last_page(s: &Settings) -> Option<Page> {
+    if s.start_page != StartPage::Last {
+        return None;
+    }
+    let id = settings_store::last_page()?;
+    Page::ALL
+        .into_iter()
+        .find(|page| page.id() == id && page.visible_in(s.mode))
 }
 
 const TITLE_BAR_HEIGHT: f32 = 40.;
@@ -392,6 +403,8 @@ pub struct AflaApp {
     pub glow_slider: Entity<SliderState>,
     pub glow_field: Entity<InputState>,
     glow_drag: Option<u16>,
+    /// The color picker and the questions of Settings.
+    pub settings_state: crate::settings_sections::SettingsState,
     /// The explanation level's slider in Settings: 0, 1 or 2.
     pub explain_slider: Entity<SliderState>,
     /// The level that slider was last set to.
@@ -463,6 +476,32 @@ fn before_close(window: &Window) {
         && remembers_window()
     {
         settings_store::save_window_state(&state);
+    }
+}
+
+/// The window is closing: the resident stays or ends, as the "When you close
+/// the window" setting says.
+fn leave(window: &Window, cx: &mut App) {
+    let now = settings(cx);
+    let decision = afla_core::tray::close_decision(
+        now.close_action,
+        crate::resident_link::resident_ready(cx),
+        now.tray_hint_shown,
+    );
+    before_close(window);
+    match decision {
+        afla_core::tray::CloseDecision::KeepResident { show_hint } => {
+            if show_hint {
+                settings_store::save_view(cx, |s| s.tray_hint_shown = true);
+                crate::notifications::report_tray_hint(cx);
+            }
+        }
+        afla_core::tray::CloseDecision::ExitAll => {
+            // The resident's exit comes back to this window as an
+            // exit request: closing already, it is ignored.
+            cx.set_global(crate::tray_requests::Closing(true));
+            crate::resident_link::exit_everything();
+        }
     }
 }
 
@@ -753,28 +792,15 @@ impl AflaApp {
         // The window's X: the window always closes, and its process ends with
         // it; the resident with the icon stays behind or ends too, as the
         // "When you close the window" setting says.
-        window.on_window_should_close(cx, |window, cx| {
-            let now = settings(cx);
-            let decision = afla_core::tray::close_decision(
-                now.close_action,
-                crate::resident_link::resident_ready(cx),
-                now.tray_hint_shown,
-            );
-            before_close(window);
-            match decision {
-                afla_core::tray::CloseDecision::KeepResident { show_hint } => {
-                    if show_hint {
-                        settings_store::save_view(cx, |s| s.tray_hint_shown = true);
-                        crate::notifications::report_tray_hint(cx);
-                    }
-                }
-                afla_core::tray::CloseDecision::ExitAll => {
-                    // The resident's exit comes back to this window as an
-                    // exit request: closing already, it is ignored.
-                    cx.set_global(crate::tray_requests::Closing(true));
-                    crate::resident_link::exit_everything();
-                }
+        let app = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            if app
+                .update(cx, crate::settings_sections::may_close)
+                .is_ok_and(|may| !may)
+            {
+                return false;
             }
+            leave(window, cx);
             true
         });
         // What the icon asks of this window: come forward, or end the app.
@@ -976,7 +1002,11 @@ impl AflaApp {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
-        let page = dev_start_page().unwrap_or(Page::Dashboard);
+        let page = dev_start_page()
+            .or_else(|| last_page(&settings(cx)))
+            .unwrap_or(Page::Dashboard);
+        let settings_state = crate::settings_sections::SettingsState::new(window, cx);
+        let picker_subscription = cx.observe(&settings_state.picker, |_, _, cx| cx.notify());
         let mut app = Self {
             page,
             monitor,
@@ -1114,6 +1144,7 @@ impl AflaApp {
             glow_slider,
             glow_field,
             glow_drag: None,
+            settings_state,
             explain_slider,
             explained,
             backups: list_backups(),
@@ -1128,6 +1159,7 @@ impl AflaApp {
                 zoom_subscription,
                 glow_subscription,
                 explain_subscription,
+                picker_subscription,
                 crop_subscription,
                 profile_subscription,
                 processes_subscription,
@@ -1423,6 +1455,23 @@ impl AflaApp {
         cx.notify();
     }
 
+    /// Closes the main window, as its X does.
+    pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) {
+        let main = cx.try_global::<crate::MainWindow>().map(|main| main.0);
+        let window = cx
+            .windows()
+            .into_iter()
+            .find(|window| Some(window.window_id()) == main);
+        cx.defer(move |cx| {
+            if let Some(window) = window {
+                let _ = window.update(cx, |_, window, cx| {
+                    leave(window, cx);
+                    window.remove_window();
+                });
+            }
+        });
+    }
+
     /// Shows another part of Settings, from its top.
     pub(crate) fn show_settings_tab(
         &mut self,
@@ -1431,6 +1480,8 @@ impl AflaApp {
     ) {
         if self.settings_tab != tab {
             self.settings_tab = tab;
+            // The list on the left keeps the chosen part in view.
+            self.settings_state.nav.scroll_to_item(tab.place());
             self.page_scroll = ScrollHandle::new();
             self.highlight = None;
             self.confirm = None;
@@ -1478,6 +1529,9 @@ impl AflaApp {
             self.programs.clear_choices();
         }
         self.close_catalog(cx);
+        if settings(cx).start_page == StartPage::Last && dev_start_page().is_none() {
+            settings_store::save_last_page(page.id());
+        }
         self.page = page;
         self.title_panel = None;
         self.title_menu = None;
@@ -1809,6 +1863,11 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && self.settings_state.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.optimize.close_dialog() {
             cx.notify();
             cx.stop_propagation();
@@ -2041,7 +2100,7 @@ impl AflaApp {
             }))
             .child(Icon::new(IconName::Search).size(size_px(15.)).text_color(
                 if ui.hover.is("search-trigger") {
-                    p.red
+                    p.accent
                 } else {
                     p.dim
                 },
@@ -2117,7 +2176,7 @@ impl AflaApp {
             .child(
                 Icon::new(IconName::Search)
                     .size(size_px(if large { 18. } else { 15. }))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(
                 // The text starts exactly where the closed box's words were: the
@@ -2260,9 +2319,9 @@ impl AflaApp {
             .rounded(px(R_CONTROL))
             .bg(p.surface)
             .border_1()
-            .border_color(p.red.opacity(0.7))
+            .border_color(p.accent.opacity(0.7))
             .shadow(vec![BoxShadow {
-                color: p.red.opacity(0.35),
+                color: p.accent.opacity(0.35),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(14.),
                 spread_radius: px(0.),
@@ -2461,9 +2520,9 @@ impl AflaApp {
             .rounded(px(R_PANEL))
             .bg(p.surface)
             .border_1()
-            .border_color(p.red.opacity(0.7))
+            .border_color(p.accent.opacity(0.7))
             .shadow(vec![BoxShadow {
-                color: p.red.opacity(0.35),
+                color: p.accent.opacity(0.35),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(18.),
                 spread_radius: px(0.),
@@ -2533,7 +2592,7 @@ fn search_row(
         .cursor_pointer()
         .child(icon_badge(
             entry.icon,
-            if lit { p.red } else { p.dim },
+            if lit { p.accent } else { p.dim },
             30.,
             p,
         ))
@@ -2701,6 +2760,9 @@ impl Render for AflaApp {
                     .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
             }
         }
+        self.settings_state
+            .picker
+            .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
         // So does the explanation level's.
         if self.explained != s.explain {
             self.explained = s.explain;
@@ -2903,7 +2965,8 @@ impl Render for AflaApp {
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
-        let optimize_dialog = crate::optimize_page::dialog(self, &ui, tr, s, cx)
+        let optimize_dialog = crate::settings_sections::dialog(self, &ui, tr, s, cx)
+            .or_else(|| crate::optimize_page::dialog(self, &ui, tr, s, cx))
             .or_else(|| self.page_dialog(window, &ui, tr, s, cx));
         let backup_offer = self
             .backup_offer
@@ -3158,7 +3221,7 @@ impl AflaApp {
             .text_size(px(13.))
             .line_height(px(18.))
             .opacity(shown)
-            .child(Icon::new(icon).size(px(18.)).text_color(p.red))
+            .child(Icon::new(icon).size(px(18.)).text_color(p.accent))
             .child(div().text_color(p.muted).child(tr.text_size))
             .child(
                 div()
@@ -3174,7 +3237,7 @@ impl AflaApp {
                         .h_full()
                         .rounded_full()
                         .w(relative(share.clamp(0.04, 1.)))
-                        .bg(p.red),
+                        .bg(p.accent),
                 ),
             );
         // Under the menu too, when it is a bar at the top (new users' layout).

@@ -13,6 +13,7 @@ mod levels;
 pub mod monitor;
 pub mod personalize;
 pub mod power;
+pub mod settings;
 pub mod tasks;
 pub mod tools;
 pub mod tweaks;
@@ -1279,6 +1280,13 @@ pub fn for_level(language: Language, level: ExplainLevel) -> &'static Tr {
 }
 
 /// The texts for what has no window: the installer and the notifications.
+impl Tr {
+    /// The place of this language in a `Both`.
+    pub fn at(&'static self) -> usize {
+        usize::from(std::ptr::eq(self, &EN))
+    }
+}
+
 pub fn for_language(language: Language) -> &'static Tr {
     match language {
         Language::It => &IT,
@@ -1755,13 +1763,13 @@ pub static IT: Tr = Tr {
     welcome_community_later: "Puoi entrare anche più tardi, dal pulsante Discord in basso a destra nella Home.",
     perm_internet_auto_desc: "Da sola solo per gli aggiornamenti automatici: una volta al giorno o all'apertura dell'app, come hai scelto, chiede a GitHub qual è l'ultima versione. Se li hai accesi, anche gli aggiornamenti automatici dei programmi e le installazioni messe \"Più tardi\" partono all'ora scelta. Il resto solo quando lo chiedi tu: i link, la pagina Programmi (WinGet aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi dal servizio di Google, il test della pagina Rete (Cloudflare e alcuni DNS pubblici) e il controllo dei driver (Windows Update e NVIDIA).",
     perm_updates_only: "Solo aggiornamenti",
-    appearance_desc: "Tema, carattere, menu e barra del titolo.",
+    appearance_desc: "Tema, colore, carattere, spazio e modalità.",
     account_desc: "Il tuo profilo e i preset delle impostazioni.",
     home_desc: "Cosa mostra la pagina iniziale.",
     downloads_desc: "I programmi scaricati e installati con WinGet.",
     accessibility_desc: "Lingua, dimensione del testo, animazioni e movimento.",
     permissions_desc: "Cosa fa AFLA TWEAKS sul tuo PC, e cosa no.",
-    about_desc: "Versione, licenza, community e ripristino.",
+    about_desc: "Versione, licenza, community e note legali.",
     title_bar_desc: "Quali pulsanti mostrare, in che ordine e con quanti spazi. Si apre anche con un clic destro sulla barra.",
     customize: "Personalizza",
     home_show: "Cosa mostrare",
@@ -2225,12 +2233,12 @@ pub static IT: Tr = Tr {
     drag_to_move: "Trascina per spostare",
     backup_menu: "Backup",
     glow_title: "Bagliore",
-    glow_desc: "La luce rossa attorno a pulsanti e pannelli sotto il mouse.",
+    glow_desc: "La luce attorno a pulsanti e pannelli sotto il mouse.",
     title_line: "Linea sotto la barra",
     title_line_desc: "Una linea colorata separa la barra della finestra dalla pagina.",
     title_line_none: "Nessuna",
     title_line_grey: "Grigia",
-    title_line_red: "Rossa",
+    title_line_red: "Colorata",
     welcome_mode_title: "Base o Pro?",
     welcome_mode_text: "Base è semplice e pensata per chi inizia, Pro mostra ogni dettaglio tecnico per gli esperti. Si cambia quando vuoi in Impostazioni › Aspetto.",
     home_opt_donate: "Sostieni",
@@ -3222,13 +3230,13 @@ pub static EN: Tr = Tr {
     welcome_community_later: "You can also join later, from the Discord button at the bottom right of the Home.",
     perm_internet_auto_desc: "On its own only for automatic updates: once a day or when the app opens, as you chose, it asks GitHub for the latest version. If you turned them on, automatic program updates and the installs you put off with \"Later\" also run at the time you picked. Everything else only when you ask: links, the Programs page (WinGet updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons from Google's service, the test of the Network page (Cloudflare and some public DNS servers) and the driver check (Windows Update and NVIDIA).",
     perm_updates_only: "Updates only",
-    appearance_desc: "Theme, font, menu and title bar.",
+    appearance_desc: "Theme, color, font, space and mode.",
     account_desc: "Your profile and settings presets.",
     home_desc: "What the home page shows.",
     downloads_desc: "Programs downloaded and installed with WinGet.",
     accessibility_desc: "Language, text size, animations and motion.",
     permissions_desc: "What AFLA TWEAKS does on your PC, and what it doesn't.",
-    about_desc: "Version, license, community and reset.",
+    about_desc: "Version, license, community and legal notes.",
     title_bar_desc: "Which buttons show, in what order and with how much space. Also opens with a right click on the bar.",
     customize: "Customize",
     home_show: "What to show",
@@ -3692,12 +3700,12 @@ pub static EN: Tr = Tr {
     drag_to_move: "Drag to move",
     backup_menu: "Backup",
     glow_title: "Glow",
-    glow_desc: "The red light around buttons and panels under the mouse.",
+    glow_desc: "The light around buttons and panels under the mouse.",
     title_line: "Line under the bar",
     title_line_desc: "A colored line sets the window's bar apart from the page.",
     title_line_none: "None",
     title_line_grey: "Grey",
-    title_line_red: "Red",
+    title_line_red: "Colored",
     welcome_mode_title: "Base or Pro?",
     welcome_mode_text: "Base is simple and made for new users, Pro shows every technical detail for experts. Change it any time in Settings › Appearance.",
     home_opt_donate: "Support",

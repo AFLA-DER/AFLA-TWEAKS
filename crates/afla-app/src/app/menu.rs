@@ -370,7 +370,7 @@ impl AflaApp {
         // times a day).
         let is_home = page == Page::Dashboard;
         let icon_color = if is_home || active || hovered {
-            p.red
+            p.accent
         } else {
             p.dim
         };
@@ -431,8 +431,8 @@ impl AflaApp {
             .w(px(2.))
             .h_full()
             .rounded_full()
-            .when(dragging, |line| line.bg(p.red).shadow(p.glow(0.5)))
-            .group_hover("menu-resize", |style| style.bg(p.red.opacity(0.7)));
+            .when(dragging, |line| line.bg(p.accent).shadow(p.glow(0.5)))
+            .group_hover("menu-resize", |style| style.bg(p.accent.opacity(0.7)));
         h_flex()
             .id("menu-resize")
             .group("menu-resize")
@@ -674,7 +674,7 @@ impl AflaApp {
             .child(
                 Icon::new(IconName::Heart)
                     .size(size_px(16.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .when(!icon_only, |button| button.child(tr.donate));
         glow(button, key, GlowKind::Control, Rest::on(p.surface), ui, cx)
@@ -702,7 +702,7 @@ impl AflaApp {
             .child(
                 Icon::new(Page::Dashboard.icon())
                     .size(size_px(16.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(
                 div()
@@ -754,14 +754,14 @@ impl AflaApp {
             .child(
                 Icon::new(section.icon())
                     .size(size_px(16.))
-                    .text_color(if lit { p.red } else { p.dim }),
+                    .text_color(if lit { p.accent } else { p.dim }),
             )
             // With large text the tabs shrink and their names end in "...".
             .child(div().min_w_0().truncate().child(section.label(tr)))
             .child(
                 Icon::new(IconName::ChevronDown)
                     .size(size_px(13.))
-                    .text_color(if open { p.red } else { p.dim }),
+                    .text_color(if open { p.accent } else { p.dim }),
             );
         let rest = if active || open {
             Rest::selected(&p)
@@ -855,7 +855,7 @@ impl AflaApp {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.navigate(page, cx)))
             .child(icon_badge(
                 page.icon(),
-                if lit { p.red } else { p.dim },
+                if lit { p.accent } else { p.dim },
                 34.,
                 &p,
             ))

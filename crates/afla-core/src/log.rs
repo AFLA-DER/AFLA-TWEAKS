@@ -274,6 +274,17 @@ pub fn to_text(entries: &[LogEntry]) -> String {
     text
 }
 
+/// Drops the entries older than `days` (0 keeps them all); whether any went.
+pub fn keep_days(entries: &mut Vec<LogEntry>, now_ms: u64, days: u16) -> bool {
+    if days == 0 {
+        return false;
+    }
+    let oldest = now_ms.saturating_sub(u64::from(days) * 24 * 3600 * 1000);
+    let before = entries.len();
+    entries.retain(|entry| entry.unix_ms >= oldest);
+    entries.len() != before
+}
+
 /// The error code in a system message: "Access denied. (os error 5)" gives
 /// "5", "failed with 0x80070005" gives "0x80070005".
 pub fn error_code(message: &str) -> Option<String> {
@@ -298,6 +309,21 @@ pub fn error_code(message: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_entries_leave_after_the_chosen_days() {
+        const DAY: u64 = 24 * 3600 * 1000;
+        let now = 100 * DAY;
+        let all: Vec<LogEntry> = [1, 60, 92, 93, 100]
+            .map(|day| LogEntry::info(day * DAY, "x"))
+            .into();
+        let mut kept = all.clone();
+        assert!(!keep_days(&mut kept, now, 0));
+        assert_eq!(kept.len(), 5);
+        assert!(keep_days(&mut kept, now, 7));
+        assert_eq!(kept.len(), 2);
+        assert!(!keep_days(&mut kept, now, 7));
+    }
 
     #[test]
     fn a_crash_is_an_app_error_without_the_full_path() {

@@ -372,7 +372,7 @@ fn connection(app: &AflaApp, allowed: bool, ui: &Ui, cx: &mut Context<AflaApp>) 
                 .flex_wrap()
                 .gap_4()
                 .items_center()
-                .child(icon_badge(icon, p.red, 40., &p))
+                .child(icon_badge(icon, p.accent, 40., &p))
                 .child(
                     v_flex()
                         .flex_1()
@@ -386,10 +386,15 @@ fn connection(app: &AflaApp, allowed: bool, ui: &Ui, cx: &mut Context<AflaApp>) 
             v_flex()
                 .gap_2()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(text))
-                .child(usage_bar(done as f32 * 30. + 10., p.red, 5., &p))
+                .child(usage_bar(done as f32 * 30. + 10., p.accent, 5., &p))
         }))
         .when(state.failed, |card| {
-            card.child(div().text_sm().text_color(p.red_text).child(texts.failed))
+            card.child(
+                div()
+                    .text_sm()
+                    .text_color(p.danger_text)
+                    .child(texts.failed),
+            )
         })
         .child(div().text_xs().text_color(p.dim).child(texts.data))
 }
@@ -452,7 +457,7 @@ fn results(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> 
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(icon_badge(icon, p.red, 32., &p))
+                        .child(icon_badge(icon, p.accent, 32., &p))
                         .child(div().flex_1().child(texts.names[at]))
                         .children(grade.map(|at| badge(texts.grades[at], tone[at], &p))),
                 )
@@ -532,7 +537,7 @@ fn tip(icon: IconName, title: String, text: &'static str, p: &Palette) -> Div {
     h_flex()
         .gap_4()
         .items_center()
-        .child(icon_badge(icon, p.red, 36., p))
+        .child(icon_badge(icon, p.accent, 36., p))
         .child(
             v_flex()
                 .flex_1()
@@ -653,7 +658,7 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                 .child(div().flex_1().when(report.is_some(), |bar| {
                     bar.child(usage_bar(
                         dns.ms.unwrap_or(0.) / slowest * 100.,
-                        p.red,
+                        p.accent,
                         5.,
                         &p,
                     ))

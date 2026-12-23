@@ -137,9 +137,13 @@ pub fn avatar(look: &AvatarLook, shape: AvatarShape, size: f32, p: &Palette) -> 
             let frame = icon_frame(shape, size);
             match lucide(*icon) {
                 Some(name) => frame
-                    .bg(p.red.opacity(if p.is_dark { 0.16 } else { 0.10 }))
-                    .border_color(p.red.opacity(0.35))
-                    .child(Icon::new(name).size(size_px(size * 0.5)).text_color(p.red))
+                    .bg(p.accent_wash(if p.is_dark { 0.16 } else { 0.10 }))
+                    .border_color(p.accent.opacity(0.35))
+                    .child(
+                        Icon::new(name)
+                            .size(size_px(size * 0.5))
+                            .text_color(p.accent),
+                    )
                     .into_any_element(),
                 // The logo, large, its wings almost touching the outline (the
                 // user's choice, 27/11/2026). Since 28/11/2026 (the user's request)
@@ -149,8 +153,8 @@ pub fn avatar(look: &AvatarLook, shape: AvatarShape, size: f32, p: &Palette) -> 
                 // The square picture has the wings across its whole width, a
                 // little under the middle of its height.
                 None => frame
-                    .bg(p.red)
-                    .border_color(p.red)
+                    .bg(p.brand)
+                    .border_color(p.brand)
                     .child(
                         img(crate::app::mono_emblem(p.is_dark, size))
                             .size(size_px(size * 0.88))

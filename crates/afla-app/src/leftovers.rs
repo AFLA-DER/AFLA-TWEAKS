@@ -361,7 +361,7 @@ fn trace_row(
                 .bg(p.background)
                 .border_1()
                 .border_color(p.border)
-                .child(Icon::new(icon).size(size_px(14.)).text_color(p.red)),
+                .child(Icon::new(icon).size(size_px(14.)).text_color(p.accent)),
         )
         .child(
             v_flex()
@@ -475,7 +475,7 @@ fn group_block(
                     row.child(
                         Icon::new(IconName::RefreshCw)
                             .size(size_px(14.))
-                            .text_color(p.red),
+                            .text_color(p.accent),
                     )
                 })
                 .child(badge(state, tone, &p)),
@@ -555,7 +555,7 @@ pub fn overlay(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::BrushCleaning, p.red, 40., &p))
+                .child(icon_badge(IconName::BrushCleaning, p.accent, 40., &p))
                 .child(
                     v_flex()
                         .flex_1()

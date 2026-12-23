@@ -30,7 +30,6 @@ use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::*;
 
-const ROW_HEIGHT: f32 = 58.;
 const LEVEL_COLUMN: f32 = 130.;
 const NUMBER_COLUMN: f32 = 80.;
 const TIME_COLUMN: f32 = 170.;
@@ -612,7 +611,7 @@ fn title_of(record: &Record) -> &str {
 
 fn level_look(level: usize, p: &Palette) -> (IconName, Hsla) {
     match level {
-        0 | 1 => (IconName::CircleX, p.red_text),
+        0 | 1 => (IconName::CircleX, p.danger_text),
         2 => (IconName::TriangleAlert, p.risk[2]),
         _ => (IconName::Info, p.muted),
     }
@@ -879,7 +878,7 @@ fn chart(shown: &[Day], picked: Option<i64>, p: &Palette, cx: &mut Context<AflaA
             } else if index >= 4. {
                 p.risk[2]
             } else {
-                p.red
+                p.danger
             };
             let errors = day.counts[..3].iter().sum::<usize>() > 0;
             let warnings = day.counts[Kind::Warning as usize] > 0;
@@ -914,7 +913,7 @@ fn chart(shown: &[Day], picked: Option<i64>, p: &Palette, cx: &mut Context<AflaA
                                 .bg(color.opacity(0.75)),
                         ),
                 )
-                .child(mark(errors, p.red))
+                .child(mark(errors, p.danger))
                 .child(mark(warnings, p.risk[2]))
                 .child(
                     div()
@@ -966,7 +965,7 @@ fn line(id: impl Into<ElementId>, label: &str, p: &Palette) -> Stateful<Div> {
         .role(Role::Button)
         .aria_label(label.to_string())
         .w_full()
-        .h(size_px(ROW_HEIGHT))
+        .h(row_height(p))
         .px_4()
         .gap_4()
         .items_center()
@@ -1259,7 +1258,7 @@ fn events(
             filters.child(
                 div()
                     .text_sm()
-                    .text_color(p.red_text)
+                    .text_color(p.danger_text)
                     .child(text::WRONG_IDS[at]),
             )
         })
@@ -1493,7 +1492,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(icon, p.red, 40., &p))
+                .child(icon_badge(icon, p.accent, 40., &p))
                 .child(section_title(title).flex_1().min_w_0())
                 .child(icon_button(
                     "diagnostics-close",

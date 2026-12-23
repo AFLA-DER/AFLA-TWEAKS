@@ -5,7 +5,7 @@ use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
 use gpui_kit::assets::IconName;
 
-use crate::i18n::{Tr, for_level};
+use crate::i18n::{Tr, for_level, settings as text};
 use crate::optimize_page::{tweak_icon, tweak_text};
 use crate::pages::Page;
 use crate::settings_page::SettingsTab;
@@ -40,10 +40,17 @@ pub enum SettingAnchor {
     Updates,
     News,
     Reset,
+    Accent,
+    Compact,
+    OptimizeList,
+    TweakFile,
+    Notifications,
+    SettingsFile,
+    DeleteData,
 }
 
 impl SettingAnchor {
-    pub const ALL: [SettingAnchor; 27] = [
+    pub const ALL: [SettingAnchor; 34] = [
         SettingAnchor::Theme,
         SettingAnchor::Font,
         SettingAnchor::Glow,
@@ -71,6 +78,13 @@ impl SettingAnchor {
         SettingAnchor::Startup,
         SettingAnchor::Updates,
         SettingAnchor::Reset,
+        SettingAnchor::Accent,
+        SettingAnchor::Compact,
+        SettingAnchor::OptimizeList,
+        SettingAnchor::TweakFile,
+        SettingAnchor::Notifications,
+        SettingAnchor::SettingsFile,
+        SettingAnchor::DeleteData,
     ];
 
     /// The part of Settings that holds it.
@@ -81,65 +95,77 @@ impl SettingAnchor {
             | Self::Glow
             | Self::TitleLine
             | Self::Mode
-            | Self::MenuPosition
+            | Self::Accent
+            | Self::Compact => SettingsTab::Appearance,
+            Self::MenuPosition
             | Self::Sidebar
             | Self::Shortcut
             | Self::TitleBar
-            | Self::SearchBar => SettingsTab::Appearance,
+            | Self::SearchBar => SettingsTab::Menu,
             Self::Profile | Self::Presets => SettingsTab::Account,
             Self::Home => SettingsTab::Home,
+            Self::OptimizeList | Self::TweakFile => SettingsTab::Optimize,
             Self::Downloads => SettingsTab::Downloads,
+            Self::Refresh => SettingsTab::Monitor,
+            Self::Notifications => SettingsTab::Notifications,
             Self::News => SettingsTab::News,
             Self::Language
             | Self::Explain
             | Self::TextSize
             | Self::Animations
             | Self::Speed
-            | Self::SmoothScroll
-            | Self::Refresh => SettingsTab::Accessibility,
+            | Self::SmoothScroll => SettingsTab::Accessibility,
             Self::Permissions => SettingsTab::Permissions,
-            Self::About | Self::Startup | Self::Updates | Self::Reset => SettingsTab::About,
+            Self::Startup | Self::Updates => SettingsTab::Startup,
+            Self::SettingsFile | Self::Reset | Self::DeleteData => SettingsTab::Data,
+            Self::About => SettingsTab::About,
         }
     }
 
     /// The panel that holds it, as an index of its tab's blocks (0 is the tab's title).
     pub fn block(self) -> usize {
         match self {
-            Self::Theme | Self::Font | Self::Glow | Self::TitleLine => 1,
-            Self::Mode => 2,
-            Self::MenuPosition | Self::Sidebar | Self::Shortcut => 3,
-            Self::TitleBar | Self::SearchBar => 4,
-            Self::Profile => 1,
-            Self::Presets => 2,
-            Self::Home | Self::Downloads | Self::Permissions => 1,
-            Self::Language | Self::Explain | Self::TextSize | Self::News => 1,
-            Self::Animations | Self::Speed | Self::SmoothScroll => 2,
-            Self::Refresh => 3,
-            Self::About | Self::Reset => 1,
-            Self::Startup => 2,
-            Self::Updates => 3,
+            Self::Font
+            | Self::Glow
+            | Self::TitleLine
+            | Self::Compact
+            | Self::TitleBar
+            | Self::SearchBar
+            | Self::Presets
+            | Self::TweakFile
+            | Self::Animations
+            | Self::Speed
+            | Self::SmoothScroll
+            | Self::Updates => 2,
+            Self::Mode => 3,
+            _ => 1,
         }
     }
 
     /// Key of the panel that glows after the search lands there.
     pub fn panel_key(self) -> &'static str {
         match self {
-            Self::Theme | Self::Font | Self::Glow | Self::TitleLine => "settings-theme",
+            Self::Theme | Self::Accent => "settings-theme",
+            Self::Font | Self::Glow | Self::TitleLine | Self::Compact => "settings-look",
             Self::Mode => "settings-mode",
             Self::MenuPosition | Self::Sidebar | Self::Shortcut => "settings-menu",
             Self::TitleBar | Self::SearchBar => "settings-title-bar",
             Self::Profile => "settings-profile",
             Self::Presets => "settings-presets",
             Self::Home => "settings-home",
+            Self::OptimizeList => "settings-optimize",
+            Self::TweakFile => "settings-tweak-file",
             Self::Downloads => "settings-downloads",
             Self::Language | Self::Explain | Self::TextSize => "settings-reading",
             Self::News => "settings-news",
             Self::Animations | Self::Speed | Self::SmoothScroll => "settings-animations",
             Self::Refresh => "settings-monitoring",
+            Self::Notifications => "settings-notify",
             Self::Permissions => "settings-permissions",
-            Self::About | Self::Reset => "settings-about",
+            Self::About => "settings-about",
             Self::Startup => "settings-startup",
             Self::Updates => "settings-updates",
+            Self::SettingsFile | Self::Reset | Self::DeleteData => "settings-data",
         }
     }
 
@@ -172,6 +198,13 @@ impl SettingAnchor {
             Self::Startup => tr.startup_title,
             Self::Updates => tr.update_mode,
             Self::Reset => tr.reset,
+            Self::Accent => text::ACCENT[tr.at()],
+            Self::Compact => text::DENSITY[tr.at()],
+            Self::OptimizeList => text::LAYOUT[tr.at()],
+            Self::TweakFile => text::TWEAK_FILE[tr.at()],
+            Self::Notifications => text::TAB_NOTIFY[tr.at()],
+            Self::SettingsFile => text::SAVE_ALL[tr.at()],
+            Self::DeleteData => text::DELETE[tr.at()],
         }
     }
 
@@ -203,6 +236,13 @@ impl SettingAnchor {
             Self::Startup => IconName::Power,
             Self::Updates => IconName::RefreshCw,
             Self::Reset => IconName::RotateCcw,
+            Self::Accent => IconName::Palette,
+            Self::Compact => IconName::List,
+            Self::OptimizeList => IconName::Zap,
+            Self::TweakFile => IconName::Save,
+            Self::Notifications => IconName::Bell,
+            Self::SettingsFile => IconName::Save,
+            Self::DeleteData => IconName::Trash,
         }
     }
 
@@ -261,8 +301,10 @@ impl SettingAnchor {
             Self::SmoothScroll => {
                 "scorrimento scroll scrolling fluido smooth morbido rotella wheel mouse pagine pages leggere read accessibilita accessibility"
             }
-            Self::Presets => "preset profili profiles salva save esporta export importa import",
-            Self::Refresh => "aggiornamento refresh frequenza interval monitor dati data",
+            Self::Presets => "preset profili profiles salva save",
+            Self::Refresh => {
+                "aggiornamento refresh frequenza interval monitor monitoraggio monitoring dati data temperatura temperature gradi degrees celsius fahrenheit"
+            }
             Self::Permissions => {
                 "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected windows senza without modalita mode request"
             }
@@ -270,12 +312,33 @@ impl SettingAnchor {
                 "informazioni about info versione version licenza license autore author community discord dona donate"
             }
             Self::Startup => {
-                "avvio startup automatico automatic windows accesso sign in login background sottofondo ridotta minimized esecuzione automatica chiudi chiusura close x finestra window area di notifica notification tray icona icon esci exit clic doppio singolo click double single orologio clock miniatura del tutto completely"
+                "avvio startup automatico automatic windows accesso sign in login pagina page iniziale start ultima last lavoro job conferma confirm background sottofondo ridotta minimized esecuzione automatica chiudi chiusura close x finestra window area di notifica notification tray icona icon esci exit clic doppio singolo click double single orologio clock miniatura del tutto completely"
             }
             Self::Updates => {
                 "aggiornamenti updates automatici automatic manuali manual versione version github nuova new cerca controlla check search"
             }
             Self::Reset => "ripristina reset predefinite defaults azzera",
+            Self::Accent => {
+                "colore color accento accent rosso red verde green blu blue tinta hue contrasto contrast personalizza customize selettore picker"
+            }
+            Self::Compact => {
+                "righe rows compatte compact densita density spazio space piccole small elenco list"
+            }
+            Self::OptimizeList => {
+                "ottimizzazioni optimizations tweak tweaks elenco list schede cards riquadri tiles badge nomi names"
+            }
+            Self::TweakFile => {
+                "esporta export importa import ottimizzazioni optimizations tweak tweaks file salva save elenco list altro another pc preset trasferisci transfer"
+            }
+            Self::Notifications => {
+                "notifiche notifications avvisi notices campanella bell suono sound silenzioso silent windows"
+            }
+            Self::SettingsFile => {
+                "esporta export importa import impostazioni settings file salva save trasferisci transfer registro log giorni days"
+            }
+            Self::DeleteData => {
+                "cancella delete elimina remove dati data privacy azzera wipe profilo profile"
+            }
         }
     }
 }

@@ -300,7 +300,7 @@ impl ProcessTable {
         if !self.grouped {
             return None;
         }
-        let line = p.red.opacity(0.7);
+        let line = p.accent.opacity(0.7);
         let space = div()
             .relative()
             .h_full()
@@ -318,7 +318,7 @@ impl ProcessTable {
                         IconName::ChevronRight
                     })
                     .size(size_px(15.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
                 )
                 .when(group.expanded, |space| {
                     space.child(
@@ -954,7 +954,7 @@ pub fn app_row(
                         ),
                 )
                 // Scaled so that one busy app fills the bar.
-                .child(usage_bar(cpu_percent * 4.0, p.red, 5., p)),
+                .child(usage_bar(cpu_percent * 4.0, p.accent, 5., p)),
         )
         .child(
             v_flex()

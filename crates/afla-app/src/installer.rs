@@ -804,7 +804,7 @@ impl Installer {
                 folder = folder.child(
                     div()
                         .text_sm()
-                        .text_color(p.red)
+                        .text_color(p.danger)
                         .child(tr.inst_folder_refused),
                 );
             }
@@ -870,7 +870,7 @@ impl Installer {
                     ticks = ticks.child(
                         div()
                             .text_sm()
-                            .text_color(p.red)
+                            .text_color(p.danger)
                             .child(kit_warning(tr, &self.point)),
                     );
                 }
@@ -999,10 +999,10 @@ impl Installer {
         // With animations off the box just stays marked until it is ticked.
         if m.off() && !self.accepted && self.nudged_at.is_some() {
             return row
-                .border_color(p.red)
-                .bg(tint(p.surface, p.red, 0.08))
+                .border_color(p.accent)
+                .bg(tint(p.surface, p.accent, 0.08))
                 .shadow(vec![glow_shadow(
-                    p.red.opacity(0.3 * p.glow_factor),
+                    p.accent.opacity(0.3 * p.glow_factor),
                     24.,
                     false,
                 )])
@@ -1022,10 +1022,10 @@ impl Installer {
             move |row, t| {
                 // Two pulses, the second a little weaker.
                 let a = (0.5 - 0.5 * (t * 4. * std::f32::consts::PI).cos()) * (1. - 0.4 * t);
-                row.border_color(tint(p.surface, p.red, 0.9 * a))
-                    .bg(tint(p.surface, p.red, 0.08 * a))
+                row.border_color(tint(p.surface, p.accent, 0.9 * a))
+                    .bg(tint(p.surface, p.accent, 0.08 * a))
                     .shadow(vec![glow_shadow(
-                        p.red.opacity(0.45 * a * p.glow_factor),
+                        p.accent.opacity(0.45 * a * p.glow_factor),
                         24.,
                         false,
                     )])
@@ -1080,18 +1080,18 @@ impl Installer {
             .border_1()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(gpui_kit::white())
+            .text_color(p.on_accent)
             .cursor_pointer()
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go(cx)))
-            .child(unlocking_lock(self.unlocks, ui.m))
+            .child(unlocking_lock(self.unlocks, p.on_accent, ui.m))
             .child(label);
         glow(
             element,
             "inst-go",
             GlowKind::Fill,
             Rest {
-                bg: p.red_fill,
-                border: p.red_fill,
+                bg: p.accent_fill,
+                border: p.accent_fill,
                 shadow: Vec::new(),
             },
             ui,
@@ -1102,7 +1102,7 @@ impl Installer {
 
 /// The lock in front of the label: closed, it opens, then fades and shrinks
 /// to nothing, so the label ends where it would be without a lock.
-fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
+fn unlocking_lock(seq: u32, color: Hsla, m: Motion) -> AnyElement {
     const ICON: f32 = 15.;
     const GAP: f32 = 8.;
     let key = seq.to_string();
@@ -1116,11 +1116,7 @@ fn unlocking_lock(seq: u32, m: Motion) -> AnyElement {
             .absolute()
             .top_0()
             .left_0()
-            .child(
-                Icon::new(name)
-                    .size(size_px(ICON))
-                    .text_color(gpui_kit::white()),
-            )
+            .child(Icon::new(name).size(size_px(ICON)).text_color(color))
             .with_animation(id2(id, &key), Animation::new(duration), move |icon, t| {
                 icon.opacity(opacity(t))
             })

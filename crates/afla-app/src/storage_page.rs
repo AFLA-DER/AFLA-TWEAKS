@@ -1312,8 +1312,8 @@ fn sweep_mark(state: &StorageState, p: &Palette, cx: &Context<AflaApp>) -> Optio
             .h((y - from_y).abs())
             .rounded(px(8.))
             .border_1()
-            .border_color(p.red)
-            .bg(p.red.opacity(0.12))
+            .border_color(p.accent)
+            .bg(p.accent_wash(0.12))
     });
     let this = cx.entity().downgrade();
     let follow = canvas(
@@ -1394,7 +1394,7 @@ fn tab_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 .rounded(px(R_CONTROL))
                 .bg(if here { p.raised } else { p.surface })
                 .border_1()
-                .border_color(if here { p.red } else { p.border })
+                .border_color(if here { p.accent } else { p.border })
                 .cursor_pointer()
                 .when(!here, |tab| tab.hover(|tab| tab.bg(p.raised)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1410,7 +1410,7 @@ fn tab_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 .child(
                     Icon::new(IconName::HardDrive)
                         .size(size_px(15.))
-                        .text_color(if here { p.red } else { p.muted }),
+                        .text_color(if here { p.accent } else { p.muted }),
                 )
                 .child(
                     div()
@@ -1420,7 +1420,7 @@ fn tab_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 )
                 .child(div().w(size_px(44.)).child(usage_bar(
                     used as f32 / drive.total as f32 * 100.,
-                    p.red,
+                    p.accent,
                     4.,
                     &p,
                 )))
@@ -1507,7 +1507,7 @@ fn path_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
         place
             .pl_3()
             .gap_3()
-            .border_color(p.red)
+            .border_color(p.accent)
             .child(
                 div()
                     .flex_1()
@@ -1520,7 +1520,7 @@ fn path_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                         .flex_shrink_0()
                         .pr_2()
                         .text_xs()
-                        .text_color(p.red_text)
+                        .text_color(p.danger_text)
                         .child(texts.path_missing),
                 )
             })
@@ -2065,7 +2065,7 @@ fn row(
     let title = item.name.to_string_lossy().into_owned();
     let name = item.name.clone();
     let (icon, color) = if item.folder {
-        (IconName::Folder, p.red_text)
+        (IconName::Folder, p.accent_text)
     } else {
         (IconName::File, p.dim)
     };
@@ -2080,7 +2080,7 @@ fn row(
             .role(Role::Button)
             .aria_label(title.clone())
             .w_full()
-            .h(size_px(ROW_HEIGHT))
+            .h(size_px(if p.compact { 34. } else { ROW_HEIGHT }))
             .pr_4()
             .gap_4()
             .items_center()
@@ -2088,7 +2088,7 @@ fn row(
             .border_color(p.border)
             .cursor_pointer()
             .when(cut, |row| row.opacity(0.5))
-            .when(selected, |row| row.bg(p.red.opacity(0.14)))
+            .when(selected, |row| row.bg(p.accent_wash(0.14)))
             .when(!selected, |row| row.hover(|row| row.bg(p.raised)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
@@ -2150,7 +2150,7 @@ fn row(
                     )
                     .child(div().flex_1().child(usage_bar(
                         item.bytes as f32 / all as f32 * 100.,
-                        p.red,
+                        p.accent,
                         4.,
                         &p,
                     ))),
@@ -2204,12 +2204,17 @@ pub fn dialog(
     let body = match &state.input {
         Some(input) => {
             let name = input.read(cx).value().trim().to_string();
-            v_flex()
-                .gap_2()
-                .child(Input::new(input))
-                .when(!name.is_empty() && !valid_name(&name), |body| {
-                    body.child(div().text_xs().text_color(p.red_text).child(texts.bad_name))
-                })
+            v_flex().gap_2().child(Input::new(input)).when(
+                !name.is_empty() && !valid_name(&name),
+                |body| {
+                    body.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.danger_text)
+                            .child(texts.bad_name),
+                    )
+                },
+            )
         }
         None => {
             let paths = state.tab().chosen();

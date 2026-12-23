@@ -60,7 +60,9 @@ pub(crate) const NAME_FLASH: std::time::Duration = std::time::Duration::from_mil
 /// warning: it shows whatever the Glow setting is (`Palette::glow` follows it).
 fn reject_glow(p: &crate::theme::Palette, strength: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: p.red.opacity(if p.is_dark { 0.6 } else { 0.4 } * strength),
+        color: p
+            .accent
+            .opacity(if p.is_dark { 0.6 } else { 0.4 } * strength),
         offset: point(px(0.), px(0.)),
         blur_radius: px(24.),
         spread_radius: px(1.),
@@ -88,13 +90,13 @@ impl Render for DraggedTitleItem {
             .rounded(px(R_CONTROL))
             .bg(p.surface)
             .border_1()
-            .border_color(p.red)
+            .border_color(p.accent)
             .shadow({
                 let mut shadows = p.card_shadow();
                 shadows.extend(p.glow(0.4));
                 shadows
             })
-            .child(Icon::new(self.icon).size(size_px(16.)).text_color(p.red))
+            .child(Icon::new(self.icon).size(size_px(16.)).text_color(p.accent))
     }
 }
 
@@ -145,7 +147,7 @@ impl AflaApp {
             .map(|bar| match s.title_line {
                 TitleLine::None => bar,
                 TitleLine::Grey => bar.border_b_1().border_color(p.border_strong),
-                TitleLine::Red => bar.border_b_1().border_color(p.red),
+                TitleLine::Red => bar.border_b_1().border_color(p.accent),
             })
             // A right click anywhere on the bar opens our menu instead of the
             // Windows one (Alt + Space still opens that).
@@ -255,10 +257,10 @@ impl AflaApp {
                             .flex()
                             .items_center()
                             .rounded_full()
-                            .bg(ui.p.red.opacity(0.14))
+                            .bg(ui.p.accent_wash(0.14))
                             .border_1()
-                            .border_color(ui.p.red.opacity(0.45))
-                            .text_color(ui.p.red_text)
+                            .border_color(ui.p.accent.opacity(0.45))
+                            .text_color(ui.p.accent_text)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
@@ -340,8 +342,8 @@ impl AflaApp {
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .drag_over::<DraggedTitleItem>(move |style, _, _, _| {
                 style
-                    .bg(p.background.blend(p.red.opacity(0.18)))
-                    .border_color(p.red)
+                    .bg(p.background.blend(p.accent_wash(0.18)))
+                    .border_color(p.accent)
             })
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedTitleItem, window, cx| {
@@ -645,7 +647,7 @@ impl AflaApp {
                         }
                         cx.notify();
                     }))
-                    .child(icon_badge(icon, p.red, 32., &p))
+                    .child(icon_badge(icon, p.accent, 32., &p))
                     .child(
                         v_flex()
                             .flex_1()
@@ -672,7 +674,7 @@ impl AflaApp {
                                 .flex_shrink_0()
                                 .size(size_px(8.))
                                 .rounded_full()
-                                .bg(p.red),
+                                .bg(p.accent),
                         )
                     });
                 rows = rows.child(notifications::leaving_row(
@@ -819,7 +821,7 @@ impl AflaApp {
             for download in list {
                 let color = match download.state {
                     DownloadState::Done => p.green_text,
-                    DownloadState::Failed => p.red_text,
+                    DownloadState::Failed => p.danger_text,
                     _ => p.muted,
                 };
                 let state = download.detail(tr);
@@ -833,7 +835,7 @@ impl AflaApp {
                             h_flex()
                                 .gap_3()
                                 .items_center()
-                                .child(icon_badge(IconName::Package, p.red, 30., &p))
+                                .child(icon_badge(IconName::Package, p.accent, 30., &p))
                                 .child(
                                     v_flex()
                                         .flex_1()
@@ -863,7 +865,7 @@ impl AflaApp {
                                 }),
                         )
                         .when(download.state == DownloadState::Downloading, |row| {
-                            row.child(usage_bar(percent, p.red, 4., &p))
+                            row.child(usage_bar(percent, p.accent, 4., &p))
                         }),
                 );
             }
@@ -1311,25 +1313,24 @@ impl AflaApp {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
         let p = ui.p;
-        let element =
-            h_flex()
-                .id(key)
-                .h(size_px(36.))
-                .px_3()
-                .gap_3()
-                .items_center()
-                .rounded(px(R_CONTROL))
-                .border_1()
-                .cursor_pointer()
-                .text_sm()
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    action(this, window, cx);
-                    cx.notify();
-                }))
-                .child(Icon::new(icon).size(size_px(16.)).text_color(
-                    icon_color.unwrap_or(if ui.hover.is(key) { p.red } else { p.muted }),
-                ))
-                .child(label);
+        let element = h_flex()
+            .id(key)
+            .h(size_px(36.))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .cursor_pointer()
+            .text_sm()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                action(this, window, cx);
+                cx.notify();
+            }))
+            .child(Icon::new(icon).size(size_px(16.)).text_color(
+                icon_color.unwrap_or(if ui.hover.is(key) { p.accent } else { p.muted }),
+            ))
+            .child(label);
         glow(element, key, GlowKind::Control, Rest::on(p.surface), ui, cx)
     }
 
@@ -1519,13 +1520,13 @@ impl AflaApp {
             .rounded(px(R_PANEL))
             .border_2()
             .border_dashed()
-            .border_color(p.red)
+            .border_color(p.accent)
             .bg(p.raised)
             .shadow(p.glow(1.))
             .child(
                 Icon::new(IconName::ImagePlus)
                     .size(size_px(40.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(
                 div()
@@ -1612,7 +1613,7 @@ impl AflaApp {
                 .font_family(MONO)
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if full { p.red_text } else { p.dim })
+                .text_color(if full { p.danger_text } else { p.dim })
                 .child(left.to_string());
             // The counter shakes once (300 ms; it was 420) only with All
             // animations: with Minimal nothing moves, the red glow says it.
@@ -1640,7 +1641,7 @@ impl AflaApp {
             .bg(p.background)
             .border_1()
             .border_color(if full && self.name_focused {
-                p.red
+                p.accent
             } else {
                 p.border_strong
             })
@@ -1764,7 +1765,7 @@ impl AflaApp {
                 )
             })
             .when_some(error, |fields, error| {
-                fields.child(div().text_sm().text_color(p.red_text).child(error))
+                fields.child(div().text_sm().text_color(p.danger_text).child(error))
             })
     }
 
@@ -1937,7 +1938,7 @@ impl AflaApp {
                     .size(px(VIEW))
                     .rounded(px(radius))
                     .border_2()
-                    .border_color(p.red),
+                    .border_color(p.accent),
             )
             .when(dragging, |view| view.child(self.cutter_tracker(scale, cx)))
             .into_any_element()
@@ -2013,7 +2014,7 @@ impl AflaApp {
                 .size(size_px(MARK))
                 .border_2()
                 .border_color(if chosen || ui.hover.is(key) {
-                    p.red
+                    p.accent
                 } else {
                     p.dim
                 })
@@ -2039,7 +2040,7 @@ impl AflaApp {
             let rest = if chosen {
                 Rest {
                     bg: p.selected,
-                    border: p.red,
+                    border: p.accent,
                     shadow: p.selected_shadow(),
                 }
             } else {
@@ -2071,7 +2072,7 @@ impl AflaApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(icon_badge(IconName::UserRound, p.red, 40., &p))
+                    .child(icon_badge(IconName::UserRound, p.accent, 40., &p))
                     .child(section_title(tr.profile_title).flex_1())
                     .child(self.title_button(
                         "profile-editor-close",
@@ -2246,7 +2247,7 @@ impl AflaApp {
                     cx.new(|_| dragged.clone())
                 })
                 .drag_over::<DraggedTitleItem>(move |style, _, _, _| {
-                    style.bg(row_bg.blend(p.red.opacity(0.14)))
+                    style.bg(row_bg.blend(p.accent_wash(0.14)))
                 })
                 .on_drop(cx.listener(move |_, dragged: &DraggedTitleItem, _, cx| {
                     settings_store::update(cx, |s| {
@@ -2264,7 +2265,7 @@ impl AflaApp {
                 .child(
                     Icon::new(icon)
                         .size(size_px(18.))
-                        .text_color(if slot.visible { p.red } else { p.dim }),
+                        .text_color(if slot.visible { p.accent } else { p.dim }),
                 )
                 .child(
                     div()
@@ -2326,7 +2327,7 @@ impl AflaApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(icon_badge(IconName::PanelTop, p.red, 40., &p))
+                    .child(icon_badge(IconName::PanelTop, p.accent, 40., &p))
                     .child(section_title(tr.title_bar_title).flex_1())
                     .child(self.title_button(
                         "title-customizer-close",
@@ -2474,7 +2475,7 @@ fn title_square(id: &'static str, icon: IconName, lit: bool, p: &Palette) -> Sta
         .child(
             Icon::new(icon)
                 .size(size_px(16.))
-                .text_color(if lit { p.red } else { p.muted }),
+                .text_color(if lit { p.accent } else { p.muted }),
         )
 }
 
@@ -2496,7 +2497,7 @@ fn with_popover(
             .h(size_px(16.))
             .px(px(4.))
             .rounded_full()
-            .bg(p.red_fill)
+            .bg(p.accent_fill)
             .border_1()
             .border_color(p.background)
             .flex()
@@ -2504,7 +2505,7 @@ fn with_popover(
             .justify_center()
             .text_size(text_px(10.))
             .font_weight(FontWeight::BOLD)
-            .text_color(gpui_kit::white())
+            .text_color(p.on_accent)
             .child(if count > 9 {
                 "9+".to_string()
             } else {
@@ -2637,7 +2638,7 @@ pub(crate) fn ask(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(question.icon, p.red, 40., &p))
+                .child(icon_badge(question.icon, p.accent, 40., &p))
                 .child(section_title(question.title)),
         )
         .child(body)
@@ -2764,7 +2765,7 @@ pub(super) fn download_meter(id: &'static str, progress: f32, inset: f32, ui: &U
     let p = ui.p;
     let share = progress.clamp(0.02, 1.);
     let track = p.border_strong;
-    let fill = p.red;
+    let fill = p.accent;
     let ring = canvas(
         |_, _, _| {},
         move |area, _, window, _| {
@@ -2820,7 +2821,7 @@ pub(super) fn download_arrow(ui: &Ui) -> AnyElement {
     let arrow = div().relative().child(
         Icon::new(IconName::ArrowDown)
             .size(size_px(10.))
-            .text_color(gpui_kit::white()),
+            .text_color(p.on_accent),
     );
     let arrow = if m.full() {
         arrow
@@ -2840,7 +2841,7 @@ pub(super) fn download_arrow(ui: &Ui) -> AnyElement {
         .bottom(px(-4.))
         .size(size_px(16.))
         .rounded_full()
-        .bg(p.red_fill)
+        .bg(p.accent_fill)
         .border_1()
         .border_color(p.background)
         .overflow_hidden()

@@ -1377,7 +1377,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Lock, p.red, 40., &p))
+                .child(icon_badge(IconName::Lock, p.accent, 40., &p))
                 .child(section_title(tr.pro_admin_title)),
         )
         .child(

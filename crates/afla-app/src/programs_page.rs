@@ -705,7 +705,7 @@ pub fn terms_dialog(
                 .items_center()
                 .child(crate::widgets::icon_badge(
                     IconName::FileText,
-                    p.red,
+                    p.accent,
                     40.,
                     &p,
                 ))
@@ -841,7 +841,12 @@ pub(crate) fn consent_card(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(crate::widgets::icon_badge(IconName::Globe, p.red, 40., &p))
+                .child(crate::widgets::icon_badge(
+                    IconName::Globe,
+                    p.accent,
+                    40.,
+                    &p,
+                ))
                 .child(section_title(title)),
         )
         .child(body_text(text, &p))
@@ -884,7 +889,12 @@ pub fn consent_dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(crate::widgets::icon_badge(IconName::Globe, p.red, 40., &p))
+                .child(crate::widgets::icon_badge(
+                    IconName::Globe,
+                    p.accent,
+                    40.,
+                    &p,
+                ))
                 .child(section_title(title)),
         )
         .child(body_text(text, &p))
@@ -1387,11 +1397,11 @@ fn installed_bar(
         .rounded(px(R_CONTROL))
         .bg(p.surface)
         .border_1()
-        .border_color(if typed { p.red } else { p.border_strong })
+        .border_color(if typed { p.accent } else { p.border_strong })
         .child(
             Icon::new(IconName::Search)
                 .size(size_px(15.))
-                .text_color(if typed { p.red } else { p.dim }),
+                .text_color(if typed { p.accent } else { p.dim }),
         )
         .child(
             div()
@@ -1512,7 +1522,7 @@ fn filter_menu(
         .child(
             Icon::new(IconName::ListFilter)
                 .size(size_px(15.))
-                .text_color(p.red),
+                .text_color(p.accent),
         )
         // Room for the longest name and three digits: changing filter doesn't
         // change the button's size.
@@ -1604,7 +1614,7 @@ fn filter_menu(
                 .child(div().w(size_px(14.)).children(on.then(|| {
                     Icon::new(IconName::Check)
                         .size(size_px(14.))
-                        .text_color(p.red)
+                        .text_color(p.accent)
                 })));
             let rest = if on {
                 Rest::selected(&p)
@@ -1681,11 +1691,11 @@ fn toolbar(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Contex
         .rounded(px(R_CONTROL))
         .bg(p.surface)
         .border_1()
-        .border_color(if typed { p.red } else { p.border_strong })
+        .border_color(if typed { p.accent } else { p.border_strong })
         .child(
             Icon::new(IconName::Search)
                 .size(size_px(15.))
-                .text_color(if typed { p.red } else { p.dim }),
+                .text_color(if typed { p.accent } else { p.dim }),
         )
         .child(
             div()
@@ -1745,7 +1755,7 @@ fn winget_missing(tr: &'static Tr, p: &Palette) -> Div {
                 .child(
                     Icon::new(IconName::CircleAlert)
                         .size(size_px(18.))
-                        .text_color(p.red),
+                        .text_color(p.danger),
                 )
                 .child(section_title(tr.programs_winget_missing_title)),
         )
@@ -1943,8 +1953,8 @@ fn order_list(
             .border_color(p.border.opacity(0.))
             .drag_over::<DraggedProgram>(move |style, _, _, _| {
                 style
-                    .bg(p.background.blend(p.red.opacity(0.12)))
-                    .border_color(p.red)
+                    .bg(p.background.blend(p.accent_wash(0.12)))
+                    .border_color(p.accent)
             })
             .on_drop(cx.listener(move |this, dragged: &DraggedProgram, _, cx| {
                 if dragged.kind == kind {
@@ -2025,12 +2035,12 @@ impl Render for DraggedProgram {
             .rounded(px(R_CONTROL))
             .bg(p.surface)
             .border_1()
-            .border_color(p.red)
+            .border_color(p.accent)
             .shadow(p.card_shadow())
             .child(
                 Icon::new(IconName::GripVertical)
                     .size(size_px(14.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(div().text_sm().text_color(p.text).child(self.name.clone()))
     }

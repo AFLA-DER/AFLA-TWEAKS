@@ -124,7 +124,7 @@ impl Unit {
         match self {
             Self::Percent => format::percent(value as f32),
             Self::Mhz => format::frequency(whole),
-            Self::Celsius => format!("{value:.0} °C"),
+            Self::Celsius => format::temperature(value),
             Self::Watts => format!("{} W", decimal(value, 1)),
             Self::WattHours => format!("{} Wh", decimal(value, 1)),
             Self::Rpm => format!("{} rpm", format::count(whole)),

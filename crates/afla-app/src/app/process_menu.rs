@@ -263,11 +263,11 @@ impl AflaApp {
             .rounded(px(R_CONTROL))
             .bg(p.background)
             .border_1()
-            .border_color(if typed { p.red } else { p.border_strong })
+            .border_color(if typed { p.accent } else { p.border_strong })
             .child(
                 Icon::new(IconName::Search)
                     .size(size_px(15.))
-                    .text_color(if typed { p.red } else { p.dim }),
+                    .text_color(if typed { p.accent } else { p.dim }),
             )
             .child(
                 div()
@@ -705,7 +705,7 @@ impl AflaApp {
                 PRIORITY_KEYS[index],
                 priority_icon(priority),
                 label.into(),
-                current.then_some(p.red),
+                current.then_some(p.accent),
                 ui,
                 cx,
                 move |this, _, cx| this.set_process_priority(priority, cx),
@@ -731,7 +731,7 @@ impl AflaApp {
                         tr.restart_explorer
                     }
                     .into(),
-                    armed.then_some(p.red),
+                    armed.then_some(p.danger),
                     ui,
                     cx,
                     |this, _, cx| {
@@ -753,7 +753,7 @@ impl AflaApp {
                     tr.process_end
                 }
                 .into(),
-                Some(p.red),
+                Some(p.accent),
                 ui,
                 cx,
                 |this, _, cx| this.end_process_clicked(cx),
@@ -874,7 +874,7 @@ impl AflaApp {
                 .child(
                     Icon::new(IconName::ShieldAlert)
                         .size(size_px(18.))
-                        .text_color(p.red),
+                        .text_color(p.danger),
                 )
                 .child(
                     div()
@@ -993,12 +993,12 @@ impl AflaApp {
                 .justify_center()
                 .rounded(px(4.))
                 .border_1()
-                .border_color(if shown { p.red } else { p.border_strong })
+                .border_color(if shown { p.accent } else { p.border_strong })
                 .when(shown, |tick| {
-                    tick.bg(p.red_fill).child(
+                    tick.bg(p.accent_fill).child(
                         Icon::new(IconName::Check)
                             .size(size_px(12.))
-                            .text_color(gpui_kit::white()),
+                            .text_color(p.on_accent),
                     )
                 });
             let toggle = h_flex()

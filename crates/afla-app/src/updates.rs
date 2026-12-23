@@ -235,6 +235,8 @@ pub fn background_check() -> i32 {
     let settings = crate::read_settings_capped(&dir.join("settings.json"));
     let last = record();
     if settings.updates != UpdateMode::Daily
+        || !settings.notify.updates
+        || !settings.notify.windows
         || !settings_store::welcome_done()
         || !last.due(settings_store::now_unix())
     {
@@ -253,6 +255,7 @@ pub fn background_check() -> i32 {
             Some(&dir.join("notification-icon.png")),
             tr.notif_available_title,
             &tr.update_toast.replace("{version}", &offer.version),
+            settings.notify.sound,
         );
     }
     0
@@ -309,7 +312,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Download, p.red, 40., &p))
+                .child(icon_badge(IconName::Download, p.accent, 40., &p))
                 .child(
                     v_flex()
                         .child(section_title(

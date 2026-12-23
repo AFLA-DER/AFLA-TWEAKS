@@ -440,7 +440,7 @@ pub fn render(
         h_flex()
             .gap_3()
             .items_center()
-            .child(icon_badge(IconName::Monitor, p.red, 40., &p))
+            .child(icon_badge(IconName::Monitor, p.accent, 40., &p))
             .child(
                 v_flex()
                     .flex_1()
@@ -771,7 +771,11 @@ fn keep_box(
     // A clock, not a movement: it runs at its real speed whatever the
     // animation speed, linear, and with animations off it moves a step a
     // second with the number.
-    let fill = div().h_full().rounded_full().bg(p.red).w(relative(share()));
+    let fill = div()
+        .h_full()
+        .rounded_full()
+        .bg(p.accent)
+        .w(relative(share()));
     let fill = if ui.m.off() || left.is_zero() {
         fill.into_any_element()
     } else {
@@ -801,7 +805,7 @@ fn keep_box(
                 .child(
                     Icon::new(IconName::Timer)
                         .size(size_px(16.))
-                        .text_color(p.red),
+                        .text_color(p.accent),
                 )
                 .child(
                     div()
@@ -855,7 +859,7 @@ fn hint(icon: IconName, title: &'static str, text: String, p: &Palette) -> Div {
         h_flex()
             .gap_3()
             .items_start()
-            .child(icon_badge(icon, p.red, 36., p))
+            .child(icon_badge(icon, p.accent, 36., p))
             .child(
                 v_flex()
                     .flex_1()

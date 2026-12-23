@@ -24,7 +24,6 @@ use crate::widgets::*;
 const STATE_COLUMN: f32 = 130.;
 const START_COLUMN: f32 = 170.;
 const OWNER_COLUMN: f32 = 170.;
-const ROW_HEIGHT: f32 = 58.;
 
 /// What the open service's dialog asks to confirm.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -326,7 +325,7 @@ fn service_row(app: &AflaApp, at: usize, ui: &Ui, cx: &mut Context<AflaApp>) -> 
             .role(Role::Button)
             .aria_label(service.title.clone())
             .w_full()
-            .h(size_px(ROW_HEIGHT))
+            .h(row_height(&p))
             .px_4()
             .gap_4()
             .items_center()
@@ -496,9 +495,9 @@ pub fn dialog(
             div()
                 .p_3()
                 .rounded(px(R_CONTROL))
-                .bg(p.red.opacity(0.10))
+                .bg(p.danger.opacity(0.10))
                 .border_1()
-                .border_color(p.red.opacity(0.35))
+                .border_color(p.danger.opacity(0.35))
                 .text_sm()
                 .text_color(p.text)
                 .child(text),
@@ -653,7 +652,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Cog, p.red, 40., &p))
+                .child(icon_badge(IconName::Cog, p.accent, 40., &p))
                 .child(
                     v_flex()
                         .flex_1()

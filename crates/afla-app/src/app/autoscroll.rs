@@ -163,7 +163,7 @@ pub(super) fn scroll_mark(up: bool, down: bool, p: &Palette) -> Div {
     let arrow = |icon: IconName, lit: bool| {
         Icon::new(icon)
             .size(px(12.))
-            .text_color(if lit { p.red } else { p.dim })
+            .text_color(if lit { p.accent } else { p.dim })
     };
     v_flex()
         .size(px(MARK_SIZE))

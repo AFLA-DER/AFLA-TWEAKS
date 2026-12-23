@@ -22,7 +22,6 @@ use crate::widgets::*;
 
 const STATE_COLUMN: f32 = 130.;
 const TIME_COLUMN: f32 = 160.;
-const ROW_HEIGHT: f32 = 58.;
 
 /// The page's state while the app runs.
 #[derive(Default)]
@@ -308,7 +307,7 @@ fn task_row(
             .role(Role::Button)
             .aria_label(task.name.clone())
             .w_full()
-            .h(size_px(ROW_HEIGHT))
+            .h(row_height(&p))
             .px_4()
             .gap_4()
             .items_center()
@@ -346,7 +345,7 @@ fn task_row(
             .child(cell(state.into(), STATE_COLUMN).text_color(color))
             .child(
                 cell(time(task.last_run, at).into(), TIME_COLUMN).text_color(if failed {
-                    p.red_text
+                    p.danger_text
                 } else {
                     p.muted
                 }),
@@ -437,9 +436,9 @@ pub fn dialog(
             div()
                 .p_3()
                 .rounded(px(R_CONTROL))
-                .bg(p.red.opacity(0.10))
+                .bg(p.danger.opacity(0.10))
                 .border_1()
-                .border_color(p.red.opacity(0.35))
+                .border_color(p.danger.opacity(0.35))
                 .text_sm()
                 .text_color(p.text)
                 .child(text::WARNING[at]),
@@ -593,7 +592,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::CalendarClock, p.red, 40., &p))
+                .child(icon_badge(IconName::CalendarClock, p.accent, 40., &p))
                 .child(
                     v_flex()
                         .flex_1()

@@ -505,7 +505,7 @@ fn greeting(
     let text = format!("{hello} {}", name.unwrap_or("AFLA TWEAKS USER"));
     let name_start = hello.len() + 1;
     let red = HighlightStyle {
-        color: Some(p.red),
+        color: Some(p.accent),
         ..Default::default()
     };
     // As wide as its text, and measured: only a corner it is as wide as can be
@@ -567,7 +567,7 @@ fn night_notice(p: &Palette, tr: &'static Tr) -> Div {
         .child(
             Icon::new(IconName::MoonStar)
                 .size(size_px(18.))
-                .text_color(p.red),
+                .text_color(p.accent),
         )
         .child(
             div()
@@ -604,7 +604,7 @@ pub fn search_box(
         .child(
             Icon::new(IconName::Search)
                 .size(size_px(18.))
-                .text_color(if lit { p.red } else { p.dim }),
+                .text_color(if lit { p.accent } else { p.dim }),
         )
         .child(
             div()
@@ -661,7 +661,7 @@ pub fn count_progress(elapsed: std::time::Duration, m: Motion) -> f32 {
 
 /// The bar and the icon go from grey (none on) to brand red (all on).
 fn counter_color(fraction: f32, p: &Palette) -> Hsla {
-    p.dim.blend(p.red.opacity(fraction.clamp(0., 1.)))
+    p.dim.blend(p.accent.opacity(fraction.clamp(0., 1.)))
 }
 
 /// Top left: the name with its bar under it, which fills as the count goes up
@@ -762,7 +762,7 @@ fn tweaks_chip(
         .child(icon_badge(
             IconName::Zap,
             if ui.hover.is(key) || complete {
-                p.red
+                p.accent
             } else {
                 color
             },
@@ -809,7 +809,7 @@ fn notifications_widget(
     let header = h_flex()
         .gap_3()
         .items_center()
-        .child(icon_badge(IconName::Bell, p.red, 34., &p))
+        .child(icon_badge(IconName::Bell, p.accent, 34., &p))
         .child(
             v_flex()
                 .flex_1()
@@ -880,7 +880,7 @@ fn notifications_widget(
                     }
                     cx.notify();
                 }))
-                .child(icon_badge(icon, p.red, 28., &p))
+                .child(icon_badge(icon, p.accent, 28., &p))
                 .child(
                     v_flex()
                         .flex_1()
@@ -907,7 +907,7 @@ fn notifications_widget(
                             .flex_shrink_0()
                             .size(size_px(7.))
                             .rounded_full()
-                            .bg(p.red),
+                            .bg(p.accent),
                     )
                 });
             rows = rows.child(notifications::leaving_row(
@@ -955,7 +955,7 @@ fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
         .items_center()
         .child(icon_badge(
             IconName::Download,
-            if active > 0 { p.red } else { p.dim },
+            if active > 0 { p.accent } else { p.dim },
             34.,
             &p,
         ))
@@ -986,7 +986,7 @@ fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
                 let percent = download.progress.clamp(0., 1.) * 100.;
                 let color = match download.state {
                     DownloadState::Done => p.green_text,
-                    DownloadState::Failed => p.red_text,
+                    DownloadState::Failed => p.danger_text,
                     _ => p.dim,
                 };
                 let state = download.short(tr);
@@ -1007,7 +1007,7 @@ fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
                             .child(div().text_xs().text_color(color).child(state)),
                     )
                     .when(download.state == DownloadState::Downloading, |row| {
-                        row.child(usage_bar(percent, p.red, 3., &p))
+                        row.child(usage_bar(percent, p.accent, 3., &p))
                     })
             }));
         crate::app::scroll_list(
@@ -1067,7 +1067,7 @@ fn donate_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         .child(
             Icon::new(IconName::Heart)
                 .size(size_px(18.))
-                .text_color(p.red),
+                .text_color(p.accent),
         );
     if !hint {
         return glow(heart, key, GlowKind::Control, Rest::panel(&p), ui, cx);
@@ -1129,7 +1129,7 @@ fn discord_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp
             svg()
                 .path(DISCORD_ICON)
                 .size(size_px(18.))
-                .text_color(p.red),
+                .text_color(p.accent),
         );
     if !hint {
         return glow(element, key, GlowKind::Control, Rest::panel(&p), ui, cx);
@@ -1148,7 +1148,7 @@ pub(crate) fn calling(element: Stateful<Div>, id: &'static str, ui: &Ui) -> AnyE
     let lit_look = move |element: Stateful<Div>, pulse: f32| {
         let mut shadow = p.card_shadow();
         shadow.push(BoxShadow {
-            color: p.red.opacity(strength * (0.7 + 0.6 * pulse)),
+            color: p.accent.opacity(strength * (0.7 + 0.6 * pulse)),
             offset: point(px(0.), px(0.)),
             blur_radius: px(16. + 14. * pulse),
             spread_radius: px(0.),
@@ -1157,8 +1157,8 @@ pub(crate) fn calling(element: Stateful<Div>, id: &'static str, ui: &Ui) -> AnyE
         element
             .bg(p
                 .surface
-                .blend(p.red.opacity(if p.is_dark { 0.14 } else { 0.08 })))
-            .border_color(p.red)
+                .blend(p.accent_wash(if p.is_dark { 0.14 } else { 0.08 })))
+            .border_color(p.accent)
             .shadow(shadow)
     };
     if m.off() {
@@ -1220,7 +1220,7 @@ pub(crate) fn hint_bubble(
         .rounded(px(R_TILE))
         .bg(p.surface)
         .border_1()
-        .border_color(p.red.opacity(0.55))
+        .border_color(p.accent.opacity(0.55))
         .shadow(shadow)
         .child(
             v_flex()

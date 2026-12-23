@@ -45,6 +45,10 @@ impl RepairsState {
         self.ask = crate::app::dev_env("AFLA_DEV_REPAIR").and_then(|key| Repair::from_key(&key));
     }
 
+    pub fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// False when nothing was open.
     pub fn close_dialog(&mut self) -> bool {
         self.ask.take().is_some()
@@ -192,7 +196,7 @@ fn row(app: &AflaApp, repair: Repair, ui: &Ui, s: Settings, cx: &mut Context<Afl
         Some((text.to_string(), p.text))
     } else {
         state.results.get(&repair).map(|(text, well)| {
-            let color = if *well { p.green_text } else { p.red_text };
+            let color = if *well { p.green_text } else { p.danger_text };
             (text.clone(), color)
         })
     };
@@ -233,7 +237,7 @@ fn row(app: &AflaApp, repair: Repair, ui: &Ui, s: Settings, cx: &mut Context<Afl
         .gap_4()
         .items_center()
         .border_color(p.border)
-        .child(icon_badge(icon(repair), p.red, 40., &p))
+        .child(icon_badge(icon(repair), p.accent, 40., &p))
         .child(
             v_flex()
                 .flex_1()

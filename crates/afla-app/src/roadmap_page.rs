@@ -144,7 +144,7 @@ pub fn render(ui: &Ui, cx: &App) -> AnyElement {
         let rows = group.items.iter().map(|item| {
             list_row(&p)
                 .gap_4()
-                .child(icon_badge(item.icon, p.red, 36., &p))
+                .child(icon_badge(item.icon, p.accent, 36., &p))
                 .child(
                     v_flex()
                         .flex_1()

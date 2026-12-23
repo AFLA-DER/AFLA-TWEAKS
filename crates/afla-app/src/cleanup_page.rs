@@ -62,6 +62,13 @@ pub struct Cleanup {
     working_on: Option<String>,
 }
 
+impl Cleanup {
+    /// Something is being deleted now.
+    pub fn cleaning(&self) -> bool {
+        self.cleaning
+    }
+}
+
 fn report_path() -> Option<std::path::PathBuf> {
     settings_store::data_dir().map(|dir| dir.join("cleanup-report.json"))
 }
@@ -918,7 +925,7 @@ fn summary_bar(
                 )
                 .child(actions),
         )
-        .child(usage_bar(percent, p.red, 4., &p))
+        .child(usage_bar(percent, p.accent, 4., &p))
 }
 
 /// One item: tick, icon, name and what it does, and how much it frees.
@@ -958,7 +965,7 @@ fn item_row(
                 }))
         })
         .child(check_box(on, p))
-        .child(icon_badge(icon, if on { p.red } else { p.dim }, 34., p))
+        .child(icon_badge(icon, if on { p.accent } else { p.dim }, 34., p))
         .child(
             v_flex()
                 .flex_1()

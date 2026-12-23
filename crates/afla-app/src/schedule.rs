@@ -239,9 +239,13 @@ pub fn windows_notice(cx: &mut App, title: String, text: String) {
         afla_core::log::LogTag::Notifications,
         format!("{title}: {text}"),
     );
+    let notify = settings_store::settings(cx).notify;
+    if !notify.windows {
+        return;
+    }
     let icon = data_dir().map(|dir| dir.join("notification-icon.png"));
     cx.background_executor()
-        .spawn(async move { show_notice(icon.as_deref(), &title, &text) })
+        .spawn(async move { show_notice(icon.as_deref(), &title, &text, notify.sound) })
         .detach();
 }
 
@@ -253,19 +257,20 @@ pub fn windows_notice_now(cx: &mut App, title: String, text: String) {
         afla_core::log::LogTag::Notifications,
         format!("{title}: {text}"),
     );
+    let sound = settings_store::settings(cx).notify.sound;
     let icon = data_dir().map(|dir| dir.join("notification-icon.png"));
-    show_notice(icon.as_deref(), &title, &text);
+    show_notice(icon.as_deref(), &title, &text, sound);
 }
 
 /// Writes the app's icon for Windows when it is missing, then shows the
 /// notification.
-pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str) {
+pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str, sound: bool) {
     if let Some(icon) = icon
         && !icon.exists()
     {
         let _ = std::fs::write(icon, include_bytes!("../../../assets/icon-256.png"));
     }
-    if let Err(error) = afla_system::toast::show(title, text, icon) {
+    if let Err(error) = afla_system::toast::show(title, text, icon, sound) {
         eprintln!("Windows notification not shown: {error}");
     }
 }
@@ -741,7 +746,7 @@ pub fn panel(
     let header = h_flex()
         .gap_3()
         .items_center()
-        .child(icon_badge(IconName::CalendarClock, p.red, 36., &p))
+        .child(icon_badge(IconName::CalendarClock, p.accent, 36., &p))
         .child(
             v_flex()
                 .flex_1()

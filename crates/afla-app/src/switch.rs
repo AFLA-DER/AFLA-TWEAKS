@@ -453,21 +453,21 @@ pub fn switch_over(
 
 /// Draws the switch at one moment; `glow` is the hover glow, 0-1.
 fn paint(track: Stateful<Div>, f: Frame, sink: f32, glow: f32, p: &Palette) -> Stateful<Div> {
-    let white = gpui_kit::white();
-    let red = p.red_fill.blend(p.red_hover.opacity(glow));
+    let fill = p.accent_fill.blend(p.accent_hover.opacity(glow));
     let ground = if f.track_red {
-        red
+        fill
     } else {
-        tint(p.raised, p.red, hover_tint(p) * glow)
+        tint(p.raised, p.accent, hover_tint(p) * glow)
     };
-    // The outline turns red together with the trail, so the red never sits
-    // inside a grey ring.
-    let edge = tint(p.border_strong, p.red, 0.6 * glow).blend(red.opacity(f.trail.clamp(0., 1.)));
+    // The outline takes the color together with the trail, so the color never
+    // sits inside a grey ring.
+    let edge =
+        tint(p.border_strong, p.accent, 0.6 * glow).blend(fill.opacity(f.trail.clamp(0., 1.)));
     let mut shadow = Vec::new();
     if glow > 0.001 {
         let strength = if p.is_dark { 0.40 } else { 0.24 };
         shadow.push(glow_shadow(
-            p.red.opacity(strength * glow * p.glow_factor),
+            p.accent.opacity(strength * glow * p.glow_factor),
             16.,
             false,
         ));
@@ -515,7 +515,7 @@ fn paint(track: Stateful<Div>, f: Frame, sink: f32, glow: f32, p: &Palette) -> S
                     .h_full()
                     .w(size_px(trail))
                     .rounded_full()
-                    .bg(red.opacity(f.trail.clamp(0., 1.))),
+                    .bg(fill.opacity(f.trail.clamp(0., 1.))),
             )
         })
         // The words slide 6 px as they swap.
@@ -523,7 +523,7 @@ fn paint(track: Stateful<Div>, f: Frame, sink: f32, glow: f32, p: &Palette) -> S
             "ON",
             -6. * (1. - f.word_on),
             PAD + TRAVEL,
-            white.opacity(f.word_on * f.words),
+            p.on_accent.opacity(f.word_on * f.words),
         ))
         .child(word(
             "OFF",
@@ -538,7 +538,7 @@ fn paint(track: Stateful<Div>, f: Frame, sink: f32, glow: f32, p: &Palette) -> S
                 .left(size_px(PAD + TRAVEL * f.knob + inset))
                 .size(size_px(knob))
                 .rounded_full()
-                .bg(white)
+                .bg(gpui_kit::white())
                 .shadow(vec![BoxShadow {
                     color: p.knob_shadow,
                     offset: point(px(0.), px(1.)),

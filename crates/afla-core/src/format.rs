@@ -1,5 +1,7 @@
 //! Human-readable formatting with Italian conventions (decimal comma).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// Formats a byte count with binary units: "812 MB", "11,4 GB".
 pub fn bytes(value: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -35,6 +37,26 @@ pub fn percent(value: f32) -> String {
         format!("{}%", decimal(value as f64, 1))
     } else {
         format!("{:.0}%", value)
+    }
+}
+
+/// Whether temperatures are written in Fahrenheit (Settings › Monitoring).
+static FAHRENHEIT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_fahrenheit(on: bool) {
+    FAHRENHEIT.store(on, Ordering::Relaxed);
+}
+
+/// Formats a temperature given in Celsius, in the user's unit: "71 °C".
+pub fn temperature(celsius: f64) -> String {
+    temperature_in(celsius, FAHRENHEIT.load(Ordering::Relaxed))
+}
+
+fn temperature_in(celsius: f64, fahrenheit: bool) -> String {
+    if fahrenheit {
+        format!("{:.0} °F", celsius * 1.8 + 32.)
+    } else {
+        format!("{celsius:.0} °C")
     }
 }
 
@@ -109,6 +131,13 @@ mod tests {
     fn percent_keeps_one_decimal_below_ten() {
         assert_eq!(percent(0.42), "0,4%");
         assert_eq!(percent(23.4), "23%");
+    }
+
+    #[test]
+    fn temperatures_follow_the_unit() {
+        assert_eq!(temperature_in(71.4, false), "71 °C");
+        assert_eq!(temperature_in(100., true), "212 °F");
+        assert_eq!(temperature_in(-40., true), "-40 °F");
     }
 
     #[test]

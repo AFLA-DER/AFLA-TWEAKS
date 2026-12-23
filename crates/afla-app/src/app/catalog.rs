@@ -592,10 +592,14 @@ fn palette_colors() -> Vec<(&'static str, Pick)> {
         ("text", |p| p.text),
         ("muted", |p| p.muted),
         ("dim", |p| p.dim),
-        ("red", |p| p.red),
-        ("red_text", |p| p.red_text),
-        ("red_fill", |p| p.red_fill),
-        ("red_hover", |p| p.red_hover),
+        ("brand", |p| p.brand),
+        ("accent", |p| p.accent),
+        ("accent_text", |p| p.accent_text),
+        ("accent_fill", |p| p.accent_fill),
+        ("accent_hover", |p| p.accent_hover),
+        ("on_accent", |p| p.on_accent),
+        ("danger", |p| p.danger),
+        ("danger_text", |p| p.danger_text),
         ("green", |p| p.green),
         ("green_text", |p| p.green_text),
         ("risk[0] safe", |p| p.risk[0]),
@@ -784,7 +788,7 @@ fn shapes(
             .size(px(radius * 2.))
             .rounded_full()
             .border_1()
-            .border_color(p.red.opacity(0.8))
+            .border_color(p.accent.opacity(0.8))
     };
     let radii = [
         ("R_PANEL", R_PANEL, 220., 110.),
@@ -854,7 +858,7 @@ fn shapes(
         .children([40., 64.].map(|side| {
             v_flex()
                 .gap_2()
-                .child(icon_badge(IconName::Zap, p.red, side, p))
+                .child(icon_badge(IconName::Zap, p.accent, side, p))
                 .child(code(
                     format!(
                         "icon_badge {side} px · {} {} px",
@@ -1168,8 +1172,8 @@ fn shapes(
             "Fill",
             GlowKind::Fill,
             Rest {
-                bg: p.red_fill,
-                border: p.red_fill,
+                bg: p.accent_fill,
+                border: p.accent_fill,
                 shadow: Vec::new(),
             },
         ),
@@ -1705,7 +1709,7 @@ fn components(
             .child(
                 Icon::new(IconName::Palette)
                     .size(size_px(18.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(
                 div()
@@ -1753,14 +1757,14 @@ fn components(
     let bars = v_flex()
         .gap_3()
         .w(size_px(320.))
-        .child(usage_bar(35., p.red, 6., p))
+        .child(usage_bar(35., p.accent, 6., p))
         .child(usage_bar(70., p.green, 6., p))
-        .child(usage_bar(95., p.red, 10., p));
+        .child(usage_bar(95., p.accent, 10., p));
     let rows = v_flex()
         .w(size_px(520.))
         .child(
             list_row(p)
-                .child(icon_badge(IconName::Zap, p.red, 36., p))
+                .child(icon_badge(IconName::Zap, p.accent, 36., p))
                 .child(row_text(tr.catalog_reveal, tr.catalog_sample, p)),
         )
         .child(list_row(p).child(app_icon(None, 36., p)).child(row_text(
@@ -1770,7 +1774,7 @@ fn components(
         )));
     let icon_badges = h_flex()
         .gap_3()
-        .child(icon_badge(IconName::Zap, p.red, 40., p))
+        .child(icon_badge(IconName::Zap, p.accent, 40., p))
         .child(icon_badge(IconName::CircleCheck, p.green, 40., p))
         .children(
             p.risk
@@ -2359,7 +2363,7 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
             .child(
                 Icon::new(IconName::Search)
                     .size(size_px(15.))
-                    .text_color(p.red),
+                    .text_color(p.accent),
             )
             .child(
                 div()
@@ -2467,7 +2471,7 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
             0.
         };
         let row = list_row(p)
-            .child(icon_badge(IconName::Bell, p.red, 28., p))
+            .child(icon_badge(IconName::Bell, p.accent, 28., p))
             .child(row_text(
                 tr.catalog_row.replace("{n}", &(index + 1).to_string()),
                 "12:00",
@@ -3245,7 +3249,7 @@ fn corner_details(tr: &'static Tr, p: &Palette) -> Div {
                 .top(px(top - side / 2.))
                 .size(px(side))
                 .rounded_full()
-                .bg(p.red)
+                .bg(p.accent)
         };
         let drawing = div()
             .relative()
@@ -3267,8 +3271,8 @@ fn corner_details(tr: &'static Tr, p: &Palette) -> Div {
             .child(line(4., pad, size - 4., 1., p.muted))
             .child(line(pad, 4., 1., size - 4., p.muted))
             // The radius, from the center to the two ends of the curve.
-            .child(line(pad, pad + r, r, 1., p.red))
-            .child(line(pad + r, pad, 1., r, p.red))
+            .child(line(pad, pad + r, r, 1., p.accent))
+            .child(line(pad + r, pad, 1., r, p.accent))
             .child(dot(pad + r, pad + r, 7.))
             .child(dot(pad + r, pad, 5.))
             .child(dot(pad, pad + r, 5.));
@@ -3351,16 +3355,16 @@ fn contrast_roles(tr: &'static Tr, p: &Palette) -> AnyElement {
         .all()
         .into_iter()
         .min_by(|a, b| contrast(*a, p.surface).total_cmp(&contrast(*b, p.surface)))
-        .unwrap_or(p.red);
+        .unwrap_or(p.accent);
     // (foreground, background, minimum): text 4.5:1, lines and icons 3:1.
     let pairs = [
         (p.text, p.surface, 4.5),
         (p.muted, p.surface, 4.5),
         (p.dim, p.surface, 4.5),
-        (gpui_kit::white(), p.red_fill, 4.5),
-        (p.red_text, p.surface, 4.5),
+        (p.on_accent, p.accent_fill, 4.5),
+        (p.accent_text, p.surface, 4.5),
         (p.green_text, p.surface, 4.5),
-        (p.red, p.surface, 3.),
+        (p.accent, p.surface, 3.),
         (weakest_line, p.surface, 3.),
     ];
     let cell = |width: f32| div().w(size_px(width)).flex_shrink_0();
@@ -3439,7 +3443,7 @@ fn contrast_roles(tr: &'static Tr, p: &Palette) -> AnyElement {
         .child(v_flex().child(head).children(rows))
         .child(eyebrow(tr.catalog_meanings_title, p))
         .child(hue_row(
-            vec![p.red_fill, p.series.cpu, p.risk[3], p.red_text],
+            vec![p.accent_fill, p.series.cpu, p.risk[3], p.accent_text],
             tr.catalog_meanings[0],
         ))
         .child(hue_row(
@@ -3749,12 +3753,13 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 14] = [
+        const NOT_COMPONENTS: [&str; 15] = [
             // The clickable `sort_title`, which the catalog shows, and the frame
             // of a long list.
             "sort_button",
             "fast_list",
             "pressed",
+            "row_height",
             // Drawn by tweak_card_view, which the catalog shows.
             "switch_over",
             "at_base_size",

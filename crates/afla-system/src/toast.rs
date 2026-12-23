@@ -11,9 +11,15 @@
 pub const APP_ID: &str = "AFLA.Tweaks";
 
 /// Shows a notification with a title and a line of text. `icon`: a PNG shown
-/// with the app's name (registered with the name, once).
-pub fn show(title: &str, text: &str, icon: Option<&std::path::Path>) -> Result<(), String> {
-    imp::show(title, text, icon)
+/// with the app's name (registered with the name, once). `sound`: with
+/// Windows' own sound.
+pub fn show(
+    title: &str,
+    text: &str,
+    icon: Option<&std::path::Path>,
+    sound: bool,
+) -> Result<(), String> {
+    imp::show(title, text, icon, sound)
 }
 
 fn xml_escape(text: &str) -> String {
@@ -24,12 +30,17 @@ fn xml_escape(text: &str) -> String {
 }
 
 /// The notification's content, as Windows takes it.
-fn toast_xml(title: &str, text: &str) -> String {
+fn toast_xml(title: &str, text: &str, sound: bool) -> String {
     format!(
         "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
-         </binding></visual></toast>",
+         </binding></visual>{}</toast>",
         xml_escape(title),
-        xml_escape(text)
+        xml_escape(text),
+        if sound {
+            ""
+        } else {
+            "<audio silent=\"true\"/>"
+        }
     )
 }
 
@@ -66,7 +77,7 @@ mod imp {
         }
     }
 
-    pub fn show(title: &str, text: &str, icon: Option<&Path>) -> Result<(), String> {
+    pub fn show(title: &str, text: &str, icon: Option<&Path>, sound: bool) -> Result<(), String> {
         set_value("DisplayName", "AFLA TWEAKS")?;
         if let Some(icon) = icon {
             set_value("IconUri", &icon.display().to_string())?;
@@ -78,7 +89,7 @@ mod imp {
         }
         let document = XmlDocument::new().map_err(|error| error.message())?;
         document
-            .LoadXml(&HSTRING::from(toast_xml(title, text)))
+            .LoadXml(&HSTRING::from(toast_xml(title, text, sound)))
             .map_err(|error| error.message())?;
         let toast = ToastNotification::CreateToastNotification(&document)
             .map_err(|error| error.message())?;
@@ -90,7 +101,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn show(_: &str, _: &str, _: Option<&std::path::Path>) -> Result<(), String> {
+    pub fn show(_: &str, _: &str, _: Option<&std::path::Path>, _: bool) -> Result<(), String> {
         Err("Windows only".to_string())
     }
 }
@@ -101,7 +112,9 @@ mod tests {
 
     #[test]
     fn the_content_is_escaped() {
-        let xml = toast_xml("Tra 30 minuti", "Firefox & <VLC>");
+        let xml = toast_xml("Tra 30 minuti", "Firefox & <VLC>", true);
+        assert!(!xml.contains("silent"));
+        assert!(toast_xml("a", "b", false).contains("<audio silent=\"true\"/></toast>"));
         assert!(xml.contains("<text>Tra 30 minuti</text>"));
         assert!(xml.contains("<text>Firefox &amp; &lt;VLC&gt;</text>"));
     }
@@ -116,6 +129,7 @@ mod tests {
             "AFLA TWEAKS · prova",
             "Se leggi questa notifica, le notifiche di Windows funzionano.",
             None,
+            true,
         )
         .unwrap();
     }

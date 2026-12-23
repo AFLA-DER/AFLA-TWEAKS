@@ -73,7 +73,7 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         if app.backup_edit == Some(BackupEdit::Rename(backup.path.clone())) {
             list = list.child(
                 list_row(&p)
-                    .child(icon_badge(IconName::Pencil, p.red, 36., &p))
+                    .child(icon_badge(IconName::Pencil, p.accent, 36., &p))
                     .child(
                         v_flex()
                             .flex_1()
@@ -171,7 +171,7 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         // Date and time always show, whatever the name.
         list = list.child(
             list_row(&p)
-                .child(icon_badge(IconName::DatabaseBackup, p.red, 36., &p))
+                .child(icon_badge(IconName::DatabaseBackup, p.accent, 36., &p))
                 .child(row_text(
                     title,
                     format!(
@@ -253,7 +253,7 @@ fn text_field(app: &AflaApp, p: &Palette) -> Div {
         .rounded(px(R_CONTROL))
         .bg(p.background)
         .border_1()
-        .border_color(p.red)
+        .border_color(p.accent)
         .child(
             div()
                 .flex_1()
@@ -329,7 +329,7 @@ fn delete_first_box(
         .rounded(px(R_CONTROL))
         .bg(p.background)
         .border_1()
-        .border_color(p.red.opacity(0.55))
+        .border_color(p.danger.opacity(0.55))
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -388,7 +388,7 @@ pub fn offer_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::DatabaseBackup, p.red, 40., &p))
+                .child(icon_badge(IconName::DatabaseBackup, p.accent, 40., &p))
                 .child(section_title(tr.backup_offer_title)),
         )
         .child(body_text(tr.backup_offer_text, &p))

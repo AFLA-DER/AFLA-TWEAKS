@@ -236,7 +236,7 @@ fn row(
     }][at];
     let color = match download.state {
         DownloadState::Done => p.green_text,
-        DownloadState::Failed => p.red_text,
+        DownloadState::Failed => p.danger_text,
         _ => p.muted,
     };
     let percent = download.progress.clamp(0., 1.) * 100.;
@@ -268,7 +268,7 @@ fn row(
                         .child(format!("{kind} · {}", download.detail(tr))),
                 )
                 .when(running, |column| {
-                    column.child(usage_bar(percent, p.red, 5., p))
+                    column.child(usage_bar(percent, p.accent, 5., p))
                 }),
         )
         .when(running, |row| {

@@ -726,7 +726,7 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(icon_badge(icon, p.red, 36., &p))
+                        .child(icon_badge(icon, p.accent, 36., &p))
                         .child(
                             div()
                                 .flex_1()
@@ -963,7 +963,7 @@ pub fn dialog(
         h_flex()
             .gap_3()
             .items_center()
-            .child(icon_badge(icon, p.red, 40., &p))
+            .child(icon_badge(icon, p.accent, 40., &p))
             .child(section_title(title).flex_1().min_w_0())
             .child(icon_button(
                 "power-close",

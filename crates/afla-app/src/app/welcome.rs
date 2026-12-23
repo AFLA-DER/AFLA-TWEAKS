@@ -205,7 +205,7 @@ impl AflaApp {
                 .children(WelcomeStep::ALL.into_iter().map(|other| {
                     div().flex_1().h(size_px(4.)).rounded_full().bg(
                         if other.index() <= step.index() {
-                            p.red
+                            p.accent
                         } else {
                             p.track
                         },
@@ -641,7 +641,7 @@ fn update_choice(
         }))
         .child(icon_badge(
             icon,
-            if selected { p.red } else { p.dim },
+            if selected { p.accent } else { p.dim },
             40.,
             &p,
         ))
@@ -674,12 +674,12 @@ fn radio(selected: bool, p: &Palette) -> Div {
         .size(size_px(20.))
         .rounded_full()
         .border_2()
-        .border_color(if selected { p.red } else { p.border_strong })
+        .border_color(if selected { p.accent } else { p.border_strong })
         .flex()
         .items_center()
         .justify_center()
         .when(selected, |mark| {
-            mark.child(div().size(size_px(10.)).rounded_full().bg(p.red))
+            mark.child(div().size(size_px(10.)).rounded_full().bg(p.accent))
         })
 }
 
@@ -723,14 +723,14 @@ fn backup_step(done: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) 
         .rounded(px(R_TILE))
         .bg(p
             .surface
-            .blend(p.red.opacity(if p.is_dark { 0.08 } else { 0.04 })))
+            .blend(p.accent_wash(if p.is_dark { 0.08 } else { 0.04 })))
         .border_1()
-        .border_color(p.red.opacity(0.55))
+        .border_color(p.accent.opacity(0.55))
         .child(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::ShieldCheck, p.red, 40., &p))
+                .child(icon_badge(IconName::ShieldCheck, p.accent, 40., &p))
                 .child(
                     div()
                         .text_sm()
@@ -760,9 +760,9 @@ fn community_step(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
                         .flex_shrink_0()
                         .size(size_px(56.))
                         .rounded_full()
-                        .bg(p.red.opacity(if p.is_dark { 0.16 } else { 0.10 }))
+                        .bg(p.accent_wash(if p.is_dark { 0.16 } else { 0.10 }))
                         .border_1()
-                        .border_color(p.red.opacity(0.4))
+                        .border_color(p.accent.opacity(0.4))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -770,7 +770,7 @@ fn community_step(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
                             svg()
                                 .path(DISCORD_ICON)
                                 .size(size_px(26.))
-                                .text_color(p.red),
+                                .text_color(p.accent),
                         ),
                 )
                 .child(

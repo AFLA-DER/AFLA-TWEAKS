@@ -72,7 +72,7 @@ pub fn dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::FileText, p.red, 40., &p))
+                .child(icon_badge(IconName::FileText, p.accent, 40., &p))
                 .child(section_title(tr.inst_legal_title)),
         )
         .child(body_text(tr.legal_again, &p).text_color(p.text))

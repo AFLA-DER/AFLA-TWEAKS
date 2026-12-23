@@ -11,7 +11,10 @@ use std::rc::Rc;
 
 use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
+use afla_core::backup::BackupError;
+use afla_core::log::LogTag;
 use afla_core::settings::{ExplainLevel, Language, Settings, UiMode, ViewLayout};
+use afla_core::tweak_file::{self, ImportPlan, TweakList};
 use afla_core::tweaks::{
     Effect, RegKind, Risk, TweakCategory, TweakFilter, TweakId, TweakJournal, catalog, powershell,
     reg_file,
@@ -25,7 +28,7 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::assets::halo_path;
-use crate::i18n::Tr;
+use crate::i18n::{Both, Tr, settings as texts};
 use crate::motion::{
     OPT_LEVEL_MS, OPT_LEVEL_STAGGER_MS, OPT_RISE, OPT_RISE_MS, OPT_STAGGER_MAX, OPT_STAGGER_MS,
     OPT_SWEEP_MS, OPT_SWEEP_STEP_MS, ease_out,
@@ -33,6 +36,7 @@ use crate::motion::{
 use crate::pages::Page;
 use crate::settings_store::{self, notice, tweak_journal};
 use crate::switch::{Toggle, switch_over};
+use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, MONO, R_CONTROL, R_PANEL, R_TILE, Rest, Ui, body_text, button, card,
     eyebrow, flash_card, floating_panel, glow, glow_shadow, icon_badge, icon_button, id2,
@@ -467,6 +471,8 @@ pub struct OptimizeState {
     /// The optimization a search result goes to: the next drawing scrolls
     /// once to its section, then forgets it.
     pub scroll_to: Option<TweakId>,
+    /// The file being imported: what it would turn on.
+    import: Option<ImportPlan>,
     /// The list of the "apply in one go" confirmation.
     pub bulk_scroll: ScrollHandle,
     /// When Windows started and the user signed in, in Unix seconds.
@@ -487,6 +493,18 @@ impl Default for OptimizeState {
             reboot_confirm: dialog == Some("reboot"),
             restore_confirm: dialog == Some("restore"),
             bulk_confirm: dialog == Some("bulk"),
+            // Every optimization there is, as if a file named them all.
+            import: (dialog == Some("import")).then(|| ImportPlan {
+                apply: TweakId::ALL
+                    .into_iter()
+                    .take(12)
+                    .chain(ONE_BY_ONE)
+                    .collect(),
+                on: 3,
+                pro: vec![TweakId::ALL[20]],
+                absent: vec![TweakId::OfficeTelemetry],
+                unknown: 1,
+            }),
             include_manual: false,
             bulk_after_offer: None,
             sweep: None,
@@ -507,6 +525,7 @@ impl OptimizeState {
             self.reboot_confirm = false;
         } else if self.restore_confirm {
             self.restore_confirm = false;
+        } else if self.import.take().is_some() {
         } else if self.bulk_confirm {
             self.bulk_confirm = false;
         } else if self.detail.is_some() {
@@ -726,6 +745,7 @@ fn tweak_toggle(id: TweakId, on: bool) -> Toggle {
 /// "Apply in one go", after the original backup offer if it is still open.
 fn apply_in_one_go(app: &mut AflaApp, ids: Vec<TweakId>, cx: &mut Context<AflaApp>) {
     app.optimize.bulk_confirm = false;
+    app.optimize.import = None;
     let Some(&first) = ids.first() else {
         return;
     };
@@ -864,7 +884,14 @@ pub fn render(
                 .items_end()
                 .gap_4()
                 .child(page_header(title, subtitle, &p))
-                .children(restore_all),
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(export_button(ui, tr.at(), cx))
+                        .child(import_button(ui, tr.at(), cx))
+                        .children(restore_all),
+                ),
         )
         .child(notice_banner(notice(cx), &p))
         .child(apply_panel(app, &every, &journal, s, tr, ui, cx));
@@ -936,7 +963,7 @@ pub fn render(
             .child(
                 Icon::new(category_icon(TweakCategory::ALL[section]))
                     .size(size_px(15.))
-                    .text_color(p.red_text),
+                    .text_color(p.accent_text),
             )
             .child(eyebrow(name, &p))
             .child(
@@ -1112,7 +1139,7 @@ fn apply_panel(
                 .child(
                     Icon::new(IconName::Zap)
                         .size(size_px(17.))
-                        .text_color(p.red_text),
+                        .text_color(p.accent_text),
                 )
                 .child(
                     div()
@@ -1442,8 +1469,8 @@ fn sticky_bar(
         .child(counter(
             "opt-count-afla",
             by_afla,
-            p.red,
-            p.red_text,
+            p.accent,
+            p.accent_text,
             tr.opt_count_afla,
         ))
         .child(counter(
@@ -1632,7 +1659,7 @@ fn view_toggle(
             Icon::new(icon)
                 .size(size_px(16.))
                 .text_color(if on || ui.hover.is(key) {
-                    p.red
+                    p.accent
                 } else {
                     p.muted
                 }),
@@ -1724,18 +1751,18 @@ pub fn tweak_card_view(
         .rounded(px(R_TILE))
         .border_1()
         .bg(if on {
-            tint(p.surface, p.red, 0.12)
+            tint(p.surface, p.accent, 0.12)
         } else {
             p.raised
         })
         .border_color(if on {
-            p.red.opacity(0.35)
+            p.accent.opacity(0.35)
         } else {
             p.border_strong
         })
         .when(on, |icon| {
             icon.shadow(vec![glow_shadow(
-                p.red.opacity(0.45 * p.glow_factor),
+                p.accent.opacity(0.45 * p.glow_factor),
                 18.,
                 false,
             )])
@@ -1743,7 +1770,7 @@ pub fn tweak_card_view(
         .child(
             Icon::new(tweak_icon(id))
                 .size(size_px(icon_size))
-                .text_color(if on { p.red_text } else { p.muted }),
+                .text_color(if on { p.accent_text } else { p.muted }),
         );
 
     // Name and explanation, cut where the view has no room: then whole in a tooltip.
@@ -1803,7 +1830,7 @@ pub fn tweak_card_view(
             UiMode::Base => tr.opt_state_unknown.to_string(),
             UiMode::Pro => format!("{} {error}", tr.operation_failed),
         };
-        words = words.child(div().text_xs().text_color(p.red_text).child(message));
+        words = words.child(div().text_xs().text_color(p.danger_text).child(message));
     }
     let key_line =
         (shows_writes(s) && layout == ViewLayout::List).then(|| key_line(id, on, &key, &p, cx));
@@ -2029,7 +2056,7 @@ pub(crate) fn sweep_light(
     if !m.full() {
         return None;
     }
-    let red = p.red;
+    let red = p.accent;
     let half = |from: f32, to: f32| {
         div().w(relative(0.5)).h_full().bg(linear_gradient(
             90.,
@@ -2109,8 +2136,8 @@ fn badges(
         list.push((
             "afla",
             IconName::BadgeCheck,
-            p.red_text,
-            p.red_text,
+            p.accent_text,
+            p.accent_text,
             tr.opt_by_afla,
             true,
         ));
@@ -2234,7 +2261,7 @@ fn key_line(
                 div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .text_color(p.red_text)
+                    .text_color(p.accent_text)
                     .child(format!("→ {}", value_text(&op.on))),
             )
         })
@@ -2261,7 +2288,7 @@ pub fn dialog(
     if app.optimize.restore_confirm {
         return Some(restore_dialog(ui, tr, cx));
     }
-    if app.optimize.bulk_confirm {
+    if app.optimize.bulk_confirm || app.optimize.import.is_some() {
         return Some(bulk_dialog(app, ui, tr, s, cx));
     }
     let id = app.optimize.detail?;
@@ -2341,7 +2368,7 @@ fn restore_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyEle
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Undo2, p.red, 40., &p))
+                .child(icon_badge(IconName::Undo2, p.accent, 40., &p))
                 .child(section_title(tr.opt_restore_title)),
         )
         .child(body_text(tr.opt_restore_text, &p))
@@ -2390,12 +2417,25 @@ fn bulk_dialog(
 ) -> AnyElement {
     let p = ui.p;
     let m = ui.m;
-    let journal = tweak_journal(cx);
-    let rows = rows(app, &journal, s.mode);
-    let level = s.optimize.apply_level_in(s.mode);
-    let (ids, _) = candidates(&rows, &journal, level, app.optimize.include_manual);
+    let import = app.optimize.import.as_ref();
+    let ids = match import {
+        Some(plan) => plan.apply.clone(),
+        None => {
+            let journal = tweak_journal(cx);
+            let rows = rows(app, &journal, s.mode);
+            let level = s.optimize.apply_level_in(s.mode);
+            candidates(&rows, &journal, level, app.optimize.include_manual).0
+        }
+    };
+    let at = s.language as usize;
+    let (title, text) = match import {
+        Some(_) => (texts::TWEAK_ASK[at], texts::TWEAK_ASK_TEXT[at]),
+        None => (tr.opt_bulk_title, tr.opt_bulk_confirm),
+    };
+    let notes = import.map(|plan| import_notes(plan, s, &p));
     let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
         this.optimize.bulk_confirm = false;
+        this.optimize.import = None;
         cx.notify();
     };
     let chips = ids.iter().enumerate().map(|(turn, &id)| {
@@ -2440,10 +2480,10 @@ fn bulk_dialog(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Zap, p.red, 40., &p))
-                .child(section_title(tr.opt_bulk_title)),
+                .child(icon_badge(IconName::Zap, p.accent, 40., &p))
+                .child(section_title(title)),
         )
-        .child(body_text(tr.opt_bulk_confirm, &p))
+        .child(body_text(text, &p))
         // Seven rows of chips at most, then the list scrolls with its rail.
         .child(
             div().max_h(size_px(BULK_LIST_HEIGHT)).child(scroll_frame(
@@ -2457,6 +2497,7 @@ fn bulk_dialog(
                 &app.optimize.bulk_scroll,
             )),
         )
+        .children(notes)
         .child(
             h_flex()
                 .flex_wrap()
@@ -2488,6 +2529,171 @@ fn bulk_dialog(
         panel,
         cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx)),
     )
+}
+
+/// What of the file needs a second look, and what stays out.
+fn import_notes(plan: &ImportPlan, s: Settings, p: &Palette) -> Div {
+    let at = s.language as usize;
+    let names = |ids: &[TweakId]| {
+        ids.iter()
+            .map(|&id| tweak_text(id, s.language).0)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let careful: Vec<TweakId> = plan
+        .apply
+        .iter()
+        .copied()
+        .filter(|id| ONE_BY_ONE.contains(id))
+        .collect();
+    let mut notes = v_flex().gap_1().text_xs().text_color(p.muted);
+    if !careful.is_empty() {
+        notes = notes.child(
+            div()
+                .pb_1()
+                .text_sm()
+                .text_color(p.text)
+                .child(texts::TWEAK_ASK_CAREFUL[at].replace("{names}", &names(&careful))),
+        );
+    }
+    let count = |text: Both, count: usize| {
+        (count > 0).then(|| text[at].replace("{count}", &count.to_string()))
+    };
+    let list = |text: Both, ids: &[TweakId]| {
+        (!ids.is_empty()).then(|| text[at].replace("{names}", &names(ids)))
+    };
+    notes.children(
+        [
+            count(texts::TWEAK_SKIP_ON, plan.on),
+            list(texts::TWEAK_SKIP_PRO, &plan.pro),
+            list(texts::TWEAK_SKIP_ABSENT, &plan.absent),
+            count(texts::TWEAK_SKIP_UNKNOWN, plan.unknown),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|note| div().child(note)),
+    )
+}
+
+/// "Export optimizations": a file with every optimization that is on in this
+/// PC, whoever turned it on.
+pub fn export_button(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    button(
+        "tweaks-export",
+        texts::TWEAK_EXPORT[at],
+        Some(IconName::Upload),
+        ButtonKind::Secondary,
+        cx.listener(move |_, _: &ClickEvent, _, cx| export(at, cx)),
+        ui,
+        cx,
+    )
+}
+
+/// "Import optimizations": reads such a file, shows what it would turn on and
+/// turns it all on after a yes.
+pub fn import_button(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    button(
+        "tweaks-import",
+        texts::TWEAK_IMPORT[at],
+        Some(IconName::Download),
+        ButtonKind::Secondary,
+        cx.listener(move |_, _: &ClickEvent, _, cx| import(at, cx)),
+        ui,
+        cx,
+    )
+}
+
+fn export(at: usize, cx: &mut Context<AflaApp>) {
+    let on: Vec<TweakId> = TweakId::ALL
+        .into_iter()
+        .filter(|&id| afla_system::tweaks::is_applied(id) == Ok(true))
+        .collect();
+    if on.is_empty() {
+        settings_store::set_notice(cx, texts::TWEAK_NONE[at], true);
+        return;
+    }
+    let name = format!(
+        "AFLA-TWEAKS-tweak-{}.json",
+        chrono::Local::now().format("%Y%m%d")
+    );
+    let receiver = cx.prompt_for_new_path(&settings_store::documents_dir(), Some(&name));
+    cx.spawn(async move |_, cx| {
+        let Ok(Ok(Some(path))) = receiver.await else {
+            return;
+        };
+        let text = tweak_file::to_json(&on, env!("CARGO_PKG_VERSION"), settings_store::now_unix());
+        cx.update(|cx| match settings_store::write(&path, &text) {
+            Ok(()) => settings_store::set_notice_in(
+                cx,
+                LogTag::Backup,
+                texts::TWEAK_EXPORTED[at]
+                    .replace("{count}", &on.len().to_string())
+                    .replace("{path}", &path.display().to_string()),
+                true,
+            ),
+            Err(error) => settings_store::set_failure_in(cx, LogTag::Backup, error),
+        });
+    })
+    .detach();
+}
+
+fn import(at: usize, cx: &mut Context<AflaApp>) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some(texts::TWEAK_IMPORT[at].into()),
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(paths))) = receiver.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        let _ = this.update(cx, |app, cx| {
+            let tr = crate::i18n::tr(cx);
+            let refused = match read_list(&path) {
+                Ok(Ok(list)) => {
+                    let pro = settings_store::settings(cx).mode == UiMode::Pro;
+                    let plan = ImportPlan::new(
+                        &list,
+                        pro,
+                        afla_system::tweaks::is_applied,
+                        afla_system::tweaks::on_this_pc,
+                    );
+                    if !plan.apply.is_empty() || !plan.pro.is_empty() {
+                        app.optimize.import = Some(plan);
+                        cx.notify();
+                        return;
+                    }
+                    settings_store::set_notice(cx, texts::TWEAK_ALL_ON[at], true);
+                    return;
+                }
+                Ok(Err(BackupError::TooNew)) => tr.backup_too_new.to_string(),
+                Ok(Err(BackupError::NotABackup)) => texts::TWEAK_NOT_A_LIST[at].to_string(),
+                Err(error) => error.to_string(),
+            };
+            settings_store::set_notice(cx, refused, false);
+        });
+    })
+    .detach();
+}
+
+fn read_list(path: &std::path::Path) -> std::io::Result<Result<TweakList, BackupError>> {
+    use std::io::Read as _;
+    // One byte more than allowed: a bigger file is not one of these lists,
+    // and is never read whole.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(tweak_file::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > tweak_file::MAX_BYTES {
+        return Ok(Err(BackupError::NotABackup));
+    }
+    Ok(String::from_utf8(bytes)
+        .map_err(|_| BackupError::NotABackup)
+        .and_then(|text| tweak_file::from_json(&text)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2526,7 +2732,7 @@ fn detail_dialog(
     // Its state: on by the app (red), already on (green), put back by Windows
     // (amber) or off.
     let chip = match &row.state {
-        Ok(true) if by_afla => Some((tr.opt_by_afla, p.red_text)),
+        Ok(true) if by_afla => Some((tr.opt_by_afla, p.accent_text)),
         Ok(true) => Some((tr.opt_state_on, p.green_text)),
         Ok(false) if by_afla => Some((tr.opt_reverted, amber)),
         Ok(false) => Some((tr.opt_state_off, p.muted)),
@@ -2580,18 +2786,18 @@ fn detail_dialog(
         .rounded(size_px(18.))
         .border_1()
         .bg(if on {
-            tint(p.surface, p.red, 0.13)
+            tint(p.surface, p.accent, 0.13)
         } else {
             p.raised
         })
         .border_color(if on {
-            p.red.opacity(0.45)
+            p.accent.opacity(0.45)
         } else {
             p.border_strong
         })
         .when(on, |icon| {
             icon.shadow(vec![glow_shadow(
-                p.red.opacity(0.4 * p.glow_factor),
+                p.accent.opacity(0.4 * p.glow_factor),
                 40.,
                 false,
             )])
@@ -2599,7 +2805,7 @@ fn detail_dialog(
         .child(
             Icon::new(tweak_icon(id))
                 .size(size_px(30.))
-                .text_color(if on { p.red_text } else { p.muted }),
+                .text_color(if on { p.accent_text } else { p.muted }),
         );
     let head = h_flex()
         .gap(size_px(18.))
@@ -2668,7 +2874,7 @@ fn detail_dialog(
                 tr.opt_by_nobody
             },
             IconName::BadgeCheck,
-            if on && by_afla { p.red_text } else { p.dim },
+            if on && by_afla { p.accent_text } else { p.dim },
         ));
     } else {
         facts.push((
@@ -2895,7 +3101,7 @@ fn writes_block(
                         )
                         .child(
                             div()
-                                .text_color(p.red_text)
+                                .text_color(p.accent_text)
                                 .child(format!("→ {}", value_text(&op.on))),
                         ),
                 )

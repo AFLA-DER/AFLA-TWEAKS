@@ -40,6 +40,7 @@ mod search;
 mod selftest;
 mod services_page;
 mod settings_page;
+mod settings_sections;
 mod settings_store;
 mod smooth_scroll;
 mod startup_page;

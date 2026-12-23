@@ -505,7 +505,7 @@ pub fn overlay(
         .flex_shrink_0()
         .gap_3()
         .items_center()
-        .child(icon_badge(IconName::Sparkles, p.red, 36., &p))
+        .child(icon_badge(IconName::Sparkles, p.accent, 36., &p))
         .child(
             div()
                 .flex_1()
@@ -691,8 +691,8 @@ fn change_list(index: usize, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                     .py_0p5()
                     .rounded(px(R_CONTROL))
                     .border_1()
-                    .border_color(p.red)
-                    .text_color(p.red_text)
+                    .border_color(p.accent)
+                    .text_color(p.accent_text)
                     .font_family(MONO)
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
@@ -853,7 +853,7 @@ fn detail(
                 .pt_2()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
-                .text_color(p.red_text)
+                .text_color(p.accent_text)
                 .child(eyebrow.to_uppercase()),
         )
         .child(

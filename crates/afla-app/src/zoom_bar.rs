@@ -305,7 +305,7 @@ pub fn field(
             .rounded(px(4.))
             .cursor_pointer()
             .text_color(p.muted)
-            .hover(|arrow| arrow.text_color(p.red).bg(p.raised))
+            .hover(|arrow| arrow.text_color(p.accent).bg(p.raised))
             .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(if up {
                     tr.zoom_in

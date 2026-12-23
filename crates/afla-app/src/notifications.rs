@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::i18n::Tr;
 use crate::motion::{Motion, ease_out};
-use crate::settings_store::{data_dir, now_unix, read, write};
+use crate::settings_store::{data_dir, now_unix, read, settings, write};
 use crate::widgets::size_px;
 
 /// A lasting problem (little disk space) is notified again only after this long.
@@ -182,7 +182,9 @@ pub fn leaving_row(row: AnyElement, gone: f32) -> AnyElement {
 /// The Windows drive is low on space: notified at most once a day.
 /// At startup: no backup yet, or the newest is old. Once a day at most.
 pub fn report_backup_due(cx: &mut App, newest_unix: Option<u64>) {
-    if let Some(days) = afla_core::backup::backup_overdue(newest_unix, now_unix()) {
+    if settings(cx).notify.backup
+        && let Some(days) = afla_core::backup::backup_overdue(newest_unix, now_unix())
+    {
         update(cx, |list| {
             list.push_unless_recent(
                 NotificationKind::BackupDue { days },
@@ -243,6 +245,9 @@ pub fn report_profile(cx: &mut App, problem: Option<ProfileProblem>) {
 }
 
 pub fn report_low_disk(cx: &mut App, drive: String, free_bytes: u64) {
+    if !settings(cx).notify.disk_space {
+        return;
+    }
     update(cx, |list| {
         list.push_unless_recent(
             NotificationKind::LowDiskSpace { drive, free_bytes },
@@ -254,6 +259,9 @@ pub fn report_low_disk(cx: &mut App, drive: String, free_bytes: u64) {
 
 /// The scheduled check found updates for `count` programs.
 pub fn report_program_updates(cx: &mut App, count: u32) {
+    if !settings(cx).notify.programs {
+        return;
+    }
     update(cx, |list| {
         list.push(NotificationKind::ProgramUpdates { count }, now_unix());
     });
@@ -268,6 +276,10 @@ pub fn report_programs_finished(
     done: Vec<String>,
     failed: Vec<String>,
 ) {
+    // One that failed is always said.
+    if !settings(cx).notify.programs && failed.is_empty() {
+        return;
+    }
     let kind = NotificationKind::ProgramsFinished {
         action,
         done,

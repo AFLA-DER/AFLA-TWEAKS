@@ -78,6 +78,10 @@ pub struct DriversState {
 }
 
 impl DriversState {
+    pub fn busy(&self) -> bool {
+        self.work.is_some()
+    }
+
     /// False when nothing was open.
     pub fn close_dialog(&mut self) -> bool {
         self.ask.take().is_some()
@@ -369,7 +373,7 @@ pub fn render(
         _ => None,
     };
     let ended = state.ended.clone().map(|(text, well)| {
-        let color = if well { p.green_text } else { p.red_text };
+        let color = if well { p.green_text } else { p.danger_text };
         div().text_sm().text_color(color).child(text)
     });
     let cards: Vec<AnyElement> = state
@@ -384,7 +388,7 @@ pub fn render(
                 .flex_wrap()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Cpu, p.red, 40., &p))
+                .child(icon_badge(IconName::Cpu, p.accent, 40., &p))
                 .child(
                     div()
                         .flex_1()
@@ -438,7 +442,7 @@ fn graphics_card(
             (texts.newest.to_string(), p.green_text)
         }),
         Some(Ok(None)) if nvidia => Some((texts.unknown_card.to_string(), p.muted)),
-        Some(Err(error)) if nvidia => Some((format!("NVIDIA: {error}"), p.red_text)),
+        Some(Err(error)) if nvidia => Some((format!("NVIDIA: {error}"), p.danger_text)),
         _ => None,
     };
     let warning = if device.basic() {
@@ -518,7 +522,9 @@ fn graphics_card(
                     info.child(body_text(installed(device, cx), &p))
                 })
                 .children(status.map(|(text, color)| div().text_sm().text_color(color).child(text)))
-                .children(warning.map(|text| div().text_sm().text_color(p.red_text).child(text))),
+                .children(
+                    warning.map(|text| div().text_sm().text_color(p.danger_text).child(text)),
+                ),
         )
         .child(small_button(
             format!("drivers-page-{}", vendor.name()),
@@ -759,7 +765,7 @@ pub fn dialog(
             body.child(
                 div()
                     .text_sm()
-                    .text_color(p.red_text)
+                    .text_color(p.danger_text)
                     .child(texts.bitlocker_on),
             )
         });

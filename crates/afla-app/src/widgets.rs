@@ -421,15 +421,15 @@ impl Rest {
     }
 }
 
-/// Red mixed into a control's fill under the mouse. Kept low enough that every
-/// text color stays at 4.5:1 on it (checked by the tests in `theme.rs`).
+/// Accent mixed into a control's fill under the mouse. Kept low enough that
+/// every text color stays at 4.5:1 on it (checked by the tests in `theme.rs`).
 pub(crate) fn hover_tint(p: &Palette) -> f32 {
-    if p.is_dark { 0.14 } else { 0.06 }
+    p.wash * if p.is_dark { 0.14 } else { 0.06 }
 }
 
-/// Red mixed into a clickable panel's fill under the mouse.
+/// Accent mixed into a clickable panel's fill under the mouse.
 pub(crate) fn card_tint(p: &Palette) -> f32 {
-    if p.is_dark { 0.05 } else { 0.03 }
+    p.wash * if p.is_dark { 0.05 } else { 0.03 }
 }
 
 /// The fill of an element held down: a little deeper (checked at 4.5:1 for
@@ -459,7 +459,7 @@ pub(crate) fn glow_shadow(color: Hsla, blur: f32, inset: bool) -> BoxShadow {
 
 /// The look at glow strength `t` (0 = resting, 1 = fully lit).
 fn glow_style(kind: GlowKind, rest: &Rest, p: &Palette, t: f32) -> (Hsla, Hsla, Vec<BoxShadow>) {
-    let red = p.red;
+    let red = p.accent;
     let dark = p.is_dark;
     let mut shadow = rest.shadow.clone();
     // The outer glow follows Settings › Appearance › Glow; border and tint stay.
@@ -492,7 +492,7 @@ fn glow_style(kind: GlowKind, rest: &Rest, p: &Palette, t: f32) -> (Hsla, Hsla, 
         GlowKind::Fill => {
             let glow = if dark { 0.40 } else { 0.24 };
             shadow.push(glow_shadow(red.opacity(glow * t_glow), 16., false));
-            (tint(rest.bg, p.red_hover, t), tint(rest.border, red, t))
+            (tint(rest.bg, p.accent_hover, t), tint(rest.border, red, t))
         }
     };
     (bg, border, shadow)
@@ -1016,7 +1016,7 @@ impl RenderOnce for ScrollRail {
                 .when(!at_end, |arrow| {
                     arrow
                         .cursor_pointer()
-                        .hover(move |style| style.text_color(p.red))
+                        .hover(move |style| style.text_color(p.accent))
                 })
                 .text_color(if at_end { p.dim.opacity(0.35) } else { p.muted })
                 .on_click(move |_, window, _| {
@@ -1060,7 +1060,7 @@ pub fn flash_card(card: Div, key: &str, active: bool, p: &Palette, m: Motion) ->
     }
     let p = *p;
     if m.off() {
-        return card.border_color(p.red).into_any_element();
+        return card.border_color(p.accent).into_any_element();
     }
     card.with_animation(
         id2("flash", key),
@@ -1070,11 +1070,11 @@ pub fn flash_card(card: Div, key: &str, active: bool, p: &Palette, m: Motion) ->
             let a = 1.0 - ease_out(((t - 0.35) / 0.65).clamp(0.0, 1.0));
             let mut shadow = p.card_shadow();
             shadow.push(glow_shadow(
-                p.red.opacity(0.45 * a * p.glow_factor),
+                p.accent.opacity(0.45 * a * p.glow_factor),
                 30.,
                 false,
             ));
-            card.border_color(tint(p.border, p.red, 0.9 * a))
+            card.border_color(tint(p.border, p.accent, 0.9 * a))
                 .shadow(shadow)
         },
     )
@@ -1102,8 +1102,8 @@ pub fn page_header(
 /// A panel: thin border, light top edge, soft shadow.
 pub fn card(p: &Palette) -> Div {
     v_flex()
-        .p_5()
-        .gap_4()
+        .p(size_px(if p.compact { 14. } else { 20. }))
+        .gap(size_px(if p.compact { 10. } else { 16. }))
         .rounded(px(R_PANEL))
         .bg(p.surface)
         .border_1()
@@ -1133,11 +1133,16 @@ pub fn eyebrow(text: &str, p: &Palette) -> Div {
         .child(text.to_uppercase())
 }
 
+/// Height of a row of the long lists: name and one line under it.
+pub fn row_height(p: &Palette) -> Rems {
+    size_px(if p.compact { 46. } else { 58. })
+}
+
 /// One row of a list inside a panel, separated by a line from the one above.
 pub fn list_row(p: &Palette) -> Div {
     h_flex()
         .gap_3()
-        .py_3()
+        .py(size_px(if p.compact { 6. } else { 12. }))
         .items_center()
         .border_t_1()
         .border_color(p.border)
@@ -1191,7 +1196,7 @@ pub enum Tone {
 pub fn badge(text: impl Into<SharedString>, tone: Tone, p: &Palette) -> Div {
     let (fg, color) = match tone {
         Tone::Neutral => (p.muted, None),
-        Tone::Accent => (p.red_text, Some(p.red)),
+        Tone::Accent => (p.accent_text, Some(p.accent)),
         Tone::Success => (p.green_text, Some(p.green)),
     };
     let (bg, border) = match color {
@@ -1293,7 +1298,7 @@ pub fn sort_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     p: &Palette,
 ) -> Stateful<Div> {
-    let lit = p.red_text;
+    let lit = p.accent_text;
     sort_title(text.into(), sorted, right, p)
         .w_auto()
         .id(key)
@@ -1397,12 +1402,12 @@ fn sized_button<T: HoverHost>(
     let (rest, fg, icon_color) = match kind {
         ButtonKind::Primary => (
             Rest {
-                bg: p.red_fill,
-                border: p.red_fill,
+                bg: p.accent_fill,
+                border: p.accent_fill,
                 shadow: Vec::new(),
             },
-            gpui_kit::white(),
-            gpui_kit::white(),
+            p.on_accent,
+            p.on_accent,
         ),
         ButtonKind::Secondary => (
             Rest {
@@ -1415,15 +1420,15 @@ fn sized_button<T: HoverHost>(
         ),
         ButtonKind::Danger => (
             Rest {
-                bg: p.surface.blend(p.red.opacity(0.08)),
-                border: p.red.opacity(0.55),
+                bg: p.surface.blend(p.danger.opacity(0.08)),
+                border: p.danger.opacity(0.55),
                 shadow: Vec::new(),
             },
             p.text,
-            p.red,
+            p.danger,
         ),
-        ButtonKind::Ghost => (Rest::on(p.surface), p.text, p.red),
-        ButtonKind::Link => (Rest::on(p.background), p.text, p.red),
+        ButtonKind::Ghost => (Rest::on(p.surface), p.text, p.accent),
+        ButtonKind::Link => (Rest::on(p.background), p.text, p.accent),
     };
     let element = h_flex()
         .id(ElementId::Name(key.clone()))
@@ -1503,7 +1508,7 @@ pub fn icon_button<T: HoverHost>(
                 .text_color(if !enabled {
                     p.track
                 } else if ui.hover.is(&key) {
-                    p.red
+                    p.accent
                 } else {
                     p.muted
                 }),
@@ -1526,7 +1531,11 @@ pub fn notice_banner(notice: Option<crate::settings_store::Notice>, p: &Palette)
     match notice {
         None => div(),
         Some(notice) => {
-            let color = if notice.ok { p.green_text } else { p.red_text };
+            let color = if notice.ok {
+                p.green_text
+            } else {
+                p.danger_text
+            };
             h_flex()
                 .gap_2()
                 .items_center()
@@ -1588,7 +1597,7 @@ pub fn layout_choice<T: HoverHost>(
     // tracked apart from the app's hover: that one follows a single element,
     // and the button around them would stop glowing while the mouse is on an
     // icon. Their resting fill is the button's own, lit or not.
-    let around = tint(p.background, p.red, hover_tint(&p) * ui.hover.level(id));
+    let around = tint(p.background, p.accent, hover_tint(&p) * ui.hover.level(id));
     let inner = cx.global::<crate::switch::Switches>().hover.clone();
     let mut icons = h_flex().gap_0p5().items_center();
     for (view, label, icon) in views {
@@ -1613,47 +1622,50 @@ pub fn layout_choice<T: HoverHost>(
             (bg, border) = (transparent_black(), transparent_black());
         }
         let (hover_key, press_key) = (key.clone(), key.clone());
-        icons = icons.child(
-            div()
-                .id(ElementId::Name(key.clone()))
-                .role(Role::Button)
-                .aria_label(label)
-                .size(size_px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(R_CONTROL))
-                .border_1()
-                .cursor_pointer()
-                .bg(bg)
-                .border_color(border)
-                .shadow(shadow)
-                .on_hover(move |hovered, window, cx| {
-                    let inner = &mut cx.global_mut::<crate::switch::Switches>().hover;
-                    if inner.set(hover_key.clone(), *hovered) {
-                        window.refresh();
-                    }
-                })
-                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    cx.global_mut::<crate::switch::Switches>()
-                        .hover
-                        .press(press_key.clone())
-                })
-                .on_mouse_up(MouseButton::Left, release_inner_hover)
-                .on_mouse_up_out(MouseButton::Left, release_inner_hover)
-                .safe_tooltip(cx, move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                })
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    select(view, cx);
-                })
-                .child(
-                    Icon::new(icon)
-                        .size(size_px(15.))
-                        .text_color(if on || inner.is(&key) { p.red } else { p.dim }),
-                ),
-        );
+        icons =
+            icons.child(
+                div()
+                    .id(ElementId::Name(key.clone()))
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .size(size_px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(R_CONTROL))
+                    .border_1()
+                    .cursor_pointer()
+                    .bg(bg)
+                    .border_color(border)
+                    .shadow(shadow)
+                    .on_hover(move |hovered, window, cx| {
+                        let inner = &mut cx.global_mut::<crate::switch::Switches>().hover;
+                        if inner.set(hover_key.clone(), *hovered) {
+                            window.refresh();
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.global_mut::<crate::switch::Switches>()
+                            .hover
+                            .press(press_key.clone())
+                    })
+                    .on_mouse_up(MouseButton::Left, release_inner_hover)
+                    .on_mouse_up_out(MouseButton::Left, release_inner_hover)
+                    .safe_tooltip(cx, move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+                    })
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        select(view, cx);
+                    })
+                    .child(Icon::new(icon).size(size_px(15.)).text_color(
+                        if on || inner.is(&key) {
+                            p.accent
+                        } else {
+                            p.dim
+                        },
+                    )),
+            );
     }
     let wheel_select = on_select.clone();
     let button = h_flex()
@@ -1809,7 +1821,7 @@ fn segmented_inner<T: HoverHost, V: Copy + PartialEq + 'static>(
             .when_some(icon, |option, icon| {
                 option.flex().items_center().gap(size_px(7.)).child(
                     Icon::new(icon).size(size_px(15.)).text_color(if active {
-                        p.red
+                        p.accent
                     } else {
                         p.dim
                     }),
@@ -1926,12 +1938,12 @@ pub fn search_box<T: HoverHost>(
         .rounded(px(if large { R_PANEL } else { R_CONTROL }))
         .bg(bg)
         .border_1()
-        .border_color(if active { p.red } else { p.border_strong })
+        .border_color(if active { p.accent } else { p.border_strong })
         .when(large, |field| field.shadow(p.card_shadow()))
         .child(
             Icon::new(IconName::Search)
                 .size(size_px(if large { 18. } else { 15. }))
-                .text_color(if active { p.red } else { p.dim }),
+                .text_color(if active { p.accent } else { p.dim }),
         )
         .child(
             div().flex_1().min_w_0().child(
@@ -1967,10 +1979,10 @@ fn tick(on: bool, size: f32, icon: f32, p: &Palette) -> Div {
         .justify_center()
         .map(|mark| {
             if on {
-                mark.bg(p.red_fill).border_color(p.red_fill).child(
+                mark.bg(p.accent_fill).border_color(p.accent_fill).child(
                     Icon::new(IconName::Check)
                         .size(size_px(icon))
-                        .text_color(gpui_kit::white()),
+                        .text_color(p.on_accent),
                 )
             } else {
                 mark.border_color(p.border_strong)
@@ -2004,7 +2016,7 @@ pub fn text_field(
                 .rounded(px(R_CONTROL))
                 .bg(p.background)
                 .border_1()
-                .border_color(if focused { p.red } else { p.border_strong })
+                .border_color(if focused { p.accent } else { p.border_strong })
                 .child(
                     div().flex_1().min_w_0().child(
                         gpui_kit::component::input::Input::new(input)
@@ -2071,7 +2083,7 @@ pub fn menu_row_with<T: HoverHost>(
         .child(
             Icon::new(icon)
                 .size(size_px(16.))
-                .text_color(if ui.hover.is(&key) { p.red } else { p.muted }),
+                .text_color(if ui.hover.is(&key) { p.accent } else { p.muted }),
         )
         .child(label.into())
         .children(note.map(|note| {
@@ -2294,7 +2306,7 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
     };
 
     let white = if p.is_dark { p.text } else { gpui_kit::white() };
-    let (red, edge, glow) = (p.red, p.border_strong, p.glow_factor);
+    let (red, edge, glow) = (p.accent, p.border_strong, p.glow_factor);
     let light = !p.is_dark;
     let mix = |from: Hsla, to: Hsla, k: f32| {
         let (a, b) = (Rgba::from(from), Rgba::from(to));
@@ -2380,7 +2392,7 @@ pub fn star_button<T: HoverHost>(
         .child(
             Icon::new(IconName::Star)
                 .size(size_px(15.))
-                .text_color(p.red),
+                .text_color(p.accent),
         )
         .child(label);
     match url {
@@ -2450,11 +2462,11 @@ pub fn link_button<T: HoverHost>(
     let (rest, fg) = if primary {
         (
             Rest {
-                bg: p.red_fill,
-                border: p.red_fill,
+                bg: p.accent_fill,
+                border: p.accent_fill,
                 shadow: Vec::new(),
             },
-            gpui_kit::white(),
+            p.on_accent,
         )
     } else {
         (

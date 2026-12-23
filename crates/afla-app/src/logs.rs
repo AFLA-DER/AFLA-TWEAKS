@@ -74,6 +74,20 @@ pub fn init(cx: &mut App) {
         .map(|text| log::parse(&text))
         .unwrap_or_default();
     cx.set_global(AppLog(entries));
+    trim(cx);
+}
+
+/// Drops what is older than the days the user keeps (Settings › Data).
+pub fn trim(cx: &mut App) {
+    let days = crate::settings_store::settings(cx).log_days;
+    let mut entries = std::mem::take(&mut cx.global_mut::<AppLog>().0);
+    if log::keep_days(&mut entries, now_ms(), days)
+        && let Some(path) = path()
+        && let Err(error) = write(&path, &log::to_text(&entries))
+    {
+        eprintln!("Could not save the log: {error}");
+    }
+    cx.global_mut::<AppLog>().0 = entries;
 }
 
 fn add(cx: &mut App, entry: LogEntry) {
@@ -310,7 +324,7 @@ pub fn render(
             let color = if entry.undone {
                 p.muted
             } else if failed {
-                p.red_text
+                p.danger_text
             } else {
                 p.text
             };
@@ -322,13 +336,13 @@ pub fn render(
                     .min_h(size_px(20.))
                     .self_stretch()
                     .rounded_full()
-                    .bg(p.red)
+                    .bg(p.danger)
                     .into_any_element()
             } else {
                 Icon::new(IconName::CircleCheck)
                     .mt(size_px(2.))
                     .size(size_px(15.))
-                    .text_color(p.red)
+                    .text_color(p.accent)
                     .into_any_element()
             };
             let undo = entry.undo.is_some().then(|| {

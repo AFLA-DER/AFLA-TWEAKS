@@ -36,6 +36,7 @@ pub mod storage;
 pub mod tasks;
 pub mod title_bar;
 pub mod tray;
+pub mod tweak_file;
 pub mod tweaks;
 pub mod updates;
 pub mod web_search;

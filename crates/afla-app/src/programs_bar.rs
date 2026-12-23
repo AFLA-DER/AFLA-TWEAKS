@@ -167,7 +167,7 @@ pub fn floating_bar(
             shadows
         })
         .occlude()
-        .child(icon_badge(IconName::CheckCheck, p.red, 30., &p))
+        .child(icon_badge(IconName::CheckCheck, p.accent, 30., &p))
         .child(
             v_flex()
                 .flex_1()
@@ -360,7 +360,7 @@ fn uninstall_question(
                 .rounded(px(R_CONTROL))
                 .bg(p.background)
                 .border_1()
-                .border_color(if system { p.red } else { p.border })
+                .border_color(if system { p.accent } else { p.border })
                 .child(crate::programs_page::installed_icon(app, id, name, 22., &p))
                 .child(div().text_sm().child(name.to_string())),
         );
@@ -373,14 +373,14 @@ fn uninstall_question(
             .child(
                 Icon::new(IconName::ShieldAlert)
                     .size(size_px(16.))
-                    .text_color(p.red),
+                    .text_color(p.danger),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_sm()
-                    .text_color(p.red_text)
+                    .text_color(p.danger_text)
                     .child(text),
             )
     };
@@ -445,7 +445,7 @@ fn uninstall_question(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Trash, p.red, 40., &p))
+                .child(icon_badge(IconName::Trash, p.danger, 40., &p))
                 .child(
                     div()
                         .flex_1()
@@ -603,7 +603,7 @@ fn later_panel(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(icon_badge(IconName::Clock, p.red, 32., &p))
+                .child(icon_badge(IconName::Clock, p.accent, 32., &p))
                 .child(
                     v_flex()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(
@@ -828,8 +828,8 @@ pub fn radio(on: bool, p: &Palette) -> Div {
         .rounded_full()
         .when(on, |dot| {
             dot.border(size_px(5.))
-                .border_color(p.red_fill)
-                .bg(gpui_kit::white())
+                .border_color(p.accent_fill)
+                .bg(p.on_accent)
         })
         .when(!on, |dot| dot.border_1().border_color(p.border_strong))
 }

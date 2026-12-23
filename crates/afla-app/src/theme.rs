@@ -10,7 +10,8 @@
 //! Every text color keeps at least 4.5:1 contrast on every background it can sit
 //! on, hover states included; the tests at the bottom check it. Full rules: `DESIGN.md` in the private docs vault.
 
-use afla_core::settings::{AnimationLevel, Settings, ThemeChoice};
+use afla_core::look::Rgb;
+use afla_core::settings::{Accent, AnimationLevel, Settings, ThemeChoice};
 use gpui_kit::component::scroll::ScrollbarMode;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, BoxShadow, Global, Hsla, point, px, rgb};
@@ -31,16 +32,28 @@ pub struct Palette {
     pub text: Hsla,
     pub muted: Hsla,
     pub dim: Hsla,
-    /// Brand red #FF0033: the name, accents, hover glow, the CPU series.
-    pub red: Hsla,
-    /// Red for small text, readable on this theme's panels.
-    pub red_text: Hsla,
-    /// Fill of the main button: a slightly deeper red, so its white text reads
-    /// at 4.77:1.
-    pub red_fill: Hsla,
-    /// Fill of the main button under the mouse: as bright as white text allows
-    /// (4.63:1). The glow around it is brand red.
-    pub red_hover: Hsla,
+    /// Brand red #FF0033, whatever the accent: the name and its picture.
+    pub brand: Hsla,
+    /// The app's color (Settings › Appearance), brand red unless the user
+    /// picks another: icons, edges, what is chosen, the glow under the mouse.
+    pub accent: Hsla,
+    /// The accent for small text, readable on this theme's panels.
+    pub accent_text: Hsla,
+    /// Fill of the main button: with the red a slightly deeper one, so its
+    /// white text reads at 4.77:1.
+    pub accent_fill: Hsla,
+    /// Fill of the main button under the mouse: with the red as bright as
+    /// white text allows (4.63:1). The glow around it is the accent.
+    pub accent_hover: Hsla,
+    /// Text and icons on `accent_fill`: white, or black on a bright accent.
+    pub on_accent: Hsla,
+    /// How much of the accent goes into a fill under some text, 0 to 1: a
+    /// bright accent lights the fill more than the red, so it needs less.
+    pub wash: f32,
+    /// Red, whatever the accent: errors, and what can't be taken back.
+    pub danger: Hsla,
+    /// The same for small text.
+    pub danger_text: Hsla,
     /// Green: live data, "all good". A softer take on the
     /// brand #00FF77 on dark themes, so it doesn't glare next to the red.
     pub green: Hsla,
@@ -70,7 +83,9 @@ pub struct Palette {
     pub bar_shadow: Hsla,
     /// Shadow along the top inside edge of an element held down.
     pub press_shadow: Hsla,
-    /// Strength of every red glow (Settings › Appearance): 1 is the base
+    /// Rows closer together (Settings › Appearance).
+    pub compact: bool,
+    /// Strength of every glow (Settings › Appearance): 1 is the base
     /// (100%), 0 none, up to 2 (200%).
     pub glow_factor: f32,
     shadow: Hsla,
@@ -117,7 +132,112 @@ struct DarkLayers {
     shadow: f32,
 }
 
+/// A color as the settings and the color picker write it.
+pub fn from_rgb(color: Rgb) -> Hsla {
+    rgb(color.number()).into()
+}
+
+pub fn to_rgb(color: Hsla) -> Rgb {
+    let c = gpui_kit::Rgba::from(color);
+    Rgb([c.r, c.g, c.b].map(|part| (part.clamp(0., 1.) * 255.).round() as u8))
+}
+
+/// The green offered next to the red: the app's own on the dark themes, a
+/// deeper one that reads on white.
+fn green_accent(dark: bool) -> Hsla {
+    color(if dark { 0x00E070 } else { 0x008A43 })
+}
+
 impl Palette {
+    /// The theme with the accent the user chose. A color that does not read on
+    /// this theme (the picker refuses it, but the theme can change later)
+    /// becomes the closest one that does.
+    pub fn with_accent(choice: ThemeChoice, accent: Accent) -> Self {
+        let p = Self::new(choice);
+        let color = match accent {
+            Accent::Red => return p,
+            Accent::Green => green_accent(p.is_dark),
+            Accent::Custom(color) => from_rgb(color),
+        };
+        p.painted(p.nearest_readable(color))
+    }
+
+    /// The least contrast of `color` with what is behind the app's icons and
+    /// edges: it must reach [`GRAPHICS`].
+    pub fn accent_contrast(&self, color: Hsla) -> f32 {
+        [self.background, self.surface, self.raised, self.selected]
+            .into_iter()
+            .map(|bg| contrast(color, bg))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// `color` itself when it reads as accent on this theme; otherwise the
+    /// same hue, lighter on the dark themes and darker on the light one.
+    pub fn nearest_readable(&self, mut color: Hsla) -> Hsla {
+        color.a = 1.;
+        while self.accent_contrast(color) < GRAPHICS && (0.0..=1.0).contains(&color.l) {
+            color.l += self.away();
+        }
+        color.l = color.l.clamp(0., 1.);
+        color
+    }
+
+    /// A small step of lightness away from this theme's panels.
+    fn away(&self) -> f32 {
+        if self.is_dark { 0.005 } else { -0.005 }
+    }
+
+    /// The same theme with `accent` in place of the red, and every variant of
+    /// it worked out so that the texts keep their contrast.
+    fn painted(mut self, accent: Hsla) -> Self {
+        self.accent = accent;
+        // The fill keeps the color and takes the text that reads best on it;
+        // then it moves away from the text until that reads when held down too.
+        let (black, white) = (gpui_kit::black(), color(0xFFFFFF));
+        let dark_text = contrast(accent, black) > contrast(accent, white);
+        self.on_accent = if dark_text { black } else { white };
+        let step = if dark_text { 0.005 } else { -0.005 };
+        self.accent_fill = accent;
+        loop {
+            let fill = self.accent_fill;
+            self.accent_hover = Hsla {
+                l: (fill.l + 6. * step).clamp(0., 1.),
+                ..fill
+            };
+            let reads = [fill, self.accent_hover]
+                .into_iter()
+                .flat_map(|bg| [bg, crate::widgets::pressed(bg, &self)])
+                .all(|bg| contrast(self.on_accent, bg) >= TEXT);
+            if reads || !(0.0..=1.0).contains(&(fill.l + step)) {
+                break;
+            }
+            self.accent_fill.l += step;
+        }
+        // Less of the accent in the fills, then lighter (or darker) words,
+        // until every text on them reads.
+        self.accent_text = accent;
+        while self.wash > 0.1 && !self.texts_read(false) {
+            self.wash -= 0.05;
+        }
+        while (0.02..=0.98).contains(&self.accent_text.l) && !self.texts_read(true) {
+            self.accent_text.l += self.away();
+        }
+        self
+    }
+
+    /// Whether every text reads: the ones in the accent, or all the others.
+    fn texts_read(&self, accent: bool) -> bool {
+        pairs(self)
+            .into_iter()
+            .filter(|(_, fg, _)| (*fg == self.accent_text) == accent)
+            .all(|(_, fg, bg)| contrast(fg, bg) >= TEXT)
+    }
+
+    /// A fill of the accent under some text.
+    pub fn accent_wash(&self, amount: f32) -> Hsla {
+        self.accent.opacity(amount * self.wash)
+    }
+
     pub fn new(choice: ThemeChoice) -> Self {
         match choice {
             // Neutral charcoal: panels on a slightly deeper base, clearly lighter than OLED black.
@@ -160,10 +280,16 @@ impl Palette {
                 muted: color(0x545459),
                 // 4.5:1 also on a chosen row under the mouse.
                 dim: color(0x616167),
-                red: color(0xFF0033),
-                red_text: color(0xB80025),
-                red_fill: color(0xE6002E),
-                red_hover: color(0xEA002F),
+                brand: color(0xFF0033),
+                accent: color(0xFF0033),
+                on_accent: color(0xFFFFFF),
+                wash: 1.0,
+                danger: color(0xFF0033),
+                compact: false,
+                accent_text: color(0xB80025),
+                danger_text: color(0xB80025),
+                accent_fill: color(0xE6002E),
+                accent_hover: color(0xEA002F),
                 green: color(0x00A651),
                 // 4.9:1 even on the green tint of a badge over a chosen card.
                 green_text: color(0x006A33),
@@ -217,12 +343,18 @@ impl Palette {
             muted: color(0xADADB2),
             // 4.5:1 also on a chosen row under the mouse (red-tinted `selected`).
             dim: color(0x97979D),
-            red: color(0xFF0033),
+            brand: color(0xFF0033),
+            accent: color(0xFF0033),
+            on_accent: color(0xFFFFFF),
+            wash: 1.0,
+            danger: color(0xFF0033),
+            compact: false,
             // A true red, not pink (the user's choice), still 4.5:1 on the panels,
             // the red tints of badges and notices and hovered buttons.
-            red_text: color(0xFF3340),
-            red_fill: color(0xE6002E),
-            red_hover: color(0xEA002F),
+            accent_text: color(0xFF3340),
+            danger_text: color(0xFF3340),
+            accent_fill: color(0xE6002E),
+            accent_hover: color(0xEA002F),
             green: color(0x00E070),
             green_text: color(0x00E070),
             risk: [
@@ -294,11 +426,11 @@ impl Palette {
         ]
     }
 
-    /// Red glow used behind the logo and highlighted elements.
+    /// Glow used behind highlighted elements.
     pub fn glow(&self, strength: f32) -> Vec<BoxShadow> {
         let alpha = if self.is_dark { 0.55 } else { 0.30 } * strength * self.glow_factor;
         vec![BoxShadow {
-            color: self.red.opacity(alpha),
+            color: self.accent.opacity(alpha),
             offset: point(px(0.), px(0.)),
             blur_radius: px(48.),
             spread_radius: px(0.),
@@ -325,8 +457,9 @@ pub const TEXT_PX: f32 = 14.;
 
 /// Applies the theme, fonts and motion preference to the whole app.
 pub fn apply(settings: &Settings, cx: &mut App) {
-    let mut p = Palette::new(settings.theme);
+    let mut p = Palette::with_accent(settings.theme, settings.accent);
     p.glow_factor = settings.glow_factor();
+    p.compact = settings.compact_rows;
     cx.set_global(p);
     let level = settings
         .animations
@@ -364,17 +497,17 @@ pub fn apply(settings: &Settings, cx: &mut App) {
         theme.popover = p.surface;
         theme.popover_foreground = p.text;
 
-        theme.primary = p.red_fill;
-        theme.primary_hover = p.red;
-        theme.primary_active = p.red;
-        theme.primary_foreground = color(0xFFFFFF);
-        theme.ring = p.red;
-        theme.slider_bar = p.red;
+        theme.primary = p.accent_fill;
+        theme.primary_hover = p.accent;
+        theme.primary_active = p.accent;
+        theme.primary_foreground = p.on_accent;
+        theme.ring = p.accent;
+        theme.slider_bar = p.accent;
         theme.slider_thumb = color(0xFFFFFF);
-        theme.caret = p.red;
-        theme.selection = p.red.opacity(0.3);
+        theme.caret = p.accent;
+        theme.selection = p.accent.opacity(0.3);
         theme.success = p.green;
-        theme.danger = p.red;
+        theme.danger = p.danger;
 
         theme.title_bar = p.background;
         theme.title_bar_border = p.background;
@@ -384,27 +517,32 @@ pub fn apply(settings: &Settings, cx: &mut App) {
         theme.table_head_foreground = p.muted;
         theme.table_even = p.raised.opacity(0.45);
         theme.table_hover = p.selected;
-        theme.table_active = p.red.opacity(0.14);
-        theme.table_active_border = p.red;
+        theme.table_active = p.accent_wash(0.14);
+        theme.table_active_border = p.accent;
         theme.table_row_border = p.border;
 
         // `theme.list` is the list settings; the list color lives on `colors`.
         theme.colors.list = p.surface;
         theme.list_hover = p.selected;
-        theme.list_active = p.red.opacity(0.14);
-        theme.list_active_border = p.red;
+        theme.list_active = p.accent_wash(0.14);
+        theme.list_active_border = p.accent;
 
         // Scrollbars always visible, as in classic Windows apps.
         theme.scrollbar_mode = ScrollbarMode::Always;
         theme.scrollbar_thumb = scrollbar_thumb(&p);
-        // Under the mouse and while dragged the thumb turns brand red.
-        theme.scrollbar_thumb_hover = p.red;
+        // Under the mouse and while dragged the thumb takes the accent.
+        theme.scrollbar_thumb_hover = p.accent;
         theme.chart_grid = p.border;
 
         theme.radius = px(crate::widgets::R_CONTROL);
         theme.radius_lg = px(crate::widgets::R_PANEL);
     });
 }
+
+/// The least contrast of a text with its background (WCAG AA).
+pub const TEXT: f32 = 4.5;
+/// The least contrast of icons, edges, scrollbars and chart lines.
+pub const GRAPHICS: f32 = 3.;
 
 /// The WCAG contrast ratio of two colors (1 to 21). The tests below hold every
 /// text color to it; the skills lab shows it next to each color.
@@ -424,211 +562,235 @@ pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// Every text and what is behind it: what it is, its color, the background.
+/// All must read at [`TEXT`], the accent tints under the mouse included.
+fn pairs(p: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
+    use crate::widgets::{card_tint, hover_tint, pressed, tint};
+    let accent = p.accent;
+    let wash = |bg: Hsla, amount: f32| bg.blend(p.accent_wash(amount));
+    let white = p.on_accent;
+    let lit = |bg: Hsla| tint(bg, accent, hover_tint(p));
+    let over = |bg: Hsla, color: Hsla, amount: f32| bg.blend(color.opacity(amount));
+    let chosen_segment = if p.is_dark { p.selected } else { p.surface };
+    let mut pairs = Vec::new();
+    for (name, bg) in [
+        ("background", p.background),
+        ("surface", p.surface),
+        ("raised", p.raised),
+        ("selected", p.selected),
+    ] {
+        pairs.push((name, p.text, bg));
+        pairs.push((name, p.muted, bg));
+        pairs.push((name, p.dim, bg));
+    }
+    pairs.extend([
+        ("accent text on surface", p.accent_text, p.surface),
+        ("green text on surface", p.green_text, p.surface),
+        (
+            "accent badge on surface",
+            p.accent_text,
+            wash(p.surface, 0.12),
+        ),
+        (
+            "accent badge on the page",
+            p.accent_text,
+            wash(p.background, 0.12),
+        ),
+        (
+            "green badge on surface",
+            p.green_text,
+            over(p.surface, p.green, 0.12),
+        ),
+        (
+            "green badge on a chosen card",
+            p.green_text,
+            over(p.selected, p.green, 0.12),
+        ),
+        (
+            "green badge on a chosen card under the mouse",
+            p.green_text,
+            over(lit(p.selected), p.green, 0.12),
+        ),
+        ("grey badge", p.muted, p.raised),
+        (
+            "success notice",
+            p.green_text,
+            over(p.surface, p.green_text, 0.10),
+        ),
+        ("error text on surface", p.danger_text, p.surface),
+        ("error text on the page", p.danger_text, p.background),
+        ("error notice", p.text, over(p.surface, p.danger_text, 0.10)),
+        ("main button", white, p.accent_fill),
+        (
+            "main button under the mouse",
+            white,
+            tint(p.accent_fill, p.accent_hover, 1.0),
+        ),
+        ("secondary button under the mouse", p.text, lit(p.raised)),
+        ("danger button", p.text, over(p.surface, p.danger, 0.08)),
+        (
+            "danger button under the mouse",
+            p.text,
+            lit(over(p.surface, p.danger, 0.08)),
+        ),
+        ("ghost button under the mouse", p.text, lit(p.surface)),
+        ("link button under the mouse", p.text, lit(p.background)),
+        ("option under the mouse", p.muted, lit(p.background)),
+        ("chosen option under the mouse", p.text, lit(chosen_segment)),
+        ("row under the mouse", p.text, lit(p.surface)),
+        ("row under the mouse, small text", p.dim, lit(p.surface)),
+        // Held down: the fill under the mouse, a little deeper (glow()).
+        (
+            "main button held down",
+            white,
+            pressed(tint(p.accent_fill, p.accent_hover, 1.0), p),
+        ),
+        (
+            "secondary button held down",
+            p.text,
+            pressed(lit(p.raised), p),
+        ),
+        (
+            "danger button held down",
+            p.text,
+            pressed(lit(over(p.surface, p.danger, 0.08)), p),
+        ),
+        ("ghost button held down", p.text, pressed(lit(p.surface), p)),
+        ("option held down", p.muted, pressed(lit(p.background), p)),
+        (
+            "row held down, small text",
+            p.dim,
+            pressed(lit(p.surface), p),
+        ),
+        ("chosen row under the mouse", p.text, lit(p.selected)),
+        (
+            "chosen row under the mouse, small text",
+            p.dim,
+            lit(p.selected),
+        ),
+        ("card under the mouse", p.muted, lit(p.surface)),
+        ("chosen card under the mouse", p.muted, lit(p.selected)),
+        (
+            "dashboard tile under the mouse",
+            p.muted,
+            tint(p.surface, accent, card_tint(p)),
+        ),
+        (
+            "link text on a dashboard tile under the mouse",
+            p.accent_text,
+            tint(p.surface, accent, card_tint(p)),
+        ),
+        (
+            "green text on a clickable card under the mouse",
+            p.green_text,
+            tint(p.surface, accent, card_tint(p)),
+        ),
+        ("search box under the mouse", p.dim, lit(p.surface)),
+        ("slider OFF word", p.muted, p.raised),
+        ("slider OFF word under the mouse", p.muted, lit(p.raised)),
+        ("slider ON word under the mouse", white, p.accent_hover),
+        ("shortcut being recorded", p.text, wash(p.surface, 0.10)),
+        (
+            "shortcut being recorded, under the mouse",
+            p.text,
+            lit(wash(p.surface, 0.10)),
+        ),
+        ("search landing band", p.dim, wash(p.surface, 0.14)),
+        (
+            "dashboard hero corner",
+            p.dim,
+            wash(p.surface, if p.is_dark { 0.06 } else { 0.03 }),
+        ),
+        (
+            "support box corner",
+            p.muted,
+            wash(p.surface, if p.is_dark { 0.16 } else { 0.08 }),
+        ),
+        ("selected table row", p.muted, wash(p.surface, 0.14)),
+        (
+            "striped table row",
+            p.muted,
+            over(p.surface, p.raised, 0.45),
+        ),
+    ]);
+    // A tweak's card under the mouse, lit in the corner by its risk color: the
+    // level's name sits where the light is at most 26%, the explanation 21%
+    // (light strengths in optimize_page.rs, shapes in assets/shapes).
+    let names = [
+        (
+            "risk name in the safe light",
+            "explanation in the safe light",
+        ),
+        ("risk name in the low light", "explanation in the low light"),
+        (
+            "risk name in the medium light",
+            "explanation in the medium light",
+        ),
+        (
+            "risk name in the high light",
+            "explanation in the high light",
+        ),
+    ];
+    for (risk, (name, explanation)) in p.risk_glow.into_iter().zip(names) {
+        let card = tint(p.surface, risk, card_tint(p));
+        pairs.push((name, p.text, over(card, risk, 0.26)));
+        pairs.push((explanation, p.muted, over(card, risk, 0.21)));
+    }
+    // The optimizations counter burning when all are on (home.rs).
+    let [hot, hotter] = p.flame_text;
+    for flame in [hot, hotter, hot.blend(hotter.opacity(0.5))] {
+        pairs.push(("flame number on a panel", flame, p.surface));
+    }
+    pairs
+}
+
 #[cfg(test)]
 mod contrast_tests {
     //! Every text color must read at 4.5:1 (WCAG AA) on every background it can
     //! sit on, in all three themes, including the red tints under the mouse.
 
     use super::*;
-    use crate::widgets::{card_tint, hover_tint, pressed, tint};
+
+    const THEMES: [ThemeChoice; 3] = [ThemeChoice::Dark, ThemeChoice::Oled, ThemeChoice::Light];
 
     fn ratio(a: Hsla, b: Hsla) -> f32 {
         contrast(a, b)
     }
 
-    /// The pairs to check: what, text color, background.
-    fn pairs(p: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
-        let red = p.red;
-        let white = color(0xFFFFFF);
-        let lit = |bg: Hsla| tint(bg, red, hover_tint(p));
-        let over = |bg: Hsla, color: Hsla, amount: f32| bg.blend(color.opacity(amount));
-        let chosen_segment = if p.is_dark { p.selected } else { p.surface };
-        let mut pairs = Vec::new();
-        for (name, bg) in [
-            ("background", p.background),
-            ("surface", p.surface),
-            ("raised", p.raised),
-            ("selected", p.selected),
-        ] {
-            pairs.push((name, p.text, bg));
-            pairs.push((name, p.muted, bg));
-            pairs.push((name, p.dim, bg));
-        }
-        pairs.extend([
-            ("red text on surface", p.red_text, p.surface),
-            ("green text on surface", p.green_text, p.surface),
-            (
-                "red badge on surface",
-                p.red_text,
-                over(p.surface, red, 0.12),
-            ),
-            (
-                "red badge on the page",
-                p.red_text,
-                over(p.background, red, 0.12),
-            ),
-            (
-                "green badge on surface",
-                p.green_text,
-                over(p.surface, p.green, 0.12),
-            ),
-            (
-                "green badge on a chosen card",
-                p.green_text,
-                over(p.selected, p.green, 0.12),
-            ),
-            (
-                "green badge on a chosen card under the mouse",
-                p.green_text,
-                over(lit(p.selected), p.green, 0.12),
-            ),
-            ("grey badge", p.muted, p.raised),
-            (
-                "success notice",
-                p.green_text,
-                over(p.surface, p.green_text, 0.10),
-            ),
-            ("error notice", p.text, over(p.surface, p.red_text, 0.10)),
-            ("main button", white, p.red_fill),
-            (
-                "main button under the mouse",
-                white,
-                tint(p.red_fill, p.red_hover, 1.0),
-            ),
-            ("secondary button under the mouse", p.text, lit(p.raised)),
-            ("danger button", p.text, over(p.surface, red, 0.08)),
-            (
-                "danger button under the mouse",
-                p.text,
-                lit(over(p.surface, red, 0.08)),
-            ),
-            ("ghost button under the mouse", p.text, lit(p.surface)),
-            ("link button under the mouse", p.text, lit(p.background)),
-            ("option under the mouse", p.muted, lit(p.background)),
-            ("chosen option under the mouse", p.text, lit(chosen_segment)),
-            ("row under the mouse", p.text, lit(p.surface)),
-            ("row under the mouse, small text", p.dim, lit(p.surface)),
-            // Held down: the fill under the mouse, a little deeper (glow()).
-            (
-                "main button held down",
-                white,
-                pressed(tint(p.red_fill, p.red_hover, 1.0), p),
-            ),
-            (
-                "secondary button held down",
-                p.text,
-                pressed(lit(p.raised), p),
-            ),
-            (
-                "danger button held down",
-                p.text,
-                pressed(lit(over(p.surface, red, 0.08)), p),
-            ),
-            ("ghost button held down", p.text, pressed(lit(p.surface), p)),
-            ("option held down", p.muted, pressed(lit(p.background), p)),
-            (
-                "row held down, small text",
-                p.dim,
-                pressed(lit(p.surface), p),
-            ),
-            ("chosen row under the mouse", p.text, lit(p.selected)),
-            (
-                "chosen row under the mouse, small text",
-                p.dim,
-                lit(p.selected),
-            ),
-            ("card under the mouse", p.muted, lit(p.surface)),
-            ("chosen card under the mouse", p.muted, lit(p.selected)),
-            (
-                "dashboard tile under the mouse",
-                p.muted,
-                tint(p.surface, red, card_tint(p)),
-            ),
-            (
-                "link text on a dashboard tile under the mouse",
-                p.red_text,
-                tint(p.surface, red, card_tint(p)),
-            ),
-            (
-                "green text on a clickable card under the mouse",
-                p.green_text,
-                tint(p.surface, red, card_tint(p)),
-            ),
-            ("search box under the mouse", p.dim, lit(p.surface)),
-            ("slider OFF word", p.muted, p.raised),
-            ("slider OFF word under the mouse", p.muted, lit(p.raised)),
-            ("slider ON word under the mouse", white, p.red_hover),
-            (
-                "shortcut being recorded",
-                p.text,
-                over(p.surface, red, 0.10),
-            ),
-            (
-                "shortcut being recorded, under the mouse",
-                p.text,
-                lit(over(p.surface, red, 0.10)),
-            ),
-            ("search landing band", p.dim, over(p.surface, red, 0.14)),
-            (
-                "dashboard hero corner",
-                p.dim,
-                over(p.surface, red, if p.is_dark { 0.06 } else { 0.03 }),
-            ),
-            (
-                "support box corner",
-                p.muted,
-                over(p.surface, red, if p.is_dark { 0.16 } else { 0.08 }),
-            ),
-            ("selected table row", p.muted, over(p.surface, red, 0.14)),
-            (
-                "striped table row",
-                p.muted,
-                over(p.surface, p.raised, 0.45),
-            ),
-        ]);
-        // A tweak's card under the mouse, lit in the corner by its risk color: the
-        // level's name sits where the light is at most 26%, the explanation 21%
-        // (light strengths in optimize_page.rs, shapes in assets/shapes).
-        let names = [
-            (
-                "risk name in the safe light",
-                "explanation in the safe light",
-            ),
-            ("risk name in the low light", "explanation in the low light"),
-            (
-                "risk name in the medium light",
-                "explanation in the medium light",
-            ),
-            (
-                "risk name in the high light",
-                "explanation in the high light",
-            ),
-        ];
-        for (risk, (name, explanation)) in p.risk_glow.into_iter().zip(names) {
-            let card = tint(p.surface, risk, card_tint(p));
-            pairs.push((name, p.text, over(card, risk, 0.26)));
-            pairs.push((explanation, p.muted, over(card, risk, 0.21)));
-        }
-        // The optimizations counter burning when all are on (home.rs).
-        let [hot, hotter] = p.flame_text;
-        for flame in [hot, hotter, hot.blend(hotter.opacity(0.5))] {
-            pairs.push(("flame number on a panel", flame, p.surface));
-        }
-        pairs
-    }
-
     #[test]
     fn every_text_color_reads_at_4_5_to_1() {
-        let mut failures = Vec::new();
-        for choice in [ThemeChoice::Dark, ThemeChoice::Oled, ThemeChoice::Light] {
-            let p = Palette::new(choice);
-            for (what, fg, bg) in pairs(&p) {
-                let r = ratio(fg, bg);
-                if r < 4.5 {
-                    failures.push(format!("{choice:?}: {what} = {r:.2}:1"));
+        // The presets, and every hue at several strengths: what the picker
+        // refuses becomes its closest readable color.
+        let mut accents = vec![Accent::Red, Accent::Green];
+        for hue in 0..24 {
+            for saturation in [0., 0.5, 1.] {
+                for lightness in [0., 0.25, 0.5, 0.75, 1.] {
+                    accents.push(Accent::Custom(to_rgb(gpui_kit::hsla(
+                        hue as f32 / 24.,
+                        saturation,
+                        lightness,
+                        1.,
+                    ))));
                 }
             }
         }
+        let mut failures = Vec::new();
+        for choice in THEMES {
+            for accent in &accents {
+                let p = Palette::with_accent(choice, *accent);
+                for (what, fg, bg) in pairs(&p) {
+                    let r = ratio(fg, bg);
+                    if r < TEXT {
+                        failures.push(format!("{choice:?}, {accent:?}: {what} = {r:.2}:1"));
+                    }
+                }
+                let r = p.accent_contrast(p.accent);
+                if r < GRAPHICS && *accent != Accent::Red {
+                    failures.push(format!("{choice:?}, {accent:?}: the accent = {r:.2}:1"));
+                }
+            }
+        }
+        failures.truncate(40);
         assert!(
             failures.is_empty(),
             "Text below 4.5:1:\n{}",
@@ -638,26 +800,32 @@ mod contrast_tests {
 
     #[test]
     fn scrollbars_stand_out_at_3_to_1() {
-        for choice in [ThemeChoice::Dark, ThemeChoice::Oled, ThemeChoice::Light] {
+        for choice in THEMES {
             let p = Palette::new(choice);
             let thumb = scrollbar_thumb(&p);
             for (what, bg) in [("page", p.background), ("panel", p.surface)] {
                 let r = ratio(thumb, bg);
-                assert!(r >= 3.0, "{choice:?}: scrollbar on the {what} = {r:.2}:1");
+                assert!(
+                    r >= GRAPHICS,
+                    "{choice:?}: scrollbar on the {what} = {r:.2}:1"
+                );
             }
         }
     }
 
     #[test]
     fn chart_lines_stand_out_at_3_to_1() {
-        for choice in [ThemeChoice::Dark, ThemeChoice::Oled, ThemeChoice::Light] {
+        for choice in THEMES {
             let p = Palette::new(choice);
             for (what, line) in ["CPU", "memory", "graphics card", "disk", "network"]
                 .into_iter()
                 .zip(p.series.all())
             {
                 let r = ratio(line, p.surface);
-                assert!(r >= 3.0, "{choice:?}: {what} line on a panel = {r:.2}:1");
+                assert!(
+                    r >= GRAPHICS,
+                    "{choice:?}: {what} line on a panel = {r:.2}:1"
+                );
             }
         }
     }
