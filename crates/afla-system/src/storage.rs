@@ -94,7 +94,10 @@ impl Scan {
         while state.threads < wanted {
             state.threads += 1;
             let shared = self.0.clone();
-            std::thread::spawn(move || read_folders(&shared));
+            std::thread::spawn(move || {
+                crate::give_way();
+                read_folders(&shared);
+            });
         }
         self.0.wake.notify_all();
     }

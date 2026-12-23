@@ -1258,6 +1258,19 @@ impl AflaApp {
             })
             .detach();
         }
+        // Development builds only: AFLA_DEV_GO_TWEAK=<key> goes to that optimization
+        // after two seconds, as a search result does.
+        if let Some(key) = dev_env("AFLA_DEV_GO_TWEAK")
+            && let Some(id) = TweakId::ALL.into_iter().find(|id| id.key() == key)
+        {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = this.update(cx, |this, cx| this.go_to(Target::Tweak(id), cx));
+            })
+            .detach();
+        }
         // First launch: the setup opens after the opening animation.
         if let Some(step) = welcome::start_step() {
             app.welcome_go(step, true, window, cx);

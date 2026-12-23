@@ -58,6 +58,19 @@ use sysinfo::{
     DiskKind, Disks, Gpus, Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
 };
 
+/// This thread gives way to the others: many of them reading folders at once
+/// must not slow the window down.
+fn give_way() {
+    #[cfg(windows)]
+    // SAFETY: the handle stands for this thread and needs no closing.
+    unsafe {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
 /// Takes repeated readings of the system.
 ///
 /// CPU usage and network speed are measured between two readings, so keep one

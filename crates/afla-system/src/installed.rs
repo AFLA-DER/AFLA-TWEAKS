@@ -336,6 +336,7 @@ pub fn measure_folders(folders: &[PathBuf]) -> Vec<u64> {
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
+                crate::give_way();
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(folder) = folders.get(index) else {

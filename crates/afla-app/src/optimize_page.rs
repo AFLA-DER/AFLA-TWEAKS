@@ -1068,7 +1068,7 @@ pub fn render(
                 admin: needs_admin(row.id),
                 labels: view.labels(mode),
                 open: Some(open_detail(row.id)),
-                rise: rising.then(|| (reason.clone(), order)),
+                rise: Some((reason.clone(), rising.then_some(order))),
                 sweep: sweep.and_then(|(number, ids)| {
                     ids.iter()
                         .position(|id| *id == row.id)
@@ -1851,8 +1851,9 @@ pub struct TweakCardLook {
     pub labels: bool,
     /// A click on it opens its details; `None` in the catalog.
     pub open: Option<Toggle>,
-    /// It rises into place: what makes the cards rise again, and its turn.
-    pub rise: Option<(SharedString, usize)>,
+    /// It rises into place: what makes the cards rise again, and its turn
+    /// (none once it stands there).
+    pub rise: Option<(SharedString, Option<usize>)>,
     /// "Apply in one go" turned it on: which time, and its turn in the sweep.
     pub sweep: Option<(u32, usize)>,
     /// The first row of a list has no line above it.
@@ -2171,7 +2172,7 @@ pub(crate) fn light_level(
 /// opens or the filter or view changes; with Minimal they only fade in.
 pub(crate) fn rise_into_place(
     place: Div,
-    rise: Option<(SharedString, usize)>,
+    rise: Option<(SharedString, Option<usize>)>,
     key: &str,
     m: crate::motion::Motion,
 ) -> AnyElement {
@@ -2181,6 +2182,11 @@ pub(crate) fn rise_into_place(
     if m.off() {
         return place.into_any_element();
     }
+    // The same id once it stands: what is inside keeps its own animations.
+    let id = ElementId::Name(format!("opt-rise-{reason}-{key}").into());
+    let Some(turn) = turn else {
+        return place.id(id).into_any_element();
+    };
     let length = if m.full() {
         OPT_RISE_MS.0
     } else {
@@ -2190,16 +2196,12 @@ pub(crate) fn rise_into_place(
     let full = m.full();
     place
         .relative()
-        .with_animation(
-            ElementId::Name(format!("opt-rise-{reason}-{key}").into()),
-            Animation::new(m.ms(delay + length)),
-            move |place, t| {
-                let t = ease_out(after_delay(t, delay, length));
-                place
-                    .opacity(t)
-                    .top(size_px(if full { OPT_RISE * (1. - t) } else { 0. }))
-            },
-        )
+        .with_animation(id, Animation::new(m.ms(delay + length)), move |place, t| {
+            let t = ease_out(after_delay(t, delay, length));
+            place
+                .opacity(t)
+                .top(size_px(if full { OPT_RISE * (1. - t) } else { 0. }))
+        })
         .into_any_element()
 }
 

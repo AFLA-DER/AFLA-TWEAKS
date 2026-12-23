@@ -2758,7 +2758,7 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
     let rising = h_flex().gap_2().children((0..5).map(|turn| {
         crate::optimize_page::rise_into_place(
             small(p.border),
-            Some((replay.to_string().into(), turn)),
+            Some((replay.to_string().into(), Some(turn))),
             &format!("catalog-rise-{turn}"),
             m,
         )
