@@ -269,20 +269,22 @@ pub struct KitState {
     pub bytes: u64,
 }
 
-/// The kit in [`kit_dir`], or `None` when it is missing or has nothing left
-/// to put back.
+/// The kit in [`kit_dir`], the drivers' copy included, or `None` when it is
+/// missing or has nothing left to put back.
 pub fn kit_state() -> Option<KitState> {
     let dir = kit_dir();
     let text = std::fs::read_to_string(dir.join(KIT_FILES[0])).unwrap_or_default();
     let changes = EmergencyKit::from_json(&text).entries.len()
         + crate::tasks::originals(&dir).len()
         + crate::events::originals(&dir).len();
-    let bytes = KIT_FILES
+    let bytes: u64 = KIT_FILES
         .iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok())
         .map(|meta| meta.len())
         .sum();
-    (changes > 0).then_some(KitState { changes, bytes })
+    let copy = crate::driver_copy::read();
+    let bytes = bytes + copy.as_ref().map_or(0, |copy| copy.bytes);
+    (changes > 0 || copy.is_some()).then_some(KitState { changes, bytes })
 }
 
 /// Deletes the kit's own files from [`kit_dir`], then the folder if nothing
@@ -299,6 +301,7 @@ pub fn remove_kit() -> Result<(), String> {
         }
     }
     crate::clean_driver::remove_folder();
+    crate::driver_copy::remove()?;
     let _ = std::fs::remove_dir(&dir);
     Ok(())
 }

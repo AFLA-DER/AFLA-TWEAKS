@@ -343,6 +343,8 @@ pub struct AflaApp {
     /// The first change to Windows waits for an answer to "make a backup first?"
     /// (the optimization and the state it is being switched to).
     pub(crate) backup_offer: Option<(TweakId, bool)>,
+    /// Backup page: Windows' restore point, the drivers' copy, the way back.
+    pub(crate) system_backup: crate::system_backup::SystemBackup,
     /// The Optimization page: its dialogs and what it remembers while the app runs.
     pub(crate) optimize: crate::optimize_page::OptimizeState,
     /// The Hardware page: the monitors and their refresh rate.
@@ -1103,6 +1105,7 @@ impl AflaApp {
             preset_name,
             backup_edit: None,
             backup_offer: None,
+            system_backup: Default::default(),
             optimize: Default::default(),
             hardware: {
                 let mut state = crate::hardware_page::HardwareState::default();
@@ -1558,7 +1561,10 @@ impl AflaApp {
                 .update(cx, |monitor, _| monitor.measured = Default::default());
         }
         match page {
-            Page::Backup => self.backups = list_backups(),
+            Page::Backup => {
+                self.backups = list_backups();
+                self.system_backup.opened();
+            }
             Page::Hardware => self.hardware.refresh(),
             Page::Drivers => self.drivers.asked = false,
             Page::Optimize => self.refresh_tweaks(),
@@ -2872,7 +2878,7 @@ impl Render for AflaApp {
                 Page::Optimize => optimize_page::render(self, &ui, tr, s, cx),
                 Page::Programs => crate::programs_page::render(self, &ui, tr, s, cx),
                 Page::Settings => settings_page::render(self, &ui, tr, s, cx),
-                Page::Backup => backup_page::render(self, &ui, tr, cx),
+                Page::Backup => backup_page::render(self, &ui, tr, s, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
                 Page::Hardware => crate::hardware_page::render(self, &ui, tr, s, cx),

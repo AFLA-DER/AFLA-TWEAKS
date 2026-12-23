@@ -130,6 +130,9 @@ pub struct BackupOptions {
     pub auto: AutoBackup,
     /// A backup before every change to an optimization.
     pub before_changes: bool,
+    /// A Windows restore point, once a day, before turning on a tweak that
+    /// doesn't need the administrator (the others always make one).
+    pub restore_point: bool,
     /// Most automatic backups kept; the oldest go first.
     pub max_count: u32,
     /// Most space the automatic backups may take, in MB.
@@ -141,6 +144,7 @@ impl Default for BackupOptions {
         Self {
             auto: AutoBackup::Weekly,
             before_changes: true,
+            restore_point: false,
             max_count: 10,
             max_mb: 50,
         }

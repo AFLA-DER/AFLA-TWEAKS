@@ -158,7 +158,7 @@ fn forget_failed_apply(kit: &mut EmergencyKit, key: &str, added: bool, restored:
 }
 
 /// The kit's name for a service's start type.
-fn service_key(name: &str) -> String {
+pub fn service_key(name: &str) -> String {
     format!("service:{name}")
 }
 
@@ -210,7 +210,7 @@ pub fn service_originals(kit: &EmergencyKit) -> HashMap<String, StartKind> {
 }
 
 /// The kit's name for a network card's DNS servers.
-const DNS_KEY: &str = "dns:";
+pub const DNS_KEY: &str = "dns:";
 
 fn dns_entries(card: &str, before: &[Option<String>; 2], now_unix: u64) -> Vec<KitEntry> {
     let entry = |(family, servers): (Family, &Option<String>)| KitEntry {
@@ -445,6 +445,10 @@ mod imp {
         pub fn state(&self, key: &str) -> Result<bool, AdminError> {
             let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;
             crate::tweaks::is_applied_for(tweak.id, &self.sid).map_err(AdminError::Failed)
+        }
+
+        pub fn has_restore_point_of_today(&self) -> bool {
+            self.restore_point_day == Some(now_unix() / 86_400)
         }
 
         /// Before a change the kit can't undo (removing devices): the day's

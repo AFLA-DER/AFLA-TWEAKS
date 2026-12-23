@@ -1,9 +1,10 @@
-//! Backup: AFLA TWEAKS settings backups now, Windows system backups later.
+//! Backup: AFLA TWEAKS settings backups, and Windows' own (`system_backup`).
 
 use std::path::PathBuf;
 
 use afla_core::backup::confirms_deletion;
 use afla_core::format;
+use afla_core::settings::Settings;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -19,7 +20,13 @@ use crate::widgets::{
     list_row, notice_banner, page, page_header, row_text, section_title, size_px,
 };
 
-pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+pub fn render(
+    app: &mut AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
     let p = ui.p;
 
     let create = button(
@@ -214,15 +221,12 @@ pub fn render(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         .child(notice_banner(notice(cx), &p))
         .child(list);
 
-    page(
-        "backup",
-        Some(PAGE_MAX_WIDTH),
-        vec![
-            page_header("Backup", tr.backup_subtitle, &p).into_any_element(),
-            app_backup.into_any_element(),
-        ],
-        &ui.scroll,
-    )
+    let mut blocks = vec![
+        page_header("Backup", tr.backup_subtitle, &p).into_any_element(),
+        app_backup.into_any_element(),
+    ];
+    blocks.extend(crate::system_backup::cards(app, ui, s, cx));
+    page("backup", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
 /// What the Backup page is in the middle of.

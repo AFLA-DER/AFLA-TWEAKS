@@ -336,6 +336,70 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // The newest restore point, which only administrators can read, or
+        // one made now ("make") or once a day ("first").
+        Some("restore_point") => {
+            let wish = request.get("what").and_then(|what| what.as_str());
+            working_on(Some("restore_point"));
+            let made = match wish {
+                Some("make") => crate::recovery::ensure_restore_point(&point("a mano"))
+                    .map(|outcome| match outcome {
+                        crate::recovery::RestorePointOutcome::Created(_) => (true, true),
+                        crate::recovery::RestorePointOutcome::NotNeeded => (true, false),
+                        crate::recovery::RestorePointOutcome::ProtectionOff => (false, false),
+                    })
+                    .map_err(AdminError::Failed),
+                Some("first") => {
+                    let had = admin.has_restore_point_of_today();
+                    admin
+                        .restore_point_if_on(&point("prima di una modifica"))
+                        .map(|on| (on, on && !had))
+                }
+                _ => Ok((true, false)),
+            };
+            let result = made.and_then(|(on, made)| {
+                let last = match wish {
+                    Some("first") => None,
+                    _ => crate::recovery::last_restore_point().map_err(AdminError::Failed)?,
+                };
+                Ok((on, made, last))
+            });
+            working_on(None);
+            let body = match result {
+                Ok((on, made, last)) => serde_json::json!({
+                    "ok": true,
+                    "restore_point": on,
+                    "made": made,
+                    "last": last.map(|point| serde_json::json!({
+                        "name": point.description,
+                        "created": point.created,
+                    })),
+                }),
+                Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
+        // Only the wish: where the copy is and what is in it, the resident knows.
+        Some("driver_copy") => {
+            working_on(Some("driver_copy"));
+            let result = match request.get("what").and_then(|what| what.as_str()) {
+                Some("make") => crate::driver_copy::make(now_ms() / 1000).map(|_| false),
+                Some("put_back") => admin
+                    .restore_point_if_on(&point("prima dei driver"))
+                    .map_err(|error| error.code())
+                    .and_then(|_| crate::driver_copy::put_back()),
+                Some("remove") => crate::driver_copy::remove().map(|()| false),
+                _ => Err("unknown wish".into()),
+            };
+            working_on(None);
+            let body = match result {
+                Ok(restart) => serde_json::json!({ "ok": true, "restart": restart }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // Nothing but the wish: the resident finds the card, the version and
         // the address by itself.
         Some("nvidia_install") => {
@@ -485,6 +549,14 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .map_or(0, Vec::len)
             .into(),
         "nvidia_install" | "driver_clean_restart" => "NVIDIA".into(),
+        // Only when a point was really made: reading one changes nothing.
+        "restore_point" => {
+            (reply["made"].as_bool() == Some(true)).then(|| "restore point".into())?
+        }
+        "driver_copy" => match request.get("what")?.as_str()? {
+            what @ ("make" | "put_back" | "remove") => what.into(),
+            _ => return None,
+        },
         "devices_remove" => request
             .get("ids")
             .and_then(|ids| ids.as_array())
@@ -3299,6 +3371,22 @@ mod audit_tests {
         assert!(line(r#"{"kind":"security_events"}"#, "{}").is_none());
     }
 
+    #[test]
+    fn a_restore_point_is_logged_only_when_one_was_made() {
+        let made = |what: &str, made: bool| {
+            let request = format!(r#"{{"kind":"restore_point","what":"{what}"}}"#);
+            line(&request, &format!(r#"{{"ok":true,"made":{made}}}"#))
+        };
+        assert!(made("last", false).is_none() && made("first", false).is_none());
+        assert_eq!(made("first", true).unwrap()["what"], "restore point");
+        let copy = |what: &str| {
+            let request = format!(r#"{{"kind":"driver_copy","what":"{what}"}}"#);
+            line(&request, r#"{"ok":true}"#)
+        };
+        assert_eq!(copy("put_back").unwrap()["what"], "put_back");
+        assert!(copy(r"C:\\x").is_none());
+    }
+
     /// Nothing changes: each is refused before Windows is asked, or for a
     /// name Windows doesn't have.
     #[test]
@@ -3317,6 +3405,8 @@ mod audit_tests {
             r#"{"kind":"log_restore","log":"Security"}"#,
             r#"{"kind":"log_set","log":"Security","max_bytes":1048576}"#,
             r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
+            r#"{"kind":"driver_copy"}"#,
+            r#"{"kind":"driver_copy","what":"C:\\x"}"#,
         ] {
             let (reply, ending) = super::answer(1, request, &mut admin);
             let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();

@@ -412,6 +412,57 @@ fn put_back(card: &str, rest: &str, original: &Option<Original>) -> Result<(), S
     afla_system::look::write(switch, number)
 }
 
+/// Puts back one value the page changed, by its key in the originals.
+pub(crate) fn undo(key: &str) -> Result<(), String> {
+    let all = settings_store::originals();
+    let original = all.get(key).ok_or("no original")?;
+    let at = key.rfind('/').ok_or("unknown key")?;
+    // A screen's name may hold anything: the card is the known part.
+    let card = [
+        BACKGROUND,
+        SELECTION,
+        WINDOWS_CARD,
+        TASKBAR_CARD,
+        FILES_CARD,
+        PERFORMANCE_CARD,
+    ]
+    .into_iter()
+    .find(|card| key.starts_with(card))
+    .unwrap_or(&key[..=at]);
+    put_back(card, &key[card.len()..], original)?;
+    settings_store::edit_originals(|all| all.forget(key))?;
+    afla_system::look::refresh();
+    Ok(())
+}
+
+/// What a changed value is called, from its key without "look/".
+pub(crate) fn change_title(rest: &str, at: usize) -> String {
+    let (card, name) = rest.split_once('/').unwrap_or(("", rest));
+    let title = match card {
+        "background" => text::BACKGROUND[at],
+        "selection" => {
+            let part = Part::BOTH.iter().position(|part| part.name() == name);
+            return match part {
+                // "Inside, for example #C8001E": only the part's name.
+                Some(part) => format!(
+                    "{}: {}",
+                    text::SELECTION[at],
+                    text::PARTS[part][at].split(',').next().unwrap_or_default()
+                ),
+                None => text::SELECTION[at].to_string(),
+            };
+        }
+        _ => text::switch(name)[0][at],
+    };
+    // The choice of "Performance options" has no switch of its own.
+    if title.is_empty() {
+        text::PERFORMANCE[at]
+    } else {
+        title
+    }
+    .to_string()
+}
+
 /// Puts back a whole card, the optimizations the app turned on included.
 fn restore(
     app: &mut AflaApp,

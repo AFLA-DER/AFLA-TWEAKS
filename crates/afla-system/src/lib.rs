@@ -16,6 +16,7 @@ pub mod desktop;
 pub mod devices;
 pub mod display;
 pub mod dns;
+pub mod driver_copy;
 pub mod drivers;
 pub mod events;
 pub mod exe_info;

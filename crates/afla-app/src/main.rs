@@ -48,6 +48,7 @@ mod smooth_scroll;
 mod startup_page;
 mod storage_page;
 mod switch;
+mod system_backup;
 mod tasks_page;
 mod theme;
 mod tray_menu;

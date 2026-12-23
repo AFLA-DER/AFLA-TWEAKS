@@ -3,6 +3,8 @@
 //! itself. Before a change the value goes in the originals; plans the app
 //! made have none: they can be deleted.
 
+use std::collections::HashMap;
+
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
 use afla_core::power::{
@@ -217,7 +219,7 @@ pub(crate) fn in_background(
     job: impl FnOnce() -> Result<(), String> + Send + 'static,
     done: Option<String>,
     log: String,
-    after: fn(&mut AflaApp, &mut Context<AflaApp>),
+    after: impl FnOnce(&mut AflaApp, &mut Context<AflaApp>) + 'static,
     cx: &mut Context<AflaApp>,
 ) {
     cx.notify();
@@ -282,6 +284,55 @@ fn set(
     change(app, job, None, log, cx);
 }
 
+/// Puts back one value the app changed, by its key in the originals.
+pub(crate) fn undo(key: &str) -> Result<(), String> {
+    let parts: Vec<&str> = key.split('/').collect();
+    let [_, plan, group, setting, supply] = parts[..] else {
+        return Err(format!("{key}: not a power setting"));
+    };
+    let supply = Supply::BOTH.into_iter().find(|s| s.key() == supply);
+    let originals = settings_store::originals();
+    let (Some(supply), Some(Some(Original::Number(value)))) = (supply, originals.get(key)) else {
+        return Err(format!("{key}: no original"));
+    };
+    afla_system::power::set(plan, group, setting, supply, *value)?;
+    settings_store::edit_originals(|all| all.forget(key))
+}
+
+/// The names of the changed values, for the list of the Backup page; each
+/// plan is read once.
+#[derive(Default)]
+pub(crate) struct ChangeNames(HashMap<String, (String, Vec<Setting>)>);
+
+impl ChangeNames {
+    /// The setting's name and the plan's, from the key without "power/".
+    pub fn of(&mut self, rest: &str, at: usize) -> (String, String) {
+        let mut parts = rest.split('/');
+        let mut next = || parts.next().unwrap_or_default();
+        let (plan, group, setting, supply) = (next(), next(), next(), next());
+        let (name, settings) = self.0.entry(plan.to_string()).or_insert_with(|| {
+            let name = (afla_system::power::plans().into_iter().flatten())
+                .find(|known| known.id == plan)
+                .map_or_else(|| plan.to_string(), |known| known.name);
+            let groups = afla_system::power::groups(plan).unwrap_or_default();
+            let settings = groups.into_iter().flat_map(|group| group.settings);
+            (name, settings.collect())
+        });
+        let title = (settings.iter())
+            .find(|known| known.group == group && known.id == setting)
+            .map_or(setting, |known| known.name.as_str());
+        let supply = Supply::BOTH.iter().position(|s| s.key() == supply);
+        let title = match supply {
+            Some(supply) => format!(
+                "{title} ({})",
+                crate::i18n::system_backup::SUPPLY[supply][at]
+            ),
+            None => title.to_string(),
+        };
+        (title, name.clone())
+    }
+}
+
 /// Puts back the values the app changed: a whole plan, or one setting of it.
 fn restore(app: &mut AflaApp, only: Option<(String, String)>, cx: &mut Context<AflaApp>) {
     let Some(read) = read(app) else {
@@ -297,27 +348,15 @@ fn restore(app: &mut AflaApp, only: Option<(String, String)>, cx: &mut Context<A
     let job = move || {
         let prefix = format!("power/{plan}/");
         let mut failed = None;
-        for (rest, original) in settings_store::originals().under(&prefix) {
+        for (rest, _) in settings_store::originals().under(&prefix) {
             let mut parts = rest.split('/');
-            let (Some(group), Some(setting), Some(supply), Some(Original::Number(value))) =
-                (parts.next(), parts.next(), parts.next(), original)
-            else {
-                continue;
-            };
-            if only
-                .as_ref()
-                .is_some_and(|(of, id)| of != group || id != setting)
-            {
+            if only.as_ref().is_some_and(|(group, id)| {
+                parts.next() != Some(group.as_str()) || parts.next() != Some(id.as_str())
+            }) {
                 continue;
             }
-            let Some(supply) = Supply::BOTH.into_iter().find(|s| s.key() == supply) else {
-                continue;
-            };
-            match afla_system::power::set(&plan, group, setting, supply, *value) {
-                Ok(()) => settings_store::edit_originals(|all| {
-                    all.forget(&format!("{prefix}{rest}"));
-                })?,
-                Err(error) => failed = Some(error),
+            if let Err(error) = undo(&format!("{prefix}{rest}")) {
+                failed = Some(error);
             }
         }
         failed.map_or(Ok(()), Err)

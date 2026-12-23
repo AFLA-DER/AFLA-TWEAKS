@@ -911,6 +911,10 @@ pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
         switch_admin(cx, switch, Protection::Ask);
         return true;
     }
+    if on && wants_point(cx) {
+        apply_after_point(cx, vec![(id, was_on)]);
+        return true;
+    }
     let done = apply_tweak(cx, id, on, Some(was_on));
     if done {
         remember(cx, Undo::Tweak(id, was_on));
@@ -957,6 +961,11 @@ pub fn apply_in_one_go(cx: &mut App, ids: &[TweakId]) {
     }
     // With System Protection off, one question for all of them.
     let batch = Some(crate::resident_link::new_batch());
+    let wait = wants_point(cx);
+    if wait {
+        let user = ids.iter().filter(|id| !needs_admin(**id));
+        apply_after_point(cx, user.map(|id| (*id, false)).collect());
+    }
     for &id in ids {
         if needs_admin(id) {
             let switch = AdminSwitch {
@@ -967,7 +976,7 @@ pub fn apply_in_one_go(cx: &mut App, ids: &[TweakId]) {
                 batch,
             };
             switch_admin(cx, switch, Protection::Ask);
-        } else if apply_tweak(cx, id, true, Some(false)) {
+        } else if !wait && apply_tweak(cx, id, true, Some(false)) {
             remember(cx, Undo::Tweak(id, false));
         }
     }
@@ -1030,7 +1039,7 @@ pub fn restart_pc(cx: &mut App) {
 }
 
 /// Written by the resident with the administrator, never by the window.
-fn needs_admin(id: TweakId) -> bool {
+pub fn needs_admin(id: TweakId) -> bool {
     catalog(id).is_some_and(CatalogTweak::needs_admin)
 }
 
@@ -1054,6 +1063,58 @@ pub struct AdminSwitch {
 #[derive(Default)]
 struct AdminPending(std::collections::HashSet<TweakId>);
 impl Global for AdminPending {}
+
+/// Still waiting for the resident's answer about this one.
+pub fn admin_pending(cx: &App, id: TweakId) -> bool {
+    cx.try_global::<AdminPending>()
+        .is_some_and(|pending| pending.0.contains(&id))
+}
+
+/// Backup › "Restore point before every tweak": whether these tweaks, which
+/// don't need the administrator, wait for the day's restore point.
+fn wants_point(cx: &App) -> bool {
+    let s = settings(cx);
+    s.backups.restore_point && s.mode == UiMode::Pro && crate::resident_link::ready(cx)
+}
+
+/// Turns on tweaks that don't need the administrator once the day's restore
+/// point is there. With System Protection off they go on without one, and it
+/// is said; when the point fails they stay off.
+fn apply_after_point(cx: &mut App, ids: Vec<(TweakId, bool)>) {
+    use crate::i18n::system_backup as text;
+    let Some(&(first, _)) = ids.first() else {
+        return;
+    };
+    let at = crate::i18n::at(cx);
+    let name = format!("{} {}", tr(cx).restore_point_before, tweak_title(cx, first));
+    let job = crate::resident_link::restore_point(cx, "first", &name);
+    show_notice(cx, text::FIRST_WORKING[at].into(), true);
+    cx.spawn(async move |cx| {
+        let result = job.answer.await.unwrap_or(Err(TweakError::NoResident));
+        cx.update(|cx| {
+            let reply = match result {
+                Ok(reply) => reply,
+                Err(error) => {
+                    let error = crate::resident_link::error_text(cx, error);
+                    let said = text::FIRST_FAILED[at].replace("{error}", &error);
+                    set_failure_in(cx, LogTag::Backup, said);
+                    cx.refresh_windows();
+                    return;
+                }
+            };
+            for (id, was_on) in ids {
+                if apply_tweak(cx, id, true, Some(was_on)) {
+                    remember(cx, Undo::Tweak(id, was_on));
+                }
+            }
+            if reply["restore_point"].as_bool() == Some(false) {
+                set_notice_in(cx, LogTag::Backup, text::FIRST_OFF[at], false);
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
 
 /// Asks the resident to switch an administrator tweak (restore point and
 /// emergency kit come first, on its side) and reports when it answers. With

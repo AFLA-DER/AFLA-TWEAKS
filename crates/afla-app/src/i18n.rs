@@ -15,6 +15,7 @@ pub mod personalize;
 pub mod power;
 pub mod settings;
 pub mod startup;
+pub mod system_backup;
 pub mod tasks;
 pub mod tools;
 pub mod tweaks;
@@ -1904,7 +1905,7 @@ pub static IT: Tr = Tr {
     inst_delete_download: "Elimina anche il file scaricato",
     inst_delete_download_desc: "Solo se è ancora lì ed è identico a quello da cui hai installato l'app: {path}",
     inst_delete_kit: "Elimina anche il kit d'emergenza ({size})",
-    inst_delete_kit_desc: "La cartella {folder}, con i valori originali delle modifiche di sistema. Windows chiederà l'amministratore. Restano il registro delle modifiche fatte con l'amministratore e le copie dei registri eventi svuotati.",
+    inst_delete_kit_desc: "La cartella {folder}, con i valori originali delle modifiche di sistema e la copia dei driver, se l'hai fatta. Windows chiederà l'amministratore. Restano il registro delle modifiche fatte con l'amministratore e le copie dei registri eventi svuotati.",
     inst_kit_warning: "Le modifiche di sistema restano sul PC. Senza il kit, se Windows non si avvia l'unica strada è il punto di ripristino ({point}).",
     inst_point_checking: "lo sto cercando",
     inst_point_found: "l'ultimo sul PC è \"{name}\", del {date} UTC",
@@ -3371,7 +3372,7 @@ pub static EN: Tr = Tr {
     inst_delete_download: "Also delete the downloaded file",
     inst_delete_download_desc: "Only if it is still there and identical to the one you installed the app from: {path}",
     inst_delete_kit: "Also delete the emergency kit ({size})",
-    inst_delete_kit_desc: "The folder {folder}, with the original values of the system changes. Windows will ask for the administrator. The log of the changes made as administrator and the copies of the event logs you cleared stay.",
+    inst_delete_kit_desc: "The folder {folder}, with the original values of the system changes and the copy of the drivers, if you made one. Windows will ask for the administrator. The log of the changes made as administrator and the copies of the event logs you cleared stay.",
     inst_kit_warning: "The system changes stay on the PC. Without the kit, if Windows won't start the only way back is a restore point ({point}).",
     inst_point_checking: "looking for it",
     inst_point_found: "the newest on this PC is \"{name}\", from {date} UTC",

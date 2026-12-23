@@ -443,7 +443,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Hardware => {
             "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
         }
-        Page::Backup => "backup ripristina restore esporta export importa import salva save",
+        Page::Backup => {
+            "backup ripristina restore esporta export importa import salva save punto di ripristino restore point system restore copia dei driver copy drivers torna indietro undo annulla modifiche changes"
+        }
         Page::Logs => {
             "logs log registro errori errors cronologia history eventi events codice code"
         }

@@ -397,6 +397,20 @@ pub fn install_nvidia(cx: &App) -> Long {
     send_job(cx, "nvidia_install", fields, true)
 }
 
+/// Windows' restore points: the newest one ("last"), one made now ("make"),
+/// or the day's, made only if there is none yet ("first").
+pub fn restore_point(cx: &App, what: &'static str, name: &str) -> Long {
+    let fields = serde_json::json!({ "what": what, "restore_point": name });
+    send_long(cx, "restore_point", fields)
+}
+
+/// The copy of the installed drivers: "make", "put_back" or "remove".
+pub fn driver_copy(cx: &App, what: &'static str) -> Long {
+    let point = format!("{} driver", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "what": what, "restore_point": point });
+    send_long(cx, "driver_copy", fields)
+}
+
 /// The clean installation of NVIDIA's driver: gets it ready, or restarts in
 /// safe mode once it is.
 pub fn clean_nvidia(cx: &App, restart: bool) -> Long {
@@ -739,6 +753,12 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         }
         "drivers_install" | "nvidia_install" | "driver_clean_restart" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
+        }
+        "restore_point" => {
+            crate::i18n::system_backup::ELSEWHERE_POINT[language as usize].to_string()
+        }
+        "driver_copy" => {
+            crate::i18n::system_backup::ELSEWHERE_DRIVERS[language as usize].to_string()
         }
         other => other.to_string(),
     };
