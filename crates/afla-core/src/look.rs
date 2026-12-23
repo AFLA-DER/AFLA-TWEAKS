@@ -29,6 +29,14 @@ pub enum Place {
         off: u32,
         absent: bool,
     },
+    /// A number of the user's registry with more than two meanings; `absent`:
+    /// what Windows does without it, where that is known.
+    Number {
+        path: &'static str,
+        name: &'static str,
+        values: &'static [u32],
+        absent: Option<u32>,
+    },
     Param(Param),
     /// An optimization of the Tweak page, with its own undo: the switch is on
     /// while the optimization is `applied`.
@@ -49,7 +57,9 @@ impl Switch {
     pub fn is_on(&self, value: Option<u32>) -> bool {
         match self.place {
             Place::Registry { on, absent, .. } => value.map_or(absent, |value| value == on),
-            Place::Param(_) | Place::Tweak { .. } => value.is_some_and(|value| value != 0),
+            Place::Number { .. } | Place::Param(_) | Place::Tweak { .. } => {
+                value.is_some_and(|value| value != 0)
+            }
         }
     }
 
@@ -64,14 +74,24 @@ impl Switch {
                     no
                 }
             }
-            Place::Param(_) | Place::Tweak { .. } => on.into(),
+            Place::Number { .. } | Place::Param(_) | Place::Tweak { .. } => on.into(),
         }
     }
+}
+
+/// Every switch of the page, card by card.
+pub fn all() -> impl Iterator<Item = &'static Switch> {
+    WINDOWS
+        .iter()
+        .chain(&TASKBAR)
+        .chain(&FILES)
+        .chain(&PERFORMANCE)
 }
 
 const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const DWM: &str = r"Software\Microsoft\Windows\DWM";
+const START: &str = r"Software\Microsoft\Windows\CurrentVersion\Start";
 
 const fn registry(
     key: &'static str,
@@ -87,6 +107,24 @@ const fn registry(
             name,
             on,
             off,
+            absent,
+        },
+    }
+}
+
+const fn number(
+    key: &'static str,
+    path: &'static str,
+    name: &'static str,
+    values: &'static [u32],
+    absent: Option<u32>,
+) -> Switch {
+    Switch {
+        key,
+        place: Place::Number {
+            path,
+            name,
+            values,
             absent,
         },
     }
@@ -121,6 +159,77 @@ pub const WINDOWS: [Switch; 8] = [
         "ShowSecondsInSystemClock",
         (1, 0),
         false,
+    ),
+];
+
+/// The taskbar and Start. The Widgets button is missing on purpose: Windows no
+/// longer lets programs change it.
+pub const TASKBAR: [Switch; 12] = [
+    number(
+        "taskbar_search",
+        r"Software\Microsoft\Windows\CurrentVersion\Search",
+        "SearchboxTaskbarMode",
+        &[0, 1, 3, 2],
+        None,
+    ),
+    number(
+        "taskbar_buttons",
+        ADVANCED,
+        "TaskbarGlomLevel",
+        &[0, 1, 2],
+        Some(0),
+    ),
+    number(
+        "taskbar_screens",
+        ADVANCED,
+        "MMTaskbarEnabled",
+        &[0, 1],
+        None,
+    ),
+    number(
+        "taskbar_windows",
+        ADVANCED,
+        "MMTaskbarMode",
+        &[0, 1, 2],
+        Some(0),
+    ),
+    number(
+        "taskbar_other_buttons",
+        ADVANCED,
+        "MMTaskbarGlomLevel",
+        &[0, 1, 2],
+        Some(0),
+    ),
+    number(
+        "start_layout",
+        ADVANCED,
+        "Start_Layout",
+        &[0, 1, 2],
+        Some(0),
+    ),
+    registry("taskbar_badges", ADVANCED, "TaskbarBadges", (1, 0), true),
+    registry(
+        "taskbar_flashing",
+        ADVANCED,
+        "TaskbarFlashing",
+        (1, 0),
+        true,
+    ),
+    registry(
+        "taskbar_end_task",
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings",
+        "TaskbarEndTask",
+        (1, 0),
+        false,
+    ),
+    registry("start_all_pins", START, "ShowAllPinsList", (1, 0), false),
+    registry("start_new_apps", START, "ShowRecentList", (1, 0), true),
+    registry(
+        "start_recent_files",
+        ADVANCED,
+        "Start_TrackDocs",
+        (1, 0),
+        true,
     ),
 ];
 
@@ -337,9 +446,8 @@ mod tests {
 
     #[test]
     fn keys_are_unique_and_the_suggested_ones_exist() {
-        let all: Vec<_> = WINDOWS.iter().chain(&FILES).chain(&PERFORMANCE).collect();
-        let keys: std::collections::HashSet<_> = all.iter().map(|switch| switch.key).collect();
-        assert_eq!(keys.len(), all.len());
+        let keys: std::collections::HashSet<_> = all().map(|switch| switch.key).collect();
+        assert_eq!(keys.len(), all().count());
         for key in SUGGESTED_ON {
             assert!(PERFORMANCE.iter().any(|switch| switch.key == key));
         }
@@ -352,7 +460,12 @@ mod tests {
         assert!(!this_pc.is_on(None) && this_pc.is_on(Some(1)) && !this_pc.is_on(Some(2)));
         let thumbnails = PERFORMANCE[10];
         assert!(thumbnails.is_on(None) && thumbnails.is_on(Some(0)) && !thumbnails.is_on(Some(1)));
-        for switch in WINDOWS.iter().chain(&FILES).chain(&PERFORMANCE) {
+        for switch in all() {
+            if let Place::Number { values, absent, .. } = switch.place {
+                assert!(values.len() > 1, "{}", switch.key);
+                assert!(absent.is_none_or(|absent| values.contains(&absent)));
+                continue;
+            }
             assert!(switch.is_on(Some(switch.value(true))), "{}", switch.key);
             assert!(!switch.is_on(Some(switch.value(false))), "{}", switch.key);
         }

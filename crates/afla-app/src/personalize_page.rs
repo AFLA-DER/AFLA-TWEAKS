@@ -9,7 +9,7 @@ use std::sync::Arc;
 use afla_core::log::LogTag;
 use afla_core::look::{
     COLORS, EFFECTS_CHOICE, FILES, Fit, PERFORMANCE, Part, Place, Rgb, SUGGESTED_ON, Screen,
-    Switch, WINDOWS, Wallpaper,
+    Switch, TASKBAR, WINDOWS, Wallpaper,
 };
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{Settings, UiMode};
@@ -31,6 +31,7 @@ use crate::widgets::*;
 const BACKGROUND: &str = "look/background/";
 const SELECTION: &str = "look/selection/";
 const WINDOWS_CARD: &str = "look/windows/";
+const TASKBAR_CARD: &str = "look/taskbar/";
 const FILES_CARD: &str = "look/files/";
 const PERFORMANCE_CARD: &str = "look/performance/";
 
@@ -43,7 +44,8 @@ struct Read {
     previews: HashMap<String, Arc<Image>>,
     /// Fill and border; none: Windows' own.
     selection: [Option<Rgb>; 2],
-    switches: HashMap<&'static str, Result<bool, String>>,
+    /// The value of each one that isn't an optimization; none: missing.
+    switches: HashMap<&'static str, Result<Option<u32>, String>>,
     originals: Originals,
 }
 
@@ -128,15 +130,9 @@ fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
                 let text = afla_system::look::selection(part).ok().flatten()?;
                 Rgb::from_registry(&text)
             }),
-            switches: WINDOWS
-                .iter()
-                .chain(&FILES)
-                .chain(&PERFORMANCE)
+            switches: afla_core::look::all()
                 .filter(|switch| !matches!(switch.place, Place::Tweak { .. }))
-                .map(|switch| {
-                    let value = afla_system::look::read(switch);
-                    (switch.key, value.map(|value| switch.is_on(value)))
-                })
+                .map(|switch| (switch.key, afla_system::look::read(switch)))
                 .collect(),
             originals: settings_store::originals(),
         }
@@ -180,15 +176,16 @@ fn is_on(app: &AflaApp, switch: &Switch) -> Result<bool, String> {
             .read
             .as_ref()
             .and_then(|read| read.switches.get(switch.key).cloned())
-            .unwrap_or_else(missing),
+            .unwrap_or_else(|| Err(String::new()))
+            .map(|value| switch.is_on(value)),
     }
 }
 
 /// Writes a switch that isn't an optimization, its original saved first.
-fn write(card: &str, switch: &Switch, on: bool) -> Result<(), String> {
+fn write(card: &str, switch: &Switch, value: u32) -> Result<(), String> {
     let number = |value: Option<u32>| value.map(Original::Number);
     let before = afla_system::look::read(switch)?;
-    let now = Some(switch.value(on));
+    let now = Some(value);
     if before.is_some_and(|before| Some(before) == now) {
         return Ok(());
     }
@@ -221,10 +218,30 @@ fn set(app: &mut AflaApp, card: &'static str, switch: Switch, on: bool, cx: &mut
         if on { "ON" } else { "OFF" }
     );
     let job = move || {
-        write(card, &switch, on)?;
+        write(card, &switch, switch.value(on))?;
         if card == PERFORMANCE_CARD {
-            write(card, &EFFECTS_CHOICE, true)?;
+            write(card, &EFFECTS_CHOICE, EFFECTS_CHOICE.value(true))?;
         }
+        afla_system::look::refresh();
+        Ok(())
+    };
+    change(app, job, None, log, cx);
+}
+
+/// Changes one with more than two values.
+fn set_number(
+    app: &mut AflaApp,
+    card: &'static str,
+    switch: Switch,
+    (value, label): (u32, &'static str),
+    cx: &mut Context<AflaApp>,
+) {
+    let log = format!(
+        "{}: {label}",
+        text::switch(switch.key)[0][crate::i18n::at(cx)]
+    );
+    let job = move || {
+        write(card, &switch, value)?;
         afla_system::look::refresh();
         Ok(())
     };
@@ -250,12 +267,16 @@ fn use_suggested(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 // One that fails doesn't stop the others.
                 let name = switch.key;
                 result = result.and(
-                    write(PERFORMANCE_CARD, switch, suggested(switch))
+                    write(PERFORMANCE_CARD, switch, switch.value(suggested(switch)))
                         .map_err(|error| format!("{name}: {error}")),
                 );
             }
         }
-        result = result.and(write(PERFORMANCE_CARD, &EFFECTS_CHOICE, true));
+        result = result.and(write(
+            PERFORMANCE_CARD,
+            &EFFECTS_CHOICE,
+            EFFECTS_CHOICE.value(true),
+        ));
         afla_system::look::refresh();
         result
     };
@@ -384,10 +405,7 @@ fn put_back(card: &str, rest: &str, original: &Option<Original>) -> Result<(), S
     if card == BACKGROUND {
         return put_background(rest, number.ok_or("no value")?);
     }
-    let switch = WINDOWS
-        .iter()
-        .chain(&FILES)
-        .chain(&PERFORMANCE)
+    let switch = afla_core::look::all()
         .chain(Some(&EFFECTS_CHOICE))
         .find(|switch| switch.key == rest)
         .ok_or("unknown switch")?;
@@ -461,6 +479,7 @@ pub fn render(
     blocks.push(selection_card(app, read, window, ui, at, cx).into_any_element());
     for (name, title, switches) in [
         (WINDOWS_CARD, text::WINDOWS[at], &WINDOWS[..]),
+        (TASKBAR_CARD, text::TASKBAR[at], &TASKBAR[..]),
         (FILES_CARD, text::FILES[at], &FILES[..]),
         (PERFORMANCE_CARD, text::PERFORMANCE[at], &PERFORMANCE[..]),
     ] {
@@ -809,7 +828,12 @@ fn switches_card(
     let at = s.language as usize;
     let (name, _, switches) = group;
     let mut grid = fitting_grid(name, 2, 360., cx).gap_x_8();
+    let mut choices = v_flex();
     for &one in switches {
+        if let Place::Number { values, absent, .. } = one.place {
+            choices = choices.child(number_row(read, name, one, (values, absent), ui, at, cx));
+            continue;
+        }
         let state = is_on(app, &one);
         let [title, more] = text::switch(one.key).map(|both| both[at]);
         // An administrator's change, like on the Tweak page.
@@ -863,5 +887,74 @@ fn switches_card(
                 )
             }));
     }
-    panel.child(grid)
+    if name == TASKBAR_CARD {
+        panel = panel.child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .justify_between()
+                .child(body_text(text::TASKBAR_TEXT[at], &p))
+                .child(small_button(
+                    "look-taskbar",
+                    text::OPEN_WINDOWS[at],
+                    Some(IconName::ExternalLink),
+                    ButtonKind::Link,
+                    |_, _, cx| cx.open_url("ms-settings:taskbar"),
+                    ui,
+                    cx,
+                )),
+        );
+    }
+    panel.child(choices).child(grid)
+}
+
+/// A value with more than two choices, on a row of its own.
+fn number_row(
+    read: &Read,
+    card: &'static str,
+    one: Switch,
+    (values, absent): (&'static [u32], Option<u32>),
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let [title, more] = text::switch(one.key).map(|both| both[at]);
+    let row = h_flex()
+        .flex_wrap()
+        .min_h(size_px(56.))
+        .py_2()
+        .gap_x_4()
+        .gap_y_2()
+        .items_center()
+        .border_t_1()
+        .border_color(p.border);
+    let Some(Ok(value)) = read.switches.get(one.key) else {
+        return row.child(row_text(title, text::NOT_READ[at].to_string(), &p));
+    };
+    let options = values
+        .iter()
+        .zip(text::choices(one.key))
+        .map(|(value, label)| (Some(*value), label[at].into()))
+        .collect();
+    let app = cx.entity();
+    row.child(row_text(title, more.to_string(), &p))
+        .child(segmented(
+            one.key,
+            options,
+            value.or(absent),
+            ui,
+            cx,
+            move |chosen, cx| {
+                let place = values.iter().position(|value| Some(*value) == chosen);
+                let Some((value, label)) = chosen.zip(place.map(|n| text::choices(one.key)[n]))
+                else {
+                    return;
+                };
+                app.update(cx, |this, cx| {
+                    set_number(this, card, one, (value, label[at]), cx)
+                });
+            },
+        ))
 }

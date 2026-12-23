@@ -44,7 +44,9 @@ mod imp {
     /// The value of a switch now; the optimizations have their own way.
     pub fn read(switch: &Switch) -> Result<Option<u32>, String> {
         match switch.place {
-            Place::Registry { path, name, .. } => read_dword(path, name),
+            Place::Registry { path, name, .. } | Place::Number { path, name, .. } => {
+                read_dword(path, name)
+            }
             Place::Param(param) => {
                 let mut on = BOOL(0);
                 // SAFETY: Windows writes a BOOL there for every one of these.
@@ -66,7 +68,9 @@ mod imp {
     /// Changes it, or deletes its registry value with none.
     pub fn write(switch: &Switch, value: Option<u32>) -> Result<(), String> {
         match switch.place {
-            Place::Registry { path, name, .. } => write_dword(path, name, value),
+            Place::Registry { path, name, .. } | Place::Number { path, name, .. } => {
+                write_dword(path, name, value)
+            }
             Place::Param(param) => {
                 let on = u32::from(value.unwrap_or(0) != 0);
                 // The two old ones take the number apart, the others in place

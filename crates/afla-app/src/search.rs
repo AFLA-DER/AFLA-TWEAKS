@@ -417,7 +417,7 @@ fn page_keywords(page: Page) -> &'static str {
             "energia power batteria battery piano piani plan plans combinazione risparmio saver bilanciato balanced prestazioni performance processore processor minimo minimum massimo maximum 99 temperatura temperature sospensione sleep schermo display coperchio lid pulsante button turbo boost"
         }
         Page::Personalize => {
-            "personalizzazione personalization aspetto appearance windows sfondo wallpaper desktop rettangolo selezione selection rectangle colore color estensioni extensions nascosti hidden collegamento shortcut freccia arrow effetti visivi visual effects opzioni prestazioni performance options ombre shadows anteprime thumbnails"
+            "personalizzazione personalization aspetto appearance windows barra delle applicazioni taskbar menu start ricerca search termina attività end task consigli recommendations sfondo wallpaper desktop rettangolo selezione selection rectangle colore color estensioni extensions nascosti hidden collegamento shortcut freccia arrow effetti visivi visual effects opzioni prestazioni performance options ombre shadows anteprime thumbnails"
         }
         Page::Downloads => {
             "download downloads scaricamenti coda queue ordine order velocita speed limite limit pausa pause winget installazioni installs"

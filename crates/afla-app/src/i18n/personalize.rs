@@ -66,6 +66,11 @@ pub const SELECTION_DONE: Both = ["Rettangolo di selezione", "Selection rectangl
 pub const SELECTION_WINDOWS: Both = ["Colori di Windows", "Windows' own colors"];
 
 pub const WINDOWS: Both = ["Aspetto di Windows", "Windows' look"];
+pub const TASKBAR: Both = ["Barra delle applicazioni e Start", "Taskbar and Start"];
+pub const TASKBAR_TEXT: Both = [
+    "I widget e la barra che si nasconde da sola si cambiano dalle impostazioni di Windows.",
+    "The widgets and a taskbar that hides by itself are changed in Windows' settings.",
+];
 pub const FILES: Both = ["File ed Esplora file", "Files and File Explorer"];
 pub const PERFORMANCE: Both = ["Opzioni prestazioni", "Performance options"];
 pub const PERFORMANCE_TEXT: Both = [
@@ -81,6 +86,43 @@ pub const WINDOWS_SETTINGS: Both = [
     "Themes, the accent color and the lock screen are changed in Windows' settings.",
 ];
 pub const OPEN_WINDOWS: Both = ["Apri le impostazioni", "Open settings"];
+
+const COMBINE: [Both; 3] = [
+    ["Sempre", "Always"],
+    ["Quando è piena", "When it is full"],
+    ["Mai", "Never"],
+];
+
+/// The names of the values of a choice, in the order of its `values`.
+pub fn choices(key: &str) -> &'static [Both] {
+    match key {
+        "taskbar_search" => &[
+            ["Nascosta", "Hidden"],
+            ["Icona", "Icon"],
+            ["Icona e nome", "Icon and name"],
+            ["Casella", "Box"],
+        ],
+        "taskbar_buttons" | "taskbar_other_buttons" => &COMBINE,
+        "taskbar_screens" => &[
+            ["Solo il principale", "Only the main one"],
+            ["Tutti", "All"],
+        ],
+        "taskbar_windows" => &[
+            ["Tutte le barre", "All taskbars"],
+            [
+                "Principale e schermo della finestra",
+                "Main and the window's screen",
+            ],
+            ["Schermo della finestra", "The window's screen"],
+        ],
+        "start_layout" => &[
+            ["Uguali", "Even"],
+            ["Più app aggiunte", "More pins"],
+            ["Più consigli", "More recommendations"],
+        ],
+        _ => &[],
+    }
+}
 
 /// The title of a switch and what it does (empty: the title says it all).
 pub fn switch(key: &str) -> [Both; 2] {
@@ -117,6 +159,93 @@ pub fn switch(key: &str) -> [Both; 2] {
             ["", ""],
         ],
         "seconds" => [["Secondi nell'orologio", "Seconds in the clock"], ["", ""]],
+        "taskbar_search" => [["Ricerca nella barra", "Search on the taskbar"], ["", ""]],
+        "taskbar_buttons" => [
+            [
+                "Unisci i pulsanti dello stesso programma",
+                "Combine the buttons of a program",
+            ],
+            [
+                "Con Mai, ogni finestra ha il suo pulsante col nome.",
+                "With Never, each window has its own button with its name.",
+            ],
+        ],
+        "taskbar_screens" => [
+            ["Barra sugli schermi", "Taskbar on the screens"],
+            [
+                "Conta solo con due o più schermi.",
+                "Matters only with two or more screens.",
+            ],
+        ],
+        "taskbar_windows" => [
+            [
+                "Con più barre, i pulsanti stanno su",
+                "With more taskbars, buttons are on",
+            ],
+            ["", ""],
+        ],
+        "taskbar_other_buttons" => [
+            [
+                "Unisci i pulsanti sugli altri schermi",
+                "Combine buttons on the other screens",
+            ],
+            ["", ""],
+        ],
+        "start_layout" => [
+            ["Spazio nel menu Start", "Space in the Start menu"],
+            [
+                "App aggiunte in alto e consigli in basso. Il menu Start più recente può non averli.",
+                "Pinned apps above and recommendations below. The newest Start menu may not have them.",
+            ],
+        ],
+        "taskbar_badges" => [
+            ["Numeri sulle icone", "Badges on icons"],
+            [
+                "Per esempio i messaggi non letti.",
+                "For example unread messages.",
+            ],
+        ],
+        "taskbar_flashing" => [
+            ["Icone che lampeggiano", "Flashing icons"],
+            [
+                "Quando un programma chiede attenzione.",
+                "When a program asks for attention.",
+            ],
+        ],
+        "taskbar_end_task" => [
+            [
+                "Termina attività col tasto destro",
+                "End task with a right click",
+            ],
+            [
+                "Per i programmi bloccati: il lavoro non salvato si perde.",
+                "For stuck programs: unsaved work is lost.",
+            ],
+        ],
+        "start_all_pins" => [
+            [
+                "Mostra subito tutte le app aggiunte",
+                "Show all pinned apps at once",
+            ],
+            [
+                "Solo nel menu Start più recente.",
+                "Only in the newest Start menu.",
+            ],
+        ],
+        "start_new_apps" => [
+            [
+                "App installate da poco in Start",
+                "Recently added apps in Start",
+            ],
+            ["", ""],
+        ],
+        "start_recent_files" => [
+            ["File recenti", "Recent files"],
+            [
+                "In Start, in Esplora file e col tasto destro sulle icone della barra.",
+                "In Start, in File Explorer and with a right click on taskbar icons.",
+            ],
+        ],
         "extensions" => [
             ["Mostra le estensioni dei file", "Show file extensions"],
             [
@@ -280,13 +409,16 @@ pub fn switch(key: &str) -> [Both; 2] {
 
 #[cfg(test)]
 mod tests {
-    use afla_core::look::{FILES, PERFORMANCE, WINDOWS};
+    use afla_core::look::Place;
 
     #[test]
     fn every_switch_has_a_title() {
-        for switch in WINDOWS.iter().chain(&FILES).chain(&PERFORMANCE) {
+        for switch in afla_core::look::all() {
             let [title, _] = super::switch(switch.key);
             assert!(title.iter().all(|text| !text.is_empty()), "{}", switch.key);
+            if let Place::Number { values, .. } = switch.place {
+                assert_eq!(super::choices(switch.key).len(), values.len());
+            }
         }
     }
 }
