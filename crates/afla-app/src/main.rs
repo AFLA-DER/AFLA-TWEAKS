@@ -509,6 +509,9 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
         // settings it follows come with `settings_changed`.
         Role::ResidentTask => {
             protected::detach_console();
+            if resident::continue_beneath_window() {
+                return Some(0);
+            }
             serve(None, None, Language::default(), false, false)
         }
         Role::ResidentExit => exit_resident(),

@@ -1778,6 +1778,28 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
     0
 }
 
+/// The task's resident starts under the Task Scheduler. With a window of the
+/// app already open it starts again as a child of that window, because Task
+/// Manager shows together only processes that descend from one another. True
+/// when the new one took over; false: this one serves, as with no window.
+pub fn continue_beneath_window() -> bool {
+    let window = crate::processes::window_pids().into_iter().find(|&pid| {
+        pid != std::process::id()
+            && imp::is_trusted_client(pid)
+            && imp::session_id(pid) == imp::session_id(std::process::id())
+    });
+    let (Some(window), Ok(exe)) = (window, std::env::current_exe()) else {
+        return false;
+    };
+    match imp::launch_as_child_of(window, &exe, RESIDENT_SERVE_ARG) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!("Resident: not moved beneath the window: {error}");
+            false
+        }
+    }
+}
+
 /// Ends the stuck resident `old` this one replaces, if `may_end` allows it.
 /// Its icon may stay until the pointer passes over it.
 fn replace_stuck(old: u32, pipe: &str) {
@@ -3283,6 +3305,96 @@ mod imp {
         }
     }
 
+    /// Starts `exe` with `parameters` and this process's own rights, but as
+    /// a child of `parent`, as Windows does for a program it starts as
+    /// administrator. Refused unless `parent` runs as this same account.
+    /// Returns its pid.
+    pub fn launch_as_child_of(
+        parent: u32,
+        exe: &std::path::Path,
+        parameters: &str,
+    ) -> Result<u32, String> {
+        use windows::Win32::Security::{TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE};
+        use windows::Win32::System::Threading::{
+            CreateProcessAsUserW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
+            STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+        };
+        let text = |error: windows::core::Error| error.to_string();
+        let folder = HSTRING::from(exe.parent().unwrap_or(exe).as_os_str());
+        // SAFETY: every handle opened here is owned by an `Owned` and closed
+        // once; the attribute list, the handle it points to, the strings and
+        // the structures live until the calls return.
+        unsafe {
+            let process = Owned::new(
+                OpenProcess(
+                    PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    parent,
+                )
+                .map_err(text)?,
+            );
+            let mut theirs = Owned::new(HANDLE::default());
+            OpenProcessToken(*process, TOKEN_QUERY, &mut *theirs).map_err(text)?;
+            if user_sid(*theirs)? != current_sid()? {
+                return Err("the window is another account's".into());
+            }
+            // Without a token of its own the child would get the parent's.
+            let mut own = Owned::new(HANDLE::default());
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY,
+                &mut *own,
+            )
+            .map_err(text)?;
+            let mut size = 0usize;
+            // Fails by design: it only says how much room the list needs.
+            let _ = InitializeProcThreadAttributeList(None, 1, None, &mut size);
+            let mut room = vec![0u64; size.div_ceil(8)];
+            let list = LPPROC_THREAD_ATTRIBUTE_LIST(room.as_mut_ptr().cast());
+            InitializeProcThreadAttributeList(Some(list), 1, None, &mut size).map_err(text)?;
+            let parent_handle: HANDLE = *process;
+            let (application, mut command) = command_line(exe, parameters);
+            let mut info = PROCESS_INFORMATION::default();
+            let started = UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
+                Some((&raw const parent_handle).cast()),
+                std::mem::size_of::<HANDLE>(),
+                None,
+                None,
+            )
+            .and_then(|()| {
+                let startup = STARTUPINFOEXW {
+                    StartupInfo: STARTUPINFOW {
+                        cb: std::mem::size_of::<STARTUPINFOEXW>() as u32,
+                        ..Default::default()
+                    },
+                    lpAttributeList: list,
+                };
+                CreateProcessAsUserW(
+                    Some(*own),
+                    PCWSTR(application.as_ptr()),
+                    Some(PWSTR(command.as_mut_ptr())),
+                    None,
+                    None,
+                    false,
+                    window_flags() | EXTENDED_STARTUPINFO_PRESENT,
+                    None,
+                    PCWSTR(folder.as_ptr()),
+                    &startup.StartupInfo,
+                    &mut info,
+                )
+            });
+            DeleteProcThreadAttributeList(list);
+            started.map_err(text)?;
+            drop((Owned::new(info.hThread), Owned::new(info.hProcess)));
+            Ok(info.dwProcessId)
+        }
+    }
+
     /// `exe` and the command line that starts it with `parameters`, both
     /// ended by a zero.
     fn command_line(exe: &std::path::Path, parameters: &str) -> (Vec<u16>, Vec<u16>) {
@@ -3435,6 +3547,9 @@ mod imp {
         Err("Windows only".into())
     }
     pub fn launch_plain(_exe: &std::path::Path, _parameters: &str) -> Result<u32, String> {
+        Err("Windows only".into())
+    }
+    pub fn launch_as_child_of(_: u32, _: &std::path::Path, _: &str) -> Result<u32, String> {
         Err("Windows only".into())
     }
     pub fn launch_beneath(_exe: &std::path::Path, _parameters: &str) -> Result<u32, String> {
@@ -3618,6 +3733,29 @@ mod tests {
     use super::Client;
     use std::io::Write;
     use std::time::{Duration, Instant};
+
+    /// The parent Windows records is the chosen process, not this one, and
+    /// the child keeps this process's rights.
+    #[test]
+    #[cfg(windows)]
+    fn a_program_can_be_started_as_the_child_of_another() {
+        let ping = std::path::Path::new(r"C:\Windows\System32\PING.EXE");
+        let mut chosen = std::process::Command::new(ping)
+            .args(["-n", "20", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let child = super::imp::launch_as_child_of(chosen.id(), ping, "-n 20 127.0.0.1").unwrap();
+        let mut system = sysinfo::System::new().unwrap();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let process = system.process(sysinfo::Pid::from_u32(child)).unwrap();
+        let parent = process.parent().map(sysinfo::Pid::as_u32);
+        process.kill();
+        let expected = chosen.id();
+        chosen.kill().unwrap();
+        chosen.wait().unwrap();
+        assert_eq!(parent, Some(expected));
+    }
 
     fn client_and_writer() -> (Client, std::io::PipeWriter) {
         let (reader, writer) = std::io::pipe().unwrap();

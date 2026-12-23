@@ -80,11 +80,16 @@ mod imp {
         KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
         KMTQAITYPE_GETSEGMENTSIZE, KMTQAITYPE_NODEPERFDATA, KMTQUERYADAPTERINFOTYPE,
     };
+    use windows::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
         CM_Get_Device_Interface_ListW, CR_SUCCESS,
     };
-    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
+    use windows::Win32::Foundation::{
+        CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, STATUS_INFO_LENGTH_MISMATCH,
+    };
     use windows::Win32::Storage::FileSystem::{
         CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
@@ -102,6 +107,7 @@ mod imp {
     };
     use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
     use windows::Win32::System::Threading::{ALL_PROCESSOR_GROUPS, GetActiveProcessorCount};
+    use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
     use windows::core::{HSTRING, Owned, PCWSTR};
 
     use crate::counters::Counters;
@@ -218,6 +224,7 @@ mod imp {
                 self.network(&mut out);
             }
             memory(&mut out);
+            counts(&mut out);
             battery(&mut out);
             out.extend(&self.wear);
             out
@@ -394,13 +401,67 @@ mod imp {
         ] {
             out.push(((Part::Memory, quantity), value));
         }
+    }
+
+    /// Processes, threads and handles, counted as Task Manager does: the sum
+    /// over the list of processes. The totals of `GetPerformanceInfo` leave
+    /// out the threads of the idle process and add handles of the kernel.
+    fn counts(out: &mut Reading) {
+        let Some([processes, threads, handles]) = process_totals() else {
+            return;
+        };
         for (quantity, count) in [
-            (Quantity::Processes, info.ProcessCount),
-            (Quantity::Threads, info.ThreadCount),
-            (Quantity::Handles, info.HandleCount),
+            (Quantity::Processes, processes),
+            (Quantity::Threads, threads),
+            (Quantity::Handles, handles),
         ] {
             out.push(((Part::Cpu, quantity), f64::from(count)));
         }
+    }
+
+    pub(super) fn process_totals() -> Option<[u32; 3]> {
+        // In u64s, so that every entry is aligned.
+        let mut buffer = vec![0u64; 64 * 1024];
+        for _ in 0..4 {
+            let size = std::mem::size_of_val(buffer.as_slice()) as u32;
+            let mut needed = 0u32;
+            // SAFETY: Windows writes at most `size` bytes into the buffer.
+            let status = unsafe {
+                NtQuerySystemInformation(
+                    SystemProcessInformation,
+                    buffer.as_mut_ptr().cast(),
+                    size,
+                    &mut needed,
+                )
+            };
+            if status == STATUS_INFO_LENGTH_MISMATCH {
+                // With room for the processes started in the meantime.
+                buffer.resize((needed.max(size) as usize + 64 * 1024) / 8, 0);
+                continue;
+            }
+            status.ok().ok()?;
+            let mut totals = [0u32; 3];
+            let mut at = 0usize;
+            loop {
+                // SAFETY: Windows chains the entries inside the buffer: each
+                // begins `NextEntryOffset` bytes after the one before.
+                let entry = unsafe {
+                    buffer
+                        .as_ptr()
+                        .byte_add(at)
+                        .cast::<SYSTEM_PROCESS_INFORMATION>()
+                        .read_unaligned()
+                };
+                totals[0] += 1;
+                totals[1] += entry.NumberOfThreads;
+                totals[2] += entry.HandleCount;
+                if entry.NextEntryOffset == 0 {
+                    return Some(totals);
+                }
+                at += entry.NextEntryOffset as usize;
+            }
+        }
+        None
     }
 
     fn battery(out: &mut Reading) {
@@ -737,6 +798,17 @@ mod tests {
         if let Some(usage) = value(Part::Cpu, Quantity::Usage) {
             assert!((0. ..=100.).contains(&usage));
         }
+    }
+
+    /// The list holds this process too, and the idle process, whose threads
+    /// (one for each processor at least) `GetPerformanceInfo` leaves out.
+    #[test]
+    #[cfg(windows)]
+    fn processes_threads_and_handles_are_counted_over_the_whole_list() {
+        let [processes, threads, handles] = imp::process_totals().expect("the process list");
+        assert!(processes > 10);
+        assert!(threads > processes);
+        assert!(handles > threads);
     }
 
     #[test]
