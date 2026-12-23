@@ -53,6 +53,10 @@ mod tests {
             release_page("0.2.0"),
             Some(format!("{releases}/tag/v0.2.0"))
         );
+        assert_eq!(
+            release_page("0.3.0"),
+            Some(format!("{releases}/tag/v0.3.0"))
+        );
         // Never published on GitHub.
         assert_eq!(release_page("0.0.1").as_deref(), Some(releases));
     }

@@ -42,7 +42,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.3.0",
-        date: None,
+        date: Some("2026-12-23"),
         title: text(
             "Undici pagine nuove o rifatte: tutti i menu funzionano",
             "Eleven new or rebuilt pages: every menu works",

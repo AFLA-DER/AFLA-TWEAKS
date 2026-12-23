@@ -84,7 +84,7 @@ $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'account', 'home', 'downloads', 'backup', 'shortcuts', 'accessibility',
-    'permissions', 'about'
+    'permissions', 'news', 'about'
 foreach ($tab in $tabs) {
     Add-Case "settings $tab" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = $tab }
 }
@@ -152,10 +152,17 @@ foreach ($case in $cases) {
     Remove-Item (Join-Path $case.Data 'window.json') -ErrorAction SilentlyContinue
 
     $errors = Join-Path $work "case-$index.txt"
-    $process = Start-Process -FilePath $exe -PassThru -RedirectStandardError $errors
+    # CreateNoWindow: Start-Process would open a console on the first screen for every case.
+    $info = New-Object System.Diagnostics.ProcessStartInfo $exe
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    $output = $process.StandardError.ReadToEndAsync()
     Start-Sleep -Seconds $Seconds
     $exited = $process.HasExited
     if (-not $exited) { Stop-Process -Id $process.Id -Force; $process.WaitForExit() }
+    [System.IO.File]::WriteAllText($errors, $output.Result, $utf8)
     $panic = Select-String -Path $errors -Pattern 'panicked' -SimpleMatch -Quiet
 
     if ($exited -or $panic) {
