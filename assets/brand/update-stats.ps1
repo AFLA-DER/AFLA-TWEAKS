@@ -1,8 +1,8 @@
 # Updates a stats.json (default: assets/brand/stats.json) with the repository's GitHub stars and total release downloads.
 # Downloads = sum of download_count of every release asset ending in .exe, .msi or .zip.
-# The chart keeps one point per week (Monday to Sunday, UTC): each run replaces the point of the
+# The chart keeps one point per week (Monday to Sunday, Italian time): each run replaces the point of the
 # current week, so the last point is always today's total.
-# Runs daily in GitHub Actions (.github/workflows/stats.yml); can also be run by hand.
+# Runs every hour in GitHub Actions (.github/workflows/stats.yml); can also be run by hand.
 # Usage: powershell -File assets\brand\update-stats.ps1 -Repo OWNER/REPO [-StatsFile path]
 
 param(
@@ -36,8 +36,9 @@ do {
 
 $stats = Get-Content -Raw $statsFile | ConvertFrom-Json
 $entries = @($stats.downloads | Where-Object { $_ })
-$today = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
-$now = (Get-Date).ToUniversalTime().Date
+# The day changes at midnight in Italy, summer time included, wherever this runs.
+$now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, "W. Europe Standard Time").Date
+$today = $now.ToString("yyyy-MM-dd")
 $weekStart = $now.AddDays(-(([int]$now.DayOfWeek + 6) % 7)).ToString("yyyy-MM-dd")
 $entries = @($entries | Where-Object { $_.date -lt $weekStart })
 $entries += [pscustomobject]@{ date = $today; total = $total }
