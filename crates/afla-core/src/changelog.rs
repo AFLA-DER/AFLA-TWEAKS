@@ -73,8 +73,8 @@ pub const RELEASES: &[Release] = &[
                 "Programs › Startup explains each entry: what it is for, who signed it and what it weighs.",
             ),
             text(
-                "Personalizzazione cambia anche la barra delle applicazioni e il menu Start.",
-                "Personalization also changes the taskbar and the Start menu.",
+                "Personalizzazione cambia anche la barra delle applicazioni e il menu Start, con le anteprime.",
+                "Personalization also changes the taskbar and the Start menu, with previews.",
             ),
             text(
                 "Pulizia programmata ogni settimana o ogni mese, e cartelle da non toccare mai.",

@@ -136,8 +136,8 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Barra delle applicazioni e Start", "Taskbar and Start"),
                 t(
-                    "In Personalizzazione: ricerca, pulsanti, più schermi, numeri sulle icone, spazio nel menu Start ed elenchi. Ogni modifica si annulla.",
-                    "In Personalization: search, buttons, several screens, badges on icons, space in the Start menu and lists. Every change can be undone.",
+                    "In Personalizzazione: ricerca, pulsanti, più schermi, numeri sulle icone, spazio nel menu Start ed elenchi. Ogni modifica si annulla, e un disegno di Windows ti mostra come viene.",
+                    "In Personalization: search, buttons, several screens, badges on icons, space in the Start menu and lists. Every change can be undone, and a drawing of Windows shows you the result.",
                 ),
             ),
             new(
@@ -189,6 +189,10 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "In Monitor live il grafico della rete mostra anche il valore del download, con il colore della sua linea.",
                         "In Live monitor the network graph also shows the download's value, with the color of its line.",
+                    ),
+                    t(
+                        "In Rete, accanto a ogni DNS, le icone dicono cosa blocca, se tutela la privacy e se va bene per i giochi.",
+                        "In Network, next to each DNS, icons say what it blocks, whether it cares for privacy and whether it is fine for games.",
                     ),
                     t(
                         "Scegli quali notifiche ricevere, con o senza suono, e per quanto tenere il registro delle attività.",
