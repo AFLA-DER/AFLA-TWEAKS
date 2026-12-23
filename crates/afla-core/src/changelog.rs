@@ -65,6 +65,10 @@ pub const RELEASES: &[Release] = &[
                 "System backup: restore points, a copy of the drivers and changes undone one at a time.",
             ),
             text(
+                "Spazio su disco con icone, miniature, mappa, anteprima, vista piena e file nascosti a scelta.",
+                "Disk space with icons, thumbnails, a map, a preview, a full view and hidden files if you want them.",
+            ),
+            text(
                 "Programmi › Avvio spiega ogni voce: a cosa serve, chi l'ha firmata e quanto pesa.",
                 "Programs › Startup explains each entry: what it is for, who signed it and what it weighs.",
             ),

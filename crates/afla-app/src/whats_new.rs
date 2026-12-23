@@ -114,6 +114,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::HardDrive,
+                1,
+                t("Spazio su disco", "Disk space"),
+                t(
+                    "Icone con le miniature, una mappa di cosa occupa di più e l'anteprima a lato. Scegli se vedere estensioni, file nascosti e di sistema. F11 per la vista piena.",
+                    "Icons with thumbnails, a map of what takes the most space and a preview at the side. Choose whether to see extensions, hidden and system files. F11 for the full view.",
+                ),
+            ),
+            new(
                 IconName::Power,
                 0,
                 t("Avvio spiegato", "Startup explained"),
@@ -176,6 +185,10 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "Se chiudi la finestra durante un'installazione, una pulizia o una riparazione, l'app chiede conferma.",
                         "If you close the window during an installation, a cleanup or a repair, the app asks first.",
+                    ),
+                    t(
+                        "In Monitor live il grafico della rete mostra anche il valore del download, con il colore della sua linea.",
+                        "In Live monitor the network graph also shows the download's value, with the color of its line.",
                     ),
                     t(
                         "Scegli quali notifiche ricevere, con o senza suono, e per quanto tenere il registro delle attività.",
