@@ -6,8 +6,10 @@
 //! list in one panel, cards in three columns or tiles in four. A click on an
 //! optimization opens its details; its switch flips it.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::widgets::HoverHost as _;
 use crate::widgets::SafeTooltip as _;
@@ -480,6 +482,101 @@ pub struct OptimizeState {
     pub signin: Option<u64>,
     /// The administrator tweaks the app applied, and when.
     pub admin_applied: HashMap<TweakId, u64>,
+    /// Which optimizations are drawn: those near the window.
+    near: Rc<RefCell<Near>>,
+}
+
+/// Drawing all the optimizations at every frame is too slow for a 144 Hz
+/// screen: those far from the window leave an empty space of their height.
+#[derive(Default)]
+struct Near {
+    /// Where each one was in the last frame: how far down the page, how tall.
+    places: HashMap<TweakId, (f32, f32)>,
+    /// What their heights depend on: when it changes, all are drawn once.
+    look: Option<(Settings, f32)>,
+    /// What they last rose into place for, and when (`rise_into_place`).
+    risen: Option<(SharedString, Instant)>,
+}
+
+/// How far (px) from the window an optimization is drawn already.
+const NEAR_MARGIN: f32 = 300.;
+/// How many are drawn before their places are known, and how tall the others
+/// are taken to be (px at 100% text).
+const NEAR_FIRST: usize = 16;
+const NEAR_HEIGHT: f32 = 110.;
+
+impl Near {
+    /// Whether what sits `place` (from the page's top, height) is near an
+    /// area `tall` px high, scrolled `down`.
+    fn shows(place: (f32, f32), down: f32, tall: f32) -> bool {
+        let (top, height) = place;
+        top + height > down - NEAR_MARGIN && top < down + tall + NEAR_MARGIN
+    }
+
+    /// Whether the optimizations still rise into place: from the page's
+    /// opening, or a new `reason`, until the last one stands.
+    fn rising(&mut self, reason: &SharedString, m: crate::motion::Motion) -> bool {
+        let since = match &self.risen {
+            Some((last, since)) if last == reason => *since,
+            _ => {
+                let now = Instant::now();
+                self.risen = Some((reason.clone(), now));
+                now
+            }
+        };
+        let last = OPT_STAGGER_MAX as f32 * OPT_STAGGER_MS + OPT_RISE_MS.0;
+        since.elapsed() <= m.ms(last + 100.)
+    }
+}
+
+/// An optimization, or the space it leaves, that notes its place for the next
+/// frame. A space that came into the window asks for that frame at once.
+fn in_place(
+    near: &Rc<RefCell<Near>>,
+    id: TweakId,
+    content: Result<AnyElement, f32>,
+    layout: ViewLayout,
+    scroll: &ScrollHandle,
+) -> AnyElement {
+    let (near, scroll) = (near.clone(), scroll.clone());
+    let empty = content.is_err();
+    div()
+        .relative()
+        .w_full()
+        .map(|place| match content {
+            // A card is as tall as its line of the grid.
+            Ok(content) => place
+                .when(layout != ViewLayout::List, |place| place.h_full())
+                .child(content),
+            Err(height) => place.h(px(height)),
+        })
+        .child(
+            canvas(
+                move |area, window, _| {
+                    let down = -f32::from(scroll.offset().y);
+                    let frame = scroll.bounds();
+                    let top = f32::from(area.top() - frame.top()) + down;
+                    let place = (top, f32::from(area.size.height));
+                    near.borrow_mut().places.insert(id, place);
+                    if empty && Near::shows(place, down, f32::from(frame.size.height)) {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+impl OptimizeState {
+    /// The page opens: its optimizations rise into place again.
+    pub fn opened(&self) {
+        self.near.borrow_mut().risen = None;
+    }
 }
 
 impl Default for OptimizeState {
@@ -514,6 +611,7 @@ impl Default for OptimizeState {
             boot: afla_system::session::boot_unix(),
             signin: afla_system::session::signin_unix(),
             admin_applied: HashMap::new(),
+            near: Rc::default(),
         }
     }
 }
@@ -914,6 +1012,24 @@ pub fn render(
         });
     }
     let sweep = app.optimize.sweep.as_ref();
+    let near = &app.optimize.near;
+    let reason: SharedString = format!("{filter:?}-{layout:?}-{:?}", view.category).into();
+    // Every place is known again after a frame that draws them all: after a
+    // change of what is shown, or before a search's jump, which needs them.
+    let (rising, all) = {
+        let mut near = near.borrow_mut();
+        let look = Some((s, app.window_width));
+        let changed = near.look.is_some() && near.look != look;
+        near.look = look;
+        let rising = near.rising(&reason, ui.m);
+        (rising, changed || app.optimize.scroll_to.is_some())
+    };
+    let down = -f32::from(ui.scroll.offset().y);
+    // Not laid out yet: as tall as a large window.
+    let tall = match f32::from(ui.scroll.bounds().size.height) {
+        0. => 1200.,
+        tall => tall,
+    };
     let mut blocks = Vec::new();
     let mut order = 0;
     for (section, name) in tr.opt_sections.iter().enumerate() {
@@ -932,6 +1048,14 @@ pub fn render(
         let on = mine.iter().filter(|row| row.on()).count();
         let mut items = Vec::new();
         for (index, row) in shown.into_iter().enumerate() {
+            let place = near.borrow().places.get(&row.id).copied();
+            let shows = place.map_or(order < NEAR_FIRST, |place| Near::shows(place, down, tall));
+            if !(all || shows || highlighted(row)) {
+                order += 1;
+                let height = place.map_or(NEAR_HEIGHT * s.text_factor(), |place| place.1);
+                items.push(in_place(near, row.id, Err(height), layout, &ui.scroll));
+                continue;
+            }
             let key = highlight_key(row.id);
             let look = TweakCardLook {
                 id: row.id,
@@ -944,7 +1068,7 @@ pub fn render(
                 admin: needs_admin(row.id),
                 labels: view.labels(mode),
                 open: Some(open_detail(row.id)),
-                rise: Some((format!("{filter:?}-{layout:?}").into(), order)),
+                rise: rising.then(|| (reason.clone(), order)),
                 sweep: sweep.and_then(|(number, ids)| {
                     ids.iter()
                         .position(|id| *id == row.id)
@@ -954,7 +1078,8 @@ pub fn render(
                 key,
             };
             order += 1;
-            items.push(tweak_card_view(look, layout, s, tr, ui, cx));
+            let card = tweak_card_view(look, layout, s, tr, ui, cx);
+            items.push(in_place(near, row.id, Ok(card), layout, &ui.scroll));
         }
         let header = h_flex()
             .px(size_px(6.))
@@ -3178,8 +3303,8 @@ fn writes_block(
 #[cfg(test)]
 mod tests {
     use super::{
-        ONE_BY_ONE, Row, candidates, end_sweep, jump_scroll, listed, on_counts, pinned_cover,
-        scroll_block, sweep_ms,
+        Instant, Near, ONE_BY_ONE, Row, candidates, end_sweep, jump_scroll, listed, on_counts,
+        pinned_cover, scroll_block, sweep_ms,
     };
     use afla_core::settings::UiMode;
     use afla_core::tweaks::{TweakFilter, TweakId, TweakJournal};
@@ -3201,6 +3326,31 @@ mod tests {
                 .find(|id| id.risk().index() == level)
                 .expect("an optimization at every level")
         })
+    }
+
+    #[test]
+    fn only_what_is_near_the_window_is_drawn() {
+        // A window 800 px high, scrolled 1000 px down.
+        let shows = |top, height| Near::shows((top, height), 1000., 800.);
+        assert!(shows(1200., 100.));
+        assert!(shows(750., 100.) && shows(2000., 100.));
+        assert!(!shows(500., 100.) && !shows(2200., 100.));
+        // A tall one that crosses the whole window.
+        assert!(shows(0., 5000.));
+    }
+
+    #[test]
+    fn they_rise_once_for_each_reason() {
+        let m = crate::motion::Motion {
+            level: afla_core::settings::AnimationLevel::Full,
+            speed: 1.,
+        };
+        let mut near = Near::default();
+        assert!(near.rising(&"all".into(), m));
+        let ago = Instant::now() - std::time::Duration::from_secs(2);
+        near.risen = Some(("all".into(), ago));
+        assert!(!near.rising(&"all".into(), m));
+        assert!(near.rising(&"on".into(), m));
     }
 
     #[test]

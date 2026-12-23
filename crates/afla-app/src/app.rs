@@ -198,7 +198,7 @@ pub struct AflaApp {
     floating_open: bool,
     /// Width of the window's content, from the last frame: the floating
     /// menu at the top fits its columns to it.
-    window_width: f32,
+    pub(crate) window_width: f32,
     /// Where the floating menu is on screen, and whether the mouse has been over it.
     floating_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     floating_entered: Rc<Cell<bool>>,
@@ -1567,7 +1567,10 @@ impl AflaApp {
             }
             Page::Hardware => self.hardware.refresh(),
             Page::Drivers => self.drivers.asked = false,
-            Page::Optimize => self.refresh_tweaks(),
+            Page::Optimize => {
+                self.refresh_tweaks();
+                self.optimize.opened();
+            }
             Page::Services => self.services.asked = false,
             Page::Tasks => self.tasks.asked = false,
             Page::Power => self.power.asked = false,

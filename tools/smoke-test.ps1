@@ -152,9 +152,11 @@ foreach ($style in 'icons', 'large', 'map') {
     Add-Case "disk space, $style" $disk[$style] @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'C:\Windows'; AFLA_DEV_STORAGE = 'explorer.exe' }
 }
 Add-Case 'disk space, what is shown' $pro @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'shown' }
-# The pictures of Windows, with values the PC may not have.
-Add-Case 'personalization, dark pictures' $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK = 'dark_apps=1,dark_windows=1,accent_taskbar=1,accent_titles=1,taskbar_buttons=2,start_layout=2,hidden_files=1,compact=1' }
-Add-Case 'personalization, light pictures' $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK = 'dark_apps=0,dark_windows=0,taskbar_search=0,taskbar_screens=0,start_new_apps=0,start_recent_files=0,thumbnails=0,dragging=0,font_smoothing=0' }
+# The pictures of Windows in every tab, with values the PC may not have.
+foreach ($tab in 0..5) {
+    Add-Case "personalization, dark pictures, tab $tab" $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = "$tab"; AFLA_DEV_LOOK = 'dark_apps=1,dark_windows=1,accent_taskbar=1,accent_titles=1,taskbar_buttons=2,start_layout=2,hidden_files=1,compact=1' }
+    Add-Case "personalization, light pictures, tab $tab" $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = "$tab"; AFLA_DEV_LOOK = 'dark_apps=0,dark_windows=0,taskbar_search=0,taskbar_screens=0,start_new_apps=0,start_recent_files=0,thumbnails=0,dragging=0,font_smoothing=0' }
+}
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
 # The hidden design catalog, in each preview theme and with the biggest text.
 foreach ($theme in 'dark', 'oled', 'light') {
