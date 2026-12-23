@@ -134,10 +134,13 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::PanelTop,
                 1,
-                t("Barra delle applicazioni e Start", "Taskbar and Start"),
                 t(
-                    "In Personalizzazione: ricerca, pulsanti, più schermi, numeri sulle icone, spazio nel menu Start ed elenchi. Ogni modifica si annulla, e un disegno di Windows ti mostra come viene.",
-                    "In Personalization: search, buttons, several screens, badges on icons, space in the Start menu and lists. Every change can be undone, and a drawing of Windows shows you the result.",
+                    "Personalizzazione con anteprima",
+                    "Personalization with a preview",
+                ),
+                t(
+                    "Sei schede, con la nuova Barra e Start. A lato un disegno di Windows: con il mouse su un interruttore vedi come diventerebbe, poi il clic cambia Windows. Ogni modifica si annulla.",
+                    "Six tabs, with the new Taskbar and Start. At the side a drawing of Windows: with the mouse on a switch you see how it would look, then a click changes Windows. Every change can be undone.",
                 ),
             ),
             new(
@@ -175,8 +178,16 @@ pub const HISTORY: &[Release] = &[
                 text: t("", ""),
                 points: &[
                     t(
-                        "L'installer crea il collegamento sul desktop, con una casella già accesa. Lo crei anche da Start, sotto il nome dell'app.",
-                        "The installer creates a desktop shortcut, with a box already ticked. Start can create it too, under the app's name.",
+                        "L'installer è più corto e crea il collegamento sul desktop, con una casella già accesa. Lo crei anche da Start, sotto il nome dell'app.",
+                        "The installer is shorter and creates a desktop shortcut, with a box already ticked. Start can create it too, under the app's name.",
+                    ),
+                    t(
+                        "La configurazione iniziale chiede anche quanto l'app deve spiegare. Nelle nuove installazioni animazioni complete e scorrimento fluido sono accesi.",
+                        "The first setup also asks how much the app should explain. On new installations full animations and smooth scrolling are on.",
+                    ),
+                    t(
+                        "Servizi, Attività pianificate e livelli dei tweak mostrano quante voci ci sono in ognuno.",
+                        "Services, Scheduled tasks and the levels of the tweaks show how many entries each one has.",
                     ),
                     t(
                         "In Pro puoi avere un punto di ripristino al giorno anche prima dei tweak che non chiedono l'amministratore.",
