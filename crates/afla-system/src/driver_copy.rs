@@ -63,6 +63,11 @@ fn count(folder: &Path) -> usize {
     })
 }
 
+/// Where the new copy is made and the one before waits, while it is.
+fn passing(place: &Path) -> [PathBuf; 2] {
+    ["nuova", "vecchia"].map(|name| place.with_extension(name))
+}
+
 /// Makes the copy with `export`, which fills the folder it gets. The copy from
 /// before stays until the new one is whole.
 fn make_in(
@@ -71,8 +76,11 @@ fn make_in(
     export: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<DriverCopy, String> {
     let failed = |what: &Path, error: std::io::Error| format!("{}: {error}", what.display());
-    let new = place.with_extension("nuova");
-    let old = place.with_extension("vecchia");
+    let [new, old] = passing(place);
+    // The app closed between the two moves below: that is the only copy.
+    if !place.exists() && old.exists() {
+        std::fs::rename(&old, place).map_err(|error| failed(&old, error))?;
+    }
     for left in [&new, &old] {
         if left.exists() {
             std::fs::remove_dir_all(left).map_err(|error| failed(left, error))?;
@@ -104,7 +112,10 @@ fn make_in(
     if place.exists() {
         std::fs::rename(place, &old).map_err(|error| failed(place, error))?;
     }
-    std::fs::rename(&new, place).map_err(|error| failed(place, error))?;
+    if let Err(error) = std::fs::rename(&new, place) {
+        let _ = std::fs::rename(&old, place);
+        return Err(failed(place, error));
+    }
     let _ = std::fs::remove_dir_all(&old);
     Ok(copy)
 }
@@ -168,13 +179,18 @@ pub fn put_back() -> Result<bool, String> {
     added(code).ok_or_else(|| said(code, &out, &error))
 }
 
+/// Also what an interrupted copy left.
 pub fn remove() -> Result<(), String> {
-    match std::fs::remove_dir_all(folder()) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(format!("{}: {error}", folder().display()))
+    let [new, old] = passing(&folder());
+    for dir in [new, old, folder()] {
+        match std::fs::remove_dir_all(&dir) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {error}", dir.display()));
+            }
+            _ => {}
         }
-        _ => Ok(()),
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -207,6 +223,11 @@ mod tests {
 
         assert!(make_in(&place, 3, |_| Err("full".into())).is_err());
         assert_eq!(read_from(&place), Some(first));
+
+        // Interrupted between the two moves: the old copy comes back.
+        std::fs::rename(&place, place.with_extension("vecchia")).unwrap();
+        assert!(make_in(&place, 3, |_| Err("full".into())).is_err());
+        assert_eq!(read_from(&place).map(|copy| copy.made_unix), Some(2));
 
         let next = make_in(&place, 4, export(&["net.inf_amd64_1"])).unwrap();
         assert_eq!(read_from(&place), Some(next));

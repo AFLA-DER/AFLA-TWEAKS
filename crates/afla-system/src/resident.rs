@@ -141,12 +141,18 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                 .filter(|item| item.needs_admin())
                 .collect();
             // The user's folders are only compared with what is found: they
-            // can make a cleanup smaller, never lead it elsewhere.
-            let rules: CleanupRules = request
+            // can make a cleanup smaller, never lead it elsewhere. A list
+            // that can't be read stops it: it would clean what must stay.
+            let rules = request
                 .get("rules")
-                .and_then(|rules| serde_json::from_value(rules.clone()).ok())
-                .unwrap_or_default();
-            let body = if kind == "cleanup_scan" {
+                .map_or(Ok(CleanupRules::default()), |rules| {
+                    serde_json::from_value(rules.clone())
+                });
+            let body = if let Err(error) = &rules {
+                let error = AdminError::Failed(error.to_string()).code();
+                serde_json::json!({ "ok": false, "err": error })
+            } else if kind == "cleanup_scan" {
+                let rules = rules.unwrap_or_default();
                 let sweeps: serde_json::Map<String, serde_json::Value> = items
                     .iter()
                     .map(|item| {
@@ -157,6 +163,7 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                     .collect();
                 serde_json::json!({ "ok": true, "sweeps": sweeps })
             } else {
+                let rules = rules.unwrap_or_default();
                 let mut report = CleanupReport::default();
                 for item in items {
                     working_on(Some(item.key()));
@@ -3442,6 +3449,8 @@ mod audit_tests {
             r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
             r#"{"kind":"maker_install"}"#,
             r#"{"kind":"maker_install","maker":"intel"}"#,
+            // A list of kept folders it can't read never becomes an empty one.
+            r#"{"kind":"cleanup_run","items":[],"rules":{"keep":7}}"#,
             r#"{"kind":"driver_copy"}"#,
             r#"{"kind":"driver_copy","what":"C:\\x"}"#,
         ] {

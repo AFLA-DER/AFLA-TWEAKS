@@ -16,7 +16,6 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::monitor as text;
-
 use crate::resident_link::{self, TweakError};
 use crate::settings_page::row;
 use crate::settings_store::{self, settings};
