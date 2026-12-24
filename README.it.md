@@ -60,14 +60,20 @@ Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 3. Apri il file. Non è ancora firmato, quindi Windows SmartScreen può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se l'impronta coincideva.
 4. Leggi l'avviso legale, scegli la cartella (quella proposta è `%LOCALAPPDATA%\Programs\AFLA TWEAKS`) e premi Installa.
 
-Per aggiornare apri il file nuovo e installa sopra: impostazioni, profilo e backup restano. Per disinstallare vai in Impostazioni di Windows › App › App installate › AFLA TWEAKS.
+Dalla 0.4.0 in poi l'app si aggiorna da sola: scarica la versione nuova, la controlla e mostra **Riavvia per aggiornare**. Le versioni precedenti si aggiornano a mano: apri il file nuovo e premi Aggiorna. Impostazioni, profilo e backup restano. Per disinstallare vai in Impostazioni di Windows › App › App installate › AFLA TWEAKS.
 
 ## Se Windows non si avvia
 
 In Base le ottimizzazioni cambiano solo impostazioni del tuo account. Quelle con amministratore, in Pro, cambiano impostazioni di sistema, e i loro valori originali restano in `C:\AFLA TWEAKS Ripristino`. Se Windows non parte, per qualunque motivo, prova in quest'ordine:
 
 1. Dopo due avvii falliti Windows apre da solo l'Ambiente ripristino Windows. Ci arrivi anche tenendo premuto Maiusc mentre scegli Riavvia.
-2. Se hai usato ottimizzazioni di Pro, scegli Risoluzione dei problemi › Opzioni avanzate › Prompt dei comandi e lancia `ripristina.cmd` dalla cartella `AFLA TWEAKS Ripristino` (lì la lettera del disco può non essere C:). Il file LEGGIMI.txt della cartella spiega ogni passo.
+2. Se hai usato ottimizzazioni di Pro, scegli Risoluzione dei problemi › Opzioni avanzate › Prompt dei comandi e lancia `ripristina.cmd` dalla cartella `AFLA TWEAKS Ripristino` (lì la lettera del disco può non essere C:):
+   1. Se il disco è protetto da BitLocker, Windows chiede la chiave di ripristino (vedi il punto 4).
+   2. Cerca la cartella con `dir "C:\AFLA TWEAKS Ripristino"`. Se non c'è, prova D:, E: e così via.
+   3. Lancia lo script con la lettera trovata, per esempio `"D:\AFLA TWEAKS Ripristino\ripristina.cmd"`.
+   4. Lo script dice cosa ha fatto e lo scrive in `ripristina.log`. Chiudi il Prompt dei comandi e scegli Continua per avviare Windows.
+
+   Le stesse istruzioni sono nel file LEGGIMI.txt della cartella.
 3. Altrimenti, o se non è bastato, scegli Risoluzione dei problemi › Opzioni avanzate › Ripristino configurazione di sistema, e un punto di ripristino di prima del problema; quelli di AFLA TWEAKS si chiamano "AFLA TWEAKS - prima di …".
 4. Se il PC chiede la chiave di ripristino di BitLocker, la trovi da un altro dispositivo su [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey), con il tuo account Microsoft.
 5. Come ultima strada: Risoluzione dei problemi › Reimposta il PC › Mantieni i miei file. I programmi andranno reinstallati.

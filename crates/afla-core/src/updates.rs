@@ -1,5 +1,5 @@
 //! Update check: reading the latest release that GitHub reports and comparing
-//! it with the running version. No network code here: the app fetches the text
+//! it with the running trim_start_matches(['v', 'V'])ersion. No network code here: the app fetches the text
 //! (only when the user chose automatic updates) and hands it over.
 
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,34 @@ pub struct CheckRecord {
     /// What GitHub answered for that version, so the window offers it again
     /// without asking before a day has passed.
     pub found: Option<LatestRelease>,
+    /// The version that was put in place but didn't start, or could not be put
+    /// in place: it waits for the user, never for another try by itself.
+    pub refused: Option<Refused>,
+}
+
+/// A version the app could not move to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub version: String,
+    pub why: Problem,
+    /// What Windows said, for the log.
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// Why an update stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Problem {
+    /// The file didn't arrive.
+    Download,
+    /// The file isn't the one GitHub describes.
+    Damaged,
+    /// Another window of the app didn't close.
+    StillOpen,
+    /// The new version could not be put in place or didn't start: the old one
+    /// is back.
+    PutBack,
 }
 
 impl CheckRecord {
@@ -55,6 +83,8 @@ impl CheckRecord {
                 // The file is the user's to edit: the same rule as for an answer.
                 if let Some(found) = &mut record.found {
                     found.page = found.page.take().filter(|url| on_github(url));
+                    let tag = found.tag.clone();
+                    found.file = found.file.take().filter(|file| file.is_of(&tag));
                 }
                 record
             })
@@ -106,6 +136,39 @@ pub struct LatestRelease {
     pub tag: String,
     pub notes: String,
     pub page: Option<String>,
+    /// The setup file the app installs by itself; `None`: only the page.
+    #[serde(default)]
+    pub file: Option<UpdateFile>,
+}
+
+/// Where GitHub keeps the files of the project's releases.
+const DOWNLOADS: &str = "https://github.com/AFLA-DER/AFLA-TWEAKS/releases/download/";
+/// Largest setup file the app downloads (0.4.0 takes about 50 MB).
+const FILE_MAX: u64 = 300 * 1024 * 1024;
+
+/// The setup file of a release, as GitHub describes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateFile {
+    pub url: String,
+    /// In bytes.
+    pub size: u64,
+    /// In lowercase hex.
+    pub sha256: String,
+}
+
+impl UpdateFile {
+    /// Whether this is the setup file of the project's release `tag`, with a
+    /// size and a fingerprint to check it against.
+    fn is_of(&self, tag: &str) -> bool {
+        let version = tag.trim_start_matches(["v", "V"].map(|v| v.as_bytes()[0] as char));
+        self.url == format!("{DOWNLOADS}{tag}/AFLA-TWEAKS-{version}-setup.exe")
+            && (1..=FILE_MAX).contains(&self.size)
+            && self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
 }
 
 fn on_github(url: &str) -> bool {
@@ -120,9 +183,29 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
         body: Option<String>,
         #[serde(default)]
         html_url: Option<String>,
+        #[serde(default)]
+        assets: Vec<Asset>,
+    }
+    #[derive(Deserialize)]
+    struct Asset {
+        size: u64,
+        #[serde(default)]
+        digest: Option<String>,
+        browser_download_url: String,
     }
     let release = serde_json::from_str::<Release>(json).ok()?;
     parse_version(&release.tag_name)?;
+    let file = release
+        .assets
+        .into_iter()
+        .filter_map(|asset| {
+            Some(UpdateFile {
+                url: asset.browser_download_url,
+                size: asset.size,
+                sha256: asset.digest?.strip_prefix("sha256:")?.to_string(),
+            })
+        })
+        .find(|file| file.is_of(&release.tag_name));
     Some(LatestRelease {
         tag: release.tag_name,
         notes: release
@@ -133,6 +216,7 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
             .take(40_000)
             .collect(),
         page: release.html_url.filter(|url| on_github(url)),
+        file,
     })
 }
 
@@ -242,6 +326,12 @@ mod tests {
                 tag: "v0.2.0".into(),
                 notes: "- One".into(),
                 page: Some("https://github.com/x".into()),
+                file: None,
+            }),
+            refused: Some(Refused {
+                version: "0.2.0".into(),
+                why: Problem::PutBack,
+                detail: "5".into(),
             }),
         };
         assert!(!record.due(1_000_000 + CHECK_EVERY_SECS - 1));
@@ -339,6 +429,43 @@ mod tests {
         assert_eq!(latest_release(r#"{"message":"Not Found"}"#), None);
         assert_eq!(latest_release(r#"{"tag_name":"latest"}"#), None);
         assert_eq!(latest_release("<html>"), None);
+    }
+
+    #[test]
+    fn only_the_projects_own_setup_file_with_its_fingerprint_is_taken() {
+        let sha = "8c1cc0500b7d8c034471599473012832a69ce081293cf7bce8e3b3c264a8b671";
+        let good = format!(
+            r#"{{"tag_name":"v0.3.0","assets":[{{"name":"notes.txt","size":3,"digest":null,"browser_download_url":"https://github.com/AFLA-DER/AFLA-TWEAKS/releases/download/v0.3.0/notes.txt"}},{{"name":"AFLA-TWEAKS-0.3.0-setup.exe","size":48764416,"digest":"sha256:{sha}","browser_download_url":"https://github.com/AFLA-DER/AFLA-TWEAKS/releases/download/v0.3.0/AFLA-TWEAKS-0.3.0-setup.exe"}}]}}"#
+        );
+        let file = latest_release(&good).unwrap().file.unwrap();
+        assert_eq!((file.size, file.sha256.as_str()), (48_764_416, sha));
+        for (from, to) in [
+            (
+                "AFLA-DER/AFLA-TWEAKS/releases/download/v0.3.0/AFLA",
+                "someone/else/releases/download/v0.3.0/AFLA",
+            ),
+            ("v0.3.0/AFLA-TWEAKS-0.3.0", "v0.2.0/AFLA-TWEAKS-0.2.0"),
+            ("48764416", "999999999999"),
+            ("48764416", "0"),
+            ("sha256:8c", "sha512:8c"),
+            ("sha256:8c", "sha256:zz"),
+            ("sha256:8c", "sha256:"),
+        ] {
+            let bad = good.replace(from, to);
+            assert_ne!(bad, good);
+            assert_eq!(latest_release(&bad).unwrap().file, None, "{to}");
+        }
+        // The saved answer is the user's to edit: the same rule.
+        let record = CheckRecord {
+            found: latest_release(&good),
+            ..CheckRecord::default()
+        };
+        assert_eq!(CheckRecord::from_json(&record.to_json()), record);
+        let edited = record.to_json().replace("AFLA-DER", "someone");
+        assert_eq!(CheckRecord::from_json(&edited).found.unwrap().file, None);
+        // Written by 0.3.0, without the file.
+        let old = r#"{"checked":5,"told":"0.3.0","found":{"tag":"v0.3.0","notes":"","page":null}}"#;
+        assert_eq!(CheckRecord::from_json(old).told, "0.3.0");
     }
 
     #[test]

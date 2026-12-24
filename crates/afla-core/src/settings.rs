@@ -675,8 +675,6 @@ pub struct Settings {
     pub start_page: StartPage,
     /// Closing the window while a job is running asks first (since 0.4.0).
     pub confirm_close: bool,
-    /// The PC's components on the user's card (since 0.4.0).
-    pub card_pc: bool,
     /// Which notifications arrive (since 0.4.0).
     pub notify: NotifyOptions,
     /// Days the activity log keeps, one of [`LOG_DAYS`] (since 0.4.0).
@@ -786,7 +784,6 @@ impl Default for Settings {
             start_in_background: true,
             start_page: StartPage::default(),
             confirm_close: true,
-            card_pc: false,
             notify: NotifyOptions::default(),
             log_days: 0,
             temperature: TemperatureUnit::default(),
@@ -1005,7 +1002,6 @@ mod tests {
             start_in_background: false,
             start_page: StartPage::Last,
             confirm_close: false,
-            card_pc: true,
             notify: NotifyOptions {
                 sound: false,
                 programs: false,

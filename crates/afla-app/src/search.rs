@@ -407,9 +407,6 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Downloads => {
             "download downloads scaricamenti coda queue ordine order velocita speed limite limit pausa pause winget installazioni installs"
         }
-        Page::Card => {
-            "card tessera carta profilo profile nome name avatar immagine picture condividi share salva save trascina drag tweak attivi laminata laminated"
-        }
         Page::Roadmap => {
             "in arrivo coming next soon roadmap futuro future novita prossime versioni next versions idee ideas"
         }

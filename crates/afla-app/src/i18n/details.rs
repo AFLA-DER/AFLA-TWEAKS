@@ -2,7 +2,7 @@
 
 use afla_core::cleanup::CleanupItem;
 
-use super::{Both, Tr, card, downloads, monitor, personalize, settings, transfer};
+use super::{Both, Tr, downloads, monitor, personalize, settings, transfer};
 
 pub const UNDO: Both = ["Come tornare indietro", "How to go back"];
 pub const UNDO_SETTING: Both = [
@@ -410,20 +410,6 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
                 "The copy stays among the app's data on this PC and shows under Import. So you go back to these choices with a click, even if you move or delete the file.",
             ],
         ),
-        (
-            card::PC,
-            [
-                "Sulla card compaiono i nomi del processore e delle schede video, letti da Windows. Vale anche per l'immagine che salvi, copi o trascini fuori: controllala prima di mandarla a qualcuno.",
-                "The names of the processor and of the graphics cards, read from Windows, show on the card. They are also in the picture you save, copy or drag out: check it before you send it to someone.",
-            ],
-        ),
-        (
-            card::PROFILE,
-            [
-                "Se cambi nome o immagine nel profilo, la card si ridisegna da sola. Senza un nome c'è scritto \"Il tuo nome\"; senza un'immagine c'è il logo dell'app.",
-                "When you change the name or the picture in your profile, the card draws itself again. Without a name it says \"Your name\"; without a picture it has the app's logo.",
-            ],
-        ),
     ];
     let of_notify: [Both; 5] = [
         [
@@ -488,7 +474,6 @@ pub fn undoes(title: &str, tr: &'static Tr) -> bool {
         downloads::UPDATES_ROW[at],
         downloads::TERMS_ROW[at],
         transfer::IN_APP[at],
-        card::PROFILE[at],
     ]
     .contains(&title)
 }

@@ -30,6 +30,8 @@ use crate::widgets::{
 enum Ask {
     /// The window's X, with a job running.
     Close,
+    /// "Restart to update", with a job running.
+    Restart,
     DeleteData,
     /// PawnIO, or only its modules (`core_temps`).
     CoreTemps(Missing),
@@ -58,7 +60,7 @@ impl SettingsState {
             _ => rgb(0x3D8BFF).into(),
         };
         // Development builds only: AFLA_DEV_PICKER=<RRGGBB> opens the color
-        // picker on that color, AFLA_DEV_SETTINGS_ASK=close|delete|pawnio a question.
+        // picker on that color, AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio a question.
         let shown = crate::app::dev_env("AFLA_DEV_PICKER").and_then(|hex| Rgb::from_hex(&hex));
         let color = shown.map_or(color, from_rgb);
         Self {
@@ -66,6 +68,7 @@ impl SettingsState {
             picking: shown.is_some(),
             ask: match crate::app::dev_env("AFLA_DEV_SETTINGS_ASK").as_deref() {
                 Some("close") => Some(Ask::Close),
+                Some("restart") => Some(Ask::Restart),
                 Some("delete") => Some(Ask::DeleteData),
                 Some("pawnio") => Some(Ask::CoreTemps(Missing::PawnIo)),
                 _ => None,
@@ -80,21 +83,29 @@ impl SettingsState {
         self.ask = Some(Ask::CoreTemps(missing));
     }
 
+    pub fn ask_restart(&mut self) {
+        self.ask = Some(Ask::Restart);
+    }
+
     /// False when nothing was open.
     pub fn close_dialog(&mut self) -> bool {
         self.ask.take().is_some()
     }
 }
 
-/// Whether the window may close now; otherwise it asks, with the job still
-/// running (Settings › General).
-pub fn may_close(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
-    let busy = crate::downloads::active_count(cx) > 0
+/// Whether a job is running that closing the window would stop halfway.
+pub fn working(app: &AflaApp, cx: &App) -> bool {
+    crate::downloads::active_count(cx) > 0
         || app.cleanup.cleaning()
         || app.repairs.busy()
         || app.drivers.busy()
-        || app.settings_state.core_work.is_some();
-    if !busy || !settings(cx).confirm_close {
+        || app.settings_state.core_work.is_some()
+}
+
+/// Whether the window may close now; otherwise it asks, with the job still
+/// running (Settings › General).
+pub fn may_close(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
+    if !working(app, cx) || !settings(cx).confirm_close {
         return true;
     }
     app.settings_state.ask = Some(Ask::Close);
@@ -118,6 +129,12 @@ pub fn dialog(
             text::CLOSE_TITLE,
             text::CLOSE_TEXT,
             text::CLOSE_YES,
+        ),
+        Ask::Restart => (
+            IconName::Hourglass,
+            text::CLOSE_TITLE,
+            crate::i18n::updates::BUSY_TEXT,
+            crate::i18n::updates::BUSY_YES,
         ),
         Ask::DeleteData => (
             IconName::Trash,
@@ -153,6 +170,7 @@ pub fn dialog(
             app.settings_state.ask = None;
             match ask {
                 Ask::Close => app.close_window(cx),
+                Ask::Restart => crate::updates::restart_now(app, cx),
                 Ask::DeleteData => delete_data(at, cx),
                 Ask::CoreTemps(_) => crate::core_temps::start(app, cx),
             }

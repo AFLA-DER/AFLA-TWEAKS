@@ -87,6 +87,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::RefreshCw,
+                2,
+                t("L'app si aggiorna da sola", "The app updates itself"),
+                t(
+                    "Scarica la versione nuova e controlla che sia quella pubblicata. In alto compare \"Riavvia per aggiornare\": un clic e l'app si riapre aggiornata. Se la nuova non parte, torna quella di prima.",
+                    "It downloads the new version and checks that it is the published one. \"Restart to update\" shows at the top: one click and the app opens again, updated. If the new one doesn't start, the previous one comes back.",
+                ),
+            ),
+            new(
                 IconName::Settings,
                 1,
                 t("Impostazioni rifatte", "Settings rebuilt"),
@@ -159,15 +168,6 @@ pub const HISTORY: &[Release] = &[
                 t(
                     "Come per NVIDIA: l'app trova l'ultima versione sul sito di AMD e, in Pro, la scarica, controlla la firma e apre l'installazione.",
                     "As for NVIDIA: the app finds the latest version on AMD's site and, in Pro, downloads it, checks the signature and opens its installer.",
-                ),
-            ),
-            new(
-                IconName::IdCard,
-                1,
-                t("La tua card", "Your card"),
-                t(
-                    "Una card in fibra di carbonio con la tua immagine, il nome e i tweak attivi. Si inclina con il mouse, riflette la luce e si trascina fuori dall'app per salvarla o condividerla.",
-                    "A carbon fiber card with your picture, your name and the tweaks that are on. It tilts with the mouse, reflects the light and can be dragged out of the app to save or share it.",
                 ),
             ),
             new(

@@ -997,7 +997,7 @@ fn shapes(
         .flex()
         .flex_row()
         .items_center()
-        .child(app.top_home(ui, s, cx))
+        .child(app.top_home(false, ui, s, cx))
         .into_any_element();
     let toggle = crate::switch::switch(
         "catalog-size-switch",
@@ -1332,7 +1332,6 @@ const ICONS: &[IconName] = &[
     IconName::House,
     IconName::Image,
     IconName::ImagePlus,
-    IconName::IdCard,
     IconName::Info,
     IconName::Keyboard,
     IconName::Languages,

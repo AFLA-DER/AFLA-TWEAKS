@@ -17,7 +17,6 @@ pub mod desktop;
 pub mod devices;
 pub mod display;
 pub mod dns;
-pub mod drag;
 pub mod driver_copy;
 pub mod drivers;
 pub mod events;

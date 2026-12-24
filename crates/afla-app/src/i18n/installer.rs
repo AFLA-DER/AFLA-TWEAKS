@@ -3,13 +3,12 @@
 use super::Both;
 
 /// Under the logo, while installing.
-pub const PROMISES: [Both; 3] = [
+pub const PROMISES: [Both; 5] = [
     ["Gratis e open source", "Free and open source"],
-    ["Nessun account, nessuna pubblicità", "No account, no ads"],
-    [
-        "Salva i valori originali prima di cambiarli",
-        "Saves the original values before changing them",
-    ],
+    ["Nessun account", "No account"],
+    ["Nessuna pubblicità", "No ads"],
+    ["Tu hai il pieno controllo", "You have full control"],
+    ["Ogni tweak si può annullare", "Every tweak can be undone"],
 ];
 pub const GOODBYE: Both = ["Grazie per averla provata.", "Thank you for trying it."];
 pub const VERSION: Both = ["Versione {v}", "Version {v}"];
@@ -18,12 +17,30 @@ pub const DOCS_ROW: Both = [
     "Terms of use, legal notice and license",
 ];
 pub const DOCS_TO_READ: Both = [
-    "Da leggere e accettare per continuare.",
-    "To read and accept before going on.",
+    "Per continuare devi prima leggerli e accettarli.",
+    "To go on, read and accept them first.",
 ];
-pub const DOCS_ACCEPTED: Both = ["Accettati.", "Accepted."];
+pub const DOCS_ACCEPTED: Both = [
+    "Accettati. Se cambi idea, togli la spunta.",
+    "Accepted. If you change your mind, clear the box.",
+];
+/// The button that opens the texts, until they are accepted.
+pub const DOCS_OPEN: Both = ["Leggi e accetta", "Read and accept"];
 pub const DOCS_READ: Both = ["Leggi", "Read"];
 pub const NEXT: Both = ["Avanti", "Next"];
+/// Over an installed copy, unless the installation is clean.
+pub const UPDATE: Both = ["Aggiorna", "Update"];
+pub const UPDATE_TITLE: Both = ["Aggiorna AFLA TWEAKS", "Update AFLA TWEAKS"];
+/// A backup restored while the app is not installed.
+pub const RESTORE: Both = ["Ripristina", "Restore"];
+pub const RESTORE_SUBTITLE: Both = [
+    "Rimette Windows com'era nel backup scelto, senza installare l'app.",
+    "Puts Windows back as it was in the chosen backup, without installing the app.",
+];
+pub const RESTORED: Both = [
+    "Fatto: i tweak e i programmi all'avvio sono tornati com'erano nel backup.",
+    "Done: the tweaks and the startup programs are back as they were in the backup.",
+];
 pub const KIT: Both = ["Kit d'emergenza", "Emergency kit"];
 pub const KIT_TITLE: Both = ["Usa il kit d'emergenza", "Use the emergency kit"];
 pub const KIT_SUBTITLE: Both = [
@@ -35,9 +52,10 @@ pub const KIT_TEXT: Both = [
     "The kit keeps {n} original values of the system changes made with the app. Using it, services, DNS, tasks and Windows settings go back to how they were. Windows will ask for the administrator once.",
 ];
 pub const KIT_OFFLINE: Both = [
-    "Se Windows non si avvia, il kit funziona anche da solo: le istruzioni sono nel file LEGGIMI.txt della cartella {folder}.",
-    "If Windows doesn't start, the kit also works by itself: the instructions are in the file LEGGIMI.txt of the folder {folder}.",
+    "Se Windows non si avvia, il kit funziona anche da solo: le istruzioni sono nel file LEGGIMI.txt della cartella {folder}. Le trovi anche su GitHub, da un altro dispositivo.",
+    "If Windows doesn't start, the kit also works by itself: the instructions are in the file LEGGIMI.txt of the folder {folder}. They are on GitHub too, from another device.",
 ];
+pub const KIT_GITHUB: Both = ["Istruzioni su GitHub", "Instructions on GitHub"];
 pub const KIT_USE: Both = ["Rimetti tutto com'era", "Put everything back"];
 pub const KIT_DONE: Both = [
     "Fatto: le modifiche di sistema sono tornate com'erano. Riavvia il PC per completare.",

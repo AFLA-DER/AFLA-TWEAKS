@@ -88,7 +88,7 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'downloads',
-    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'card', 'roadmap', 'settings'
+    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
     'data', 'news', 'about'
@@ -125,7 +125,7 @@ Add-Case 'cleanup, big text' $bigText @{ AFLA_DEV_PAGE = 'cleaner' }
 # The installer and the uninstaller (PRD 6.13): only shown, nothing is clicked.
 Add-Case 'installer' $pro @{ AFLA_DEV_INSTALLER = 'install' }
 Add-Case 'uninstaller' $pro @{ AFLA_DEV_INSTALLER = 'uninstall' }
-foreach ($step in 'docs', 'restore', 'kit', 'open', 'failed', 'accepted') {
+foreach ($step in 'docs', 'restore', 'kit', 'open', 'failed', 'accepted', 'unticked', 'clean', 'leaving', 'gone', 'restore-only', 'restored') {
     Add-Case "installer, $step" $pro @{ AFLA_DEV_INSTALLER = 'install'; AFLA_DEV_INSTALLER_STEP = $step }
 }
 foreach ($moment in '0.5', '1.2', '2') {
@@ -153,6 +153,12 @@ foreach ($page in 'dashboard', 'processes', 'services', 'optimize', 'programs', 
 Add-Case 'color picker' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '3366FF' }
 Add-Case 'color picker, low contrast' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '101010' }
 Add-Case 'close question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'general'; AFLA_DEV_SETTINGS_ASK = 'close' }
+Add-Case 'restart to update question' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_SETTINGS_ASK = 'restart' }
+# The app's own update at each point: the button in the title bar and its window.
+foreach ($stage in 'found', 'page', '42', 'ready', 'restarting', 'download', 'damaged', 'open', 'back') {
+    Add-Case "update, $stage" $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = $stage; AFLA_DEV_UPDATE_OPEN = '1' }
+}
+Add-Case 'update in Settings' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'about'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = 'ready' }
 Add-Case 'delete data question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_SETTINGS_ASK = 'delete' }
 Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_OPTIONS = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
 Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }

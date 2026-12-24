@@ -53,6 +53,10 @@ pub const RELEASES: &[Release] = &[
                 "App color red, green or your own, only among those that show well, and compact rows.",
             ),
             text(
+                "L'app si aggiorna da sola: scarica la versione nuova, la controlla e si riavvia quando vuoi tu.",
+                "The app updates itself: it downloads the new version, checks it and restarts when you want.",
+            ),
+            text(
                 "Impostazioni in nove parti: l'aspetto sta tutto insieme e le opzioni di una pagina stanno in quella pagina.",
                 "Settings in nine parts: the looks are all together and the options of a page are on that page.",
             ),
@@ -87,10 +91,6 @@ pub const RELEASES: &[Release] = &[
             text(
                 "Temperatura di ogni core in Monitor live, con PawnIO, che si installa solo dopo un sì.",
                 "Temperature of each core in Live monitor, with PawnIO, installed only after a yes.",
-            ),
-            text(
-                "La tua card in fibra di carbonio: si inclina, riflette la luce e si trascina fuori dall'app.",
-                "Your carbon fiber card: it tilts, reflects the light and can be dragged out of the app.",
             ),
             text(
                 "Installer e disinstallazione ridisegnati, con il kit d'emergenza a portata di clic.",

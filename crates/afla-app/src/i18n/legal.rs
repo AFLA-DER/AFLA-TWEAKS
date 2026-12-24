@@ -36,8 +36,8 @@ pub const TERMS: [Clause; 10] = [
     (
         ["Le modifiche le scegli tu", "You choose the changes"],
         [
-            "Nessuna modifica parte senza una tua scelta: la confermi ogni volta, oppure accendi tu quelle che poi si ripetono da sole, come la pulizia programmata e gli aggiornamenti dei programmi. Prima di confermare leggi la spiegazione e il livello di rischio indicati nell'app, e tieni una copia dei tuoi file importanti su un altro disco.",
-            "No change starts without your choice: you confirm it each time, or you turn on the ones that then repeat by themselves, such as the scheduled cleanup and the program updates. Before confirming, read the explanation and the risk level shown in the app, and keep a copy of your important files on another drive.",
+            "Nessuna modifica parte senza una tua scelta: la confermi ogni volta, oppure accendi tu quelle che poi si ripetono da sole, come la pulizia programmata e gli aggiornamenti dell'app e dei programmi. Prima di confermare leggi la spiegazione e il livello di rischio indicati nell'app, e tieni una copia dei tuoi file importanti su un altro disco.",
+            "No change starts without your choice: you confirm it each time, or you turn on the ones that then repeat by themselves, such as the scheduled cleanup and the updates of the app and of the programs. Before confirming, read the explanation and the risk level shown in the app, and keep a copy of your important files on another drive.",
         ],
     ),
     (

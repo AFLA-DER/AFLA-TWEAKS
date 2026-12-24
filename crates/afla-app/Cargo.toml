@@ -21,8 +21,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # The profile picture inside an exported file (already built for gpui).
 base64 = "0.22"
 gpui-kit.workspace = true
-# Already built for gpui: draws the user's card as a picture.
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 # Already built for gpui: the tray menu's window handle, for its frame.
 raw-window-handle = "0.6"
 

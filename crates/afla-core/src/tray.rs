@@ -21,6 +21,9 @@ pub const MENU_ARG: &str = "--menu";
 pub const SPARE_ARG: &str = "--spare";
 /// The background update check: no window, never as administrator.
 pub const UPDATE_CHECK_ARG: &str = "--update-check";
+/// Puts the downloaded version in place of this one: `--apply-update <pid>`,
+/// the window to wait for (0: none). No window.
+pub const APPLY_UPDATE_ARG: &str = "--apply-update";
 pub const USER_SID_ARG: &str = "--user-sid";
 pub const REPLACE_ARG: &str = "--replace";
 pub const LANG_ARG: &str = "--lang";

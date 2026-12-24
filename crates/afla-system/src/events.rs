@@ -706,7 +706,13 @@ mod tests {
         for source in [Source::Main, Source::Log("Application".into())] {
             let events = read(&source, &question, 20).unwrap();
             assert!(events.len() <= 20);
-            assert!(events.windows(2).all(|pair| pair[0].time >= pair[1].time));
+            // In the order they were written: Windows itself writes some with an
+            // earlier time than the one before.
+            assert!(
+                events
+                    .windows(2)
+                    .all(|pair| { pair[0].log != pair[1].log || pair[0].record > pair[1].record })
+            );
             if let Some(event) = events.first() {
                 assert!(event.record > 0 && !event.source.is_empty());
                 assert!(detail(&source, event).unwrap().xml.starts_with("<Event"));

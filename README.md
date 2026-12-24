@@ -60,14 +60,20 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.
 4. Read the legal notice, pick a folder (the default is `%LOCALAPPDATA%\Programs\AFLA TWEAKS`) and press Install.
 
-To update, open the newer file and install over the old one; settings, profile and backups stay. To uninstall, go to Windows Settings › Apps › Installed apps › AFLA TWEAKS.
+From 0.4.0 on the app updates itself: it downloads the new version, checks it and shows **Restart to update**. Older versions update by hand: open the newer file and press Update. Settings, profile and backups stay. To uninstall, go to Windows Settings › Apps › Installed apps › AFLA TWEAKS.
 
 ## If Windows doesn't start
 
 In Base the optimizations change only settings of your account. The ones with administrator rights, in Pro, change system settings, and their original values stay in `C:\AFLA TWEAKS Ripristino`. If Windows doesn't start for any reason, try these in order:
 
 1. After two failed starts Windows opens the Windows Recovery Environment on its own. You can also get there by holding Shift while you choose Restart.
-2. If you used Pro optimizations, choose Troubleshoot › Advanced options › Command Prompt and run `ripristina.cmd` from the `AFLA TWEAKS Ripristino` folder (the drive letter there may not be C:). The folder's LEGGIMI.txt explains each step.
+2. If you used Pro optimizations, choose Troubleshoot › Advanced options › Command Prompt and run `ripristina.cmd` from the `AFLA TWEAKS Ripristino` folder (the drive letter there may not be C:):
+   1. If the disk is protected by BitLocker, Windows asks for the recovery key (see step 4).
+   2. Look for the folder with `dir "C:\AFLA TWEAKS Ripristino"`. If it is not there, try D:, E: and so on.
+   3. Run the script with the letter you found, for example `"D:\AFLA TWEAKS Ripristino\ripristina.cmd"`.
+   4. The script says what it did and writes it to `ripristina.log`. Close the Command Prompt and choose Continue to start Windows.
+
+   The same instructions are in the folder's LEGGIMI.txt.
 3. Otherwise, or if that wasn't enough, choose Troubleshoot › Advanced options › System Restore and pick a restore point from before the problem; the ones AFLA TWEAKS creates are called "AFLA TWEAKS - before …".
 4. If the PC asks for the BitLocker recovery key, look it up from another device at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) with your Microsoft account.
 5. As a last resort: Troubleshoot › Reset this PC › Keep my files. You'll have to reinstall your programs.

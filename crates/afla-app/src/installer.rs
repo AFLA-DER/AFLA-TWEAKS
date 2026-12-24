@@ -104,13 +104,25 @@ pub fn mode(args: &[String], by_windows: bool) -> Option<Mode> {
     (!install::is_installed_copy(&exe)).then_some(Mode::Install)
 }
 
-/// The installed app removes what an update left behind.
+/// How long the copy that made an update still watches the new version.
+const UPDATER_GONE_AFTER: Duration = Duration::from_secs(15);
+
+/// The installed app removes what an update left behind, and shows its own
+/// version in "Installed apps".
 pub fn tidy_after_update() {
     if let Ok(exe) = std::env::current_exe()
         && install::is_installed_copy(&exe)
         && let Some(folder) = exe.parent()
     {
-        install::remove_old_program(folder);
+        let folder = folder.to_path_buf();
+        std::thread::spawn(move || {
+            if let Err(error) = install::refresh_entry(&folder, env!("CARGO_PKG_VERSION")) {
+                eprintln!("The version in Installed apps was not updated: {error}");
+            }
+            install::remove_old_program(&folder);
+            std::thread::sleep(UPDATER_GONE_AFTER);
+            install::remove_old_program(&folder);
+        });
     }
 }
 
@@ -118,6 +130,11 @@ pub fn tidy_after_update() {
 /// and restored first: an uninstall, or a clean install over an installed copy.
 fn removes_app(mode: Mode, clean: bool, installed: bool) -> bool {
     mode == Mode::Uninstall || (clean && installed)
+}
+
+/// Whether the kit and the backups the app left are offered.
+fn puts_back(mode: Mode, installed: bool) -> bool {
+    mode == Mode::Uninstall || !installed
 }
 
 /// Whether the uninstall needs Windows' prompt first, and if so whether the
@@ -182,6 +199,10 @@ enum Step {
     Docs,
     /// The backup to restore before the app goes.
     Restore,
+    /// The app is not installed: a backup it left, restored by itself.
+    RestoreOnly,
+    /// That backup is back.
+    Restored,
     /// What the emergency kit does, and its button.
     Kit,
     /// Windows is asking for the administrator, or the kit is at work.
@@ -286,6 +307,8 @@ pub struct Installer {
     /// Uninstall only: the Pro mode's protected copy and its task are there,
     /// so removing them needs the administrator.
     protected: bool,
+    /// The uninstall was opened from the installer's button: it can go back.
+    can_go_back: bool,
     accepted: bool,
     docs: Docs,
     /// How many times the texts were accepted, and when the last time was: the
@@ -345,7 +368,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
     paint_red(cx);
     // Bigger with a bigger text, so that nothing has to scroll.
     let factor = settings_store::settings(cx).text_factor().max(1.);
-    let wanted = size(px(900. * factor), px(600. * factor));
+    let wanted = size(px(900. * factor), px(660. * factor));
     let mut bounds = WindowBounds::centered(display, wanted, cx);
     let screen = display
         .and_then(|id| cx.find_display(id))
@@ -404,6 +427,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                     .unwrap_or_default(),
                 existing,
                 protected,
+                can_go_back: false,
                 accepted: false,
                 docs: Docs::default(),
                 unlocks: 0,
@@ -445,8 +469,9 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
 
 impl Installer {
     /// Development builds only: AFLA_DEV_INSTALLER_STEP opens a step, for the
-    /// screenshots: docs, restore, kit, open, failed, accepted or work (the
-    /// animation, still at AFLA_DEV_INSTALLER_SHOW: 0-1 the ring, 1-2 the end).
+    /// screenshots: docs, restore, kit, open, failed, accepted, unticked,
+    /// clean, leaving (the uninstall from the installer's button), gone (no app,
+    /// only its kit), restore-only, restored or work (the animation, still at AFLA_DEV_INSTALLER_SHOW: 0-1 the ring, 1-2 the end).
     fn dev_step(&mut self) {
         match crate::app::dev_env("AFLA_DEV_INSTALLER_STEP").as_deref() {
             Some("docs") => self.step = Step::Docs,
@@ -461,6 +486,23 @@ impl Installer {
                 });
                 self.step = Step::Kit;
             }
+            Some("clean") => self.clean = true,
+            Some("leaving") => self.leave(),
+            Some("gone") => {
+                self.existing = None;
+                self.kit.get_or_insert(afla_system::recovery::KitState {
+                    changes: 7,
+                    bytes: 0,
+                });
+            }
+            Some("restore-only") => {
+                self.existing = None;
+                self.step = Step::RestoreOnly;
+            }
+            Some("restored") => {
+                self.existing = None;
+                self.step = Step::Restored;
+            }
             Some("open") => self.step = Step::AppOpen,
             Some("failed") => self.step = Step::Failed("…".into()),
             Some("work") => {
@@ -469,8 +511,30 @@ impl Installer {
                 self.step = Step::Working;
             }
             Some("accepted") => self.accept(),
+            Some("unticked") => {
+                self.accept();
+                self.tick_docs();
+            }
             _ => {}
         }
+    }
+
+    /// The installer's Uninstall button.
+    fn leave(&mut self) {
+        self.mode = Mode::Uninstall;
+        self.can_go_back = true;
+    }
+
+    /// Whether the main button replaces the installed copy and keeps its data.
+    fn updates(&self) -> bool {
+        self.mode == Mode::Install && self.existing.is_some() && !self.clean
+    }
+
+    /// Whether what the app left can be put back from this window: before an
+    /// uninstall, or when the app is already gone. Over an installed copy the
+    /// window only updates.
+    fn puts_back(&self) -> bool {
+        puts_back(self.mode, self.existing.is_some())
     }
 
     /// The legal texts were read and accepted: Install unlocks.
@@ -481,6 +545,19 @@ impl Installer {
             self.unlocks += 1;
             self.unlocked_at = Some(Instant::now());
             self.nudged_at = None;
+        }
+    }
+
+    /// The box of the legal texts: ticked, it takes the acceptance back and
+    /// Install locks again; empty, it accepts texts already read, or opens them.
+    fn tick_docs(&mut self) {
+        if self.accepted {
+            self.accepted = false;
+            self.unlocked_at = None;
+        } else if self.docs.next().is_none() {
+            self.accept();
+        } else {
+            self.step = Step::Docs;
         }
     }
 
@@ -627,6 +704,16 @@ impl Installer {
             });
         })
         .detach();
+    }
+
+    /// Restores the chosen backup and nothing else: the app is not installed.
+    fn restore_only(&mut self, cx: &mut Context<Self>) {
+        match self.restore_chosen(cx) {
+            Ok(()) => self.step = Step::Restored,
+            Err(error) => self.step = Step::Failed(error),
+        }
+        self.backups = settings_store::list_backups();
+        cx.notify();
     }
 
     /// Restores the chosen backup. Restored: a retry after a later failure
@@ -977,6 +1064,19 @@ impl Installer {
             Step::Form | Step::Working => self.form(ui, tr, cx),
             Step::Docs => self.docs_step(ui, tr, cx),
             Step::Restore => self.restore_step(ui, tr, cx),
+            Step::RestoreOnly => self.restore_step(ui, tr, cx),
+            Step::Restored => (
+                card(&ui.p)
+                    .child(body_text(words::RESTORED[tr.at()], &ui.p).text_color(ui.p.text))
+                    .into_any_element(),
+                h_flex().justify_end().child(self.to_form(
+                    "inst-restored",
+                    tr.close,
+                    ButtonKind::Primary,
+                    ui,
+                    cx,
+                )),
+            ),
             Step::Kit => self.kit_step(ui, tr, cx),
             Step::Waiting => (
                 h_flex()
@@ -1031,7 +1131,10 @@ impl Installer {
         // The texts and the list of backups take the room there is and scroll
         // inside it. The other steps fit; with a very large text on a small
         // screen they scroll rather than cut anything.
-        let body = if matches!(self.step, Step::Docs | Step::Restore | Step::Waiting) {
+        let body = if matches!(
+            self.step,
+            Step::Docs | Step::Restore | Step::RestoreOnly | Step::Waiting
+        ) {
             div().size_full().child(body).into_any_element()
         } else {
             scroll_frame(
@@ -1060,12 +1163,16 @@ impl Installer {
         match self.step {
             Step::Docs => (texts::DOCS_TITLE[at], docs_hint(&self.docs, tr)),
             Step::Restore => (tr.inst_restore_title, tr.inst_restore_desc),
+            Step::RestoreOnly | Step::Restored => {
+                (tr.inst_restore_title, words::RESTORE_SUBTITLE[at])
+            }
             Step::Kit | Step::KitUsed(_) => (words::KIT_TITLE[at], words::KIT_SUBTITLE[at]),
             Step::Waiting => (tr.inst_working, ""),
             Step::AppOpen => (tr.inst_open_title, ""),
             Step::StillOpen => (tr.inst_still_open, ""),
             Step::Failed(_) => (tr.inst_failed, ""),
             Step::Form | Step::Working => match self.mode {
+                Mode::Install if self.updates() => (words::UPDATE_TITLE[at], tr.inst_subtitle),
                 Mode::Install => (tr.inst_title_install, tr.inst_subtitle),
                 Mode::Uninstall if self.protected => {
                     (tr.inst_title_uninstall, tr.inst_subtitle_protected)
@@ -1201,8 +1308,10 @@ impl Installer {
             .p_4()
             .gap_1()
             .overflow_y_scroll()
-            .track_scroll(&self.backup_scroll)
-            .child(choice_row(
+            .track_scroll(&self.backup_scroll);
+        let only = self.step == Step::RestoreOnly;
+        if !only {
+            choices = choices.child(choice_row(
                 "inst-restore-none",
                 tr.inst_restore_none.to_string(),
                 self.restore.is_none(),
@@ -1210,6 +1319,7 @@ impl Installer {
                 &p,
                 cx,
             ));
+        }
         for (index, backup) in self.backups.iter().enumerate() {
             let mut name = crate::backup_page::display_name(backup, tr);
             if backup.first {
@@ -1240,7 +1350,19 @@ impl Installer {
         let actions = h_flex()
             .child(self.to_form("inst-restore-back", tr.back, ButtonKind::Secondary, ui, cx))
             .child(div().flex_1())
-            .child(self.go_button(ui, tr, cx));
+            .child(if only {
+                button(
+                    "inst-restore-only",
+                    words::RESTORE[tr.at()],
+                    Some(IconName::RotateCcw),
+                    ButtonKind::Primary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.restore_only(cx)),
+                    ui,
+                    cx,
+                )
+            } else {
+                self.go_button(ui, tr, cx)
+            });
         (list, actions)
     }
 
@@ -1257,6 +1379,16 @@ impl Installer {
                     words::KIT_OFFLINE[at].replace("{folder}", &folder),
                     &p,
                 ))
+                .child(h_flex().child(link_button(
+                    "inst-kit-github",
+                    words::KIT_GITHUB[at],
+                    Mark::Lucide(IconName::ExternalLink),
+                    crate::links::KIT_HELP[at],
+                    false,
+                    tr.link_soon,
+                    ui,
+                    cx,
+                )))
                 .into_any_element(),
             h_flex()
                 .justify_end()
@@ -1312,14 +1444,28 @@ impl Installer {
                 Some(IconName::Trash),
                 ButtonKind::Secondary,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mode = Mode::Uninstall;
+                    this.leave();
                     cx.notify();
                 }),
                 ui,
                 cx,
             ));
         }
-        if self.kit.as_ref().is_some_and(|kit| kit.changes > 0) {
+        if self.mode == Mode::Uninstall && self.can_go_back {
+            actions = actions.child(button(
+                "inst-to-install",
+                tr.back,
+                None,
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.mode = Mode::Install;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        if self.puts_back() && self.kit.as_ref().is_some_and(|kit| kit.changes > 0) {
             actions = actions.child(button(
                 "inst-kit",
                 words::KIT[tr.at()],
@@ -1327,6 +1473,25 @@ impl Installer {
                 ButtonKind::Secondary,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.step = Step::Kit;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        // An uninstall offers the backups after its Next button.
+        if self.mode == Mode::Install && self.puts_back() && !self.backups.is_empty() {
+            actions = actions.child(button(
+                "inst-backup",
+                tr.inst_restore_title,
+                Some(IconName::RotateCcw),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    // Here a backup is always chosen: there is no "None".
+                    if this.restore.is_none() {
+                        this.restore = this.backups.first().map(|backup| backup.path.clone());
+                    }
+                    this.step = Step::RestoreOnly;
                     cx.notify();
                 }),
                 ui,
@@ -1345,6 +1510,7 @@ impl Installer {
         let more = self.step == Step::Form && self.removes() && !self.backups.is_empty();
         let main = match self.mode {
             _ if more => words::NEXT[tr.at()],
+            Mode::Install if self.updates() => words::UPDATE[tr.at()],
             Mode::Install => tr.inst_install,
             Mode::Uninstall => tr.inst_uninstall,
         };
@@ -1485,40 +1651,58 @@ impl Installer {
     }
 
     /// The legal texts (PRD §6.10): the row that opens them, ticked once they
-    /// are accepted. Pressing Install before makes it pulse red.
+    /// are accepted, and then cleared at will. Pressing Install before makes it pulse red.
     fn accept_row(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
         let (p, m, at) = (ui.p, ui.m, tr.at());
         let open = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
             this.step = Step::Docs;
             cx.notify();
         });
-        let state = if self.accepted {
-            words::DOCS_ACCEPTED
+        // Until they are accepted, the button is the next thing to press.
+        let (state, label, kind) = if self.accepted {
+            (
+                words::DOCS_ACCEPTED,
+                words::DOCS_READ,
+                ButtonKind::Secondary,
+            )
         } else {
-            words::DOCS_TO_READ
+            (words::DOCS_TO_READ, words::DOCS_OPEN, ButtonKind::Primary)
         };
         let row = card(&p).child(
             h_flex()
                 .gap_3()
                 .items_center()
-                .child(check_box(self.accepted, &p))
                 .child(
-                    v_flex()
+                    h_flex()
+                        .id("inst-accept")
                         .flex_1()
                         .min_w_0()
+                        .gap_3()
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.tick_docs();
+                            cx.notify();
+                        }))
+                        .child(check_box(self.accepted, &p))
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(words::DOCS_ROW[at]),
-                        )
-                        .child(div().text_xs().text_color(p.dim).child(state[at])),
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(words::DOCS_ROW[at]),
+                                )
+                                .child(div().text_xs().text_color(p.dim).child(state[at])),
+                        ),
                 )
                 .child(button(
                     "inst-docs",
-                    words::DOCS_READ[at],
+                    label[at],
                     Some(IconName::FileText),
-                    ButtonKind::Secondary,
+                    kind,
                     open,
                     ui,
                     cx,
@@ -1878,7 +2062,9 @@ fn choice_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, PointState, elevated_step, kept_restore, kit_warning, removes_app};
+    use super::{
+        Mode, PointState, elevated_step, kept_restore, kit_warning, puts_back, removes_app,
+    };
     use crate::settings_store::BackupFile;
     use afla_system::recovery::RestorePoint;
     use std::path::PathBuf;
@@ -1919,6 +2105,8 @@ mod tests {
     #[test]
     fn the_backup_is_checked_only_when_the_app_goes() {
         // An uninstall always offers and restores the chosen backup.
+        assert!(puts_back(Mode::Uninstall, true) && puts_back(Mode::Install, false));
+        assert!(!puts_back(Mode::Install, true));
         assert!(removes_app(Mode::Uninstall, false, false));
         assert!(removes_app(Mode::Uninstall, false, true));
         assert!(removes_app(Mode::Uninstall, true, true));

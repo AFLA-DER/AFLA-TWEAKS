@@ -1,6 +1,7 @@
 //! The project's addresses. The links open in the default browser, only when
 //! the user clicks. The one exception is `RELEASES_API`, which the app reads by
-//! itself, and only when the user chose automatic updates.
+//! itself, and only when the user chose automatic updates: the new version it
+//! downloads then is on GitHub too (afla_core::updates).
 //!
 //! `None` means the address isn't ready yet: the button looks normal but does
 //! nothing (tooltip "Link coming soon"), and the update check is skipped.
@@ -16,6 +17,12 @@ pub const WEBSITE: Option<&str> = None;
 /// The project on GitHub, for "Star it on GitHub" (proposal in the design
 /// catalog).
 pub const GITHUB: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS");
+/// How to use the emergency kit when Windows doesn't start: the READMEs'
+/// section, in the app's two languages.
+pub const KIT_HELP: [Option<&str>; 2] = [
+    Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/README.it.md#se-windows-non-si-avvia"),
+    Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/README.md#if-windows-doesnt-start"),
+];
 /// GitHub's "latest release" address for the project, read by the update check
 /// (only with automatic updates on).
 pub const RELEASES_API: Option<&str> =
@@ -60,9 +67,29 @@ mod tests {
     }
 
     #[test]
+    fn the_kit_help_leads_to_a_section_of_the_readmes() {
+        // GitHub's anchor: lowercase, spaces as dashes, no apostrophes.
+        let anchor = |title: &str| title.to_lowercase().replace('\'', "").replace(' ', "-");
+        for (link, readme) in KIT_HELP.into_iter().zip([
+            include_str!("../../../README.it.md"),
+            include_str!("../../../README.md"),
+        ]) {
+            let (_, wanted) = link.and_then(|link| link.split_once('#')).unwrap();
+            assert!(
+                readme
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("## "))
+                    .any(|title| anchor(title.trim()) == wanted),
+                "{wanted}"
+            );
+        }
+    }
+
+    #[test]
     fn links_are_secure_addresses() {
         for link in [DONATE, DISCORD, WEBSITE, GITHUB, RELEASES_API, ACCOUNT_TYPE]
             .into_iter()
+            .chain(KIT_HELP)
             .flatten()
         {
             assert!(

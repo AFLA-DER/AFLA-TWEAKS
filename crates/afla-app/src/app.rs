@@ -218,6 +218,8 @@ pub struct AflaApp {
     /// Width (at 100% text) that shows every name of the full side menu whole;
     /// measured each frame, used until the edge is dragged.
     menu_fit: Cell<f32>,
+    /// What the full top menu has room for; measured each frame.
+    top_fit: Cell<menu::TopFit>,
     /// Scroll position of the current page; reset when the page changes.
     pub(crate) page_scroll: ScrollHandle,
     /// Scroll position of the side menu's list.
@@ -344,7 +346,6 @@ pub struct AflaApp {
     pub(crate) incoming: Option<crate::transfer::Incoming>,
     /// The options of the open page, over it.
     pub(crate) page_options: Option<crate::page_options::PageOptions>,
-    pub(crate) card: crate::card_page::CardState,
     pub(crate) options_scroll: ScrollHandle,
     /// The Backup page: a backup being renamed, or the first one waiting for
     /// the typed word that deletes it; the field both use.
@@ -1046,6 +1047,7 @@ impl AflaApp {
             window_save_pending: false,
             drag_width: None,
             menu_fit: Cell::new(afla_core::settings::SIDEBAR_WIDTH_DEFAULT as f32),
+            top_fit: Cell::default(),
             page_scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
             autoscroll: None,
@@ -1122,7 +1124,6 @@ impl AflaApp {
             preset_name,
             incoming: None,
             // Development builds only: AFLA_DEV_OPTIONS=<page id>.
-            card: Default::default(),
             page_options: dev_env("AFLA_DEV_OPTIONS")
                 .and_then(|id| crate::page_options::PageOptions::from_id(&id)),
             options_scroll: ScrollHandle::new(),
@@ -1303,6 +1304,30 @@ impl AflaApp {
                     .timer(std::time::Duration::from_secs(2))
                     .await;
                 let _ = this.update(cx, |this, cx| this.go_to(Target::Tweak(id), cx));
+            })
+            .detach();
+        }
+        // Development builds only: AFLA_DEV_UPDATE_RESTART=1 presses "Update"
+        // and then "Restart to update".
+        if dev_env("AFLA_DEV_UPDATE_RESTART").is_some() {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(2))
+                        .await;
+                    let pressed = this.update(cx, |this, cx| {
+                        let ready = crate::updates::stage(cx) == crate::updates::Stage::Ready;
+                        if ready {
+                            crate::updates::restart(this, cx);
+                        } else if crate::updates::stage(cx) == crate::updates::Stage::Found {
+                            crate::updates::download(cx);
+                        }
+                        ready
+                    });
+                    if pressed.unwrap_or(true) {
+                        break;
+                    }
+                }
             })
             .detach();
         }
@@ -1523,6 +1548,23 @@ impl AflaApp {
         });
     }
 
+    /// Closes the app for "Restart to update": the resident is ended by the
+    /// copy that replaces the program.
+    pub(crate) fn close_for_update(&mut self, cx: &mut Context<Self>) {
+        let main = cx.try_global::<crate::MainWindow>().map(|main| main.0);
+        let window = cx
+            .windows()
+            .into_iter()
+            .find(|window| Some(window.window_id()) == main);
+        cx.defer(move |cx| {
+            if let Some(window) = window {
+                let _ = window.update(cx, |_, window, _| before_close(window));
+            }
+            cx.set_global(crate::tray_requests::Closing(true));
+            cx.quit();
+        });
+    }
+
     /// Shows another part of Settings, from its top.
     pub(crate) fn show_settings_tab(
         &mut self,
@@ -1630,10 +1672,6 @@ impl AflaApp {
             Page::Backup => {
                 self.backups = list_backups();
                 self.system_backup.opened();
-            }
-            Page::Card => {
-                self.card.asked = false;
-                self.refresh_tweaks();
             }
             Page::Hardware => self.hardware.refresh(),
             Page::Drivers => self.drivers.asked = false,
@@ -2987,7 +3025,6 @@ impl Render for AflaApp {
                 Page::Drivers => crate::drivers_page::render(self, &ui, tr, s, cx),
                 Page::Monitor => crate::monitor_page::render(self, &ui, tr, s, cx),
                 Page::Downloads => crate::downloads_page::render(self, &ui, tr, s, cx),
-                Page::Card => crate::card_page::render(self, &ui, s, window, cx),
                 Page::Roadmap => crate::roadmap_page::render(&ui, cx),
             };
             let content = reveal(

@@ -35,6 +35,36 @@ pub(super) const TOP_BAR_HEIGHT: f32 = 52.;
 /// Width of the two ends of the top menu (Home on the left, an equal space on
 /// the right), so the sections stay centered.
 const TOP_SIDE_WIDTH: f32 = 128.;
+/// The same two ends with only their icon.
+const TOP_ICON_WIDTH: f32 = 36.;
+/// A section's arrow, with the gap before it.
+const TOP_ARROW: f32 = 13. + 8.;
+
+/// What the full top menu shows, so that a section's name is never cut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TopFit {
+    /// Names and arrows; Home and the donations have theirs too.
+    #[default]
+    Whole,
+    /// Names without the arrows; Home and the donations are icons.
+    Names,
+    /// Icons, with the names in the lists they open.
+    Icons,
+}
+
+impl TopFit {
+    /// `room`: the bar inside its padding. `tabs`: the sections with names and
+    /// arrows, `arrows` of them taken by the arrows.
+    fn of(room: f32, tabs: f32, arrows: f32) -> Self {
+        if tabs + 2. * TOP_SIDE_WIDTH <= room {
+            Self::Whole
+        } else if tabs - arrows + 2. * TOP_ICON_WIDTH <= room {
+            Self::Names
+        } else {
+            Self::Icons
+        }
+    }
+}
 
 /// Icon of the title-bar menu button: the style the menu has now, on its side.
 /// Full = the panel, icons only = the panel folded (arrow), floating = dashed.
@@ -483,7 +513,8 @@ impl AflaApp {
     /// or a section title) in the current font, language, mode and text size,
     /// and keeps the menu width (at 100% text) that shows every name whole, with
     /// the same space after the longest one as before it. Not clamped to the drag
-    /// limits, so names stay whole at any text size.
+    /// limits, so names stay whole at any text size. The top menu's sections are
+    /// measured too (`TopFit`).
     pub(super) fn measure_menu_fit(&self, s: Settings, tr: &'static Tr, window: &mut Window) {
         let factor = s.text_factor();
         let rem = crate::theme::REM_PX * factor;
@@ -506,6 +537,10 @@ impl AflaApp {
         font.weight = FontWeight::SEMIBOLD;
         // Panel border, list padding, entry border and padding, icon and gap.
         const ROW: f32 = 2. + 2. * 8. + 2. + 2. * 12. + 17. + 12.;
+        // A tab of the top menu: border, padding, icon and gap; then the gap
+        // between two tabs.
+        const TAB: f32 = 2. + 2. * 12. + 16. + 8. + TOP_ARROW + 4.;
+        let (mut tabs, mut sections) = (0., 0.);
         let mut widest: f32 = 0.;
         let home = Page::Dashboard.info(s.language, s.mode).title;
         widest = widest.max(ROW + width(home.to_string(), 0.875 * rem, &font, window));
@@ -514,6 +549,8 @@ impl AflaApp {
             if pages.is_empty() {
                 continue;
             }
+            tabs += TAB + width(section.label(tr).to_string(), 0.875 * rem, &font, window);
+            sections += 1.;
             let title = width(section.label(tr).to_uppercase(), 0.75 * rem, &font, window);
             widest = widest.max(2. + 2. * 8. + 2. * 12. + title);
             for page in pages {
@@ -527,6 +564,11 @@ impl AflaApp {
             }
         }
         self.menu_fit.set(widest.ceil().max(COMPACT_WIDTH + 1.));
+        // The bar's margins, border, padding and its two gaps.
+        let window_width = f32::from(window.viewport_size().width) / factor;
+        let room = window_width - 2. * MENU_MARGIN - 2. - 2. * 8. - 2. * 4.;
+        self.top_fit
+            .set(TopFit::of(room, tabs.ceil(), sections * TOP_ARROW));
     }
 
     /// Follows the mouse over the whole window while the menu edge is dragged,
@@ -611,6 +653,12 @@ impl AflaApp {
         // in slots of the same width, so the sections stay centered in Base and Pro
         // alike. On the home page both are hidden: the page already has them.
         let away = self.page != Page::Dashboard;
+        let icons = self.top_fit.get() != TopFit::Whole;
+        let side = if icons {
+            TOP_ICON_WIDTH
+        } else {
+            TOP_SIDE_WIDTH
+        };
         panel(&p)
             .h(size_px(TOP_BAR_HEIGHT))
             .px_2()
@@ -623,16 +671,16 @@ impl AflaApp {
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .w(size_px(TOP_SIDE_WIDTH))
-                    .when(away, |slot| slot.child(self.top_home(ui, s, cx))),
+                    .w(size_px(side))
+                    .when(away, |slot| slot.child(self.top_home(icons, ui, s, cx))),
             )
             .child(h_flex().flex_1().min_w_0().justify_center().child(tabs))
             .child(
                 h_flex()
                     .flex_shrink_0()
-                    .w(size_px(TOP_SIDE_WIDTH))
+                    .w(size_px(side))
                     .justify_end()
-                    .when(away, |slot| slot.child(self.top_donate(false, ui, tr, cx))),
+                    .when(away, |slot| slot.child(self.top_donate(icons, ui, tr, cx))),
             )
     }
 
@@ -685,17 +733,32 @@ impl AflaApp {
     }
 
     /// Home in the top menu: a tab of its own that opens the home page.
-    pub(super) fn top_home(&self, ui: &Ui, s: Settings, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn top_home(
+        &self,
+        icon_only: bool,
+        ui: &Ui,
+        s: Settings,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = ui.p;
         let key = "top-home";
+        let title = Page::Dashboard.info(s.language, s.mode).title;
         let active = self.page == Page::Dashboard;
         let hovered = ui.hover.is(key);
         let tab = h_flex()
             .id(key)
             .h(size_px(36.))
-            .px_3()
             .gap_2()
             .items_center()
+            .justify_center()
+            .map(|tab| {
+                if icon_only {
+                    tab.w(size_px(TOP_ICON_WIDTH))
+                        .safe_tooltip(cx, move |window, cx| Tooltip::new(title).build(window, cx))
+                } else {
+                    tab.px_3()
+                }
+            })
             .rounded(px(R_CONTROL))
             .border_1()
             .text_sm()
@@ -708,12 +771,7 @@ impl AflaApp {
                     .size(size_px(16.))
                     .text_color(p.accent),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(Page::Dashboard.info(s.language, s.mode).title),
-            );
+            .when(!icon_only, |tab| tab.child(title));
         let rest = if active {
             Rest::selected(&p)
         } else {
@@ -736,6 +794,7 @@ impl AflaApp {
         let active = pages.contains(&self.page);
         let open = self.top_open == Some(section);
         let lit = active || open || ui.hover.is(&key);
+        let fit = self.top_fit.get();
         let tab = h_flex()
             .id(ElementId::Name(key.clone().into()))
             .h(size_px(36.))
@@ -760,13 +819,17 @@ impl AflaApp {
                     .size(size_px(16.))
                     .text_color(if lit { p.accent } else { p.dim }),
             )
-            // With large text the tabs shrink and their names end in "...".
-            .child(div().min_w_0().truncate().child(section.label(tr)))
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(size_px(13.))
-                    .text_color(if open { p.accent } else { p.dim }),
-            );
+            // A name shows whole or not at all (`TopFit`).
+            .when(fit != TopFit::Icons, |tab| {
+                tab.child(div().flex_shrink_0().child(section.label(tr)))
+            })
+            .when(fit == TopFit::Whole, |tab| {
+                tab.child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(size_px(13.))
+                        .text_color(if open { p.accent } else { p.dim }),
+                )
+            });
         let rest = if active || open {
             Rest::selected(&p)
         } else {
@@ -1234,5 +1297,20 @@ impl AflaApp {
         .top_0()
         .left_0()
         .size_full()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TOP_ICON_WIDTH, TOP_SIDE_WIDTH, TopFit};
+
+    #[test]
+    fn the_top_menu_drops_arrows_then_names_as_it_narrows() {
+        let whole = 900. + 2. * TOP_SIDE_WIDTH;
+        assert_eq!(TopFit::of(whole, 900., 147.), TopFit::Whole);
+        assert_eq!(TopFit::of(whole - 1., 900., 147.), TopFit::Names);
+        let names = 900. - 147. + 2. * TOP_ICON_WIDTH;
+        assert_eq!(TopFit::of(names, 900., 147.), TopFit::Names);
+        assert_eq!(TopFit::of(names - 1., 900., 147.), TopFit::Icons);
     }
 }

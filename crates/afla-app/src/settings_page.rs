@@ -1085,7 +1085,7 @@ fn update_search(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let status = match (search, &found) {
         (Search::Running, _) => tr.update_searching.to_string(),
         (Search::Failed, _) => tr.update_search_failed.to_string(),
-        (_, Some(version)) => tr.notif_available_text.replace("{version}", version),
+        (_, Some(version)) => crate::updates::status(version, tr, cx),
         (Search::Done, None) => tr
             .update_latest
             .replace("{version}", env!("CARGO_PKG_VERSION")),

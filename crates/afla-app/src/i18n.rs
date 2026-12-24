@@ -7,7 +7,6 @@ use gpui_kit::App;
 
 use crate::settings_store::settings;
 
-pub mod card;
 pub mod details;
 pub mod diagnostics;
 pub mod downloads;
@@ -26,6 +25,7 @@ pub mod tools;
 pub mod transfer;
 pub mod tweaks;
 pub mod uninstall;
+pub mod updates;
 
 /// A text in Italian and in English, for the pages with a file of their own:
 /// `TEXT[at]`, with `at` from `at(cx)`.
@@ -694,7 +694,6 @@ pub struct Tr {
     pub update_current: &'static str,
     pub update_notes: &'static str,
     pub update_no_notes: &'static str,
-    pub update_how: &'static str,
     pub update_now: &'static str,
     pub update_later: &'static str,
     /// The row of Settings › About that looks for a new version.
@@ -1712,19 +1711,19 @@ pub static IT: Tr = Tr {
     welcome_floating: "Menu fluttuante",
     welcome_floating_desc: "Compare quando porti il mouse sul bordo della finestra. Il pulsante del menu e {keys} passano da uno stile all'altro.",
     welcome_updates_title: "Aggiornamenti",
-    welcome_updates_text: "Come vuoi sapere se c'è una versione nuova? Puoi cambiarlo in Impostazioni › Info.",
+    welcome_updates_text: "Quando deve cercare una versione nuova? Puoi cambiarlo in Impostazioni › Info.",
     update_mode: "Aggiornamenti",
     update_daily: "Una volta al giorno",
-    update_daily_desc: "Una volta al giorno, anche con la sola icona vicino all'orologio, l'app chiede a GitHub qual è l'ultima versione e, se ce n'è una nuova, te lo dice con una notifica.",
+    update_daily_desc: "Una volta al giorno, anche con la sola icona vicino all'orologio, l'app chiede a GitHub qual è l'ultima versione. Se ce n'è una nuova la scarica e la controlla: la installi con Riavvia per aggiornare, o si installa da sola quando riapri l'app.",
     update_launch: "All'avvio dell'app",
-    update_launch_desc: "Ogni volta che apri l'app, chiede a GitHub qual è l'ultima versione e, se ce n'è una nuova, te lo dice con una notifica. Mai mentre è in background.",
+    update_launch_desc: "Ogni volta che apri l'app, chiede a GitHub qual è l'ultima versione. Se ce n'è una nuova la scarica e la controlla: la installi con Riavvia per aggiornare, o si installa da sola quando riapri l'app. Mai mentre è in background.",
     update_manual: "Manuali",
-    update_manual_desc: "L'app non cerca mai da sola le sue versioni nuove: le cerchi tu, in Impostazioni › Info.",
+    update_manual_desc: "L'app non cerca e non scarica mai da sola le sue versioni nuove: le cerchi tu, in Impostazioni › Info, e scegli se aggiornare.",
     welcome_community_title: "Unisciti alla community",
     welcome_community_text: "Sul nostro server Discord trovi aiuto, novità in anteprima e altri utenti di AFLA TWEAKS.",
     join_discord: "Unisciti al server Discord",
     welcome_community_later: "Puoi entrare anche più tardi, dal pulsante Discord in basso a destra nella Home.",
-    perm_internet_auto_desc: "Da sola solo per gli aggiornamenti automatici: una volta al giorno o all'apertura dell'app, come hai scelto, chiede a GitHub qual è l'ultima versione. Se li hai accesi, anche gli aggiornamenti automatici dei programmi e le installazioni messe \"Più tardi\" partono all'ora scelta. Il resto solo quando lo chiedi tu: i link, la pagina Programmi (WinGet aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi dal servizio di Google, il test della pagina Rete (Cloudflare e alcuni DNS pubblici), il controllo dei driver (Windows Update, NVIDIA e AMD) e, se accendi la temperatura dei core, PawnIO (WinGet e GitHub).",
+    perm_internet_auto_desc: "Da sola solo per gli aggiornamenti automatici: una volta al giorno o all'apertura dell'app, come hai scelto, chiede a GitHub qual è l'ultima versione e, se è nuova, la scarica. Se li hai accesi, anche gli aggiornamenti automatici dei programmi e le installazioni messe \"Più tardi\" partono all'ora scelta. Il resto solo quando lo chiedi tu: i link, la pagina Programmi (WinGet aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi dal servizio di Google, il test della pagina Rete (Cloudflare e alcuni DNS pubblici), il controllo dei driver (Windows Update, NVIDIA e AMD) e, se accendi la temperatura dei core, PawnIO (WinGet e GitHub).",
     perm_updates_only: "Solo aggiornamenti",
     account_desc: "Il tuo profilo e i preset delle impostazioni.",
     home_desc: "Cosa mostra la pagina iniziale.",
@@ -1755,7 +1754,7 @@ pub static IT: Tr = Tr {
     perm_changes_desc: "Solo con un tuo clic: i tweak (ognuno si annulla dalla stessa pagina), quello che cambi nelle altre pagine (energia, personalizzazione, schermo, riparazioni e, in Pro, servizi, attività, DNS, driver e registri eventi) e quello che scegli tu: le attività di Windows per gli aggiornamenti automatici, \"Più tardi\" e la pulizia programmata, l'avvio con Windows, il collegamento sul desktop, il nome dell'app per le notifiche di Windows, i residui che togli dopo una disinstallazione.",
     perm_on_click: "Solo con un tuo clic",
     perm_internet: "Internet",
-    perm_internet_desc: "L'app non cerca da sola le sue versioni nuove. Vanno da soli, all'ora scelta, solo gli aggiornamenti automatici dei programmi e le installazioni messe \"Più tardi\", se li hai accesi tu. Il resto solo quando lo chiedi: \"Cerca aggiornamenti\" chiede a GitHub l'ultima versione, i link si aprono nel browser, la pagina Programmi usa WinGet (che aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi arrivano dal servizio di Google. Il test della pagina Rete usa Cloudflare e alcuni DNS pubblici, il controllo dei driver chiede a Windows Update, a NVIDIA e ad AMD. Se accendi la temperatura dei core, PawnIO arriva da WinGet e i suoi moduli da GitHub.",
+    perm_internet_desc: "L'app non cerca da sola le sue versioni nuove. Vanno da soli, all'ora scelta, solo gli aggiornamenti automatici dei programmi e le installazioni messe \"Più tardi\", se li hai accesi tu. Il resto solo quando lo chiedi: \"Cerca aggiornamenti\" chiede a GitHub l'ultima versione e \"Aggiorna\" la scarica, i link si aprono nel browser, la pagina Programmi usa WinGet (che aggiorna il suo catalogo da Microsoft e scarica i programmi che installi o aggiorni) e, se accendi \"Mostra icone\", le icone dei programmi arrivano dal servizio di Google. Il test della pagina Rete usa Cloudflare e alcuni DNS pubblici, il controllo dei driver chiede a Windows Update, a NVIDIA e ad AMD. Se accendi la temperatura dei core, PawnIO arriva da WinGet e i suoi moduli da GitHub.",
     net_programs_title: "Programmi: usare Internet?",
     net_programs_base: "Per cercare, installare e aggiornare i programmi, l'app usa WinGet di Windows. WinGet si collega ai server di Microsoft e ai siti di chi fa i programmi. Ricevono quello che cerchi o installi e l'indirizzo IP del PC. Puoi togliere il permesso quando vuoi da Impostazioni › Permessi.",
     net_programs_pro: "WinGet (winget.exe) si collega a cdn.winget.microsoft.com, a storeedgefd.dsx.mp.microsoft.com e agli indirizzi di download dei produttori. Ricevono le ricerche, gli ID dei pacchetti e l'indirizzo IP. Anche solo l'elenco dei programmi installati può aggiornare il catalogo. Si toglie da Impostazioni › Permessi.",
@@ -1873,8 +1872,8 @@ pub static IT: Tr = Tr {
     inst_force: "Chiudi forzatamente",
     inst_working: "Un momento…",
     inst_failed: "Non è andata:",
-    inst_restore_needs_admin: "il backup scelto rimette anche ottimizzazioni che hanno bisogno dell'amministratore: {names}. Da qui non si possono rimettere, quindi AFLA TWEAKS resta installata. Aprila in modalità Pro, ripristina il backup dalla pagina Backup e poi torna qui. Oppure premi Indietro e scegli \"Nessuno\": le modifiche dell'app restano come sono.",
-    inst_restore_failed: "il ripristino del backup non è riuscito, in tutto o in parte, quindi AFLA TWEAKS resta installata. Premi Indietro per riprovare o per scegliere \"Nessuno\". Dettagli: {error}",
+    inst_restore_needs_admin: "il backup scelto rimette anche ottimizzazioni che hanno bisogno dell'amministratore: {names}. Da qui non si possono rimettere, quindi non è cambiato niente. Apri AFLA TWEAKS in modalità Pro, dopo averla installata se non c'è, e ripristina il backup dalla pagina Backup. Oppure premi Indietro: puoi scegliere un altro backup o lasciare le modifiche come sono.",
+    inst_restore_failed: "il ripristino del backup non è riuscito, in tutto o in parte, e l'installer si è fermato lì. Premi Indietro per riprovare o per lasciare le modifiche come sono. Dettagli: {error}",
     recovery_title: "Se Windows non si avvia",
     recovery_intro: "In Base i tweak cambiano solo impostazioni del tuo account. In Pro l'app può cambiare anche il sistema, e prima salva i valori originali nella cartella \"AFLA TWEAKS Ripristino\" del disco di Windows. Se Windows non parte, per qualunque motivo, prova in quest'ordine:",
     recovery_steps: [
@@ -1912,7 +1911,6 @@ pub static IT: Tr = Tr {
     update_current: "Stai usando la {version}.",
     update_notes: "Cosa cambia",
     update_no_notes: "Le note di questa versione sono sulla sua pagina.",
-    update_how: "Aggiorna apre nel browser la pagina della versione, da cui scaricarla. Più tardi nasconde l'avviso fino al prossimo avvio.",
     update_now: "Aggiorna",
     update_later: "Più tardi",
     update_search: "Cerca aggiornamenti",
@@ -3150,19 +3148,19 @@ pub static EN: Tr = Tr {
     welcome_floating: "Floating menu",
     welcome_floating_desc: "Shows up when the mouse reaches the window's edge. The menu button and {keys} switch between styles.",
     welcome_updates_title: "Updates",
-    welcome_updates_text: "How do you want to hear about new versions? You can change it in Settings › About.",
+    welcome_updates_text: "When should it look for a new version? You can change it in Settings › About.",
     update_mode: "Updates",
     update_daily: "Once a day",
-    update_daily_desc: "Once a day, even with only the icon near the clock, the app asks GitHub for the latest version and, if there's a new one, tells you with a notification.",
+    update_daily_desc: "Once a day, even with only the icon near the clock, the app asks GitHub for the latest version. If there's a new one it downloads and checks it: you install it with Restart to update, or it installs by itself when you open the app again.",
     update_launch: "When the app opens",
-    update_launch_desc: "Each time you open the app, it asks GitHub for the latest version and, if there's a new one, tells you with a notification. Never while it is in the background.",
+    update_launch_desc: "Each time you open the app, it asks GitHub for the latest version. If there's a new one it downloads and checks it: you install it with Restart to update, or it installs by itself when you open the app again. Never while it is in the background.",
     update_manual: "Manual",
-    update_manual_desc: "The app never looks for its new versions on its own: you do it, in Settings › About.",
+    update_manual_desc: "The app never looks for its new versions or downloads them on its own: you look for them, in Settings › About, and choose whether to update.",
     welcome_community_title: "Join the community",
     welcome_community_text: "Our Discord server has help, early news and other AFLA TWEAKS users.",
     join_discord: "Join the Discord server",
     welcome_community_later: "You can also join later, from the Discord button at the bottom right of the Home.",
-    perm_internet_auto_desc: "On its own only for automatic updates: once a day or when the app opens, as you chose, it asks GitHub for the latest version. If you turned them on, automatic program updates and the installs you put off with \"Later\" also run at the time you picked. Everything else only when you ask: links, the Programs page (WinGet updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons from Google's service, the test of the Network page (Cloudflare and some public DNS servers), the driver check (Windows Update, NVIDIA and AMD) and, if you turn on core temperatures, PawnIO (WinGet and GitHub).",
+    perm_internet_auto_desc: "On its own only for automatic updates: once a day or when the app opens, as you chose, it asks GitHub for the latest version and, if it's new, downloads it. If you turned them on, automatic program updates and the installs you put off with \"Later\" also run at the time you picked. Everything else only when you ask: links, the Programs page (WinGet updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons from Google's service, the test of the Network page (Cloudflare and some public DNS servers), the driver check (Windows Update, NVIDIA and AMD) and, if you turn on core temperatures, PawnIO (WinGet and GitHub).",
     perm_updates_only: "Updates only",
     account_desc: "Your profile and settings presets.",
     home_desc: "What the home page shows.",
@@ -3193,7 +3191,7 @@ pub static EN: Tr = Tr {
     perm_changes_desc: "Only when you click: the tweaks (each can be undone on the same page), what you change on the other pages (power, personalization, display, repairs and, in Pro, services, tasks, DNS, drivers and event logs) and what you choose: Windows tasks for automatic updates, \"Later\" and the scheduled cleanup, starting with Windows, the desktop shortcut, the app's name for Windows notifications, the leftovers you remove after an uninstall.",
     perm_on_click: "Only when you click",
     perm_internet: "Internet",
-    perm_internet_desc: "The app never looks for its new versions on its own. Only automatic program updates and the installs you put off with \"Later\" run by themselves, at the time you picked, if you turned them on. Everything else only when you ask: \"Check for updates\" asks GitHub for the latest version, links open in your browser, the Programs page uses WinGet (which updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons come from Google's service. The test of the Network page uses Cloudflare and some public DNS servers, the driver check asks Windows Update, NVIDIA and AMD. If you turn on core temperatures, PawnIO comes from WinGet and its modules from GitHub.",
+    perm_internet_desc: "The app never looks for its new versions on its own. Only automatic program updates and the installs you put off with \"Later\" run by themselves, at the time you picked, if you turned them on. Everything else only when you ask: \"Check for updates\" asks GitHub for the latest version and \"Update\" downloads it, links open in your browser, the Programs page uses WinGet (which updates its catalog from Microsoft and downloads the programs you install or update) and, if you turn on \"Show icons\", program icons come from Google's service. The test of the Network page uses Cloudflare and some public DNS servers, the driver check asks Windows Update, NVIDIA and AMD. If you turn on core temperatures, PawnIO comes from WinGet and its modules from GitHub.",
     net_programs_title: "Programs: use the Internet?",
     net_programs_base: "To search, install and update programs, the app uses Windows' WinGet. WinGet connects to Microsoft's servers and to the program makers' sites. They receive what you search or install and your PC's IP address. You can take the permission back at any time in Settings › Permissions.",
     net_programs_pro: "WinGet (winget.exe) connects to cdn.winget.microsoft.com, storeedgefd.dsx.mp.microsoft.com and the makers' download addresses. They receive the searches, the package IDs and the IP address. Even listing the installed programs can update the catalog. Take it back in Settings › Permissions.",
@@ -3311,8 +3309,8 @@ pub static EN: Tr = Tr {
     inst_force: "End it",
     inst_working: "One moment…",
     inst_failed: "It did not work:",
-    inst_restore_needs_admin: "the chosen backup also puts back optimizations that need the administrator: {names}. They can't be put back from here, so AFLA TWEAKS stays installed. Open it in Pro mode, restore the backup from the Backup page, then come back here. Or press Back and choose \"None\": the app's changes stay as they are.",
-    inst_restore_failed: "the backup could not be restored, in full or in part, so AFLA TWEAKS stays installed. Press Back to try again or to choose \"None\". Details: {error}",
+    inst_restore_needs_admin: "the chosen backup also puts back optimizations that need the administrator: {names}. They can't be put back from here, so nothing has changed. Open AFLA TWEAKS in Pro mode, after installing it if it isn't there, and restore the backup from the Backup page. Or press Back: you can choose another backup or leave the changes as they are.",
+    inst_restore_failed: "the backup could not be restored, in full or in part, and the installer stopped there. Press Back to try again or to leave the changes as they are. Details: {error}",
     recovery_title: "If Windows won't start",
     recovery_intro: "In Base the tweaks change only settings of your account. In Pro the app can change the system too, and first saves the original values in the folder \"AFLA TWEAKS Ripristino\" on the Windows drive. If Windows doesn't start, for any reason, try in this order:",
     recovery_steps: [
@@ -3350,7 +3348,6 @@ pub static EN: Tr = Tr {
     update_current: "You are using {version}.",
     update_notes: "What changes",
     update_no_notes: "The notes of this version are on its page.",
-    update_how: "Update opens the version's page in the browser, where you can download it. Later hides the notice until the next launch.",
     update_now: "Update",
     update_later: "Later",
     update_search: "Check for updates",

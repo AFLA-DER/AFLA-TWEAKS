@@ -4,7 +4,6 @@
 mod app;
 mod assets;
 mod backup_page;
-mod card_page;
 mod cleanup_page;
 mod cleanup_plan;
 mod core_temps;
@@ -725,7 +724,7 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     desktop_link::init(cx);
     profile::init(cx);
     notifications::init(cx);
-    // With automatic updates (the default) asks GitHub once, if the address is set.
+    // With automatic updates (the default) asks GitHub, if the address is set.
     updates::check(cx);
     downloads::init(cx);
     schedule::init(cx, start.by_windows, start.minimized);
@@ -904,6 +903,14 @@ fn main() {
     {
         std::process::exit(updates::background_check());
     }
+    // No window: puts a downloaded version in place of this one (updates.rs).
+    if let Some(at) = all_args
+        .iter()
+        .position(|arg| arg == afla_core::tray::APPLY_UPDATE_ARG)
+    {
+        let window = all_args.get(at + 1).and_then(|pid| pid.parse().ok());
+        std::process::exit(updates::apply(window.unwrap_or(0)));
+    }
     // No window: the cleanup that runs once the app has closed (cleanup_page.rs).
     if let Some(at) = all_args
         .iter()
@@ -928,8 +935,11 @@ fn main() {
     let installer = installer::mode(&all_args, start.by_windows);
     // Asked before this copy claims its place (`only_copy`), which belongs to
     // the window. With no resident to ask, this process opens a window.
-    let by_hand = start == WindowStart::default() && !given(OPENED_ARG);
-    if installer.is_none() && by_hand && open_through_resident() {
+    let by_user = installer.is_none() && start == WindowStart::default();
+    if by_user && updates::apply_at_open() {
+        return;
+    }
+    if by_user && !given(OPENED_ARG) && open_through_resident() {
         return;
     }
     // Not for the installer: the app it starts while its last animation still

@@ -17,6 +17,10 @@ pub const EXE_NAME: &str = "afla-tweaks.exe";
 /// The previous program while it is being replaced (a running `.exe` can be
 /// renamed but not deleted).
 const OLD_EXE_NAME: &str = "afla-tweaks.old.exe";
+/// A downloaded version, checked, until it takes the program's place.
+pub const NEW_EXE_NAME: &str = "afla-tweaks.new.exe";
+/// The same while it arrives.
+pub const NEW_PART_NAME: &str = "afla-tweaks.new.part";
 /// The folder the app always lives in.
 pub const FOLDER_NAME: &str = "AFLA TWEAKS";
 /// The "Installed apps" entry, for the current user.
@@ -165,6 +169,52 @@ pub fn copy_program(source: &Path, folder: &Path) -> Result<PathBuf, String> {
 /// Deletes the previous program left by an update, once it no longer runs.
 pub fn remove_old_program(folder: &Path) {
     let _ = std::fs::remove_file(folder.join(OLD_EXE_NAME));
+}
+
+/// Puts the downloaded version in the program's place; the previous one, maybe
+/// still running, stays next to it until [`remove_old_program`].
+pub(crate) fn put_new_in_place(folder: &Path) -> Result<(), String> {
+    let (program, old) = (folder.join(EXE_NAME), folder.join(OLD_EXE_NAME));
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(&program, &old).map_err(|error| error.to_string())?;
+    std::fs::rename(folder.join(NEW_EXE_NAME), &program).map_err(|error| {
+        let _ = std::fs::rename(&old, &program);
+        error.to_string()
+    })
+}
+
+/// Undoes [`put_new_in_place`]: the new version goes, the previous one is back.
+pub(crate) fn put_old_back(folder: &Path) -> Result<(), String> {
+    let (program, old) = (folder.join(EXE_NAME), folder.join(OLD_EXE_NAME));
+    if !old.exists() {
+        return Err("no previous version".into());
+    }
+    let new = folder.join(NEW_EXE_NAME);
+    std::fs::rename(&program, &new).map_err(|error| error.to_string())?;
+    std::fs::rename(&old, &program).map_err(|error| {
+        // Better a new version that ended than none.
+        let _ = std::fs::rename(&new, &program);
+        error.to_string()
+    })?;
+    let _ = std::fs::remove_file(&new);
+    Ok(())
+}
+
+/// After an update made by the app: the version and the size in "Installed
+/// apps" are those of the program now in `folder`.
+pub fn refresh_entry(folder: &Path, version: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let shown = crate::tweaks::read_text(UNINSTALL_KEY, "DisplayVersion")?;
+        if shown.as_deref() != Some(version) {
+            let exe = folder.join(EXE_NAME);
+            let size_kb = std::fs::metadata(&exe).map_or(0, |meta| (meta.len() / 1024) as u32);
+            write_entry(UNINSTALL_KEY, &exe, folder, version, size_kb)?;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (folder, version);
+    Ok(())
 }
 
 /// The values of the "Installed apps" entry that remember the downloaded
@@ -443,11 +493,13 @@ pub struct Leftover {
     pub if_empty: Vec<PathBuf>,
 }
 
-/// The program's own files in `folder`: the program and an older one left
-/// by an update. The folder goes too, only if nothing else is in it.
+/// The program's own files in `folder`: the program, an older one left by an
+/// update and a newer one still waiting. The folder goes too, only if nothing else is in it.
 pub fn program_files(folder: &Path) -> Leftover {
     Leftover {
-        files: vec![folder.join(EXE_NAME), folder.join(OLD_EXE_NAME)],
+        files: [EXE_NAME, OLD_EXE_NAME, NEW_EXE_NAME, NEW_PART_NAME]
+            .map(|name| folder.join(name))
+            .to_vec(),
         trees: Vec::new(),
         if_empty: vec![folder.to_path_buf()],
     }

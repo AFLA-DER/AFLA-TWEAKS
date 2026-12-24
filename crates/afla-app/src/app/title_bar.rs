@@ -226,14 +226,23 @@ impl AflaApp {
             // until then the version number stood here and opened "What's new",
             // now in Settings › About).
             TitleItem::Version => match crate::updates::offered(cx) {
-                Some(offer) => self
-                    .draggable(
+                Some(offer) => {
+                    let pill = crate::updates::pill(&offer, tr, cx);
+                    let tip = pill.tip.clone();
+                    // "Restart to update" stands out: the next step is the user's.
+                    let ready = crate::updates::stage(cx) == crate::updates::Stage::Ready;
+                    let (fill, ink) = if ready {
+                        (ui.p.accent, ui.p.on_accent)
+                    } else {
+                        (ui.p.accent_wash(0.14), ui.p.accent_text)
+                    };
+                    self.draggable(
                         div()
                             .id("title-version")
                             .role(Role::Button)
-                            .aria_label(tr.update_pill_tip)
+                            .aria_label(pill.text.clone())
                             .safe_tooltip(cx, move |window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tr.update_pill_tip)
+                                gpui_kit::component::tooltip::Tooltip::new(tip.clone())
                                     .build(window, cx)
                             })
                             .h(size_px(26.))
@@ -242,26 +251,26 @@ impl AflaApp {
                             .flex()
                             .items_center()
                             .rounded_full()
-                            .bg(ui.p.accent_wash(0.14))
+                            .bg(fill)
                             .border_1()
                             .border_color(ui.p.accent.opacity(0.45))
-                            .text_color(ui.p.accent_text)
+                            .text_color(ink)
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
                             .hover(|style| style.opacity(0.85))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.show_update = true;
-                                cx.notify();
+                                this.update_pill_click(cx);
                             })),
                         item,
-                        IconName::Download,
+                        pill.icon,
                         &ui.p,
                         cx,
                     )
-                    .child(Icon::new(IconName::Download).size(size_px(14.)))
-                    .child(tr.update_pill.replace("{version}", &offer.version))
-                    .into_any_element(),
+                    .child(Icon::new(pill.icon).size(size_px(14.)))
+                    .child(pill.text)
+                    .into_any_element()
+                }
                 None => div().into_any_element(),
             },
             // Drawn in the middle by `render_title_bar`.
@@ -346,6 +355,16 @@ impl AflaApp {
             )
     }
 
+    /// The update's button: the restart once it is ready, its window before.
+    fn update_pill_click(&mut self, cx: &mut Context<Self>) {
+        if crate::updates::stage(cx) == crate::updates::Stage::Ready {
+            crate::updates::restart(self, cx);
+        } else {
+            self.show_update = true;
+        }
+        cx.notify();
+    }
+
     /// What a click on a title-bar button does (also when GPUI took it for a
     /// tiny drag onto the button itself).
     fn title_item_click(&mut self, item: TitleItem, _window: &mut Window, cx: &mut Context<Self>) {
@@ -356,7 +375,7 @@ impl AflaApp {
             TitleItem::Notifications => self.show_notifications(cx),
             TitleItem::Downloads => self.toggle_title_panel(TitlePanel::Downloads, cx),
             TitleItem::Profile => self.toggle_title_panel(TitlePanel::Profile, cx),
-            TitleItem::Version => self.show_update = true,
+            TitleItem::Version => self.update_pill_click(cx),
             _ => {}
         }
         cx.notify();
@@ -1030,15 +1049,6 @@ impl AflaApp {
             cx,
             |this, _, cx| this.navigate(Page::Backup, cx),
         );
-        let card = self.menu_row(
-            "profile-menu-card",
-            IconName::IdCard,
-            Page::Card.info(s.language, s.mode).title.into(),
-            None,
-            ui,
-            cx,
-            |this, _, cx| this.navigate(Page::Card, cx),
-        );
         // Buttons hidden from the title bar are still one click away here.
         // The update notice only while there is an update.
         let has_update = crate::updates::offered(cx).is_some();
@@ -1247,7 +1257,6 @@ impl AflaApp {
                     .border_t_1()
                     .border_color(p.border)
                     .child(edit)
-                    .child(card)
                     .child(backup)
                     .child(downloads)
                     .children(hidden),
@@ -1420,8 +1429,6 @@ impl AflaApp {
         cx.stop_active_drag(window);
         let picture = picture.filter(|_| {
             !self.legal_pending
-                // The user's own card on its way out.
-                && !self.card.dragging
                 && matches!(
                     self.welcome,
                     None | Some(super::welcome::WelcomeStep::Profile)

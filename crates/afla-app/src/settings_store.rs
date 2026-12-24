@@ -203,12 +203,9 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
             kept.push(name);
         }
     }
-    // The card to share has the user's name and picture on it.
-    for name in ["icon-cache", "card"] {
-        let folder = dir.join(name);
-        if folder.exists() && std::fs::remove_dir_all(&folder).is_err() {
-            kept.push(name.to_string());
-        }
+    let icons = dir.join("icon-cache");
+    if icons.exists() && std::fs::remove_dir_all(&icons).is_err() {
+        kept.push("icon-cache".to_string());
     }
     kept
 }
@@ -1556,13 +1553,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("afla-delete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("backups")).unwrap();
-        std::fs::create_dir_all(dir.join("card")).unwrap();
-        for name in [
-            "profile.json",
-            "avatar-17.png",
-            "card/AFLA TWEAKS - Anna.png",
-            "originali.json",
-        ] {
+        for name in ["profile.json", "avatar-17.png", "originali.json"] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         assert!(super::delete_data_in(&dir).is_empty());
