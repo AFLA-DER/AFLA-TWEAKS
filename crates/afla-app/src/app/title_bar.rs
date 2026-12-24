@@ -113,11 +113,6 @@ impl AflaApp {
     ) -> impl IntoElement {
         let p = ui.p;
         let layout = s.title_bar;
-        let max_icon = if window.is_maximized() {
-            IconName::WindowRestore
-        } else {
-            IconName::WindowMaximize
-        };
         // During the first-run setup the bar keeps only the window buttons.
         let setup = self.welcome.is_some();
         let left: Vec<AnyElement> = layout
@@ -200,32 +195,7 @@ impl AflaApp {
                     .child(drag("title-drag-right"))
                     .child(h_flex().gap_1().items_center().children(right))
                     .child(div().w(size_px(8.)))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .child(self.window_button(
-                                "win-min",
-                                IconName::WindowMinimize,
-                                WindowControlArea::Min,
-                                ui,
-                                cx,
-                            ))
-                            .child(self.window_button(
-                                "win-max",
-                                max_icon,
-                                WindowControlArea::Max,
-                                ui,
-                                cx,
-                            ))
-                            .child(self.window_button(
-                                "win-close",
-                                IconName::WindowClose,
-                                WindowControlArea::Close,
-                                ui,
-                                cx,
-                            )),
-                    ),
+                    .child(window_buttons(window, ui, cx)),
             )
     }
 
@@ -516,28 +486,6 @@ impl AflaApp {
             Rest::on(p.background)
         };
         glow(button, id, GlowKind::Control, rest, ui, cx)
-    }
-
-    /// Minimize, maximize and close: same look and glow as the other buttons.
-    /// Windows performs the action itself (this keeps Snap layouts on maximize).
-    fn window_button(
-        &self,
-        id: &'static str,
-        icon: IconName,
-        area: WindowControlArea,
-        ui: &Ui,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = ui.p;
-        let button = title_square(id, icon, ui.hover.is(id), &p).window_control_area(area);
-        glow(
-            button,
-            id,
-            GlowKind::Control,
-            Rest::on(p.background),
-            ui,
-            cx,
-        )
     }
 
     // ------------------------------------------------------------ Notifications
@@ -2486,6 +2434,35 @@ fn item_look(item: TitleItem, tr: &'static Tr) -> (IconName, &'static str) {
         TitleItem::Settings => (IconName::Settings, tr.settings_tooltip),
         _ => (IconName::Space, tr.title_item_space),
     }
+}
+
+/// Minimize, maximize and close, in the app and in the installer: same look and
+/// glow as the bar's other buttons. Windows performs the action itself (this
+/// keeps Snap layouts on maximize).
+pub(crate) fn window_buttons<T: crate::widgets::HoverHost>(
+    window: &Window,
+    ui: &Ui,
+    cx: &mut Context<T>,
+) -> Div {
+    let max_icon = if window.is_maximized() {
+        IconName::WindowRestore
+    } else {
+        IconName::WindowMaximize
+    };
+    let buttons = [
+        ("win-min", IconName::WindowMinimize, WindowControlArea::Min),
+        ("win-max", max_icon, WindowControlArea::Max),
+        ("win-close", IconName::WindowClose, WindowControlArea::Close),
+    ];
+    let p = ui.p;
+    h_flex()
+        .gap_1()
+        .items_center()
+        .children(buttons.map(|(id, icon, area)| {
+            let button = title_square(id, icon, ui.hover.is(id), &p).window_control_area(area);
+            let rest = Rest::on(p.background);
+            glow(button, id, GlowKind::Control, rest, ui, cx)
+        }))
 }
 
 /// The 30 px rounded square shared by every title-bar button.

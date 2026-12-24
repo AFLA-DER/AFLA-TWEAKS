@@ -42,8 +42,8 @@ use crate::widgets::{
 };
 use crate::{backup_page, home, optimize_page, settings_page};
 pub(crate) use autoscroll::scroll_list;
-pub(crate) use title_bar::TitlePanel;
 pub(crate) use title_bar::{Question, ask, modal};
+pub(crate) use title_bar::{TitlePanel, window_buttons};
 use welcome::WelcomeStep;
 pub(crate) use welcome::update_choices;
 
@@ -149,9 +149,9 @@ fn last_page(s: &Settings) -> Option<Page> {
         .find(|page| page.id() == id && page.visible_in(s.mode))
 }
 
-const TITLE_BAR_HEIGHT: f32 = 40.;
+pub(crate) const TITLE_BAR_HEIGHT: f32 = 40.;
 /// Space between the window edges and the side menu panel.
-const MENU_MARGIN: f32 = 10.;
+pub(crate) const MENU_MARGIN: f32 = 10.;
 /// Space between the side menu panel and the page; the resize handle lives here.
 const MENU_GAP: f32 = 10.;
 /// Width of the icons-only menu.

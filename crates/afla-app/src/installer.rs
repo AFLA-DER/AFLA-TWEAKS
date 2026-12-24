@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::app::{MENU_MARGIN, TITLE_BAR_HEIGHT, window_buttons};
 use crate::theme::Palette;
 use afla_core::home::LOGO_RATIO;
 use afla_system::install;
@@ -873,9 +874,23 @@ impl Render for Installer {
             hover: self.hover.clone(),
             scroll: self.scroll.clone(),
         };
-        // Only the emblem: at this size the name under the full logo is a blur.
-        let bar =
-            TitleBar::new().child(img(crate::app::emblem()).size(size_px(30.)).flex_shrink_0());
+        // Over the content, so the colors go up to the window's top edge.
+        let bar = h_flex()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(size_px(TITLE_BAR_HEIGHT))
+            .items_center()
+            .pr(size_px(MENU_MARGIN))
+            .child(
+                div()
+                    .id("inst-drag")
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(window_buttons(window, &ui, cx));
         let content = if self.step == Step::Working {
             self.stage(&ui, tr)
         } else {
@@ -883,15 +898,22 @@ impl Render for Installer {
                 .size_full()
                 .items_stretch()
                 .child(self.brand(&ui, tr))
-                .child(div().flex_1().min_w_0().child(self.panel(&ui, tr, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pt(size_px(TITLE_BAR_HEIGHT))
+                        .child(self.panel(&ui, tr, cx)),
+                )
                 .into_any_element()
         };
-        v_flex()
+        div()
+            .relative()
             .size_full()
             .bg(p.background)
             .text_color(p.text)
+            .child(content)
             .child(bar)
-            .child(div().flex_1().min_h_0().child(content))
     }
 }
 
@@ -918,6 +940,8 @@ impl Installer {
             .w(size_px(270.))
             .flex_shrink_0()
             .p_7()
+            // The logo stays under the window's buttons, the color doesn't.
+            .pt(size_px(TITLE_BAR_HEIGHT + 28.))
             .justify_between()
             .border_r_1()
             .border_color(p.border)
