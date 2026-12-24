@@ -114,6 +114,11 @@ enum Target {
 }
 
 impl HardwareState {
+    /// A change waits for "Keep", or is being made.
+    pub fn on_trial(&self) -> bool {
+        self.busy || self.pending.is_some()
+    }
+
     /// Reads the monitors again; keeps the chosen one if it is still there.
     pub fn refresh(&mut self) {
         self.monitors = display::monitors();
@@ -144,7 +149,8 @@ impl AflaApp {
             Target::Resolution(width, height) => (monitor.width, monitor.height) == (width, height),
             Target::Back { .. } => false,
         };
-        if unchanged {
+        // Personalization has an arrangement on trial: one at a time.
+        if unchanged || self.look.arranging.on_trial() {
             return;
         }
         if let Some(pending) = &self.hardware.pending

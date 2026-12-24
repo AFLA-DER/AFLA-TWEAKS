@@ -1,5 +1,5 @@
 //! The cleanup that starts by itself, and the folders no cleanup touches
-//! (Settings › Cleanup; see `afla_core::schedule::CleanupPlan`).
+//! (Cleanup › Automatic cleanup; see `afla_core::schedule::CleanupPlan`).
 //!
 //! Windows starts a copy of the app without a window (`ARG`) at the chosen
 //! time, open or closed the app is. It cleans the account's items itself and
@@ -35,7 +35,7 @@ use crate::widgets::{
 /// Starts the cleanup without a window.
 pub const ARG: &str = "--cleanup-scheduled";
 /// More folders than anyone picks by hand, and few enough for one request.
-const KEEP_MAX: usize = 30;
+pub const KEEP_MAX: usize = 30;
 
 fn result_path() -> Option<std::path::PathBuf> {
     data_dir().map(|dir| dir.join("cleanup-auto.json"))

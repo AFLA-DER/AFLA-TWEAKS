@@ -8,7 +8,10 @@
 //! may restore a backup (the "Original" one is picked first) or keep Windows
 //! as it is.
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::theme::Palette;
@@ -20,9 +23,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::Tr;
-use crate::i18n::settings as texts;
-use crate::links;
-use crate::motion::{ACCEPT_PULSE_MS, Motion, UNLOCK_MS, ease_out};
+use crate::i18n::{installer as words, legal as texts, settings as settings_texts};
+use crate::legal::{Docs, DocsHost, docs_button, docs_hint, docs_view};
+use crate::motion::{ACCEPT_PULSE_MS, Motion, UNLOCK_MS, ease_out, ease_out_strong};
 use crate::settings_store::{self, BackupFile};
 use crate::widgets::*;
 
@@ -73,7 +76,7 @@ fn end_resident() {
 }
 
 /// The version of the legal notice (PRD §6.10); a new text gets a new number.
-pub const LEGAL_VERSION: u32 = 3;
+pub const LEGAL_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -174,12 +177,102 @@ fn kept_restore(restore: Option<PathBuf>, backups: &[BackupFile]) -> Option<Path
 enum Step {
     /// The choices.
     Form,
+    /// The legal texts, over the choices.
+    Docs,
+    /// The backup to restore before the app goes.
+    Restore,
+    /// What the emergency kit does, and its button.
+    Kit,
+    /// Windows is asking for the administrator, or the kit is at work.
+    Waiting,
+    /// How the kit went: everything back, or only a part.
+    KitUsed(bool),
     /// Another copy of the app is open: close it?
     AppOpen,
     /// It did not close by itself: end it?
     StillOpen,
+    /// The animation while the work goes on.
     Working,
     Failed(String),
+}
+
+/// How long the ring takes to fill, however fast the work is (Full, Minimal),
+/// and how long the end stays before the window closes.
+const SHOW_MS: (f32, f32) = (2600., 1200.);
+const FINISH_MS: f32 = 1700.;
+/// How far the ring may go at each stage of the work.
+const STAGES: [f32; 4] = [0.3, 0.7, 0.9, 1.];
+
+/// The animation of an installation, or of a removal.
+struct Show {
+    since: Instant,
+    /// The stage the work is at, told by its thread.
+    stage: Arc<AtomicUsize>,
+    /// The part of the ring drawn last: it only grows, and never jumps.
+    shown: Cell<f32>,
+    drawn: Cell<Instant>,
+    done: Option<Instant>,
+    /// Development builds only: one moment of it, for the screenshots.
+    frozen: Option<f32>,
+}
+
+impl Show {
+    fn new() -> Self {
+        let now = Instant::now();
+        Show {
+            since: now,
+            stage: Arc::default(),
+            shown: Cell::new(0.),
+            drawn: Cell::new(now),
+            done: None,
+            frozen: None,
+        }
+    }
+
+    /// How far the ring is and how far the end is, both 0-1.
+    fn look(&self, m: Motion) -> (f32, f32) {
+        if let Some(at) = self.frozen {
+            return (at.min(1.), (at - 1.).clamp(0., 1.));
+        }
+        let end = match self.done {
+            None => 0.,
+            Some(_) if m.off() => 1.,
+            Some(done) => (done.elapsed().as_secs_f32() / m.ms(FINISH_MS).as_secs_f32()).min(1.),
+        };
+        (self.progress(m), end)
+    }
+
+    fn stage(&self) -> usize {
+        self.stage.load(Ordering::Relaxed).min(STAGES.len() - 1)
+    }
+
+    /// The part of the ring to draw now.
+    fn progress(&self, m: Motion) -> f32 {
+        let step = self.drawn.replace(Instant::now()).elapsed().as_secs_f32();
+        let whole = m.pick(SHOW_MS).as_secs_f32();
+        // At the end it closes at once: the work is over.
+        let speed = if self.done.is_some() { 6. } else { 1. };
+        let shown = (self.shown.get() + step * speed / whole).min(STAGES[self.stage()]);
+        let shown = if m.off() { STAGES[self.stage()] } else { shown };
+        self.shown.set(shown.max(self.shown.get()));
+        self.shown.get()
+    }
+}
+
+/// What the background thread installs.
+struct Files {
+    exe: PathBuf,
+    target: PathBuf,
+    existing: Option<PathBuf>,
+    clean: bool,
+    desktop_link: bool,
+}
+
+/// What an uninstall leaves to delete once this process has ended.
+struct Leaving {
+    folder: Option<PathBuf>,
+    delete_data: bool,
+    download: Option<install::Downloaded>,
 }
 
 pub struct Installer {
@@ -193,14 +286,13 @@ pub struct Installer {
     /// so removing them needs the administrator.
     protected: bool,
     accepted: bool,
-    /// The whole legal notice is open.
-    legal_shown: bool,
-    /// How many times the notice was ticked, and when the last time was: the
+    docs: Docs,
+    /// How many times the texts were accepted, and when the last time was: the
     /// lock of the Install button opens and goes away (`unlocking_button`).
     unlocks: u32,
     unlocked_at: Option<Instant>,
-    /// How many times Install was pressed before ticking, and when the last
-    /// time was: the unticked box pulses red.
+    /// How many times Install was pressed before accepting, and when the last
+    /// time was: the row to open pulses red.
     nudges: u32,
     nudged_at: Option<Instant>,
     clean: bool,
@@ -211,7 +303,7 @@ pub struct Installer {
     /// by the installer and still there when this window opened.
     download: Option<install::Downloaded>,
     delete_download: bool,
-    /// Uninstall: the emergency kit, when it still puts system changes back.
+    /// The emergency kit, when it still puts system changes back.
     kit: Option<afla_system::recovery::KitState>,
     delete_kit: bool,
     point: PointState,
@@ -220,8 +312,10 @@ pub struct Installer {
     backups: Vec<BackupFile>,
     /// The folder was refused: the proposed one came back.
     refused: bool,
+    show: Show,
     hover: Hover,
     scroll: ScrollHandle,
+    backup_scroll: ScrollHandle,
 }
 
 impl HoverHost for Installer {
@@ -230,17 +324,44 @@ impl HoverHost for Installer {
     }
 }
 
+impl DocsHost for Installer {
+    fn docs_mut(&mut self) -> &mut Docs {
+        &mut self.docs
+    }
+}
+
+/// The installer always wears the brand's red (the author's rule of
+/// 24/12/2026): the accent chosen for the app stays in the app.
+fn paint_red(cx: &mut App) {
+    let mut settings = settings_store::settings(cx);
+    settings.accent = afla_core::settings::Accent::Red;
+    crate::theme::apply(&settings, cx);
+}
+
 /// Opens the installer's window, in the middle of `display` (the main
 /// screen when none: development builds pass AFLA_DEV_DISPLAY).
 pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
-    let bounds = WindowBounds::centered(display, size(px(760.), px(720.)), cx);
+    paint_red(cx);
+    // Bigger with a bigger text, so that nothing has to scroll.
+    let factor = settings_store::settings(cx).text_factor().max(1.);
+    let wanted = size(px(900. * factor), px(600. * factor));
+    let mut bounds = WindowBounds::centered(display, wanted, cx);
+    let screen = display
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| cx.primary_display());
+    if let Some(screen) = screen {
+        let room = screen.visible_bounds().size;
+        if wanted.width > room.width || wanted.height > room.height {
+            bounds = WindowBounds::centered(display, wanted.min(&room), cx);
+        }
+    }
     let mut titlebar = TitleBar::title_bar_options();
     titlebar.title = Some("AFLA TWEAKS".into());
     let options = WindowOptions {
         window_bounds: Some(bounds),
         display_id: display,
         titlebar: Some(titlebar),
-        window_min_size: Some(size(px(560.), px(520.))),
+        window_min_size: Some(size(px(720.), px(520.))),
         ..Default::default()
     };
     let existing = install::installed_folder();
@@ -272,7 +393,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 })
                 .detach();
             }
-            Installer {
+            let mut installer = Installer {
                 mode,
                 step: Step::Form,
                 // Over an installed copy the same folder is proposed.
@@ -283,7 +404,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 existing,
                 protected,
                 accepted: false,
-                legal_shown: false,
+                docs: Docs::default(),
                 unlocks: 0,
                 unlocked_at: None,
                 nudges: 0,
@@ -299,9 +420,13 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 restore,
                 backups,
                 refused: false,
+                show: Show::new(),
                 hover: Hover::default(),
                 scroll: ScrollHandle::new(),
-            }
+                backup_scroll: ScrollHandle::new(),
+            };
+            installer.dev_step();
+            installer
         })
     })
     .expect("failed to open the installer");
@@ -318,17 +443,47 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
 }
 
 impl Installer {
-    /// The box of the legal notice: ticking it unlocks Install.
-    fn toggle_accept(&mut self) {
-        self.accepted = !self.accepted;
-        if self.accepted {
+    /// Development builds only: AFLA_DEV_INSTALLER_STEP opens a step, for the
+    /// screenshots: docs, restore, kit, open, failed, accepted or work (the
+    /// animation, still at AFLA_DEV_INSTALLER_SHOW: 0-1 the ring, 1-2 the end).
+    fn dev_step(&mut self) {
+        match crate::app::dev_env("AFLA_DEV_INSTALLER_STEP").as_deref() {
+            Some("docs") => self.step = Step::Docs,
+            Some("restore") => {
+                self.clean = true;
+                self.step = Step::Restore;
+            }
+            Some("kit") => {
+                self.kit.get_or_insert(afla_system::recovery::KitState {
+                    changes: 7,
+                    bytes: 0,
+                });
+                self.step = Step::Kit;
+            }
+            Some("open") => self.step = Step::AppOpen,
+            Some("failed") => self.step = Step::Failed("…".into()),
+            Some("work") => {
+                self.show.frozen =
+                    crate::app::dev_env("AFLA_DEV_INSTALLER_SHOW").and_then(|at| at.parse().ok());
+                self.step = Step::Working;
+            }
+            Some("accepted") => self.accept(),
+            _ => {}
+        }
+    }
+
+    /// The legal texts were read and accepted: Install unlocks.
+    fn accept(&mut self) {
+        self.step = Step::Form;
+        if !self.accepted {
+            self.accepted = true;
             self.unlocks += 1;
             self.unlocked_at = Some(Instant::now());
             self.nudged_at = None;
         }
     }
 
-    /// Install was pressed while locked: the box to tick pulses.
+    /// Install was pressed while locked: the row to open pulses.
     fn nudge_accept(&mut self) {
         self.nudges += 1;
         self.nudged_at = Some(Instant::now());
@@ -340,6 +495,11 @@ impl Installer {
             Mode::Install => self.clean,
             Mode::Uninstall => self.delete_data,
         }
+    }
+
+    /// Whether this run removes the installed app.
+    fn removes(&self) -> bool {
+        removes_app(self.mode, self.clean, self.existing.is_some())
     }
 
     fn pick_folder(&mut self, cx: &mut Context<Self>) {
@@ -363,27 +523,38 @@ impl Installer {
         .detach();
     }
 
-    /// The main button: first the other copies of the app close.
+    fn fail(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+        self.step = Step::Failed(error.into());
+        cx.notify();
+    }
+
+    /// The main button: first the backup to restore, if there are any, then
+    /// the other copies of the app close.
     fn go(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Install {
             let target = install::target_folder(&self.folder);
             if install::check_writable(&target).is_err() {
                 self.folder = install::default_folder().unwrap_or_default();
                 self.refused = true;
+                self.step = Step::Form;
                 cx.notify();
                 return;
             }
+        }
+        if self.step == Step::Form && self.removes() && !self.backups.is_empty() {
+            self.step = Step::Restore;
+            cx.notify();
+            return;
         }
         // Whether the chosen backup can be restored here, before any copy is
         // asked to close and before the protected copy goes: the installer has
         // no resident, so administrator optimizations can't be put back from
         // here (0.2 block 7). The reason shows instead; nothing has changed.
-        if removes_app(self.mode, self.clean, self.existing.is_some())
+        if self.removes()
             && let Some(path) = &self.restore
             && let Err(reason) = settings_store::check_restore(cx, path)
         {
-            self.step = Step::Failed(reason);
-            cx.notify();
+            self.fail(reason, cx);
             return;
         }
         if install::other_copies().is_empty() {
@@ -403,7 +574,7 @@ impl Installer {
             let pids: Vec<u32> = copies.iter().map(|(pid, _)| *pid).collect();
             install::ask_to_close(&pids);
         }
-        self.step = Step::Working;
+        self.step = Step::Waiting;
         cx.notify();
         cx.spawn(async move |this, cx| {
             for _ in 0..25 {
@@ -431,10 +602,49 @@ impl Installer {
         .detach();
     }
 
-    /// Does the job; on success the process ends here (nothing may write in
+    /// Uses the emergency kit, with the administrator (Windows asks once).
+    fn use_kit(&mut self, cx: &mut Context<Self>) {
+        self.step = Step::Waiting;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async {
+                    let sid = afla_system::resident::current_sid()?;
+                    afla_system::protected::run_elevated_kit(&sid)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.kit = afla_system::recovery::kit_state();
+                match result {
+                    Ok(Some(all)) => this.step = Step::KitUsed(all),
+                    // "No" to Windows: nothing changed.
+                    Ok(None) => this.step = Step::Kit,
+                    Err(error) => this.step = Step::Failed(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Restores the chosen backup. Restored: a retry after a later failure
+    /// neither checks nor restores it again (the data deletion may have
+    /// taken it).
+    fn restore_chosen(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if let Some(path) = self.restore.clone() {
+            let restored = settings_store::restore_backup_checked(cx, &path);
+            // The backup's own accent stays in the app.
+            paint_red(cx);
+            restored?;
+            self.restore = None;
+        }
+        Ok(())
+    }
+
+    /// Does the job: the process ends at the end of it (nothing may write in
     /// the data folder after it is deleted).
     fn work(&mut self, cx: &mut Context<Self>) {
-        self.step = Step::Working;
         // The protected copy in Program Files and its task, and the kit if
         // ticked, go first, with the administrator (Windows asks once more):
         // a "No" there leaves everything as it was. Off the window's thread:
@@ -448,14 +658,11 @@ impl Installer {
             // The kit keeps the originals the app restores from: the chosen
             // backup goes back before it, so a failed restore leaves the app
             // installed with its kit.
-            if with_kit && let Some(path) = self.restore.clone() {
-                if let Err(error) = settings_store::restore_backup_checked(cx, &path) {
-                    self.step = Step::Failed(error);
-                    cx.notify();
-                    return;
-                }
-                self.restore = None;
+            if with_kit && let Err(error) = self.restore_chosen(cx) {
+                self.fail(error, cx);
+                return;
             }
+            self.step = Step::Waiting;
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let result = cx
@@ -471,122 +678,184 @@ impl Installer {
                         }
                         this.work(cx);
                     }
-                    Ok(false) => {
-                        this.step =
-                            Step::Failed(crate::i18n::tr(cx).perm_protected_cancelled.into());
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        this.step = Step::Failed(error);
-                        cx.notify();
-                    }
+                    Ok(false) => this.fail(crate::i18n::tr(cx).perm_protected_cancelled, cx),
+                    Err(error) => this.fail(error, cx),
                 });
             })
             .detach();
             return;
         }
-        let result = match self.mode {
-            Mode::Install => self.install(cx),
-            Mode::Uninstall => self.uninstall(cx),
-        };
-        match result {
-            Ok(()) => std::process::exit(0),
-            Err(error) => {
-                self.step = Step::Failed(error);
-                cx.notify();
+        if self.removes()
+            && let Err(error) = self.restore_chosen(cx)
+        {
+            self.fail(error, cx);
+            return;
+        }
+        self.show = Show::new();
+        self.step = Step::Working;
+        cx.notify();
+        let stage = self.show.stage.clone();
+        match self.mode {
+            Mode::Install => {
+                let Ok(exe) = std::env::current_exe() else {
+                    self.fail("current_exe", cx);
+                    return;
+                };
+                let files = Files {
+                    exe,
+                    target: install::target_folder(&self.folder),
+                    existing: self.existing.clone(),
+                    clean: self.clean,
+                    desktop_link: self.desktop_link,
+                };
+                self.play(
+                    move || install_files(&files, &stage),
+                    |program| install::start(&program),
+                    cx,
+                );
+            }
+            Mode::Uninstall => {
+                let leaving = Leaving {
+                    folder: self.existing.clone(),
+                    delete_data: self.delete_data,
+                    download: self.download.clone().filter(|_| self.delete_download),
+                };
+                self.play(
+                    move || {
+                        stage.store(1, Ordering::Relaxed);
+                        install::unregister()?;
+                        let leftover = leftover(&leaving);
+                        stage.store(STAGES.len() - 1, Ordering::Relaxed);
+                        Ok(leftover)
+                    },
+                    |leftover| install::delete_after_exit(&leftover),
+                    cx,
+                );
             }
         }
     }
 
-    /// Restores the chosen backup, removes the app from Windows, and deletes
-    /// the old program's files right away (it no longer runs).
-    fn remove_existing(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if let Some(path) = self.restore.clone() {
-            settings_store::restore_backup_checked(cx, &path)?;
-            // Restored: a retry after a later failure neither checks nor
-            // restores it again (the data deletion may have taken it).
-            self.restore = None;
-        }
+    /// Does `job` off the window's thread while the ring fills, then `last`,
+    /// and ends the process once the animation is over.
+    fn play<R: Send + 'static>(
+        &mut self,
+        job: impl FnOnce() -> Result<R, String> + Send + 'static,
+        last: impl FnOnce(R) -> Result<(), String> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let m = Motion::of(cx);
+        let since = self.show.since;
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { job() }).await;
+            let done = match done {
+                Ok(done) => done,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| this.fail(error, cx));
+                    return;
+                }
+            };
+            if !m.off() {
+                let left = m.pick(SHOW_MS).saturating_sub(since.elapsed());
+                cx.background_executor().timer(left).await;
+            }
+            let uninstall = this
+                .update(cx, |this, cx| {
+                    this.show.done = Some(Instant::now());
+                    cx.notify();
+                    this.mode == Mode::Uninstall
+                })
+                .unwrap_or(false);
+            let finish = m.ms(FINISH_MS);
+            // The app opens while the end plays; what an uninstall leaves is
+            // deleted by a program that waits for this process, so it starts
+            // last.
+            if uninstall {
+                cx.background_executor().timer(finish).await;
+            }
+            if let Err(error) = last(done) {
+                let _ = this.update(cx, |this, cx| this.fail(error, cx));
+                return;
+            }
+            if !uninstall {
+                cx.background_executor().timer(finish).await;
+            }
+            std::process::exit(0);
+        })
+        .detach();
+    }
+}
+
+/// Installs the program and returns it. Runs off the window's thread; `stage`
+/// tells the animation how far it is.
+fn install_files(files: &Files, stage: &AtomicUsize) -> Result<PathBuf, String> {
+    let (target, existing) = (&files.target, files.existing.as_ref());
+    if files.clean
+        && let Some(old) = existing
+    {
+        // The app leaves Windows and its files go right away (it no longer
+        // runs), then its data.
         install::unregister()?;
-        if let Some(old) = &self.existing {
-            let files = install::program_files(old);
-            for file in &files.files {
-                let _ = std::fs::remove_file(file);
-            }
-            for folder in &files.if_empty {
-                let _ = std::fs::remove_dir(folder);
-            }
+        let program = install::program_files(old);
+        for file in &program.files {
+            let _ = std::fs::remove_file(file);
         }
-        Ok(())
+        for folder in &program.if_empty {
+            let _ = std::fs::remove_dir(folder);
+        }
+        if let Some(dir) = settings_store::data_dir()
+            && dir.exists()
+        {
+            std::fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
+        }
     }
+    stage.store(1, Ordering::Relaxed);
+    let program = install::copy_program(&files.exe, target)?;
+    stage.store(2, Ordering::Relaxed);
+    // A development build runs from the build folder, not a download:
+    // the uninstaller must never offer to delete it.
+    let source = (!cfg!(debug_assertions)).then_some(files.exe.as_path());
+    install::register(target, env!("CARGO_PKG_VERSION"), source)?;
+    // The app works without it, and Start and Settings can make it later:
+    // a desktop that can't be written never stops the installation.
+    let old = existing.map(|old| old.join(install::EXE_NAME));
+    if let Err(error) = install::settle_desktop_link(&program, old.as_deref(), files.desktop_link) {
+        eprintln!("Desktop shortcut not made: {error}");
+    }
+    // A different folder than before: the old program goes.
+    if let Some(old) = existing
+        && !files.clean
+        && old.to_string_lossy().to_lowercase() != target.to_string_lossy().to_lowercase()
+    {
+        for file in install::program_files(old).files {
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = std::fs::remove_dir(old);
+    }
+    crate::legal::save_acceptance();
+    stage.store(STAGES.len() - 1, Ordering::Relaxed);
+    Ok(program)
+}
 
-    fn install(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        let target = install::target_folder(&self.folder);
-        let data = settings_store::data_dir();
-        if self.clean && self.existing.is_some() {
-            self.remove_existing(cx)?;
-            if let Some(dir) = &data
-                && dir.exists()
-            {
-                std::fs::remove_dir_all(dir).map_err(|error| error.to_string())?;
-            }
-        }
-        let program = install::copy_program(&exe, &target)?;
-        // A development build runs from the build folder, not a download:
-        // the uninstaller must never offer to delete it.
-        let source = (!cfg!(debug_assertions)).then_some(exe.as_path());
-        install::register(&target, env!("CARGO_PKG_VERSION"), source)?;
-        // The app works without it, and Start and Settings can make it later:
-        // a desktop that can't be written never stops the installation.
-        let old = self
-            .existing
-            .as_ref()
-            .map(|old| old.join(install::EXE_NAME));
-        if let Err(error) =
-            install::settle_desktop_link(&program, old.as_deref(), self.desktop_link)
-        {
-            eprintln!("Desktop shortcut not made: {error}");
-        }
-        // A different folder than before: the old program goes.
-        if let Some(old) = &self.existing
-            && !self.clean
-            && old.to_string_lossy().to_lowercase() != target.to_string_lossy().to_lowercase()
-        {
-            for file in install::program_files(old).files {
-                let _ = std::fs::remove_file(file);
-            }
-            let _ = std::fs::remove_dir(old);
-        }
-        crate::legal::save_acceptance();
-        install::start(&program)
+/// The files an uninstall deletes after this process ends.
+fn leftover(leaving: &Leaving) -> install::Leftover {
+    let mut leftover = match &leaving.folder {
+        Some(folder) => install::program_files(folder),
+        None => install::Leftover::default(),
+    };
+    if leaving.delete_data
+        && let Some(dir) = settings_store::data_dir()
+    {
+        leftover.trees.push(dir);
     }
-
-    fn uninstall(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let folder = self.existing.clone();
-        if let Some(path) = self.restore.clone() {
-            settings_store::restore_backup_checked(cx, &path)?;
-            // Restored: a retry after a later failure doesn't restore it again.
-            self.restore = None;
-        }
-        install::unregister()?;
-        let mut leftover = match &folder {
-            Some(folder) => install::program_files(folder),
-            None => install::Leftover::default(),
-        };
-        if self.delete_data
-            && let Some(dir) = settings_store::data_dir()
-        {
-            leftover.trees.push(dir);
-        }
-        // Checked now, not when the window opened: only the same file goes.
-        if self.delete_download
-            && let Some(file) = self.download.as_ref().and_then(install::unchanged_download)
-        {
-            leftover.files.push(file);
-        }
-        install::delete_after_exit(&leftover)
+    // Checked now, not when the window opened: only the same file goes.
+    if let Some(file) = leaving
+        .download
+        .as_ref()
+        .and_then(install::unchanged_download)
+    {
+        leftover.files.push(file);
     }
+    leftover
 }
 
 impl Render for Installer {
@@ -595,17 +864,7 @@ impl Render for Installer {
         let tr = crate::i18n::tr(cx);
         let m = Motion::of(cx);
         self.hover.set_motion(m);
-        // Development builds only: AFLA_DEV_INSTALLER_ACCEPTED=1 ticks the box 1.5 s
-        // after the first frame, so the lock animation can be captured.
-        if crate::app::dev_env("AFLA_DEV_INSTALLER_ACCEPTED").is_some() && !self.accepted {
-            static FIRST: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-            if FIRST.get_or_init(Instant::now).elapsed() > Duration::from_millis(1500) {
-                self.toggle_accept();
-            } else {
-                window.request_animation_frame();
-            }
-        }
-        if self.hover.animating() {
+        if self.hover.animating() || self.step == Step::Working {
             window.request_animation_frame();
         }
         let ui = Ui {
@@ -614,345 +873,414 @@ impl Render for Installer {
             hover: self.hover.clone(),
             scroll: self.scroll.clone(),
         };
-        let title = match self.mode {
-            Mode::Install => tr.inst_title_install,
-            Mode::Uninstall => tr.inst_title_uninstall,
-        };
-        let body: Vec<AnyElement> = match self.step.clone() {
-            Step::Form => self.form(&ui, tr, cx),
-            Step::AppOpen => vec![self.question(
-                tr.inst_open_title,
-                tr.inst_open_desc,
-                tr.inst_close,
-                false,
-                &ui,
-                tr,
-                cx,
-            )],
-            Step::StillOpen => vec![self.question(
-                tr.inst_still_open,
-                tr.inst_still_open_desc,
-                tr.inst_force,
-                true,
-                &ui,
-                tr,
-                cx,
-            )],
-            Step::Working => vec![
-                card(&p)
-                    .child(body_text(tr.inst_working, &p))
-                    .into_any_element(),
-            ],
-            // Back returns to the choices, to change them or try again, with
-            // the backups read again (a failed run may have deleted some);
-            // Close ends the installer. The installed copy is not looked up
-            // again: after a failed clean install it may be unregistered
-            // already, and the retry must still delete the data.
-            Step::Failed(error) => vec![
-                card(&p)
-                    .child(body_text(format!("{} {error}", tr.inst_failed), &p))
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .justify_end()
-                            .flex_wrap()
-                            .child(button(
-                                "inst-failed-back",
-                                tr.back,
-                                None,
-                                ButtonKind::Secondary,
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.backups = settings_store::list_backups();
-                                    this.restore = kept_restore(this.restore.take(), &this.backups);
-                                    this.step = Step::Form;
-                                    cx.notify();
-                                }),
-                                &ui,
-                                cx,
-                            ))
-                            .child(button(
-                                "inst-failed-close",
-                                tr.close,
-                                None,
-                                ButtonKind::Primary,
-                                cx.listener(|_, _: &ClickEvent, _, cx| cx.quit()),
-                                &ui,
-                                cx,
-                            )),
-                    )
-                    .into_any_element(),
-            ],
-        };
-        let subtitle = if self.mode == Mode::Uninstall && self.protected {
-            tr.inst_subtitle_protected
+        // Only the emblem: at this size the name under the full logo is a blur.
+        let bar =
+            TitleBar::new().child(img(crate::app::emblem()).size(size_px(30.)).flex_shrink_0());
+        let content = if self.step == Step::Working {
+            self.stage(&ui, tr)
         } else {
-            tr.inst_subtitle
-        };
-        let logo = |height: f32| {
-            img(crate::app::home_logo())
-                .h(size_px(height))
-                .w(size_px(height * LOGO_RATIO))
-                .flex_shrink_0()
-        };
-        let mut blocks = vec![
             h_flex()
-                .gap_5()
-                .items_center()
-                .child(logo(58.))
-                .child(page_header(title, subtitle, &p).flex_1().min_w_0())
-                .into_any_element(),
-        ];
-        blocks.extend(body);
+                .size_full()
+                .items_stretch()
+                .child(self.brand(&ui, tr))
+                .child(div().flex_1().min_w_0().child(self.panel(&ui, tr, cx)))
+                .into_any_element()
+        };
         v_flex()
             .size_full()
             .bg(p.background)
             .text_color(p.text)
-            .child(
-                TitleBar::new().child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(logo(16.))
-                        .child(div().text_sm().child("AFLA TWEAKS")),
-                ),
-            )
-            .child(div().flex_1().min_h_0().child(page(
-                "installer",
-                Some(680.),
-                blocks,
-                &ui.scroll,
-            )))
+            .child(bar)
+            .child(div().flex_1().min_h_0().child(content))
     }
 }
 
 impl Installer {
-    #[allow(clippy::too_many_arguments)]
+    /// The side of the window with the logo, the same at every step.
+    fn brand(&self, ui: &Ui, tr: &'static Tr) -> AnyElement {
+        let (p, at) = (ui.p, tr.at());
+        let lines = v_flex().gap_3().map(|lines| match self.mode {
+            Mode::Install => lines.children(words::PROMISES.map(|line| {
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        Icon::new(IconName::Check)
+                            .size(size_px(14.))
+                            .mt_0p5()
+                            .text_color(p.accent),
+                    )
+                    .child(div().flex_1().min_w_0().text_sm().child(line[at]))
+            })),
+            Mode::Uninstall => lines.child(div().text_sm().child(words::GOODBYE[at])),
+        });
+        v_flex()
+            .w(size_px(270.))
+            .flex_shrink_0()
+            .p_7()
+            .justify_between()
+            .border_r_1()
+            .border_color(p.border)
+            .bg(linear_gradient(
+                200.,
+                linear_color_stop(tint(p.surface, p.accent, 0.2), 0.),
+                linear_color_stop(p.surface, 0.62),
+            ))
+            .child(
+                v_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        img(crate::app::home_logo())
+                            .w(size_px(200.))
+                            .h(size_px(200. / LOGO_RATIO)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(words::VERSION[at].replace("{v}", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
+            .child(lines)
+            .into_any_element()
+    }
+
+    /// The other side: the step, with its buttons always at the bottom.
+    fn panel(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let (title, subtitle) = self.heading(tr);
+        let (body, actions) = match &self.step {
+            Step::Form | Step::Working => self.form(ui, tr, cx),
+            Step::Docs => self.docs_step(ui, tr, cx),
+            Step::Restore => self.restore_step(ui, tr, cx),
+            Step::Kit => self.kit_step(ui, tr, cx),
+            Step::Waiting => (
+                h_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        Icon::new(IconName::LoaderCircle)
+                            .size(size_px(34.))
+                            .text_color(ui.p.accent)
+                            .map(|icon| match ui.m.off() {
+                                true => icon.into_any_element(),
+                                false => icon
+                                    .with_animation(
+                                        "inst-waiting",
+                                        Animation::new(ui.m.ms(1000.)).repeat(),
+                                        |icon, t| {
+                                            icon.transform(Transformation::rotate(percentage(t)))
+                                        },
+                                    )
+                                    .into_any_element(),
+                            }),
+                    )
+                    .into_any_element(),
+                h_flex(),
+            ),
+            Step::KitUsed(all) => {
+                let text = if *all {
+                    words::KIT_DONE
+                } else {
+                    words::KIT_PARTLY
+                };
+                (
+                    card(&ui.p)
+                        .child(body_text(text[tr.at()], &ui.p).text_color(ui.p.text))
+                        .into_any_element(),
+                    h_flex().justify_end().child(self.to_form(
+                        "inst-kit-used",
+                        tr.close,
+                        ButtonKind::Primary,
+                        ui,
+                        cx,
+                    )),
+                )
+            }
+            Step::AppOpen => self.question(tr.inst_open_desc, tr.inst_close, false, ui, tr, cx),
+            Step::StillOpen => {
+                self.question(tr.inst_still_open_desc, tr.inst_force, true, ui, tr, cx)
+            }
+            Step::Failed(error) => self.failed(error, ui, tr, cx),
+        };
+        // The texts and the list of backups take the room there is and scroll
+        // inside it. The other steps fit; with a very large text on a small
+        // screen they scroll rather than cut anything.
+        let body = if matches!(self.step, Step::Docs | Step::Restore | Step::Waiting) {
+            div().size_full().child(body).into_any_element()
+        } else {
+            scroll_frame(
+                "installer",
+                div()
+                    .id("installer")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(body),
+                &self.scroll,
+            )
+        };
+        v_flex()
+            .size_full()
+            .p_7()
+            .gap_5()
+            .child(page_header(title, subtitle, &ui.p).flex_shrink_0())
+            .child(div().flex_1().min_h_0().child(body))
+            .child(actions.w_full().flex_shrink_0().gap_3().items_center())
+            .into_any_element()
+    }
+
+    fn heading(&self, tr: &'static Tr) -> (&'static str, &'static str) {
+        let at = tr.at();
+        match self.step {
+            Step::Docs => (texts::DOCS_TITLE[at], docs_hint(&self.docs, tr)),
+            Step::Restore => (tr.inst_restore_title, tr.inst_restore_desc),
+            Step::Kit | Step::KitUsed(_) => (words::KIT_TITLE[at], words::KIT_SUBTITLE[at]),
+            Step::Waiting => (tr.inst_working, ""),
+            Step::AppOpen => (tr.inst_open_title, ""),
+            Step::StillOpen => (tr.inst_still_open, ""),
+            Step::Failed(_) => (tr.inst_failed, ""),
+            Step::Form | Step::Working => match self.mode {
+                Mode::Install => (tr.inst_title_install, tr.inst_subtitle),
+                Mode::Uninstall if self.protected => {
+                    (tr.inst_title_uninstall, tr.inst_subtitle_protected)
+                }
+                Mode::Uninstall => (tr.inst_title_uninstall, tr.inst_subtitle),
+            },
+        }
+    }
+
+    /// A button back to the choices.
+    fn to_form(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        kind: ButtonKind,
+        ui: &Ui,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        button(
+            id,
+            label,
+            None,
+            kind,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.step = Step::Form;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    }
+
     fn question(
         &self,
-        title: &'static str,
         text: &'static str,
         yes: &'static str,
         force: bool,
         ui: &Ui,
         tr: &'static Tr,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let p = ui.p;
-        card(&p)
-            .child(
-                v_flex()
-                    .gap_4()
-                    .child(section_title(title))
-                    .child(body_text(text, &p))
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .justify_end()
-                            .child(button(
-                                "inst-cancel",
-                                tr.inst_cancel,
-                                None,
-                                ButtonKind::Secondary,
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.step = Step::Form;
-                                    cx.notify();
-                                }),
-                                ui,
-                                cx,
-                            ))
-                            .child(button(
-                                "inst-close",
-                                yes,
-                                None,
-                                if force {
-                                    ButtonKind::Danger
-                                } else {
-                                    ButtonKind::Primary
-                                },
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.close_copies(force, cx)
-                                }),
-                                ui,
-                                cx,
-                            )),
-                    ),
-            )
-            .into_any_element()
+    ) -> (AnyElement, Div) {
+        let kind = if force {
+            ButtonKind::Danger
+        } else {
+            ButtonKind::Primary
+        };
+        (
+            card(&ui.p)
+                .child(body_text(text, &ui.p).text_color(ui.p.text))
+                .into_any_element(),
+            h_flex()
+                .justify_end()
+                .child(self.to_form("inst-cancel", tr.inst_cancel, ButtonKind::Secondary, ui, cx))
+                .child(button(
+                    "inst-close",
+                    yes,
+                    None,
+                    kind,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.close_copies(force, cx)),
+                    ui,
+                    cx,
+                )),
+        )
     }
 
-    fn form(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = ui.p;
-        let mut blocks = Vec::new();
-        if self.mode == Mode::Install {
-            let target = install::target_folder(&self.folder);
-            let mut folder = v_flex()
-                .gap_3()
-                .child(section_title(tr.inst_folder))
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .text_color(p.text)
-                                .child(target.display().to_string()),
-                        )
-                        .child(button(
-                            "inst-folder",
-                            tr.inst_change,
-                            Some(IconName::FolderOpen),
-                            ButtonKind::Secondary,
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.pick_folder(cx)),
-                            ui,
-                            cx,
-                        )),
-                )
-                .child(div().text_xs().text_color(p.dim).child(tr.inst_folder_note));
-            if self.refused {
-                folder = folder.child(
-                    div()
-                        .text_sm()
-                        .text_color(p.danger)
-                        .child(tr.inst_folder_refused),
-                );
-            }
-            folder = folder.child(tick_row(
-                "inst-desktop",
-                texts::DESKTOP_TICK[tr.at()],
-                None::<&str>,
-                self.desktop_link,
-                |this| this.desktop_link = !this.desktop_link,
-                &p,
-                cx,
-            ));
-            blocks.push(card(&p).child(folder).into_any_element());
-            if let Some(existing) = &self.existing {
-                blocks.push(
-                    card(&p)
-                        .child(
-                            v_flex()
-                                .gap_3()
-                                .child(section_title(tr.inst_found))
-                                .child(body_text(existing.display().to_string(), &p))
-                                .child(tick_row(
-                                    "inst-clean",
-                                    tr.inst_clean,
-                                    Some(tr.inst_clean_desc),
-                                    self.clean,
-                                    |this| this.clean = !this.clean,
-                                    &p,
-                                    cx,
-                                )),
-                        )
-                        .into_any_element(),
-                );
-            }
-        } else {
-            let mut ticks = v_flex().gap_4().child(tick_row(
-                "inst-delete-data",
-                tr.inst_delete_data,
-                Some(tr.inst_delete_data_desc),
-                self.delete_data,
-                |this| this.delete_data = !this.delete_data,
-                &p,
-                cx,
-            ));
-            if let Some(download) = &self.download {
-                ticks = ticks.child(tick_row(
-                    "inst-delete-download",
-                    tr.inst_delete_download,
-                    Some(
-                        tr.inst_delete_download_desc
-                            .replace("{path}", &download.path.display().to_string()),
-                    ),
-                    self.delete_download,
-                    |this| this.delete_download = !this.delete_download,
-                    &p,
-                    cx,
-                ));
-            }
-            if let Some(kit) = &self.kit {
-                let folder = afla_system::recovery::kit_dir().display().to_string();
-                ticks = ticks.child(tick_row(
-                    "inst-delete-kit",
-                    tr.inst_delete_kit
-                        .replace("{size}", &afla_core::format::bytes(kit.bytes)),
-                    Some(tr.inst_delete_kit_desc.replace("{folder}", &folder)),
-                    self.delete_kit,
-                    |this| this.delete_kit = !this.delete_kit,
-                    &p,
-                    cx,
-                ));
-                if self.delete_kit {
-                    ticks = ticks.child(
-                        div()
-                            .text_sm()
-                            .text_color(p.danger)
-                            .child(kit_warning(tr, &self.point)),
-                    );
-                }
-            }
-            blocks.push(card(&p).child(ticks).into_any_element());
-        }
-        // Before the app or its data go: restore a backup, or keep Windows as it is.
-        let removing = removes_app(self.mode, self.clean, self.existing.is_some());
-        if removing {
-            let mut choices = v_flex()
-                .gap_2()
-                .child(section_title(tr.inst_restore_title))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .child(tr.inst_restore_desc),
-                )
-                .child(choice_row(
-                    "inst-restore-none",
-                    tr.inst_restore_none.to_string(),
-                    self.restore.is_none(),
+    /// Back returns to the choices, to change them or try again, with the
+    /// backups read again (a failed run may have deleted some); Close ends the
+    /// installer. The installed copy is not looked up again: after a failed
+    /// clean install it may be unregistered already, and the retry must still
+    /// delete the data.
+    fn failed(
+        &self,
+        error: &str,
+        ui: &Ui,
+        tr: &'static Tr,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Div) {
+        (
+            card(&ui.p)
+                .child(body_text(error.to_string(), &ui.p).text_color(ui.p.text))
+                .into_any_element(),
+            h_flex()
+                .justify_end()
+                .child(button(
+                    "inst-failed-back",
+                    tr.back,
                     None,
-                    &p,
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.backups = settings_store::list_backups();
+                        this.restore = kept_restore(this.restore.take(), &this.backups);
+                        this.step = Step::Form;
+                        cx.notify();
+                    }),
+                    ui,
                     cx,
-                ));
-            for (index, backup) in self.backups.iter().enumerate() {
-                let mut name = crate::backup_page::display_name(backup, tr);
-                if backup.first {
-                    name = format!("{name} · {}", tr.backup_first_badge);
-                }
-                name = format!(
-                    "{name} · {}",
-                    settings_store::format_time(backup.created_unix)
-                );
-                choices = choices.child(choice_row(
-                    format!("inst-restore-{index}"),
-                    name,
-                    self.restore.as_ref() == Some(&backup.path),
-                    Some(backup.path.clone()),
-                    &p,
+                ))
+                .child(button(
+                    "inst-failed-close",
+                    tr.close,
+                    None,
+                    ButtonKind::Primary,
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.quit()),
+                    ui,
                     cx,
-                ));
+                )),
+        )
+    }
+
+    fn docs_step(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        (
+            docs_view(&self.docs, ui, tr, cx),
+            h_flex()
+                .justify_end()
+                .child(self.to_form("inst-docs-back", tr.back, ButtonKind::Secondary, ui, cx))
+                .child(docs_button(
+                    &self.docs,
+                    ui,
+                    tr,
+                    |this: &mut Installer, _| this.accept(),
+                    cx,
+                )),
+        )
+    }
+
+    /// Before the app or its data go: restore a backup, or keep Windows as it
+    /// is. The only list of the window, the only one that scrolls.
+    fn restore_step(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        let p = ui.p;
+        let mut choices = v_flex()
+            .id("inst-backups")
+            .size_full()
+            .p_4()
+            .gap_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.backup_scroll)
+            .child(choice_row(
+                "inst-restore-none",
+                tr.inst_restore_none.to_string(),
+                self.restore.is_none(),
+                None,
+                &p,
+                cx,
+            ));
+        for (index, backup) in self.backups.iter().enumerate() {
+            let mut name = crate::backup_page::display_name(backup, tr);
+            if backup.first {
+                name = format!("{name} · {}", tr.backup_first_badge);
             }
-            blocks.push(card(&p).child(choices).into_any_element());
+            name = format!(
+                "{name} · {}",
+                settings_store::format_time(backup.created_unix)
+            );
+            choices = choices.child(choice_row(
+                format!("inst-restore-{index}"),
+                name,
+                self.restore.as_ref() == Some(&backup.path),
+                Some(backup.path.clone()),
+                &p,
+                cx,
+            ));
+        }
+        let list = v_flex()
+            .size_full()
+            .rounded(px(R_PANEL))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.surface)
+            .overflow_hidden()
+            .child(scroll_frame("inst-backups", choices, &self.backup_scroll))
+            .into_any_element();
+        let actions = h_flex()
+            .child(self.to_form("inst-restore-back", tr.back, ButtonKind::Secondary, ui, cx))
+            .child(div().flex_1())
+            .child(self.go_button(ui, tr, cx));
+        (list, actions)
+    }
+
+    fn kit_step(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        let (p, at) = (ui.p, tr.at());
+        let changes = self.kit.as_ref().map_or(0, |kit| kit.changes).to_string();
+        let folder = afla_system::recovery::kit_dir().display().to_string();
+        (
+            card(&p)
+                .child(
+                    body_text(words::KIT_TEXT[at].replace("{n}", &changes), &p).text_color(p.text),
+                )
+                .child(body_text(
+                    words::KIT_OFFLINE[at].replace("{folder}", &folder),
+                    &p,
+                ))
+                .into_any_element(),
+            h_flex()
+                .justify_end()
+                .child(self.to_form("inst-kit-back", tr.back, ButtonKind::Secondary, ui, cx))
+                .child(button(
+                    "inst-kit-use",
+                    words::KIT_USE[at],
+                    Some(IconName::ShieldCheck),
+                    ButtonKind::Primary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.use_kit(cx)),
+                    ui,
+                    cx,
+                )),
+        )
+    }
+
+    fn form(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> (AnyElement, Div) {
+        let p = ui.p;
+        let mut blocks = v_flex().gap_4();
+        if self.mode == Mode::Install {
+            blocks = blocks
+                .child(self.choices(ui, tr, cx))
+                .child(self.accept_row(ui, tr, cx));
+        } else {
+            blocks = blocks.child(self.removals(ui, tr, cx));
         }
         if self.removes_data() {
-            blocks.push(
-                card(&p)
-                    .child(body_text(tr.inst_removes_everything, &p))
-                    .into_any_element(),
+            blocks = blocks.child(
+                h_flex()
+                    .gap_2()
+                    .items_start()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .size(size_px(15.))
+                            .mt_0p5()
+                            .text_color(p.danger),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(p.danger)
+                            .child(tr.inst_removes_everything),
+                    ),
             );
         }
-        if self.mode == Mode::Install {
-            blocks.push(self.legal(ui, tr, cx));
-        }
-        let ready = self.mode == Mode::Uninstall || self.accepted;
-        let main = match self.mode {
-            Mode::Install => tr.inst_install,
-            Mode::Uninstall => tr.inst_uninstall,
-        };
-        let mut actions = h_flex().gap_3().items_center();
+        let mut actions = h_flex();
         if self.mode == Mode::Install && self.existing.is_some() {
             actions = actions.child(button(
                 "inst-to-uninstall",
@@ -967,127 +1295,216 @@ impl Installer {
                 cx,
             ));
         }
-        actions = actions.child(div().flex_1());
-        let locked = self.mode == Mode::Install && !ready;
+        if self.kit.as_ref().is_some_and(|kit| kit.changes > 0) {
+            actions = actions.child(button(
+                "inst-kit",
+                words::KIT[tr.at()],
+                Some(IconName::LifeBuoy),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.step = Step::Kit;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        let actions = actions
+            .child(div().flex_1())
+            .child(self.go_button(ui, tr, cx));
+        (blocks.into_any_element(), actions)
+    }
+
+    /// Install, Uninstall, or Next when the backups come before.
+    fn go_button(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let ready = self.mode == Mode::Uninstall || self.accepted;
+        let more = self.step == Step::Form && self.removes() && !self.backups.is_empty();
+        let main = match self.mode {
+            _ if more => words::NEXT[tr.at()],
+            Mode::Install => tr.inst_install,
+            Mode::Uninstall => tr.inst_uninstall,
+        };
         let unlocking = self.mode == Mode::Install
-            && ready
             && !ui.m.off()
             && self
                 .unlocked_at
                 .is_some_and(|at| at.elapsed() < ui.m.pick(UNLOCK_MS));
-        actions = actions.child(if locked {
+        if !ready {
             self.locked_button(main, ui, cx)
         } else if unlocking {
             self.unlocking_button(main, ui, cx)
         } else {
-            // With animations off the lock just shows as open, and stays.
-            let icon = (self.mode == Mode::Install && ui.m.off()).then_some(IconName::LockOpen);
             button(
                 "inst-go",
                 main,
-                icon,
+                more.then_some(IconName::ArrowRight),
                 ButtonKind::Primary,
                 cx.listener(|this, _: &ClickEvent, _, cx| this.go(cx)),
                 ui,
                 cx,
             )
-        });
-        blocks.push(actions.into_any_element());
-        blocks
+        }
     }
 
-    /// The legal notice (PRD §6.10): the box that must be ticked, and the
-    /// whole text only once asked for (the user's request, 23/12/2026).
-    fn legal(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+    /// Install: where, and with what.
+    fn choices(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Div {
         let p = ui.p;
-        let link = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label)
-                .cursor_pointer()
-                .underline()
-                .text_xs()
-                .text_color(p.text)
-                .child(label)
-        };
-        let read = if self.legal_shown {
-            texts::LEGAL_HIDE
+        let target = install::target_folder(&self.folder);
+        let note = if self.refused {
+            div().text_color(p.danger).child(tr.inst_folder_refused)
         } else {
-            texts::LEGAL_READ
+            div().text_color(p.dim).child(tr.inst_folder_note)
         };
         card(&p)
-            .gap_3()
-            .child(self.accept_row(ui, tr, cx))
             .child(
-                h_flex().child(link("inst-legal-read", read[tr.at()]).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.legal_shown = !this.legal_shown;
-                        cx.notify();
-                    },
-                ))),
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(icon_badge(IconName::Folder, p.accent, 36., &p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr.inst_folder),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.muted)
+                                    .truncate()
+                                    .child(target.display().to_string()),
+                            ),
+                    )
+                    .child(button(
+                        "inst-folder",
+                        tr.inst_change,
+                        None,
+                        ButtonKind::Secondary,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.pick_folder(cx)),
+                        ui,
+                        cx,
+                    )),
             )
-            .when(self.legal_shown, |panel| {
-                panel
-                    .child(
-                        div()
-                            .text_xs()
-                            .line_height(relative(1.5))
-                            .text_color(p.muted)
-                            .child(tr.inst_legal),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x_1()
-                            .text_xs()
-                            .text_color(p.dim)
-                            .child(tr.inst_license)
-                            .child(link("inst-license-link", tr.inst_license_link).on_click(
-                                |_, _, cx| {
-                                    if let Some(url) = links::LICENSE {
-                                        cx.open_url(url);
-                                    }
-                                },
-                            )),
-                    )
+            .child(note.text_xs())
+            .child(div().h(px(1.)).w_full().bg(p.border))
+            .child(tick_row(
+                "inst-desktop",
+                settings_texts::DESKTOP_TICK[tr.at()],
+                None::<&str>,
+                self.desktop_link,
+                |this| this.desktop_link = !this.desktop_link,
+                &p,
+                cx,
+            ))
+            .when(self.existing.is_some(), |panel| {
+                panel.child(tick_row(
+                    "inst-clean",
+                    tr.inst_clean,
+                    Some(tr.inst_clean_desc),
+                    self.clean,
+                    |this| this.clean = !this.clean,
+                    &p,
+                    cx,
+                ))
             })
-            .into_any_element()
     }
 
-    /// The tick box of the legal notice. Pressing Install before ticking it
-    /// makes it pulse red.
-    fn accept_row(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
-        let (p, m) = (ui.p, ui.m);
-        // The padding gives the pulse room; the negative margin keeps the box
-        // where it was. The fill is opaque so the glow stays outside.
-        let row = div()
-            .mx(px(-8.))
-            .px_2()
-            .py_1p5()
-            .rounded(px(R_INNER))
-            .border_1()
-            .border_color(p.surface)
-            .bg(p.surface)
-            .child(tick_row(
-                "inst-accept",
-                tr.inst_accept,
-                None::<&str>,
-                self.accepted,
-                |this| this.toggle_accept(),
+    /// Uninstall: what goes with the app.
+    fn removals(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Div {
+        let p = ui.p;
+        let mut ticks = card(&p).child(tick_row(
+            "inst-delete-data",
+            tr.inst_delete_data,
+            Some(tr.inst_delete_data_desc),
+            self.delete_data,
+            |this| this.delete_data = !this.delete_data,
+            &p,
+            cx,
+        ));
+        if let Some(download) = &self.download {
+            ticks = ticks.child(tick_row(
+                "inst-delete-download",
+                tr.inst_delete_download,
+                Some(
+                    tr.inst_delete_download_desc
+                        .replace("{path}", &download.path.display().to_string()),
+                ),
+                self.delete_download,
+                |this| this.delete_download = !this.delete_download,
                 &p,
                 cx,
             ));
-        // With animations off the box just stays marked until it is ticked.
+        }
+        if let Some(kit) = &self.kit {
+            let folder = afla_system::recovery::kit_dir().display().to_string();
+            let desc = if self.delete_kit {
+                kit_warning(tr, &self.point)
+            } else {
+                tr.inst_delete_kit_desc.replace("{folder}", &folder)
+            };
+            ticks = ticks.child(tick_row(
+                "inst-delete-kit",
+                tr.inst_delete_kit
+                    .replace("{size}", &afla_core::format::bytes(kit.bytes)),
+                Some(desc),
+                self.delete_kit,
+                |this| this.delete_kit = !this.delete_kit,
+                &p,
+                cx,
+            ));
+        }
+        ticks
+    }
+
+    /// The legal texts (PRD §6.10): the row that opens them, ticked once they
+    /// are accepted. Pressing Install before makes it pulse red.
+    fn accept_row(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
+        let (p, m, at) = (ui.p, ui.m, tr.at());
+        let open = cx.listener(|this: &mut Self, _: &ClickEvent, _, cx| {
+            this.step = Step::Docs;
+            cx.notify();
+        });
+        let state = if self.accepted {
+            words::DOCS_ACCEPTED
+        } else {
+            words::DOCS_TO_READ
+        };
+        let row = card(&p).child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(check_box(self.accepted, &p))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(words::DOCS_ROW[at]),
+                        )
+                        .child(div().text_xs().text_color(p.dim).child(state[at])),
+                )
+                .child(button(
+                    "inst-docs",
+                    words::DOCS_READ[at],
+                    Some(IconName::FileText),
+                    ButtonKind::Secondary,
+                    open,
+                    ui,
+                    cx,
+                )),
+        );
+        // With animations off the row just stays marked until it is accepted.
         if m.off() && !self.accepted && self.nudged_at.is_some() {
             return row
                 .border_color(p.accent)
                 .bg(tint(p.surface, p.accent, 0.08))
-                .shadow(vec![glow_shadow(
-                    p.accent.opacity(0.3 * p.glow_factor),
-                    24.,
-                    false,
-                )])
                 .into_any_element();
         }
         let pulsing = !self.accepted
@@ -1179,6 +1596,165 @@ impl Installer {
             ui,
             cx,
         )
+    }
+
+    /// The whole window while it works: the emblem takes its color from the
+    /// bottom as the ring closes around it, then a wave of light brings the
+    /// name in and the app opens. A removal goes the other way.
+    fn stage(&self, ui: &Ui, tr: &'static Tr) -> AnyElement {
+        const RING: f32 = 220.;
+        const EMBLEM: f32 = 230.;
+        let (p, m, at) = (ui.p, ui.m, tr.at());
+        let (progress, end) = self.show.look(m);
+        let removing = self.mode == Mode::Uninstall;
+        // The first, quick part of the end.
+        let landed = ease_out_strong((end / 0.45).min(1.));
+        // The color of the emblem and of the ring: full at the end, or gone.
+        let charge = if removing { 1. - progress } else { progress };
+        let waves = if m.full() && !removing { end } else { 0. };
+        let ring = canvas(
+            |_, _, _| {},
+            move |area, _, window, _| {
+                let center = area.center();
+                let arc = |radius: f32, turn: f32, width: f32| {
+                    let steps = ((140. * turn).ceil() as usize).max(2);
+                    let mut path = PathBuilder::stroke(px(width));
+                    for step in 0..=steps {
+                        let angle = std::f32::consts::TAU * turn * step as f32 / steps as f32
+                            - std::f32::consts::FRAC_PI_2;
+                        let to = point(
+                            center.x + px(radius * angle.cos()),
+                            center.y + px(radius * angle.sin()),
+                        );
+                        if step == 0 {
+                            path.move_to(to);
+                        } else {
+                            path.line_to(to);
+                        }
+                    }
+                    path.build().ok()
+                };
+                let radius = f32::from(area.size.width) / 2. - 40.;
+                let mut paint = |path: Option<Path>, color: Hsla| {
+                    if let Some(path) = path {
+                        window.paint_path(path, color);
+                    }
+                };
+                let rest = 1. - landed;
+                paint(arc(radius, 1., 3.), p.track.opacity(rest));
+                if charge > 0.005 {
+                    // A soft light around the line, then the line.
+                    for (width, alpha) in [(16., 0.06), (10., 0.10), (6., 0.18)] {
+                        let color = p.accent.opacity(alpha * rest * p.glow_factor.min(1.));
+                        paint(arc(radius, charge, width), color);
+                    }
+                    paint(arc(radius, charge, 3.), p.accent.opacity(rest));
+                }
+                // Two waves leave the ring, one after the other.
+                for wait in [0., 0.14] {
+                    let t = ((waves - wait) / 0.6).clamp(0., 1.);
+                    if t > 0. && t < 1. {
+                        let away = ease_out(t);
+                        let color = p.accent.opacity(0.5 * (1. - t));
+                        paint(arc(radius + 150. * away, 1., 3. - 2. * t), color);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_full();
+        let emblem = |opacity: f32| {
+            img(crate::app::emblem())
+                .size(size_px(EMBLEM))
+                .flex_shrink_0()
+                .opacity(opacity)
+        };
+        // The dim emblem, and over it the lit part, which rises from below:
+        // the picture stays still while the box around it grows. Its drawing
+        // is only the middle half of the picture.
+        let lit = EMBLEM * (0.25 + 0.47 * charge);
+        let filled = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .w(size_px(EMBLEM))
+            .h(size_px(lit))
+            .overflow_hidden()
+            .child(emblem(1.).absolute().bottom_0().left_0());
+        let logo_width = 300. * (0.86 + 0.14 * landed);
+        let middle = div()
+            .relative()
+            .size(size_px(RING + 80.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(ring)
+            .child(
+                div()
+                    .relative()
+                    .size(size_px(EMBLEM))
+                    .opacity(if removing { 1. } else { 1. - landed })
+                    .child(emblem(0.16))
+                    .child(filled),
+            )
+            .when(!removing && landed > 0., |middle| {
+                middle.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(crate::app::home_logo())
+                                .w(size_px(logo_width))
+                                .h(size_px(logo_width / LOGO_RATIO))
+                                .opacity(landed),
+                        ),
+                )
+            });
+        let (title, text) = match (end > 0., removing) {
+            (true, false) => (words::READY[at].to_string(), words::OPENING[at]),
+            (true, true) => (words::REMOVED[at].to_string(), words::REMOVED_TEXT[at]),
+            (false, _) => {
+                // What the ring shows, not the work, which may be ahead.
+                let stage = STAGES
+                    .iter()
+                    .position(|end| progress < *end)
+                    .unwrap_or(STAGES.len() - 1);
+                let list = if removing {
+                    words::REMOVING
+                } else {
+                    words::INSTALLING
+                };
+                (format!("{:.0}%", progress * 100.), list[stage][at])
+            }
+        };
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_5()
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(p.background, 0.35),
+                linear_color_stop(tint(p.background, p.accent, 0.12 * charge), 1.),
+            ))
+            .child(middle)
+            .child(
+                v_flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(text_px(26.))
+                            .line_height(text_px(32.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(div().text_sm().text_color(p.muted).child(text)),
+            )
+            .into_any_element()
     }
 }
 

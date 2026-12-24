@@ -771,15 +771,21 @@ fn files(look: &Look) -> Div {
                     .items_center()
                     .rounded(px(4.))
                     .when(chosen, |row| row.bg(look.accent.opacity(0.28)))
-                    .when(chosen && look.on("check_boxes"), |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .size(size_px(12.))
-                                .rounded(px(3.))
-                                .bg(look.accent)
-                                .child(glyph(IconName::Check, 11., on(look.accent))),
-                        )
+                    .when(look.on("check_boxes"), |row| {
+                        let mark = div()
+                            .flex_shrink_0()
+                            .size(size_px(12.))
+                            .rounded(px(3.))
+                            .border_1();
+                        row.child(if chosen {
+                            mark.border_color(look.accent).bg(look.accent).child(glyph(
+                                IconName::Check,
+                                10.,
+                                on(look.accent),
+                            ))
+                        } else {
+                            mark.border_color(faint)
+                        })
                     })
                     .child(
                         div()

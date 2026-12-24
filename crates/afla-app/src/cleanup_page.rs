@@ -19,7 +19,9 @@ use gpui_kit::*;
 use std::collections::HashSet;
 
 use crate::app::AflaApp;
+use crate::details;
 use crate::i18n::Tr;
+use crate::i18n::details as full;
 use crate::pages::Page;
 use crate::resident_link::TweakError;
 use crate::settings_store;
@@ -905,16 +907,10 @@ fn summary_bar(
             ));
     } else {
         actions = actions
-            .child(button(
-                "cleanup-plan",
-                crate::i18n::settings::CLEAN_PLAN[tr.at()],
-                Some(IconName::CalendarClock),
-                ButtonKind::Secondary,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.navigate(Page::Settings, cx);
-                    this.show_settings_tab(crate::settings_page::SettingsTab::Cleanup, cx);
-                }),
+            .child(crate::page_options::opener(
+                crate::page_options::PageOptions::Cleanup,
                 ui,
+                tr,
                 cx,
             ))
             .child(button(
@@ -967,6 +963,22 @@ fn summary_bar(
         .child(usage_bar(percent, p.accent, 4., &p))
 }
 
+/// Everything about an item, opened from its name.
+fn item_detail(item: CleanupItem, tr: &'static Tr) -> details::Detail {
+    let (title, short, _) = name(item, tr);
+    let at = tr.at();
+    details::Detail {
+        title: title.into(),
+        short: short.into(),
+        more: full::cleanup(item)[at].into(),
+        facts: (item != CleanupItem::DnsCache)
+            .then(|| (IconName::Info, full::KNOW[at], full::BIN_LAST[at].into()))
+            .into_iter()
+            .collect(),
+        writes: None,
+    }
+}
+
 /// One item: tick, icon, name and what it does, and how much it frees.
 #[allow(clippy::too_many_arguments)]
 fn item_row(
@@ -1009,7 +1021,11 @@ fn item_row(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().text_color(p.text).child(title))
+                .child(div().text_sm().text_color(p.text).child(details::title(
+                    title,
+                    move |_| Some(item_detail(item, tr)),
+                    p,
+                )))
                 .child(div().text_xs().text_color(p.dim).child(desc)),
         )
         .child(

@@ -1762,7 +1762,7 @@ type SegmentOption<V> = (
     V,
     SharedString,
     Option<&'static str>,
-    Option<IconName>,
+    Option<Mark>,
     Option<usize>,
 );
 
@@ -1778,7 +1778,25 @@ pub fn segmented_with_counts<T: HoverHost, V: Copy + PartialEq + 'static>(
 ) -> Div {
     let options = options
         .into_iter()
-        .map(|(value, label, icon, count)| (value, label, None, icon, Some(count)))
+        .map(|(value, label, icon, count)| {
+            (value, label, None, icon.map(Mark::Lucide), Some(count))
+        })
+        .collect();
+    segmented_inner(id, options, selected, ui, cx, on_select)
+}
+
+/// Like [`segmented`], with a flag before each language.
+pub fn segmented_with_flags<T: HoverHost, V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: Vec<(V, SharedString, &'static str)>,
+    selected: V,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    on_select: impl Fn(V, &mut App) + 'static,
+) -> Div {
+    let options = options
+        .into_iter()
+        .map(|(value, label, flag)| (value, label, None, Some(Mark::Flag(flag)), None))
         .collect();
     segmented_inner(id, options, selected, ui, cx, on_select)
 }
@@ -1834,13 +1852,12 @@ fn segmented_inner<T: HoverHost, V: Copy + PartialEq + 'static>(
             .on_click(move |_, _, cx| on_select(value, cx))
             .when_some(font, |option, font| option.font_family(font))
             .when_some(icon, |option, icon| {
-                option.flex().items_center().gap(size_px(7.)).child(
-                    Icon::new(icon).size(size_px(15.)).text_color(if active {
-                        p.accent
-                    } else {
-                        p.dim
-                    }),
-                )
+                let color = if active { p.accent } else { p.dim };
+                option
+                    .flex()
+                    .items_center()
+                    .gap(size_px(7.))
+                    .child(icon.render(color))
             })
             .child(label)
             .when_some(count, |option, count| {
@@ -2440,6 +2457,8 @@ pub fn star_button<T: HoverHost>(
 pub enum Mark {
     Lucide(IconName),
     Brand(&'static str),
+    /// A picture in its own colors (a flag).
+    Flag(&'static str),
 }
 
 impl Mark {
@@ -2455,8 +2474,18 @@ impl Mark {
                 .size(size_px(15.))
                 .text_color(color)
                 .into_any_element(),
+            Mark::Flag(path) => flag(path, 14.).into_any_element(),
         }
     }
+}
+
+/// A flag `height` px high.
+pub fn flag(path: &'static str, height: f32) -> Img {
+    img(path)
+        .flex_shrink_0()
+        .w(size_px(height * 1.5))
+        .h(size_px(height))
+        .rounded(size_px(2.))
 }
 
 /// A button that opens one of the project's pages in the browser. While its

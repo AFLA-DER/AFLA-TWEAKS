@@ -1,5 +1,5 @@
 //! The same explanations told more simply or more technically
-//! (`ExplainLevel`, Settings › Accessibility). Only what explains is here:
+//! (`ExplainLevel`, Settings › General). Only what explains is here:
 //! names, buttons, the legal notice, the consents and the permissions are the
 //! same at every level, because they must say everything to everyone.
 
@@ -243,7 +243,6 @@ mod tests {
             (&EN_SIMPLE, &EN),
             (&EN_TECHNICAL, &EN),
         ] {
-            assert_eq!(level.inst_legal, normal.inst_legal);
             assert_eq!(level.perm_internet_desc, normal.perm_internet_desc);
             assert_eq!(level.net_programs_base, normal.net_programs_base);
             assert_eq!(level.cleanup_confirm_now, normal.cleanup_confirm_now);

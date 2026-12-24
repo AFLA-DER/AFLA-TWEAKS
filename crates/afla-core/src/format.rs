@@ -40,7 +40,7 @@ pub fn percent(value: f32) -> String {
     }
 }
 
-/// Whether temperatures are written in Fahrenheit (Settings › Monitoring).
+/// Whether temperatures are written in Fahrenheit (Live monitor › Options).
 static FAHRENHEIT: AtomicBool = AtomicBool::new(false);
 
 pub fn set_fahrenheit(on: bool) {

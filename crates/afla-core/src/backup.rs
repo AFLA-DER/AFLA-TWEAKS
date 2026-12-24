@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
+use crate::transfer::Export;
 use crate::tweaks::TweakId;
 
 /// A named copy of the settings the user can apply again later.
@@ -12,6 +13,20 @@ pub struct Preset {
     pub settings: Settings,
     /// Seconds since 1970-01-01 UTC.
     pub created_unix: u64,
+    /// The parts picked when it was exported (since 0.4.0). `settings` stays
+    /// for the versions before, which know nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<Box<Export>>,
+}
+
+impl Preset {
+    /// What it gives back.
+    pub fn content(&self) -> Export {
+        match &self.export {
+            Some(export) => (**export).clone(),
+            None => Export::from_settings(self.settings, self.created_unix),
+        }
+    }
 }
 
 /// The presets file (presets.json).
@@ -123,7 +138,7 @@ pub const BACKUP_SPACES_MB: [u32; 4] = [10, 50, 100, 500];
 /// A backup older than this many days (or none) is worth a notification.
 pub const BACKUP_REMIND_DAYS: u64 = 30;
 
-/// Automatic backups (Settings › Backup).
+/// Automatic backups (Backup › Options).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackupOptions {
@@ -363,6 +378,7 @@ mod tests {
             name: name.to_string(),
             settings: Settings::default(),
             created_unix: 1,
+            export: None,
         }
     }
 

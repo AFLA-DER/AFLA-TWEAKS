@@ -1,4 +1,4 @@
-//! The temperature of each core (Settings › Monitoring): the switch, the
+//! The temperature of each core (Live monitor › Options): the switch, the
 //! question before PawnIO is installed, and what turning it on does. Reading
 //! is in `afla_system::core_temps`, drawing in `monitor_page`.
 

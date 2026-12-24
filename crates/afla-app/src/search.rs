@@ -5,8 +5,9 @@ use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
 use gpui_kit::assets::IconName;
 
-use crate::i18n::{Tr, for_level, settings as text};
+use crate::i18n::{Tr, for_level, settings as text, transfer};
 use crate::optimize_page::{tweak_icon, tweak_text};
+use crate::page_options::PageOptions;
 use crate::pages::Page;
 use crate::settings_page::SettingsTab;
 
@@ -24,7 +25,6 @@ pub enum SettingAnchor {
     TitleBar,
     SearchBar,
     Profile,
-    Presets,
     Home,
     Downloads,
     Language,
@@ -42,18 +42,25 @@ pub enum SettingAnchor {
     Reset,
     Accent,
     Compact,
-    OptimizeList,
-    TweakFile,
     Notifications,
-    SettingsFile,
+    Export,
+    Import,
+    Backups,
     DeleteData,
     CleanupAuto,
     CleanupKeep,
     DesktopLink,
 }
 
+/// Where a setting is: a part of Settings, or the options of a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Settings(SettingsTab),
+    Options(PageOptions),
+}
+
 impl SettingAnchor {
-    pub const ALL: [SettingAnchor; 37] = [
+    pub const ALL: [SettingAnchor; 36] = [
         SettingAnchor::Theme,
         SettingAnchor::Font,
         SettingAnchor::Glow,
@@ -65,7 +72,6 @@ impl SettingAnchor {
         SettingAnchor::TitleBar,
         SettingAnchor::SearchBar,
         SettingAnchor::Profile,
-        SettingAnchor::Presets,
         SettingAnchor::Home,
         SettingAnchor::Downloads,
         SettingAnchor::Language,
@@ -83,70 +89,50 @@ impl SettingAnchor {
         SettingAnchor::Reset,
         SettingAnchor::Accent,
         SettingAnchor::Compact,
-        SettingAnchor::OptimizeList,
-        SettingAnchor::TweakFile,
         SettingAnchor::Notifications,
-        SettingAnchor::SettingsFile,
+        SettingAnchor::Export,
+        SettingAnchor::Import,
+        SettingAnchor::Backups,
         SettingAnchor::DeleteData,
         SettingAnchor::CleanupAuto,
         SettingAnchor::CleanupKeep,
         SettingAnchor::DesktopLink,
     ];
 
-    /// The part of Settings that holds it.
-    pub fn tab(self) -> SettingsTab {
+    /// Where it is, and the panel that holds it, as an index of the blocks
+    /// there (0 is the title).
+    pub fn place(self) -> (Place, usize) {
+        let tab = Place::Settings;
         match self {
-            Self::Theme
-            | Self::Font
-            | Self::Glow
-            | Self::TitleLine
-            | Self::Mode
-            | Self::Accent
-            | Self::Compact => SettingsTab::Appearance,
-            Self::MenuPosition
-            | Self::Sidebar
-            | Self::Shortcut
-            | Self::TitleBar
-            | Self::SearchBar => SettingsTab::Menu,
-            Self::Profile | Self::Presets => SettingsTab::Account,
-            Self::Home => SettingsTab::Home,
-            Self::OptimizeList | Self::TweakFile => SettingsTab::Optimize,
-            Self::Downloads => SettingsTab::Downloads,
-            Self::Refresh => SettingsTab::Monitor,
-            Self::Notifications => SettingsTab::Notifications,
-            Self::News => SettingsTab::News,
-            Self::Language
-            | Self::Explain
-            | Self::TextSize
-            | Self::Animations
-            | Self::Speed
-            | Self::SmoothScroll => SettingsTab::Accessibility,
-            Self::Permissions => SettingsTab::Permissions,
-            Self::Startup | Self::Updates | Self::DesktopLink => SettingsTab::Startup,
-            Self::CleanupAuto | Self::CleanupKeep => SettingsTab::Cleanup,
-            Self::SettingsFile | Self::Reset | Self::DeleteData => SettingsTab::Data,
-            Self::About => SettingsTab::About,
-        }
-    }
-
-    /// The panel that holds it, as an index of its tab's blocks (0 is the tab's title).
-    pub fn block(self) -> usize {
-        match self {
-            Self::Font
-            | Self::Glow
-            | Self::TitleLine
-            | Self::Compact
-            | Self::TitleBar
-            | Self::SearchBar
-            | Self::Presets
-            | Self::TweakFile
-            | Self::Animations
-            | Self::Speed
-            | Self::SmoothScroll
-            | Self::Updates
-            | Self::CleanupKeep => 2,
-            Self::Mode => 3,
-            _ => 1,
+            Self::Theme | Self::Accent => (tab(SettingsTab::Appearance), 1),
+            Self::Mode => (tab(SettingsTab::Appearance), 2),
+            Self::Font | Self::Glow | Self::TitleLine | Self::Compact | Self::TextSize => {
+                (tab(SettingsTab::Appearance), 3)
+            }
+            Self::MenuPosition | Self::Sidebar | Self::Shortcut => {
+                (tab(SettingsTab::Appearance), 4)
+            }
+            Self::TitleBar | Self::SearchBar => (tab(SettingsTab::Appearance), 5),
+            Self::Animations | Self::Speed | Self::SmoothScroll => {
+                (tab(SettingsTab::Appearance), 6)
+            }
+            Self::Language | Self::Explain => (tab(SettingsTab::General), 1),
+            Self::Startup | Self::DesktopLink => (tab(SettingsTab::General), 2),
+            Self::Profile => (tab(SettingsTab::Account), 1),
+            Self::Notifications => (tab(SettingsTab::Notifications), 1),
+            Self::Permissions => (tab(SettingsTab::Permissions), 1),
+            Self::Export => (tab(SettingsTab::Data), 1),
+            Self::Import => (tab(SettingsTab::Data), 2),
+            Self::Reset | Self::DeleteData => (tab(SettingsTab::Data), 3),
+            Self::News => (tab(SettingsTab::News), 1),
+            Self::About => (tab(SettingsTab::About), 1),
+            Self::Updates => (tab(SettingsTab::About), 2),
+            Self::Home => (Place::Options(PageOptions::Home), 0),
+            Self::Refresh => (Place::Options(PageOptions::Monitor), 0),
+            Self::Downloads => (Place::Options(PageOptions::Downloads), 0),
+            Self::Backups => (Place::Options(PageOptions::Backup), 0),
+            Self::CleanupAuto => (Place::Options(PageOptions::Cleanup), 0),
+            Self::CleanupKeep => (Place::Options(PageOptions::Cleanup), 1),
         }
     }
 
@@ -154,17 +140,16 @@ impl SettingAnchor {
     pub fn panel_key(self) -> &'static str {
         match self {
             Self::Theme | Self::Accent => "settings-theme",
-            Self::Font | Self::Glow | Self::TitleLine | Self::Compact => "settings-look",
+            Self::Font | Self::Glow | Self::TitleLine | Self::Compact | Self::TextSize => {
+                "settings-look"
+            }
             Self::Mode => "settings-mode",
             Self::MenuPosition | Self::Sidebar | Self::Shortcut => "settings-menu",
             Self::TitleBar | Self::SearchBar => "settings-title-bar",
             Self::Profile => "settings-profile",
-            Self::Presets => "settings-presets",
             Self::Home => "settings-home",
-            Self::OptimizeList => "settings-optimize",
-            Self::TweakFile => "settings-tweak-file",
             Self::Downloads => "settings-downloads",
-            Self::Language | Self::Explain | Self::TextSize => "settings-reading",
+            Self::Language | Self::Explain => "settings-reading",
             Self::News => "settings-news",
             Self::Animations | Self::Speed | Self::SmoothScroll => "settings-animations",
             Self::Refresh => "settings-monitoring",
@@ -175,7 +160,10 @@ impl SettingAnchor {
             Self::CleanupAuto => "settings-cleanup",
             Self::CleanupKeep => "settings-keep",
             Self::Updates => "settings-updates",
-            Self::SettingsFile | Self::Reset | Self::DeleteData => "settings-data",
+            Self::Export => "settings-export",
+            Self::Import => "settings-import",
+            Self::Backups => "settings-backup",
+            Self::Reset | Self::DeleteData => "settings-data",
         }
     }
 
@@ -192,7 +180,6 @@ impl SettingAnchor {
             Self::TitleBar => tr.title_bar_title,
             Self::SearchBar => tr.search_bar,
             Self::Profile => tr.profile_title,
-            Self::Presets => tr.presets,
             Self::Home => tr.tab_home,
             Self::Downloads => tr.tab_downloads,
             Self::Language => tr.language,
@@ -210,10 +197,10 @@ impl SettingAnchor {
             Self::Reset => tr.reset,
             Self::Accent => text::ACCENT[tr.at()],
             Self::Compact => text::DENSITY[tr.at()],
-            Self::OptimizeList => text::LAYOUT[tr.at()],
-            Self::TweakFile => text::TWEAK_FILE[tr.at()],
             Self::Notifications => text::TAB_NOTIFY[tr.at()],
-            Self::SettingsFile => text::SAVE_ALL[tr.at()],
+            Self::Export => transfer::EXPORT[tr.at()],
+            Self::Import => transfer::IMPORT[tr.at()],
+            Self::Backups => tr.auto_backup_title,
             Self::DeleteData => text::DELETE[tr.at()],
             Self::CleanupAuto => text::CLEAN_AUTO[tr.at()],
             Self::CleanupKeep => text::KEEP[tr.at()],
@@ -234,7 +221,6 @@ impl SettingAnchor {
             Self::TitleBar => IconName::AppWindow,
             Self::SearchBar => IconName::Search,
             Self::Profile => IconName::UserRound,
-            Self::Presets => IconName::Bookmark,
             Self::Home => IconName::House,
             Self::Downloads => IconName::Download,
             Self::Language => IconName::Languages,
@@ -251,10 +237,10 @@ impl SettingAnchor {
             Self::Reset => IconName::RotateCcw,
             Self::Accent => IconName::Palette,
             Self::Compact => IconName::List,
-            Self::OptimizeList => IconName::Zap,
-            Self::TweakFile => IconName::Save,
             Self::Notifications => IconName::Bell,
-            Self::SettingsFile => IconName::Save,
+            Self::Export => IconName::Upload,
+            Self::Import => IconName::Download,
+            Self::Backups => IconName::DatabaseBackup,
             Self::DeleteData => IconName::Trash,
             Self::CleanupAuto => IconName::CalendarClock,
             Self::CleanupKeep => IconName::Folder,
@@ -317,7 +303,6 @@ impl SettingAnchor {
             Self::SmoothScroll => {
                 "scorrimento scroll scrolling fluido smooth morbido rotella wheel mouse pagine pages leggere read accessibilita accessibility"
             }
-            Self::Presets => "preset profili profiles salva save",
             Self::Refresh => {
                 "aggiornamento refresh frequenza interval monitor monitoraggio monitoring dati data temperatura temperature gradi degrees celsius fahrenheit core sensori sensors pawnio"
             }
@@ -340,17 +325,17 @@ impl SettingAnchor {
             Self::Compact => {
                 "righe rows compatte compact densita density spazio space piccole small elenco list"
             }
-            Self::OptimizeList => {
-                "ottimizzazioni optimizations tweak tweaks elenco list schede cards riquadri tiles badge nomi names"
-            }
-            Self::TweakFile => {
-                "esporta export importa import ottimizzazioni optimizations tweak tweaks file salva save elenco list altro another pc preset trasferisci transfer"
-            }
             Self::Notifications => {
                 "notifiche notifications avvisi notices campanella bell suono sound silenzioso silent windows"
             }
-            Self::SettingsFile => {
-                "esporta export importa import impostazioni settings file salva save trasferisci transfer registro log giorni days"
+            Self::Export => {
+                "esporta export file salva save trasferisci transfer impostazioni settings account tweak tweaks preset altro another pc"
+            }
+            Self::Import => {
+                "importa import file apri open riprendi preset salvati saved copia copy trasferisci transfer impostazioni settings account tweak tweaks"
+            }
+            Self::Backups => {
+                "backup automatico automatic copia copy quanti how many spazio space limite limit"
             }
             Self::DeleteData => {
                 "cancella delete elimina remove dati data privacy azzera wipe profilo profile"
@@ -421,6 +406,9 @@ fn page_keywords(page: Page) -> &'static str {
         }
         Page::Downloads => {
             "download downloads scaricamenti coda queue ordine order velocita speed limite limit pausa pause winget installazioni installs"
+        }
+        Page::Card => {
+            "card tessera carta profilo profile nome name avatar immagine picture condividi share salva save trascina drag tweak attivi laminata laminated"
         }
         Page::Roadmap => {
             "in arrivo coming next soon roadmap futuro future novita prossime versioni next versions idee ideas"
@@ -579,7 +567,12 @@ pub fn entries(s: Settings) -> Vec<Entry> {
     for anchor in SettingAnchor::ALL {
         entries.push(Entry {
             title: anchor.title(tr),
-            path: format!("{settings_title} › {}", anchor.tab().title(tr)),
+            path: match anchor.place().0 {
+                Place::Settings(tab) => format!("{settings_title} › {}", tab.title(tr)),
+                Place::Options(options) => {
+                    options.page().info(s.language, s.mode).title.to_string()
+                }
+            },
             icon: anchor.icon(),
             target: Target::Setting(anchor),
             keywords: anchor.keywords().to_string(),

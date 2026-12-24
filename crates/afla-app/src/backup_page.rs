@@ -17,7 +17,7 @@ use crate::settings_store::{self, BackupFile, format_time, notice};
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, PAGE_MAX_WIDTH, R_CONTROL, Tone, Ui, badge, body_text, button, card, icon_badge,
-    list_row, notice_banner, page, page_header, row_text, section_title, size_px,
+    list_row, notice_banner, page, row_text, section_title, size_px,
 };
 
 pub fn render(
@@ -42,21 +42,17 @@ pub fn render(
         ui,
         cx,
     );
-    let export = button(
-        "export",
-        tr.export_file,
-        Some(IconName::Upload),
+    let transfer = button(
+        "backup-transfer",
+        crate::i18n::transfer::TAB_DATA[tr.at()],
+        Some(IconName::Save),
         ButtonKind::Secondary,
-        |_, _, cx| settings_store::export_to_file(cx),
-        ui,
-        cx,
-    );
-    let import = button(
-        "import",
-        tr.import_file,
-        Some(IconName::Download),
-        ButtonKind::Secondary,
-        |_, _, cx| settings_store::import_from_file(cx),
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.go_to(
+                crate::search::Target::Setting(crate::search::SettingAnchor::Export),
+                cx,
+            )
+        }),
         ui,
         cx,
     );
@@ -210,19 +206,20 @@ pub fn render(
     let app_backup = card(&p)
         .child(section_title(tr.app_backup_title))
         .child(body_text(tr.app_backup_desc, &p))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .child(create)
-                .child(export)
-                .child(import),
-        )
+        .child(h_flex().flex_wrap().gap_3().child(create).child(transfer))
         .child(notice_banner(notice(cx), &p))
         .child(list);
 
     let mut blocks = vec![
-        page_header("Backup", tr.backup_subtitle, &p).into_any_element(),
+        crate::page_options::header(
+            "Backup",
+            tr.backup_subtitle,
+            crate::page_options::PageOptions::Backup,
+            ui,
+            tr,
+            cx,
+        )
+        .into_any_element(),
         app_backup.into_any_element(),
     ];
     blocks.extend(crate::system_backup::cards(app, ui, s, cx));

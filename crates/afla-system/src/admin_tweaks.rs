@@ -441,6 +441,45 @@ mod imp {
             result
         }
 
+        /// Puts back every system change the kit still has the original of,
+        /// the newest first: tweaks, services, DNS, tasks and event logs. What
+        /// can't go back stays in the kit; returns its errors.
+        pub fn restore_everything(&mut self) -> Vec<String> {
+            let mut keys: Vec<String> = Vec::new();
+            for entry in self.read_kit().entries.into_iter().rev() {
+                // One step puts back the DNS of every card.
+                let key = match entry.tweak.starts_with(DNS_KEY) {
+                    true => DNS_KEY.to_string(),
+                    false => entry.tweak,
+                };
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            let mut errors = Vec::new();
+            for key in keys {
+                let done = match key.strip_prefix("service:") {
+                    Some(name) => self.service_restore(name),
+                    None if key == DNS_KEY => self.dns_restore(),
+                    None => self.restore(&key),
+                };
+                if let Err(error) = done {
+                    errors.push(format!("{key}: {}", error.code()));
+                }
+            }
+            for path in crate::tasks::originals(&self.kit_dir).into_keys() {
+                if let Err(error) = crate::tasks::set_enabled(&self.kit_dir, &path, None) {
+                    errors.push(format!("{path}: {error}"));
+                }
+            }
+            for log in crate::events::originals(&self.kit_dir).into_keys() {
+                if let Err(error) = crate::events::restore_log(&self.kit_dir, &log) {
+                    errors.push(format!("{log}: {error}"));
+                }
+            }
+            errors
+        }
+
         /// Is the tweak in its optimized state?
         pub fn state(&self, key: &str) -> Result<bool, AdminError> {
             let tweak = admin_tweak(key).ok_or(AdminError::UnknownTweak)?;

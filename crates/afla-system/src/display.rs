@@ -3,6 +3,8 @@
 //! it uses, and a way to switch. No administrator rights: Windows keeps the
 //! choice for this user, as the Settings app does.
 
+pub mod layout;
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
@@ -678,6 +680,8 @@ pub fn revert_untried() {
     let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
     let devices = std::mem::take(&mut *tried);
     drop(tried);
+    // The whole arrangement on trial, if there is one.
+    let _ = layout::put_back();
     for device in devices {
         // Best effort: a monitor Windows does not put back keeps its mode
         // until the next restart or sign-out, which brings back the saved one.

@@ -4,7 +4,7 @@
 //! notifications. Bottom left the donation heart, which asks for support after
 //! a short while; bottom right a Discord button that offers help after a
 //! minute. Each visit it comes in with a short, quiet motion. What it shows is
-//! chosen in Settings › Home.
+//! chosen with "Options", next to Discord.
 
 use crate::widgets::SafeTooltip as _;
 use std::cell::Cell;
@@ -434,7 +434,19 @@ pub fn render(
     });
     let hint =
         (options.discord && data.help_hint && options.help_hint).then(|| help_bubble(ui, tr, cx));
-    let bottom = (donate.is_some() || discord.is_some()).then(|| {
+    let customize = crate::widgets::icon_button(
+        "home-options",
+        IconName::SlidersHorizontal,
+        crate::i18n::transfer::HOME_OPTIONS[tr.at()],
+        40.,
+        ui.p.background,
+        Some(Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.open_page_options(crate::page_options::PageOptions::Home, cx)
+        }))),
+        ui,
+        cx,
+    );
+    let bottom = {
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -444,8 +456,9 @@ pub fn render(
             .when_some(support, |row, support| row.child(support))
             .child(div().flex_1())
             .when_some(hint, |row, hint| row.child(hint))
+            .child(customize)
             .when_some(discord, |row, discord| row.child(discord))
-    });
+    };
 
     let content = div()
         .relative()
@@ -454,17 +467,15 @@ pub fn render(
         .min_h(size_px(MIN_HEIGHT))
         .child(middle)
         .child(div().absolute().top_0().left_0().right_0().p_6().child(top))
-        .when_some(bottom, |content, bottom| {
-            content.child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .p_6()
-                    .child(bottom),
-            )
-        });
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .p_6()
+                .child(bottom),
+        );
     let area = div()
         .id("home")
         .size_full()

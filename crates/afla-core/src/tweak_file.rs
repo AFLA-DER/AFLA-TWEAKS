@@ -43,9 +43,28 @@ pub fn to_json(on: &[TweakId], app_version: &str, created_unix: u64) -> String {
     serde_json::to_string_pretty(&stored).unwrap_or_default()
 }
 
+impl TweakList {
+    pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut list = TweakList::default();
+        for name in names {
+            match TweakId::ALL.into_iter().find(|id| id.key() == name) {
+                Some(id) if list.known.contains(&id) => {}
+                Some(id) => list.known.push(id),
+                None => list.unknown += 1,
+            }
+        }
+        list
+    }
+}
+
 pub fn from_json(text: &str) -> Result<TweakList, BackupError> {
     // A file edited with Notepad may start with a byte order mark.
-    let text = text.trim_start_matches('\u{feff}');
+    let names = names(text.trim_start_matches('\u{feff}'))?;
+    Ok(TweakList::from_names(names.iter().map(String::as_str)))
+}
+
+/// The names in the file, as they are written.
+pub(crate) fn names(text: &str) -> Result<Vec<String>, BackupError> {
     let stored: Stored = serde_json::from_str(text).map_err(|_| BackupError::NotABackup)?;
     if stored.format != FORMAT {
         return Err(BackupError::NotABackup);
@@ -53,15 +72,7 @@ pub fn from_json(text: &str) -> Result<TweakList, BackupError> {
     if stored.version > VERSION {
         return Err(BackupError::TooNew);
     }
-    let mut list = TweakList::default();
-    for name in stored.tweaks {
-        match TweakId::ALL.into_iter().find(|id| id.key() == name) {
-            Some(id) if list.known.contains(&id) => {}
-            Some(id) => list.known.push(id),
-            None => list.unknown += 1,
-        }
-    }
-    Ok(list)
+    Ok(stored.tweaks)
 }
 
 /// What reading a file would do here.

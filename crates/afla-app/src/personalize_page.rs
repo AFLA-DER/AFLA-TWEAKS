@@ -27,8 +27,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod preview;
+mod screens;
+mod window;
+
+pub use window::{large, open as open_window};
 
 use crate::app::AflaApp;
+use crate::details::{self, Detail};
+use crate::i18n::details as full;
 use crate::i18n::personalize as text;
 use crate::pages::Page;
 use crate::power_page::in_background;
@@ -56,6 +62,8 @@ const COLUMNS_MAX_WIDTH: f32 = 1500.;
 #[derive(Clone)]
 struct Read {
     wallpaper: Result<Wallpaper, String>,
+    /// Where the screens are and what each can be; none: not read.
+    spots: Vec<afla_system::display::layout::Spot>,
     /// The small copy of each screen's picture, by its path.
     previews: HashMap<String, Arc<Image>>,
     /// Fill and border; none: Windows' own.
@@ -133,6 +141,12 @@ pub struct LookState {
     /// The mouse was last on an option of the Start menu: its picture comes
     /// before the taskbar's, so it is in view in a small window too.
     start_first: Cell<bool>,
+    /// The screens, moved and not applied yet.
+    pub(crate) arranging: screens::Arranging,
+    /// The pictures are open over the page.
+    pub(crate) large: bool,
+    /// The window with the pictures.
+    window: Option<AnyWindowHandle>,
 }
 
 impl LookState {
@@ -230,6 +244,7 @@ fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
         }
         Read {
             wallpaper,
+            spots: afla_system::display::layout::spots().unwrap_or_default(),
             previews,
             selection: Part::BOTH.map(|part| {
                 let text = afla_system::look::selection(part).ok().flatten()?;
@@ -247,7 +262,10 @@ fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
         let read = task.await;
         let _ = this.update(cx, |this, cx| {
             this.look.busy = false;
-            this.look.read = Some(read);
+            let first = this.look.read.replace(read).is_none();
+            if first {
+                screens::dev_draft(this);
+            }
             cx.notify();
         });
     })
@@ -556,6 +574,12 @@ fn put_back(card: &str, rest: &str, original: &Option<Original>) -> Result<(), S
         };
         return afla_system::look::set_picture(screen, picture);
     }
+    if card == BACKGROUND && rest == screens::KEY {
+        let Some(Original::Text(before)) = original else {
+            return Err("no arrangement".into());
+        };
+        return screens::restore(before);
+    }
     if card == SELECTION {
         let part = Part::BOTH.into_iter().find(|part| part.name() == rest);
         let color = match original {
@@ -605,6 +629,7 @@ pub(crate) fn undo(key: &str) -> Result<(), String> {
 pub(crate) fn change_title(rest: &str, at: usize) -> String {
     let (card, name) = rest.split_once('/').unwrap_or(("", rest));
     let title = match card {
+        "background" if name == screens::KEY => text::SCREENS[at],
         "background" => text::BACKGROUND[at],
         "selection" => {
             let part = Part::BOTH.iter().position(|part| part.name() == name);
@@ -682,17 +707,16 @@ pub fn render(
     }
     let p = ui.p;
     let at = s.language as usize;
-    // Development builds only: AFLA_DEV_LOOK_TAB=<0-5> opens that part.
-    let tab = crate::app::dev_env("AFLA_DEV_LOOK_TAB")
-        .and_then(|place| LookTab::ALL.get(place.parse::<usize>().ok()?).copied())
-        .unwrap_or(s.look.tab);
+    let tab = tab(s);
     let (name, title, switches) = group(tab);
     let left = |key: &String| !cx.global::<Switches>().hover.is(key);
     if app.look.clicked.as_ref().is_some_and(left) {
         app.look.clicked = None;
     }
     let info = Page::Personalize.info(s.language, s.mode);
-    let pictures = !s.look.no_preview;
+    let shows_pictures = !s.look.no_preview;
+    // In their own window the page doesn't show them twice.
+    let apart = app.look.window.is_some();
     let head = h_flex()
         .flex_wrap()
         .gap_4()
@@ -702,19 +726,24 @@ pub fn render(
                 .flex_1()
                 .min_w(size_px(240.)),
         )
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(div().text_sm().child(text::PREVIEW[at]))
-                .child(switch(
-                    "look-preview",
-                    pictures,
-                    move |_, _, cx| settings_store::save_view(cx, |s| s.look.no_preview = pictures),
-                    ui,
-                    cx,
-                )),
-        );
+        .children(apart.then(|| window::put_back_button(ui, at, cx)))
+        .when(!apart, |head| {
+            head.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().text_sm().child(text::PREVIEW[at]))
+                    .child(switch(
+                        "look-preview",
+                        shows_pictures,
+                        move |_, _, cx| {
+                            settings_store::save_view(cx, |s| s.look.no_preview = shows_pictures)
+                        },
+                        ui,
+                        cx,
+                    )),
+            )
+        });
     let this = cx.entity().downgrade();
     let tabs = segmented(
         "look-tabs",
@@ -742,20 +771,16 @@ pub fn render(
         let width = Some(PAGE_MAX_WIDTH);
         return page_with_head("personalize", width, head, blocks, &ui.scroll, &p, cx);
     };
-    let preview = pictures.then(|| {
-        let mut seen = None;
-        if let Some(shown) = under_mouse(app, read, tab, cx) {
-            if let (LookTab::Taskbar, Shown::Values(values)) = (tab, &shown) {
-                let start = values.iter().any(|(key, _)| key.starts_with("start_"));
-                app.look.start_first.set(start);
-            }
-            shown.put(seen.insert(read.clone()));
-        }
-        let look = preview::Look::new(app, seen.as_ref().unwrap_or(read), at, ui.m);
+    let preview = (shows_pictures && !apart).then(|| {
         card(&p)
-            .child(section_title(text::PREVIEW[at]))
+            .child(
+                h_flex()
+                    .items_center()
+                    .child(section_title(text::PREVIEW[at]).flex_1())
+                    .child(window::buttons(ui, at, cx)),
+            )
             .child(note(text::PREVIEW_TEXT[at], &p))
-            .children(preview::picture(&look, name))
+            .child(pictures(app, read, tab, screens::Spotted::Page, ui, at, cx))
             .when(tab == LookTab::Performance, |panel| {
                 panel.child(note(text::PIC_UNSEEN[at], &p))
             })
@@ -837,6 +862,42 @@ pub fn render(
         .into_any_element()
 }
 
+/// The part of the page that is open.
+fn tab(s: Settings) -> LookTab {
+    // Development builds only: AFLA_DEV_LOOK_TAB=<0-5> opens that part.
+    crate::app::dev_env("AFLA_DEV_LOOK_TAB")
+        .and_then(|place| LookTab::ALL.get(place.parse::<usize>().ok()?).copied())
+        .unwrap_or(s.look.tab)
+}
+
+/// The pictures of a part, with what the choice under the mouse would do.
+fn pictures(
+    app: &AflaApp,
+    read: &Read,
+    tab: LookTab,
+    place: screens::Spotted,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let mut seen = None;
+    if let Some(shown) = under_mouse(app, read, tab, cx) {
+        if let (LookTab::Taskbar, Shown::Values(values)) = (tab, &shown) {
+            let start = values.iter().any(|(key, _)| key.starts_with("start_"));
+            app.look.start_first.set(start);
+        }
+        shown.put(seen.insert(read.clone()));
+    }
+    let read = seen.as_ref().unwrap_or(read);
+    if tab == LookTab::Background && !read.spots.is_empty() {
+        return screens::map(app, read, place, ui, at, cx);
+    }
+    let look = preview::Look::new(app, read, at, ui.m);
+    div()
+        .children(preview::picture(&look, group(tab).0))
+        .into_any_element()
+}
+
 /// What a click on the element under the mouse would change.
 fn under_mouse(app: &AflaApp, read: &Read, tab: LookTab, cx: &App) -> Option<Shown> {
     if app.look.busy {
@@ -871,14 +932,118 @@ fn note(text: impl Into<SharedString>, p: &crate::theme::Palette) -> Div {
     div().text_xs().text_color(p.dim).child(text.into())
 }
 
-/// The name of an option and what it does (empty: the name says it all), on as
-/// many lines as they need.
-fn about(title: &'static str, more: String, p: &crate::theme::Palette) -> Div {
+/// The name of an option and what it does, on as many lines as they need;
+/// `now`: how it is, for its details.
+fn about(
+    one: Switch,
+    now: Option<&'static str>,
+    more: String,
+    s: Settings,
+    p: &crate::theme::Palette,
+) -> Div {
+    let title = text::switch(one.key)[0][s.language as usize];
+    let short = more.clone();
     v_flex()
         .flex_1()
         .min_w_0()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .when(!more.is_empty(), |column| column.child(note(more, p)))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(details::title(
+                    title,
+                    move |_| switch_detail(one, now, short.clone(), s),
+                    p,
+                )),
+        )
+        .child(note(more, p))
+}
+
+/// Everything about a switch or a choice, for its details.
+fn switch_detail(
+    one: Switch,
+    now: Option<&'static str>,
+    short: String,
+    s: Settings,
+) -> Option<Detail> {
+    let at = s.language as usize;
+    let mut facts = Vec::new();
+    if let Some(now) = now {
+        facts.push((IconName::Eye, full::NOW[at], now.into()));
+    }
+    if PERFORMANCE.contains(&one) {
+        let word = if suggested(&one) { full::ON } else { full::OFF };
+        facts.push((IconName::BadgeCheck, full::SUGGESTED[at], word[at].into()));
+    }
+    let undo = match one.place {
+        Place::Tweak { .. } => full::UNDO_TWEAK,
+        _ => full::UNDO_LOOK,
+    };
+    facts.push((IconName::RotateCcw, full::UNDO[at], undo[at].into()));
+    let writes = (s.mode == UiMode::Pro).then_some(()).and(match one.place {
+        Place::Registry {
+            path,
+            name,
+            on,
+            off,
+            ..
+        } => Some(format!("HKCU\\{path}\n{name} = {on} / {off}")),
+        Place::Number {
+            path, name, values, ..
+        } => {
+            let names: Vec<_> = values
+                .iter()
+                .zip(text::choices(one.key))
+                .map(|(value, label)| format!("{value}: {}", label[at]))
+                .collect();
+            Some(format!("HKCU\\{path}\n{name} = {}", names.join(", ")))
+        }
+        Place::Param(param) => Some(format!("SystemParametersInfo · {param:?}")),
+        Place::Tweak { .. } => None,
+    });
+    Some(Detail {
+        title: text::switch(one.key)[0][at].into(),
+        short: short.into(),
+        more: full::look(one.key)?[at].into(),
+        facts,
+        writes,
+    })
+}
+
+/// Opens the details of a switch by its key, or of a setting by its title.
+pub fn dev_details(key: &str, cx: &mut App) {
+    let s = settings_store::settings(cx);
+    let found = afla_core::look::all().find(|one| one.key == key);
+    let detail = match found {
+        Some(one) => {
+            let short = text::switch(one.key)[1][s.language as usize].to_string();
+            switch_detail(*one, None, short, s)
+        }
+        None => details::option_detail(key, "", crate::i18n::tr(cx)),
+    };
+    if let Some(detail) = detail {
+        details::open(detail, cx);
+    }
+}
+
+/// The name of a part that isn't a switch: it opens like one.
+fn part_title(name: crate::i18n::Both, at: usize, p: &crate::theme::Palette) -> Stateful<Div> {
+    details::title(
+        name[at],
+        move |_| {
+            Some(Detail {
+                title: name[at].into(),
+                short: SharedString::default(),
+                more: full::look_part(name)?[at].into(),
+                facts: vec![(
+                    IconName::RotateCcw,
+                    full::UNDO[at],
+                    full::UNDO_LOOK[at].into(),
+                )],
+                writes: None,
+            })
+        },
+        p,
+    )
 }
 
 /// A card's title, with "Put it back" once the app changed something in it.
@@ -894,7 +1059,23 @@ fn head(
         .flex_wrap()
         .gap_3()
         .items_center()
-        .child(section_title(title).flex_1())
+        .child(
+            // The background and the rectangle say more; the lists of switches
+            // say it row by row.
+            div()
+                .flex_1()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(
+                    match [text::BACKGROUND, text::SELECTION]
+                        .into_iter()
+                        .find(|part| part[at] == title)
+                    {
+                        Some(part) => part_title(part, at, &ui.p).into_any_element(),
+                        None => title.into_any_element(),
+                    },
+                ),
+        )
         .when(changed, |row| {
             row.child(small_button(
                 format!("restore-{name}"),
@@ -1054,16 +1235,23 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
         .child(
             v_flex()
                 .gap_2()
-                .child(eyebrow(text::FIT[at], &p))
+                .child(sub_title(text::FIT, at, &p))
                 .child(h_flex().child(fits)),
         )
         .child(
             v_flex()
                 .gap_2()
-                .child(eyebrow(text::BEHIND[at], &p))
+                .child(sub_title(text::BEHIND, at, &p))
                 .child(colors),
         )
         .child(div().text_sm().text_color(p.dim).child(text::LIVE[at]))
+}
+
+fn sub_title(name: crate::i18n::Both, at: usize, p: &crate::theme::Palette) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(part_title(name, at, p))
 }
 
 /// Round colors to click, a ring around the one in use; `shown`: what the
@@ -1205,11 +1393,11 @@ fn switches_card(
     let mut choices = Vec::new();
     for &one in switches {
         if let Place::Number { values, absent, .. } = one.place {
-            choices.push(number_row(read, name, one, (values, absent), ui, at, cx));
+            choices.push(number_row(read, name, one, (values, absent), ui, s, cx));
             continue;
         }
         let state = is_on(app, read, &one);
-        let [title, more] = text::switch(one.key).map(|both| both[at]);
+        let more = text::switch(one.key)[1][at];
         // An administrator's change, like on the Tweak page.
         let locked =
             s.mode == UiMode::Base && matches!(one.place, Place::Tweak { id, .. } if id.pro_only());
@@ -1218,6 +1406,10 @@ fn switches_card(
             (_, true) => format!("{more} {}", text::PRO_ONLY[at]),
             _ => more.to_string(),
         };
+        let now = state
+            .as_ref()
+            .ok()
+            .map(|on| if *on { full::ON } else { full::OFF }[at]);
         grid = grid.child(
             h_flex()
                 .min_h(size_px(56.))
@@ -1226,7 +1418,7 @@ fn switches_card(
                 .items_center()
                 .border_t_1()
                 .border_color(p.border)
-                .child(about(title, more, &p))
+                .child(about(one, now, more, s, &p))
                 .when(!locked, |row| {
                     row.children(state.ok().map(|on| {
                         switch(
@@ -1294,11 +1486,12 @@ fn number_row(
     one: Switch,
     (values, absent): (&'static [u32], Option<u32>),
     ui: &Ui,
-    at: usize,
+    s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let [title, more] = text::switch(one.key).map(|both| both[at]);
+    let at = s.language as usize;
+    let more = text::switch(one.key)[1][at];
     let row = h_flex()
         .flex_wrap()
         .min_h(size_px(56.))
@@ -1309,8 +1502,12 @@ fn number_row(
         .border_t_1()
         .border_color(p.border);
     let Some(Ok(value)) = read.switches.get(one.key) else {
-        return row.child(about(title, text::NOT_READ[at].to_string(), &p));
+        return row.child(about(one, None, text::NOT_READ[at].to_string(), s, &p));
     };
+    let now = values
+        .iter()
+        .position(|known| Some(*known) == value.or(absent))
+        .map(|place| text::choices(one.key)[place][at]);
     let options = values
         .iter()
         .zip(text::choices(one.key))
@@ -1318,7 +1515,7 @@ fn number_row(
         .collect();
     let app = cx.entity();
     // Its own line for the choices when they leave the name too little room.
-    row.child(about(title, more.to_string(), &p).min_w(size_px(230.)))
+    row.child(about(one, now, more.to_string(), s, &p).min_w(size_px(230.)))
         .child(segmented(
             one.key,
             options,

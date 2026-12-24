@@ -91,17 +91,17 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Impostazioni rifatte", "Settings rebuilt"),
                 t(
-                    "Diciassette parti in tre gruppi. Nuove: notifiche, pulizia, monitoraggio, tweak, avvio, dati e ripristino. Puoi salvare tutto in un file, scegliere °C o °F e la pagina con cui si apre l'app.",
-                    "Seventeen parts in three groups. New ones: notifications, cleanup, monitoring, tweaks, startup, data and recovery. You can save everything to a file, pick °C or °F and the page the app opens with.",
+                    "Nove parti: tema, testo, menu e animazioni stanno insieme in Aspetto, e le opzioni di una pagina stanno in quella pagina. Clic sul nome di una voce per leggere cosa fa e come si torna indietro.",
+                    "Nine parts: theme, text, menu and animations are together in Appearance, and the options of a page are on that page. Click the name of an entry to read what it does and how to go back.",
                 ),
             ),
             new(
                 IconName::Upload,
                 2,
-                t("Porta i tuoi tweak con te", "Take your tweaks with you"),
+                t("Esporta e importa", "Export and import"),
                 t(
-                    "Esporta tweak salva in un file l'elenco di quelli attivi. Importa tweak lo legge, anche su un altro PC, ti mostra quali sono e li attiva tutti insieme.",
-                    "Export tweaks saves the list of the ones that are on to a file. Import tweaks reads it, on another PC too, shows you which ones they are and turns them all on together.",
+                    "Scegli cosa mettere nel file: aspetto, preferenze, profilo, tweak attivi e altro. Quando importi, anche su un altro PC, spunti solo quello che ti serve.",
+                    "Pick what goes in the file: looks, preferences, profile, tweaks that are on and more. When you import, on another PC too, tick only what you need.",
                 ),
             ),
             new(
@@ -139,8 +139,8 @@ pub const HISTORY: &[Release] = &[
                     "Personalization with a preview",
                 ),
                 t(
-                    "Sei schede, con la nuova Barra e Start. A lato un disegno di Windows: con il mouse su un interruttore vedi come diventerebbe, poi il clic cambia Windows. Ogni modifica si annulla.",
-                    "Six tabs, with the new Taskbar and Start. At the side a drawing of Windows: with the mouse on a switch you see how it would look, then a click changes Windows. Every change can be undone.",
+                    "Sei schede, con la nuova Barra e Start. A lato un disegno di Windows: con il mouse su un interruttore vedi come diventerebbe, poi il clic cambia Windows. L'anteprima si ingrandisce o va in una finestra sua, e in Sfondo disponi gli schermi.",
+                    "Six tabs, with the new Taskbar and Start. At the side a drawing of Windows: with the mouse on a switch you see how it would look, then a click changes Windows. The preview can be enlarged or put in its own window, and in Background you arrange the screens.",
                 ),
             ),
             new(
@@ -162,6 +162,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::IdCard,
+                1,
+                t("La tua card", "Your card"),
+                t(
+                    "Una card in fibra di carbonio con la tua immagine, il nome e i tweak attivi. Si inclina con il mouse, riflette la luce e si trascina fuori dall'app per salvarla o condividerla.",
+                    "A carbon fiber card with your picture, your name and the tweaks that are on. It tilts with the mouse, reflects the light and can be dragged out of the app to save or share it.",
+                ),
+            ),
+            new(
                 IconName::Thermometer,
                 0,
                 t("Temperatura di ogni core", "Temperature of each core"),
@@ -178,8 +187,8 @@ pub const HISTORY: &[Release] = &[
                 text: t("", ""),
                 points: &[
                     t(
-                        "L'installer è più corto e crea il collegamento sul desktop, con una casella già accesa. Lo crei anche da Start, sotto il nome dell'app.",
-                        "The installer is shorter and creates a desktop shortcut, with a box already ticked. Start can create it too, under the app's name.",
+                        "L'installer è ridisegnato, sta in una schermata e crea il collegamento sul desktop. Dalla disinstallazione puoi usare il kit d'emergenza.",
+                        "The installer is redrawn, fits in one screen and creates a desktop shortcut. When uninstalling you can use the emergency kit.",
                     ),
                     t(
                         "La configurazione iniziale chiede anche quanto l'app deve spiegare. Nelle nuove installazioni animazioni complete e scorrimento fluido sono accesi.",
@@ -202,8 +211,8 @@ pub const HISTORY: &[Release] = &[
                         "In Live monitor the network graph also shows the download's value, with the color of its line.",
                     ),
                     t(
-                        "In Rete, accanto a ogni DNS, le icone dicono cosa blocca, se tutela la privacy e se va bene per i giochi.",
-                        "In Network, next to each DNS, icons say what it blocks, whether it cares for privacy and whether it is fine for games.",
+                        "In Rete, accanto a ogni DNS, le icone con il loro nome dicono cosa blocca, se tutela la privacy e se va bene per i giochi.",
+                        "In Network, next to each DNS, icons with their names say what it blocks, whether it cares for privacy and whether it is fine for games.",
                     ),
                     t(
                         "Scegli quali notifiche ricevere, con o senza suono, e per quanto tenere il registro delle attività.",

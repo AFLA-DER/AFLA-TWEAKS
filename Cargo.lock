@@ -115,11 +115,13 @@ version = "0.4.0"
 dependencies = [
  "afla-core",
  "afla-system",
+ "base64 0.22.1",
  "chrono",
  "futures",
  "gpui-kit",
  "image",
  "raw-window-handle",
+ "resvg 0.46.0",
  "winresource",
 ]
 

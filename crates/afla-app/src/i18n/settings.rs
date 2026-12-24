@@ -2,17 +2,6 @@
 
 use super::Both;
 
-pub const TAB_MENU: Both = ["Menu e barra", "Menu and bar"];
-pub const TAB_MENU_TEXT: Both = [
-    "Dove sta il menu, com'è fatto e cosa mostra la barra in alto.",
-    "Where the menu is, how it looks and what the bar at the top shows.",
-];
-pub const TAB_OPTIMIZE: Both = ["Tweak", "Tweaks"];
-pub const TAB_OPTIMIZE_TEXT: Both = [
-    "Come si vede l'elenco e il file con tutti i tweak attivi.",
-    "How the list looks, and the file with every tweak that is on.",
-];
-pub const TAB_CLEANUP: Both = ["Pulizia", "Cleanup"];
 pub const TAB_CLEANUP_TEXT: Both = [
     "La pulizia che parte da sola e le cartelle da non toccare mai.",
     "The cleanup that starts by itself and the folders never to touch.",
@@ -26,16 +15,6 @@ pub const TAB_NOTIFY: Both = ["Notifiche", "Notifications"];
 pub const TAB_NOTIFY_TEXT: Both = [
     "Quali avvisi ricevere, e se mostrarli anche fuori dall'app.",
     "Which notices to get, and whether to show them outside the app too.",
-];
-pub const TAB_STARTUP: Both = ["Avvio e update", "Startup, updates"];
-pub const TAB_STARTUP_TEXT: Both = [
-    "Quando si apre e si chiude l'app, e come si aggiorna.",
-    "When the app opens and closes, and how it updates.",
-];
-pub const TAB_DATA: Both = ["Dati e ripristino", "Data and recovery"];
-pub const TAB_DATA_TEXT: Both = [
-    "Salvare le impostazioni in un file, riportarle com'erano, cancellare i dati.",
-    "Save the settings to a file, put them back as they were, delete the data.",
 ];
 
 pub const LOOK: Both = ["Testo, spazio e luce", "Text, space and light"];
@@ -167,11 +146,6 @@ pub const UNIT_TEXT: Both = [
     "The unit used all over the app. CSV files keep degrees Celsius.",
 ];
 
-pub const SAVE_ALL: Both = ["Impostazioni in un file", "Settings in a file"];
-pub const SAVE_ALL_TEXT: Both = [
-    "Tutte le impostazioni, i preset e l'elenco dei tweak attivi, per un altro PC o dopo aver reinstallato Windows.",
-    "Every setting, the presets and the list of tweaks that are on, for another PC or after reinstalling Windows.",
-];
 pub const LOG_KEEP: Both = ["Registro delle attività", "Activity log"];
 pub const LOG_KEEP_TEXT: Both = [
     "Per quanto tenere l'elenco di ciò che ha fatto l'app. Le voci più vecchie si cancellano.",
@@ -202,21 +176,6 @@ pub const DELETE_FAILED: Both = [
     "Some data can't be deleted: {files}. Close the app's other window and try again.",
 ];
 
-pub const LAYOUT: Both = ["Elenco dei tweak", "List of tweaks"];
-pub const LAYOUT_TEXT: Both = [
-    "Lo stesso comando della pagina Tweak.",
-    "The same control as on the Tweaks page.",
-];
-pub const LAYOUTS: [Both; 3] = [
-    ["Elenco", "List"],
-    ["Schede", "Cards"],
-    ["Riquadri", "Tiles"],
-];
-pub const TWEAK_FILE: Both = ["Porta i tuoi tweak con te", "Take your tweaks with you"];
-pub const TWEAK_FILE_TEXT: Both = [
-    "Un file con l'elenco di tutti i tweak attivi su questo PC. Aprilo qui, o su un altro PC, e l'app li attiva tutti insieme dopo averti mostrato quali sono.",
-    "A file with the list of every tweak that is on in this PC. Open it here, or on another PC, and the app turns them all on together after showing you which ones.",
-];
 pub const TWEAK_EXPORT: Both = ["Esporta tweak", "Export tweaks"];
 pub const TWEAK_IMPORT: Both = ["Importa tweak", "Import tweaks"];
 pub const TWEAK_NONE: Both = [
@@ -278,8 +237,8 @@ pub const NOTHING_BY_HAND: Both = [
 
 // The explanation level in the first-run setup.
 pub const WELCOME_EXPLAIN: Both = [
-    "Quanto vuoi che l'app ti spieghi? Cambi quando vuoi in Impostazioni › Accessibilità.",
-    "How much should the app explain? Change it any time in Settings › Accessibility.",
+    "Quanto vuoi che l'app ti spieghi? Cambi quando vuoi in Impostazioni › Generale.",
+    "How much should the app explain? Change it any time in Settings › General.",
 ];
 /// In the order of `ExplainLevel::ALL`.
 pub const EXPLAIN_LEVELS: [Both; 3] = [
@@ -296,10 +255,6 @@ pub const EXPLAIN_LEVELS: [Both; 3] = [
         "How it works too: registry keys, services and commands.",
     ],
 ];
-
-// The installer's legal notice, closed until asked for.
-pub const LEGAL_READ: Both = ["Leggi l'avviso legale", "Read the legal notice"];
-pub const LEGAL_HIDE: Both = ["Nascondi l'avviso legale", "Hide the legal notice"];
 
 pub const DESKTOP_CREATE: Both = ["Crea collegamento sul desktop", "Create a desktop shortcut"];
 pub const DESKTOP_LINK: Both = ["Collegamento sul desktop", "Desktop shortcut"];
@@ -322,7 +277,6 @@ pub const DESKTOP_FAILED: Both = [
 ];
 
 // The cleanup that starts by itself.
-pub const CLEAN_PLAN: Both = ["Programma…", "Schedule…"];
 pub const CLEAN_AUTO: Both = ["Pulizia programmata", "Scheduled cleanup"];
 pub const CLEAN_ON: Both = ["Pulizia automatica", "Automatic cleanup"];
 pub const CLEAN_ON_TEXT: Both = [
@@ -368,8 +322,8 @@ pub const KEEP_TEXT: Both = [
 ];
 /// Before a cleanup, when the file with the list could not be read.
 pub const KEEP_LOST: Both = [
-    "L'elenco delle cartelle da non toccare non si legge più. Prima di pulire, controllalo in Impostazioni › Pulizia.",
-    "The list of folders not to touch can't be read any more. Before cleaning, check it in Settings › Cleanup.",
+    "L'elenco delle cartelle da non toccare non si legge più. Prima di pulire, controllalo in Pulizia automatica, qui nella pagina.",
+    "The list of folders not to touch can't be read any more. Before cleaning, check it in Automatic cleanup, on this page.",
 ];
 pub const KEEP_ADD: Both = ["Aggiungi cartella", "Add folder"];
 pub const KEEP_REMOVE: Both = ["Togli dall'elenco", "Remove from the list"];

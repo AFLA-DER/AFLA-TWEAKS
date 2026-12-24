@@ -628,6 +628,23 @@ pub const SIDEBAR_WIDTH_DEFAULT: u32 = 248;
 /// Allowed monitor refresh intervals, in milliseconds.
 pub const REFRESH_INTERVALS_MS: [u32; 4] = [500, 1000, 2000, 5000];
 
+/// Which parts to export, and whether the app keeps a copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TransferView {
+    pub parts: crate::transfer::Parts,
+    pub in_app: bool,
+}
+
+impl Default for TransferView {
+    fn default() -> Self {
+        Self {
+            parts: Default::default(),
+            in_app: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -658,6 +675,8 @@ pub struct Settings {
     pub start_page: StartPage,
     /// Closing the window while a job is running asks first (since 0.4.0).
     pub confirm_close: bool,
+    /// The PC's components on the user's card (since 0.4.0).
+    pub card_pc: bool,
     /// Which notifications arrive (since 0.4.0).
     pub notify: NotifyOptions,
     /// Days the activity log keeps, one of [`LOG_DAYS`] (since 0.4.0).
@@ -741,6 +760,8 @@ pub struct Settings {
     /// The Cleanup page: which items are ticked (PRD §6.3).
     #[serde(default)]
     pub cleanup: crate::cleanup::CleanupChoice,
+    /// What the last export held, for the next one (since 0.4.0).
+    pub transfer: TransferView,
     /// The Logs page's filters (tag, outcome).
     pub logs: LogFilter,
     /// 1 once the floating menu's old default (Ctrl+B) moved to Ctrl+S.
@@ -765,6 +786,7 @@ impl Default for Settings {
             start_in_background: true,
             start_page: StartPage::default(),
             confirm_close: true,
+            card_pc: false,
             notify: NotifyOptions::default(),
             log_days: 0,
             temperature: TemperatureUnit::default(),
@@ -804,6 +826,7 @@ impl Default for Settings {
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
             cleanup: crate::cleanup::CleanupChoice::default(),
+            transfer: TransferView::default(),
             logs: LogFilter::default(),
             shortcuts_version: 1,
         }
@@ -982,6 +1005,7 @@ mod tests {
             start_in_background: false,
             start_page: StartPage::Last,
             confirm_close: false,
+            card_pc: true,
             notify: NotifyOptions {
                 sound: false,
                 programs: false,
@@ -1084,6 +1108,10 @@ mod tests {
                 user_temp: false,
                 thumbnails: true,
                 ..crate::cleanup::CleanupChoice::default()
+            },
+            transfer: TransferView {
+                parts: crate::transfer::Parts::NONE,
+                in_app: false,
             },
             logs: LogFilter {
                 tag: Some(crate::log::LogTag::Backup),

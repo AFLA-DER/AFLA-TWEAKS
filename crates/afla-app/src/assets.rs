@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 
+use afla_core::settings::Language;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
@@ -63,6 +64,27 @@ fn crop_mask(path: &str) -> Option<String> {
     ))
 }
 
+/// The flag of a language. Windows' own emoji font has no flags: it writes
+/// the letters of the country instead.
+pub fn flag_path(language: Language) -> &'static str {
+    match language {
+        Language::It => "flags/it.svg",
+        Language::En => "flags/gb.svg",
+    }
+}
+
+fn flag(path: &str) -> Option<&'static [u8]> {
+    match path {
+        "flags/it.svg" => Some(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="120" height="80"><path fill="#009246" d="M0 0h20v40H0z"/><path fill="#fff" d="M20 0h20v40H20z"/><path fill="#ce2b37" d="M40 0h20v40H40z"/></svg>"##,
+        ),
+        "flags/gb.svg" => Some(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="120" height="80"><path fill="#012169" d="M0 0h60v40H0z"/><path stroke="#fff" stroke-width="8" d="M0 0l60 40M60 0L0 40"/><path stroke="#c8102e" stroke-width="3" d="M0 0l60 40M60 0L0 40"/><path fill="#fff" d="M23 0h14v40H23zM0 13h60v14H0z"/><path fill="#c8102e" d="M26 0h8v40h-8zM0 16h60v8H0z"/></svg>"##,
+        ),
+        _ => None,
+    }
+}
+
 fn step(value: f32, by: u32) -> u32 {
     ((value.max(0.) / by as f32).round() as u32) * by
 }
@@ -106,6 +128,9 @@ impl AssetSource for AppAssets {
         if path.starts_with("shapes/") {
             return Ok(corner_shape(path).map(|svg| Cow::Owned(svg.into_bytes())));
         }
+        if let Some(flag) = flag(path) {
+            return Ok(Some(Cow::Borrowed(flag)));
+        }
         match BRAND_ICONS.iter().find(|(name, _)| *name == path) {
             Some((_, bytes)) => Ok(Some(Cow::Borrowed(*bytes))),
             None => AllAssets.load(path),
@@ -126,7 +151,8 @@ impl AssetSource for AppAssets {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppAssets, DISCORD_ICON, crop_mask_path, halo_path};
+    use super::{AppAssets, DISCORD_ICON, crop_mask_path, flag_path, halo_path};
+    use afla_core::settings::Language;
     use gpui_kit::AssetSource as _;
 
     #[test]
@@ -137,6 +163,8 @@ mod tests {
             halo_path(96.),
             crop_mask_path(true, 200),
             crop_mask_path(false, 200),
+            flag_path(Language::It).to_string(),
+            flag_path(Language::En).to_string(),
         ] {
             let bytes = AppAssets.load(&path).unwrap().unwrap();
             assert!(bytes.starts_with(b"<svg"), "{path} is not an SVG");

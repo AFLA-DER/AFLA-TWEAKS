@@ -31,7 +31,15 @@ pub fn render(
         .enumerate()
         .partition(|(_, download)| download.active());
     let mut blocks = vec![
-        page_header(info.title, text::SUBTITLE[at], &p).into_any_element(),
+        crate::page_options::header(
+            info.title,
+            text::SUBTITLE[at],
+            crate::page_options::PageOptions::Downloads,
+            ui,
+            tr,
+            cx,
+        )
+        .into_any_element(),
         queue(app, active, ui, tr, at, cx).into_any_element(),
         crate::schedule::speed_card(app, ui, tr, s, cx).into_any_element(),
     ];

@@ -328,6 +328,8 @@ pub struct AflaApp {
     welcome: Option<WelcomeStep>,
     /// The legal notice must be accepted again (PRD Â§6.10); it stays over everything.
     pub(crate) legal_pending: bool,
+    /// The legal texts, in that dialog and in Settings.
+    pub(crate) docs: crate::legal::Docs,
     /// A backup was made from the first-run setup.
     pub(crate) welcome_backup_done: bool,
     /// The last step change went forward (the new step slides in from the right).
@@ -336,7 +338,14 @@ pub struct AflaApp {
     welcome_scroll: ScrollHandle,
     /// The part of Settings on show.
     pub(crate) settings_tab: settings_page::SettingsTab,
+    /// The name of the next export.
     pub preset_name: Entity<InputState>,
+    /// An export that was opened, waiting for what to take.
+    pub(crate) incoming: Option<crate::transfer::Incoming>,
+    /// The options of the open page, over it.
+    pub(crate) page_options: Option<crate::page_options::PageOptions>,
+    pub(crate) card: crate::card_page::CardState,
+    pub(crate) options_scroll: ScrollHandle,
     /// The Backup page: a backup being renamed, or the first one waiting for
     /// the typed word that deletes it; the field both use.
     pub(crate) backup_edit: Option<crate::backup_page::BackupEdit>,
@@ -415,6 +424,12 @@ pub struct AflaApp {
     /// The hidden design catalog (catalog.rs), drawn in place of the page while open.
     catalog: catalog::Catalog,
     _subscriptions: Vec<Subscription>,
+}
+
+impl crate::legal::DocsHost for AflaApp {
+    fn docs_mut(&mut self) -> &mut crate::legal::Docs {
+        &mut self.docs
+    }
 }
 
 impl HoverHost for AflaApp {
@@ -612,8 +627,9 @@ impl AflaApp {
                 }
             },
         );
-        let preset_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr.preset_placeholder));
+        let preset_name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::transfer::NAME[tr.at()])
+        });
         // The Logs page's search: the list follows every key typed.
         let log_query =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr.logs_search_placeholder));
@@ -1095,6 +1111,7 @@ impl AflaApp {
             home_measures: Default::default(),
             welcome: None,
             legal_pending: crate::legal::needs_acceptance(),
+            docs: crate::legal::Docs::default(),
             welcome_backup_done: false,
             welcome_forward: true,
             welcome_scroll: ScrollHandle::new(),
@@ -1103,6 +1120,12 @@ impl AflaApp {
                 .and_then(|id| settings_page::SettingsTab::from_id(&id))
                 .unwrap_or_default(),
             preset_name,
+            incoming: None,
+            // Development builds only: AFLA_DEV_OPTIONS=<page id>.
+            card: Default::default(),
+            page_options: dev_env("AFLA_DEV_OPTIONS")
+                .and_then(|id| crate::page_options::PageOptions::from_id(&id)),
+            options_scroll: ScrollHandle::new(),
             backup_edit: None,
             backup_offer: None,
             system_backup: Default::default(),
@@ -1190,6 +1213,18 @@ impl AflaApp {
             app.columns_menu = Some(point(px(700.), px(250.)));
         }
         app.admin_needed = dev_env("AFLA_DEV_ADMIN_HINT").is_some();
+        crate::transfer::dev_incoming(&mut app, cx);
+        // Development builds only: AFLA_DEV_DETAILS=<switch> opens its details.
+        if let Some(key) = dev_env("AFLA_DEV_DETAILS") {
+            crate::personalize_page::dev_details(&key, cx);
+        }
+        // Development builds only: AFLA_DEV_LOOK_LARGE=1 opens the pictures of
+        // Personalization over the page, =window in their own window.
+        match dev_env("AFLA_DEV_LOOK_LARGE").as_deref() {
+            Some("window") => crate::personalize_page::open_window(&mut app, window, cx),
+            Some(_) => app.look.large = true,
+            None => {}
+        }
         // Development builds only: AFLA_DEV_BACKUP_OFFER=1 shows "a backup first?".
         if dev_env("AFLA_DEV_BACKUP_OFFER").is_some() {
             app.backup_offer = Some((TweakId::GameDvr, true));
@@ -1507,6 +1542,20 @@ impl AflaApp {
         cx.notify();
     }
 
+    /// Opens the options of a page over it.
+    pub(crate) fn open_page_options(
+        &mut self,
+        options: crate::page_options::PageOptions,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_options = Some(options);
+        self.options_scroll = ScrollHandle::new();
+        self.highlight = None;
+        self.hover.clear();
+        cx.set_global(settings_store::AppNotice(None));
+        cx.notify();
+    }
+
     /// Opens a page and remembers the one left, for "back".
     pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         self.history.visit(self.page, page);
@@ -1555,6 +1604,10 @@ impl AflaApp {
         self.top_open = None;
         self.confirm = None;
         self.show_changelog = false;
+        self.page_options = None;
+        self.look.large = false;
+        crate::details::close(cx);
+        self.incoming = None;
         self.highlight = None;
         self.page_scroll = ScrollHandle::new();
         self.hover.clear();
@@ -1577,6 +1630,10 @@ impl AflaApp {
             Page::Backup => {
                 self.backups = list_backups();
                 self.system_backup.opened();
+            }
+            Page::Card => {
+                self.card.asked = false;
+                self.refresh_tweaks();
             }
             Page::Hardware => self.hardware.refresh(),
             Page::Drivers => self.drivers.asked = false,
@@ -1880,12 +1937,23 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && crate::details::close(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.page == Page::Drivers && self.drivers.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
         }
         if keys.key == "escape" && self.settings_state.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape"
+            && (self.page_options.take().is_some() || std::mem::take(&mut self.look.large))
+        {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2086,9 +2154,19 @@ impl AflaApp {
                 self.navigate(Page::Programs, cx);
             }
             Target::Setting(anchor) => {
-                self.navigate(Page::Settings, cx);
-                self.show_settings_tab(anchor.tab(), cx);
-                self.page_scroll.scroll_to_top_of_item(anchor.block());
+                let (place, block) = anchor.place();
+                match place {
+                    crate::search::Place::Settings(tab) => {
+                        self.navigate(Page::Settings, cx);
+                        self.show_settings_tab(tab, cx);
+                        self.page_scroll.scroll_to_top_of_item(block);
+                    }
+                    crate::search::Place::Options(options) => {
+                        self.navigate(options.page(), cx);
+                        self.open_page_options(options, cx);
+                        self.options_scroll.scroll_to_top_of_item(block);
+                    }
+                }
                 self.highlight = Some(anchor.panel_key().to_string());
             }
             Target::Tweak(id) => {
@@ -2909,6 +2987,7 @@ impl Render for AflaApp {
                 Page::Drivers => crate::drivers_page::render(self, &ui, tr, s, cx),
                 Page::Monitor => crate::monitor_page::render(self, &ui, tr, s, cx),
                 Page::Downloads => crate::downloads_page::render(self, &ui, tr, s, cx),
+                Page::Card => crate::card_page::render(self, &ui, s, window, cx),
                 Page::Roadmap => crate::roadmap_page::render(&ui, cx),
             };
             let content = reveal(
@@ -2985,6 +3064,9 @@ impl Render for AflaApp {
         // Before the first install or update: the license terms (Programs).
         let install_terms = crate::programs_page::terms_dialog(self, &ui, tr, cx);
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
+        let page_options = crate::page_options::dialog(self, &ui, tr, s, cx);
+        let details = crate::details::dialog(&ui, tr, cx);
+        let look_large = crate::personalize_page::large(self, window, &ui, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
         let optimize_dialog = crate::settings_sections::dialog(self, &ui, tr, s, cx)
@@ -3036,6 +3118,9 @@ impl Render for AflaApp {
             || profile_editor.is_some()
             || install_terms.is_some()
             || net_consent.is_some()
+            || page_options.is_some()
+            || look_large.is_some()
+            || details.is_some()
             || sched_panel.is_some()
             || leftovers.is_some()
             || backup_offer.is_some()
@@ -3122,6 +3207,9 @@ impl Render for AflaApp {
             .when_some(profile_editor, |root, overlay| root.child(overlay))
             .when_some(install_terms, |root, overlay| root.child(overlay))
             .when_some(net_consent, |root, overlay| root.child(overlay))
+            .when_some(page_options, |root, overlay| root.child(overlay))
+            .when_some(look_large, |root, overlay| root.child(overlay))
+            .when_some(details, |root, overlay| root.child(overlay))
             .when_some(sched_panel, |root, overlay| root.child(overlay))
             .when_some(leftovers, |root, overlay| root.child(overlay))
             .when_some(optimize_dialog, |root, overlay| root.child(overlay))

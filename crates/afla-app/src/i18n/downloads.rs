@@ -1,4 +1,4 @@
-//! Texts of the Downloads page and of Settings › Downloads.
+//! Texts of the Downloads page and of its options.
 
 use super::Both;
 
@@ -54,11 +54,6 @@ pub const KIND: [Both; 3] = [
     ["Disinstallazione", "Uninstall"],
 ];
 
-pub const PAGE_ROW: Both = ["Pagina Download", "Downloads page"];
-pub const PAGE_ROW_TEXT: Both = [
-    "La coda dei programmi: ordine, pausa e tentativi falliti.",
-    "The queue of programs: order, pause and failed attempts.",
-];
 pub const UPDATES_ROW: Both = [
     "Aggiornamenti automatici dei programmi",
     "Automatic program updates",

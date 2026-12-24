@@ -88,14 +88,17 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'downloads',
-    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
+    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'card', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
-$tabs = 'appearance', 'account', 'home', 'downloads', 'backup', 'shortcuts', 'accessibility',
-    'permissions', 'news', 'about', 'menu', 'optimize', 'cleanup', 'monitor', 'notifications',
-    'startup', 'data'
+$tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
+    'data', 'news', 'about'
 foreach ($tab in $tabs) {
     Add-Case "settings $tab" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = $tab }
 }
+foreach ($page in 'dashboard', 'monitor', 'cleaner', 'downloads', 'backup') {
+    Add-Case "options of $page" $pro @{ AFLA_DEV_PAGE = $page; AFLA_DEV_OPTIONS = $page }
+}
+Add-Case 'import, what to take' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_IMPORT = '1' }
 foreach ($panel in 'notifications', 'downloads', 'profile') {
     Add-Case "panel $panel" $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_PANEL = $panel }
 }
@@ -122,6 +125,13 @@ Add-Case 'cleanup, big text' $bigText @{ AFLA_DEV_PAGE = 'cleaner' }
 # The installer and the uninstaller (PRD 6.13): only shown, nothing is clicked.
 Add-Case 'installer' $pro @{ AFLA_DEV_INSTALLER = 'install' }
 Add-Case 'uninstaller' $pro @{ AFLA_DEV_INSTALLER = 'uninstall' }
+foreach ($step in 'docs', 'restore', 'kit', 'open', 'failed', 'accepted') {
+    Add-Case "installer, $step" $pro @{ AFLA_DEV_INSTALLER = 'install'; AFLA_DEV_INSTALLER_STEP = $step }
+}
+foreach ($moment in '0.5', '1.2', '2') {
+    Add-Case "installer at work, $moment" $pro @{ AFLA_DEV_INSTALLER = 'install'; AFLA_DEV_INSTALLER_STEP = 'work'; AFLA_DEV_INSTALLER_SHOW = $moment }
+}
+Add-Case 'uninstaller at work' $pro @{ AFLA_DEV_INSTALLER = 'uninstall'; AFLA_DEV_INSTALLER_STEP = 'work'; AFLA_DEV_INSTALLER_SHOW = '0.5' }
 Add-Case 'programs leftovers, big text' $bigText @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'leftovers' }
 Add-Case 'programs later, typed' $perProgram @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox,7zip.7zip'; AFLA_DEV_PROGRAMS_POPUP = 'later-custom' }
 Add-Case 'programs later, typed, big text' $bigText @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox'; AFLA_DEV_PROGRAMS_POPUP = 'later-custom' }
@@ -142,9 +152,9 @@ foreach ($page in 'dashboard', 'processes', 'services', 'optimize', 'programs', 
 }
 Add-Case 'color picker' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '3366FF' }
 Add-Case 'color picker, low contrast' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_PICKER = '101010' }
-Add-Case 'close question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'startup'; AFLA_DEV_SETTINGS_ASK = 'close' }
+Add-Case 'close question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'general'; AFLA_DEV_SETTINGS_ASK = 'close' }
 Add-Case 'delete data question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_SETTINGS_ASK = 'delete' }
-Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
+Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_OPTIONS = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
 Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }
 Add-Case 'settings, big text' $bigText @{ AFLA_DEV_PAGE = 'settings' }
 Add-Case 'backup, big text' $bigText @{ AFLA_DEV_PAGE = 'backup' }

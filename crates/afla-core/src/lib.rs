@@ -4,6 +4,7 @@
 //! crate can depend on it and its logic can be unit-tested anywhere.
 
 pub mod backup;
+pub mod card;
 pub mod changelog;
 pub mod cleanup;
 pub mod core_temps;
@@ -28,6 +29,7 @@ pub mod processes;
 pub mod profile;
 pub mod repairs;
 pub mod schedule;
+pub mod screens;
 pub mod search;
 pub mod services;
 pub mod settings;
@@ -36,6 +38,7 @@ pub mod startup;
 pub mod storage;
 pub mod tasks;
 pub mod title_bar;
+pub mod transfer;
 pub mod tray;
 pub mod tweak_file;
 pub mod tweaks;

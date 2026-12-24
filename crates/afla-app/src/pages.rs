@@ -25,6 +25,8 @@ pub enum Page {
     Repairs,
     Backup,
     Logs,
+    /// The user's card, to share.
+    Card,
     /// What is still to come.
     Roadmap,
     Settings,
@@ -52,7 +54,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 21] = [
+    pub const ALL: [Page; 22] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -72,6 +74,7 @@ impl Page {
         Page::Repairs,
         Page::Backup,
         Page::Logs,
+        Page::Card,
         Page::Roadmap,
         Page::Settings,
     ];
@@ -97,6 +100,7 @@ impl Page {
             Page::Drivers => "drivers",
             Page::Backup => "backup",
             Page::Logs => "logs",
+            Page::Card => "card",
             Page::Roadmap => "roadmap",
             Page::Settings => "settings",
         }
@@ -112,7 +116,7 @@ impl Page {
             Page::Cleaner | Page::Storage => Section::Disk,
             Page::Hardware | Page::Drivers | Page::Network => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
-            Page::Backup | Page::Logs | Page::Roadmap | Page::Settings => Section::App,
+            Page::Backup | Page::Logs | Page::Card | Page::Roadmap | Page::Settings => Section::App,
         }
     }
 
@@ -137,6 +141,7 @@ impl Page {
             Page::Drivers => IconName::Microchip,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
+            Page::Card => IconName::IdCard,
             Page::Roadmap => IconName::Map,
             Page::Settings => IconName::Settings,
         }
@@ -243,6 +248,10 @@ impl Page {
             Page::Logs => (
                 ("Logs", "Tutto quello che l'app ha fatto, con l'ora"),
                 ("Logs", "Everything the app did, with the time"),
+            ),
+            Page::Card => (
+                ("La tua card", "Il tuo profilo su una card da condividere"),
+                ("Your card", "Your profile on a card to share"),
             ),
             Page::Roadmap => (
                 ("In arrivo", "Cosa deve ancora arrivare nell'app"),

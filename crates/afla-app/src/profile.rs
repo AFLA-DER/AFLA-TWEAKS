@@ -55,7 +55,7 @@ impl AvatarLook {
 
 /// The Lucide icon of a profile picture made before pictures were only the
 /// logo or a photo (27/11/2026); `None` for the logo.
-fn lucide(icon: AvatarIcon) -> Option<IconName> {
+pub fn lucide(icon: AvatarIcon) -> Option<IconName> {
     let lucide = Some;
     match icon {
         AvatarIcon::Logo => None,

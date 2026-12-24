@@ -15,9 +15,11 @@ use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakStat
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{AnimationLevel, Settings, TemperatureUnit, UiMode};
+use afla_core::startup::StartupState;
+use afla_core::transfer::Export;
 use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
-use gpui_kit::{App, Global, PathPromptOptions, SharedString};
+use gpui_kit::{App, Global, SharedString};
 
 use crate::i18n::{Tr, tr};
 use crate::resident_link::{Protection, TweakAction, TweakError};
@@ -111,6 +113,17 @@ pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
     afla_system::atomic_file::write(path, text.as_bytes())
 }
 
+/// The whole file, or `None` when it is bigger than `max`: it is not one the
+/// app made, and is never read whole.
+pub fn read_capped(path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(max + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
+}
+
 pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -133,7 +146,7 @@ fn use_unit(settings: &Settings) {
     afla_core::format::set_fahrenheit(settings.temperature == TemperatureUnit::Fahrenheit);
 }
 
-/// The page open last (Settings › Startup).
+/// The page open last (Settings › General).
 fn last_page_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("last-page.txt"))
 }
@@ -158,13 +171,15 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 14] = [
+    const FILES: [&str; 16] = [
         "settings.json",
         "presets.json",
         "profile.json",
         "notifications.json",
         "logs.jsonl",
         "window.json",
+        "preview-window.json",
+        "export-folder.txt",
         "last-page.txt",
         "welcome.json",
         "viste-eventi.json",
@@ -188,9 +203,12 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
             kept.push(name);
         }
     }
-    let icons = dir.join("icon-cache");
-    if icons.exists() && std::fs::remove_dir_all(&icons).is_err() {
-        kept.push("icon-cache".to_string());
+    // The card to share has the user's name and picture on it.
+    for name in ["icon-cache", "card"] {
+        let folder = dir.join(name);
+        if folder.exists() && std::fs::remove_dir_all(&folder).is_err() {
+            kept.push(name.to_string());
+        }
     }
     kept
 }
@@ -405,20 +423,6 @@ fn undone_settings(now: &Settings, mut before: Settings) -> Settings {
     before
 }
 
-/// The settings a preset gives: its look, with what is personal kept as it is
-/// now: the Internet permissions, what the window's X does, how the icon by
-/// the clock opens the app and whether the notice about it was shown. A preset
-/// changes the look, not the behaviour.
-pub(crate) fn keep_personal(current: &Settings, incoming: Settings) -> Settings {
-    Settings {
-        internet: current.internet,
-        close_action: current.close_action,
-        tray_single_click: current.tray_single_click,
-        tray_hint_shown: current.tray_hint_shown,
-        ..incoming
-    }
-}
-
 /// The settings a backup gives back: all of its own, what the window's X does
 /// included, but never an Internet permission the user took away, and the
 /// notice about the icon by the clock is not shown again.
@@ -450,34 +454,25 @@ fn save_presets(cx: &mut App, list: PresetList) -> std::io::Result<()> {
 
 // ---------------------------------------------------------------- Presets
 
-pub fn save_preset(cx: &mut App, name: &str) {
-    let tr = tr(cx);
+/// Keeps a copy of an export in the app, under `name` or the next free one.
+pub fn save_preset(cx: &mut App, name: &str, export: Export) -> std::io::Result<()> {
     let mut list = cx.global::<AppPresets>().0.clone();
-    let name = match name.trim() {
-        "" => format!("{} {}", tr.default_preset_name, list.presets.len() + 1),
-        name => name.to_string(),
-    };
-    list.upsert(Preset {
-        name: name.clone(),
+    let taken: Vec<String> = list.presets.iter().map(|one| one.name.clone()).collect();
+    list.presets.push(Preset {
+        name: crate::transfer::free_preset_name(name, &taken),
         settings: settings(cx),
-        created_unix: now_unix(),
+        created_unix: export.created_unix,
+        export: Some(Box::new(export)),
     });
-    match save_presets(cx, list) {
-        Ok(()) => set_notice(cx, format!("{}: {name}", tr.preset_saved), true),
-        Err(error) => set_failure(cx, error),
-    }
+    save_presets(cx, list)
 }
 
-pub fn apply_preset(cx: &mut App, name: &str) {
-    let Some(preset) = presets(cx).into_iter().find(|preset| preset.name == name) else {
-        return;
-    };
-    // A preset changes the look, never the Internet permissions (PRD §6.8).
-    update(cx, |settings| {
-        *settings = keep_personal(settings, preset.settings)
-    });
-    let tr = tr(cx);
-    set_notice(cx, format!("{}: {}", tr.preset_applied, preset.name), true);
+/// Adds the presets of a backup to those there are. Returns how many.
+pub fn add_presets(cx: &mut App, others: Vec<Preset>) -> usize {
+    let mut list = cx.global::<AppPresets>().0.clone();
+    let added = list.merge(others);
+    let _ = save_presets(cx, list);
+    added
 }
 
 pub fn delete_preset(cx: &mut App, name: &str) {
@@ -500,7 +495,7 @@ pub struct BackupFile {
     pub presets: usize,
     /// How many optimizations' states it keeps.
     pub tweaks: usize,
-    /// Made by itself (Settings › Backup); only these are cleaned up by the limits.
+    /// Made by itself (Backup › Options); only these are cleaned up by the limits.
     pub auto: bool,
     /// The name the user gave it, or "BACKUP n" given when it was made.
     pub name: Option<String>,
@@ -657,7 +652,7 @@ pub fn answer_original_offer() {
 }
 
 /// A backup made by itself: quietly (only the log says so), then the oldest
-/// automatic ones beyond the limits of Settings › Backup are deleted.
+/// automatic ones beyond the limits of Backup › Options are deleted.
 pub fn auto_backup(cx: &mut App) {
     let tr = tr(cx);
     match write_backup(cx, true, false) {
@@ -699,7 +694,7 @@ pub fn auto_backup(cx: &mut App) {
     }
 }
 
-/// Makes an automatic backup when one is due (Settings › Backup).
+/// Makes an automatic backup when one is due (Backup › Options).
 pub fn auto_backup_if_due(cx: &mut App) {
     let newest = list_backups().first().map(|file| file.created_unix);
     if settings(cx).backups.auto_due(newest, now_unix()) {
@@ -719,9 +714,7 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
     };
     match BackupBundle::from_json(&text) {
         Ok(bundle) => {
-            let mut list = cx.global::<AppPresets>().0.clone();
-            let added = list.merge(bundle.presets);
-            let _ = save_presets(cx, list);
+            let added = add_presets(cx, bundle.presets);
             // A restore never gives back an Internet permission the user took away (PRD §6.8).
             update(cx, |settings| {
                 *settings = restored_settings(settings, bundle.settings)
@@ -744,24 +737,7 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
             if switched > 0 {
                 message.push_str(&format!(" · {switched} {}", tr.tweaks_put_back));
             }
-            // Startup entries back as they were; those that are gone stay gone.
-            let now = afla_system::startup::list();
-            let startup = bundle
-                .startup
-                .iter()
-                .filter(|saved| {
-                    now.iter().any(|entry| {
-                        entry.source == saved.source
-                            && entry.name == saved.name
-                            && entry.enabled != saved.enabled
-                    }) && afla_system::startup::set_enabled(
-                        saved.source,
-                        &saved.name,
-                        saved.enabled,
-                    )
-                    .is_ok()
-                })
-                .count();
+            let startup = restore_startup(&bundle.startup);
             if startup > 0 {
                 message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
             }
@@ -770,6 +746,23 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
         Err(BackupError::TooNew) => set_notice_in(cx, LogTag::Backup, tr.backup_too_new, false),
         Err(BackupError::NotABackup) => set_notice_in(cx, LogTag::Backup, tr.not_a_backup, false),
     }
+}
+
+/// Startup entries back as they were; those that are gone stay gone. Returns
+/// how many changed.
+pub fn restore_startup(states: &[StartupState]) -> usize {
+    let now = afla_system::startup::list();
+    states
+        .iter()
+        .filter(|saved| {
+            now.iter().any(|entry| {
+                entry.source == saved.source
+                    && entry.name == saved.name
+                    && entry.enabled != saved.enabled
+            }) && afla_system::startup::set_enabled(saved.source, &saved.name, saved.enabled)
+                .is_ok()
+        })
+        .count()
 }
 
 pub fn restore_backup(cx: &mut App, path: &Path) {
@@ -789,56 +782,6 @@ pub fn documents_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(|home| PathBuf::from(home).join("Documents"))
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-/// Asks where to save, then writes a backup file there.
-pub fn export_to_file(cx: &mut App) {
-    let name = format!(
-        "AFLA-TWEAKS-backup-{}.json",
-        chrono::Local::now().format("%Y%m%d")
-    );
-    let receiver = cx.prompt_for_new_path(&documents_dir(), Some(&name));
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(path))) = receiver.await else {
-            return;
-        };
-        cx.update(|cx| {
-            let tr = tr(cx);
-            match write(&path, &current_bundle(cx).to_json()) {
-                Ok(()) => set_notice_in(
-                    cx,
-                    LogTag::Backup,
-                    format!("{} {}", tr.exported_to, path.display()),
-                    true,
-                ),
-                Err(error) => set_failure_in(cx, LogTag::Backup, error),
-            }
-        });
-    })
-    .detach();
-}
-
-/// Asks for a backup file, then restores it.
-pub fn import_from_file(cx: &mut App) {
-    let receiver = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some(tr(cx).import_file.into()),
-    });
-    cx.spawn(async move |cx| {
-        let Ok(Ok(Some(paths))) = receiver.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        cx.update(|cx| {
-            let message = tr(cx).imported;
-            restore_from(cx, &path, message);
-        });
-    })
-    .detach();
 }
 
 // ---------------------------------------------------------------- Tweaks
@@ -906,7 +849,7 @@ fn tweak_title(cx: &App, id: TweakId) -> &'static str {
 }
 
 /// Turns a tweak on (saving the original values first) or off (putting them
-/// back). With Settings › Backup › "Before every change" a backup comes first;
+/// back). With Backup › Options › "Before every change" a backup comes first;
 /// Ctrl+Z switches it back.
 pub fn set_tweak(cx: &mut App, id: TweakId, on: bool) -> bool {
     if settings(cx).backups.before_changes {
@@ -962,7 +905,7 @@ pub fn remember_hand_switch(cx: &mut App, id: TweakId, on: bool) {
     }
 }
 
-/// "Apply in one go": one backup first (Settings › Backup › "Before every
+/// "Apply in one go": one backup first (Backup › Options › "Before every
 /// change"), then each tweak, reported one by one. The administrator ones
 /// answer later, through the resident, and get their Ctrl+Z entry only when
 /// it says they worked, as with their own switch.
@@ -1470,9 +1413,7 @@ pub fn check_restore(cx: &App, path: &Path) -> Result<(), String> {
 /// " · ").
 pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
     let bundle = checked_bundle(cx, path)?;
-    let mut list = cx.global::<AppPresets>().0.clone();
-    let added = list.merge(bundle.presets);
-    let _ = save_presets(cx, list);
+    let added = add_presets(cx, bundle.presets);
     // A restore never gives back an Internet permission the user took away (PRD §6.8).
     update(cx, |settings| {
         *settings = restored_settings(settings, bundle.settings)
@@ -1605,8 +1546,8 @@ mod tests {
     use afla_core::tweaks::{SavedValue, TweakId, TweakJournal};
 
     use super::{
-        admin_to_switch, forget_failed_apply, keep_personal, needs_admin, needs_admin_reason,
-        parsed_backup, reset_settings, restore_failed_reason, restored_settings, undone_settings,
+        admin_to_switch, forget_failed_apply, needs_admin, needs_admin_reason, parsed_backup,
+        reset_settings, restore_failed_reason, restored_settings, undone_settings,
     };
     use crate::i18n::{EN, IT};
 
@@ -1615,7 +1556,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("afla-delete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("backups")).unwrap();
-        for name in ["profile.json", "avatar-17.png", "originali.json"] {
+        std::fs::create_dir_all(dir.join("card")).unwrap();
+        for name in [
+            "profile.json",
+            "avatar-17.png",
+            "card/AFLA TWEAKS - Anna.png",
+            "originali.json",
+        ] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         assert!(super::delete_data_in(&dir).is_empty());
@@ -1663,28 +1610,6 @@ mod tests {
             },
             ..Settings::default()
         }
-    }
-
-    #[test]
-    fn a_preset_changes_the_look_not_the_behaviour() {
-        let now = now();
-        let preset = other();
-        let applied = keep_personal(&now, preset);
-        assert_eq!(applied.theme, preset.theme);
-        assert_eq!(applied.language, preset.language);
-        assert_eq!(applied.internet, now.internet);
-        assert_eq!(applied.close_action, CloseAction::Exit);
-        assert!(applied.tray_single_click);
-        assert!(applied.tray_hint_shown);
-        // A preset that differs only in those changes nothing.
-        let same_look = Settings {
-            internet: preset.internet,
-            close_action: CloseAction::Background,
-            tray_single_click: false,
-            tray_hint_shown: false,
-            ..now
-        };
-        assert_eq!(keep_personal(&now, same_look), now);
     }
 
     #[test]

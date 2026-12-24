@@ -42,6 +42,13 @@ impl WindowState {
         serde_json::from_str::<WindowState>(text).ok()?.sanitized()
     }
 
+    /// Of a window smaller than the app's own: only broken values refused.
+    pub fn from_json_any_size(text: &str) -> Option<Self> {
+        let state = serde_json::from_str::<WindowState>(text).ok()?;
+        state.sanitized()?;
+        Some(state)
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }

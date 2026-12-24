@@ -7,29 +7,26 @@ use afla_core::settings::{
     Language, MenuHandle, MenuPosition, SearchBarMode, Settings, Shortcut, ShortcutAction,
     Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
 };
-use afla_core::title_bar::TitleItem;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AflaApp, update_choices};
-use crate::assets::DISCORD_ICON;
-use crate::i18n::{Tr, settings as text};
+use crate::assets::{DISCORD_ICON, flag_path};
+use crate::i18n::{Tr, settings as text, transfer};
 use crate::links;
-use crate::pages::Page;
 use crate::profile::{AvatarLook, avatar, profile};
 use crate::settings_sections as sections;
-use crate::settings_store::{self, SETTINGS_FILE_HINT, format_time, notice, presets};
+use crate::settings_store::{self, SETTINGS_FILE_HINT, notice};
 use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, Rest, Tone, Ui, at_base_size,
-    badge, body_text, button, card, choice_card, eyebrow, flash_card, glow, icon_badge, id2,
-    link_button, list_row, notice_banner, page, page_header, row_text, scroll_frame, section_title,
-    segmented, segmented_with_fonts, size_px,
+    badge, body_text, button, card, choice_card, flash_card, glow, icon_badge, id2, link_button,
+    notice_banner, page, page_header, scroll_frame, section_title, segmented, segmented_with_flags,
+    segmented_with_fonts, size_px,
 };
 
 /// Width of the list of parts on the left.
@@ -44,18 +41,10 @@ const CONTENT_MAX_WIDTH: f32 = 860.;
 pub enum SettingsTab {
     #[default]
     Appearance,
-    Menu,
-    Accessibility,
-    Home,
-    Shortcuts,
+    General,
     Account,
-    Optimize,
-    Cleanup,
-    Downloads,
-    Backup,
-    Monitor,
+    Shortcuts,
     Notifications,
-    Startup,
     Permissions,
     Data,
     News,
@@ -63,64 +52,34 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 17] = [
+    pub const ALL: [SettingsTab; 9] = [
         SettingsTab::Appearance,
-        SettingsTab::Menu,
-        SettingsTab::Accessibility,
-        SettingsTab::Home,
-        SettingsTab::Shortcuts,
+        SettingsTab::General,
         SettingsTab::Account,
-        SettingsTab::Optimize,
-        SettingsTab::Cleanup,
-        SettingsTab::Downloads,
-        SettingsTab::Backup,
-        SettingsTab::Monitor,
+        SettingsTab::Shortcuts,
         SettingsTab::Notifications,
-        SettingsTab::Startup,
         SettingsTab::Permissions,
         SettingsTab::Data,
         SettingsTab::News,
         SettingsTab::About,
     ];
 
-    /// The parts in three groups with a small title, like the sections of
-    /// the side menu.
-    pub fn groups(tr: &'static Tr) -> [(&'static str, &'static [SettingsTab]); 3] {
-        const ALL: &[SettingsTab] = &SettingsTab::ALL;
-        let (personal, rest) = ALL.split_at(6);
-        let (features, app) = rest.split_at(6);
-        [
-            (tr.settings_group_personal, personal),
-            (tr.settings_group_features, features),
-            (tr.settings_group_app, app),
-        ]
-    }
-
-    /// Its place in the list on the left, the groups' titles included.
+    /// Its place in the list on the left.
     pub fn place(self) -> usize {
-        let at = Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0);
-        at + at / 6 + 1
+        self as usize
     }
 
     pub fn id(self) -> &'static str {
         match self {
             SettingsTab::Appearance => "appearance",
+            SettingsTab::General => "general",
             SettingsTab::Account => "account",
-            SettingsTab::Home => "home",
-            SettingsTab::Downloads => "downloads",
-            SettingsTab::Backup => "backup",
             SettingsTab::Shortcuts => "shortcuts",
-            SettingsTab::Accessibility => "accessibility",
+            SettingsTab::Notifications => "notifications",
             SettingsTab::Permissions => "permissions",
+            SettingsTab::Data => "data",
             SettingsTab::News => "news",
             SettingsTab::About => "about",
-            SettingsTab::Menu => "menu",
-            SettingsTab::Optimize => "optimize",
-            SettingsTab::Cleanup => "cleanup",
-            SettingsTab::Monitor => "monitor",
-            SettingsTab::Notifications => "notifications",
-            SettingsTab::Startup => "startup",
-            SettingsTab::Data => "data",
         }
     }
 
@@ -128,75 +87,45 @@ impl SettingsTab {
         Self::ALL.into_iter().find(|tab| tab.id() == id)
     }
 
-    /// Name and one line about it, for the parts added in 0.4.0.
-    fn added(self) -> Option<[crate::i18n::Both; 2]> {
-        Some(match self {
-            SettingsTab::Menu => [text::TAB_MENU, text::TAB_MENU_TEXT],
-            SettingsTab::Optimize => [text::TAB_OPTIMIZE, text::TAB_OPTIMIZE_TEXT],
-            SettingsTab::Cleanup => [text::TAB_CLEANUP, text::TAB_CLEANUP_TEXT],
-            SettingsTab::Monitor => [text::TAB_MONITOR, text::TAB_MONITOR_TEXT],
-            SettingsTab::Notifications => [text::TAB_NOTIFY, text::TAB_NOTIFY_TEXT],
-            SettingsTab::Startup => [text::TAB_STARTUP, text::TAB_STARTUP_TEXT],
-            SettingsTab::Data => [text::TAB_DATA, text::TAB_DATA_TEXT],
-            _ => return None,
-        })
-    }
-
     pub fn title(self, tr: &'static Tr) -> &'static str {
-        if let Some([title, _]) = self.added() {
-            return title[tr.at()];
-        }
         match self {
             SettingsTab::Appearance => tr.appearance,
+            SettingsTab::General => transfer::TAB_GENERAL[tr.at()],
             SettingsTab::Account => tr.tab_account,
-            SettingsTab::Home => tr.tab_home,
-            SettingsTab::Downloads => tr.tab_downloads,
-            SettingsTab::Backup => tr.tab_backup,
             SettingsTab::Shortcuts => tr.tab_shortcuts,
-            SettingsTab::Accessibility => tr.tab_accessibility,
+            SettingsTab::Notifications => text::TAB_NOTIFY[tr.at()],
             SettingsTab::Permissions => tr.tab_permissions,
+            SettingsTab::Data => transfer::TAB_DATA[tr.at()],
             SettingsTab::News => tr.news_tab,
-            _ => tr.tab_about,
+            SettingsTab::About => tr.tab_about,
         }
     }
 
     fn description(self, tr: &'static Tr) -> &'static str {
-        if let Some([_, about]) = self.added() {
-            return about[tr.at()];
-        }
         match self {
-            SettingsTab::Appearance => tr.appearance_desc,
+            SettingsTab::Appearance => transfer::APPEARANCE_TEXT[tr.at()],
+            SettingsTab::General => transfer::TAB_GENERAL_TEXT[tr.at()],
             SettingsTab::Account => tr.account_desc,
-            SettingsTab::Home => tr.home_desc,
-            SettingsTab::Downloads => tr.downloads_desc,
-            SettingsTab::Backup => tr.backup_tab_desc,
             SettingsTab::Shortcuts => tr.shortcuts_tab_desc,
-            SettingsTab::Accessibility => tr.accessibility_desc,
+            SettingsTab::Notifications => text::TAB_NOTIFY_TEXT[tr.at()],
             SettingsTab::Permissions => tr.permissions_desc,
+            SettingsTab::Data => transfer::TAB_DATA_TEXT[tr.at()],
             SettingsTab::News => tr.news_desc,
-            _ => tr.about_desc,
+            SettingsTab::About => tr.about_desc,
         }
     }
 
     fn icon(self) -> IconName {
         match self {
             SettingsTab::Appearance => IconName::Palette,
+            SettingsTab::General => IconName::SlidersHorizontal,
             SettingsTab::Account => IconName::UserRound,
-            SettingsTab::Home => IconName::House,
-            SettingsTab::Downloads => IconName::Download,
-            SettingsTab::Backup => IconName::DatabaseBackup,
             SettingsTab::Shortcuts => IconName::Keyboard,
-            SettingsTab::Accessibility => IconName::Accessibility,
+            SettingsTab::Notifications => IconName::Bell,
             SettingsTab::Permissions => IconName::ShieldCheck,
+            SettingsTab::Data => IconName::Save,
             SettingsTab::News => IconName::ScrollText,
             SettingsTab::About => IconName::Info,
-            SettingsTab::Menu => IconName::PanelTop,
-            SettingsTab::Optimize => IconName::Zap,
-            SettingsTab::Cleanup => IconName::BrushCleaning,
-            SettingsTab::Monitor => IconName::Activity,
-            SettingsTab::Notifications => IconName::Bell,
-            SettingsTab::Startup => IconName::Power,
-            SettingsTab::Data => IconName::Save,
         }
     }
 }
@@ -214,51 +143,38 @@ pub fn render(
     // Each panel with the key the search uses to make it glow.
     let panels: Vec<(Div, &'static str)> = match tab {
         SettingsTab::Appearance => appearance_tab(app, ui, tr, s, cx),
-        SettingsTab::Menu => menu_tab(app, ui, tr, s, cx),
-        SettingsTab::Optimize => sections::optimizations(ui, tr, s, cx)
-            .into_iter()
-            .zip(["settings-optimize", "settings-tweak-file"])
-            .collect(),
-        SettingsTab::Cleanup => crate::cleanup_plan::sections(ui, tr, s, cx)
-            .into_iter()
-            .zip(["settings-cleanup", "settings-keep"])
-            .collect(),
-        SettingsTab::Monitor => vec![(
-            sections::monitoring(app, ui, tr, s, cx),
-            "settings-monitoring",
-        )],
-        SettingsTab::Notifications => vec![(sections::notifications(ui, s, cx), "settings-notify")],
-        SettingsTab::Startup => vec![
+        SettingsTab::General => vec![
+            (reading_section(app, ui, tr, s, cx), "settings-reading"),
             (startup_section(ui, tr, s, cx), "settings-startup"),
-            (updates_section(ui, tr, s, cx), "settings-updates"),
         ],
-        SettingsTab::Data => vec![
-            (sections::data(ui, tr, s, cx), "settings-data"),
-            (recovery_section(ui, tr), "settings-recovery"),
-        ],
-        SettingsTab::Account => vec![
-            (profile_section(ui, tr, cx), "settings-profile"),
-            (presets_section(app, ui, tr, s, cx), "settings-presets"),
-        ],
-        SettingsTab::Home => vec![(home_section(ui, tr, s, cx), "settings-home")],
-        SettingsTab::Downloads => {
-            vec![(downloads_section(app, ui, tr, s, cx), "settings-downloads")]
-        }
-        SettingsTab::Backup => vec![(backup_section(ui, tr, s, cx), "settings-backup")],
+        SettingsTab::Account => vec![(profile_section(ui, tr, cx), "settings-profile")],
         SettingsTab::Shortcuts => {
             vec![(shortcuts_section(app, ui, tr, s, cx), "settings-shortcuts")]
         }
-        SettingsTab::Accessibility => accessibility_tab(app, ui, tr, s, cx),
+        SettingsTab::Notifications => vec![(sections::notifications(ui, s, cx), "settings-notify")],
         SettingsTab::Permissions => {
             vec![(
                 permissions_section(app, ui, tr, s, cx),
                 "settings-permissions",
             )]
         }
+        SettingsTab::Data => vec![
+            (
+                crate::transfer::export_section(app, ui, s, cx),
+                "settings-export",
+            ),
+            (
+                crate::transfer::import_section(app, ui, tr, s, cx),
+                "settings-import",
+            ),
+            (sections::data(ui, tr, s, cx), "settings-data"),
+            (recovery_section(ui, tr), "settings-recovery"),
+        ],
         SettingsTab::News => news_tab(ui, tr, s, cx),
         SettingsTab::About => vec![
             (about_section(ui, tr, cx), "settings-about"),
-            (legal_section(ui, tr), "settings-legal"),
+            (updates_section(ui, tr, s, cx), "settings-updates"),
+            (legal_section(app, ui, tr, cx), "settings-legal"),
             (licenses_section(ui, tr), "settings-licenses"),
         ],
     };
@@ -316,50 +232,42 @@ fn nav(
         .size_full()
         // Room for the scrollbar, which would cover the chosen part's edge.
         .px(size_px(12.))
-        .py_2()
+        .py_3()
+        .gap_1()
         .overflow_y_scroll()
         .track_scroll(scroll);
-    for (at, (group, tabs)) in SettingsTab::groups(tr).into_iter().enumerate() {
-        list = list.child(
-            eyebrow(group, &p)
-                .flex_shrink_0()
-                .px_3()
-                .pb(size_px(2.))
-                .when(at > 0, |title| title.pt(size_px(6.))),
-        );
-        for &tab in tabs {
-            let key = format!("settings-tab-{}", tab.id());
-            let active = tab == current;
-            let lit = active || ui.hover.is(&key);
-            let item = h_flex()
-                .id(ElementId::Name(key.clone().into()))
-                .h(size_px(if p.compact { 32. } else { 36. }))
-                .min_h(size_px(NAV_ROW_MIN))
-                .px_3()
-                .gap_3()
-                .items_center()
-                .rounded(px(R_CONTROL))
-                .border_1()
-                .text_sm()
-                .cursor_pointer()
-                .text_color(if lit { p.text } else { p.muted })
-                .when(active, |item| item.font_weight(FontWeight::SEMIBOLD))
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.show_settings_tab(tab, cx)),
-                )
-                .child(Icon::new(tab.icon()).size(size_px(17.)).text_color(if lit {
-                    p.accent
-                } else {
-                    p.dim
-                }))
-                .child(div().flex_1().min_w_0().truncate().child(tab.title(tr)));
-            let rest = if active {
-                Rest::selected(&p)
+    for tab in SettingsTab::ALL {
+        let key = format!("settings-tab-{}", tab.id());
+        let active = tab == current;
+        let lit = active || ui.hover.is(&key);
+        let item = h_flex()
+            .id(ElementId::Name(key.clone().into()))
+            .h(size_px(if p.compact { 32. } else { 36. }))
+            .min_h(size_px(NAV_ROW_MIN))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .rounded(px(R_CONTROL))
+            .border_1()
+            .text_sm()
+            .cursor_pointer()
+            .text_color(if lit { p.text } else { p.muted })
+            .when(active, |item| item.font_weight(FontWeight::SEMIBOLD))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.show_settings_tab(tab, cx)),
+            )
+            .child(Icon::new(tab.icon()).size(size_px(17.)).text_color(if lit {
+                p.accent
             } else {
-                Rest::on(p.surface)
-            };
-            list = list.child(glow(item, key, GlowKind::Control, rest, ui, cx));
-        }
+                p.dim
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(tab.title(tr)));
+        let rest = if active {
+            Rest::selected(&p)
+        } else {
+            Rest::on(p.surface)
+        };
+        list = list.child(glow(item, key, GlowKind::Control, rest, ui, cx));
     }
     div()
         .flex_shrink_0()
@@ -431,6 +339,7 @@ fn appearance_tab(
         cx,
         |font, cx| settings_store::update(cx, |s| s.font = font),
     );
+    let text_size = text_size_control(app, ui, tr, s, cx);
     let glow_level = glow_control(app, ui, tr, s.glow, cx);
     let title_line = segmented(
         "title-line",
@@ -450,6 +359,7 @@ fn appearance_tab(
     let look = section(text::LOOK[tr.at()], &p)
         .child(sections::density(ui, s, cx))
         .child(row(tr.font, tr.font_desc, font, &p))
+        .child(row(tr.text_size, tr.text_size_desc, text_size, &p))
         .child(row(tr.glow_title, tr.glow_desc, glow_level, &p))
         .child(row(tr.title_line, tr.title_line_desc, title_line, &p));
 
@@ -477,20 +387,26 @@ fn appearance_tab(
             )),
     );
 
+    let [menu, title_bar] = menu_sections(app, ui, tr, s, cx);
+    let animations = animations_section(ui, tr, s, cx);
     vec![
         (theme, "settings-theme"),
-        (look, "settings-look"),
         (mode, "settings-mode"),
+        (look, "settings-look"),
+        (menu, "settings-menu"),
+        (title_bar, "settings-title-bar"),
+        (animations, "settings-animations"),
     ]
 }
 
-fn menu_tab(
+/// Where the menu is and how it looks, and the bar at the top.
+fn menu_sections(
     app: &AflaApp,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
-) -> Vec<(Div, &'static str)> {
+) -> [Div; 2] {
     let p = ui.p;
     let positions = h_flex()
         .flex_wrap()
@@ -587,7 +503,7 @@ fn menu_tab(
         )
         .child(row(tr.search_bar, tr.search_bar_desc, search_bar, &p));
 
-    vec![(menu, "settings-menu"), (title_bar, "settings-title-bar")]
+    [menu, title_bar]
 }
 
 /// Name and picture, with the button that opens the profile editor.
@@ -652,7 +568,12 @@ fn profile_section(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
 }
 
 /// What the home page shows: one switch for each part.
-fn home_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+pub(crate) fn home_section(
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let o = s.home;
     let toggle =
@@ -764,10 +685,8 @@ fn home_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>
     section
 }
 
-/// The downloads: their button, page and speed, and how programs are updated
-/// and installed.
-fn downloads_section(
-    app: &AflaApp,
+/// How programs are updated and installed.
+pub(crate) fn downloads_section(
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -776,38 +695,15 @@ fn downloads_section(
     use crate::i18n::downloads as text;
     let at = s.language as usize;
     let p = ui.p;
-    let visible = s.title_bar.is_visible(TitleItem::Downloads);
-    let icon_switch = switch(
-        "downloads-icon",
-        visible,
-        move |_, _, cx| {
-            settings_store::update(cx, |s| {
-                s.title_bar.set_visible(TitleItem::Downloads, !visible)
-            })
-        },
-        ui,
-        cx,
-    );
-    let open_page = crate::widgets::small_button(
-        "downloads-page",
-        text::OPEN[at],
-        Some(IconName::ListOrdered),
-        ButtonKind::Secondary,
-        cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.go_to(
-                crate::search::Target::Page(crate::pages::Page::Downloads),
-                cx,
-            )
-        }),
-        ui,
-        cx,
-    );
     let updates = crate::widgets::small_button(
         "downloads-updates",
         text::OPEN[at],
         Some(IconName::CalendarClock),
         ButtonKind::Secondary,
-        cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedule(cx)),
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.page_options = None;
+            this.open_schedule(cx)
+        }),
         ui,
         cx,
     );
@@ -839,18 +735,6 @@ fn downloads_section(
     };
     section(tr.tab_downloads, &p)
         .child(row(
-            tr.downloads_icon,
-            tr.downloads_icon_desc,
-            icon_switch,
-            &p,
-        ))
-        .child(row(
-            text::PAGE_ROW[at],
-            text::PAGE_ROW_TEXT[at],
-            open_page,
-            &p,
-        ))
-        .child(row(
             text::UPDATES_ROW[at],
             text::UPDATES_ROW_TEXT[at],
             updates,
@@ -862,36 +746,37 @@ fn downloads_section(
         })
         .child(row(text::ICONS_ROW[at], tr.programs_icons_note, icons, &p))
         .child(row(text::TERMS_ROW[at], terms_text[at], terms, &p))
-        .child(crate::schedule::speed_card(app, ui, tr, s, cx))
 }
 
-fn accessibility_tab(
+/// The language, and how much the app explains.
+fn reading_section(
     app: &AflaApp,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
-) -> Vec<(Div, &'static str)> {
+) -> Div {
     let p = ui.p;
-    let m = ui.m;
-    let language = segmented(
+    let language = segmented_with_flags(
         "language",
         vec![
-            (Language::It, "Italiano".into()),
-            (Language::En, "English".into()),
+            (Language::It, "Italiano".into(), flag_path(Language::It)),
+            (Language::En, "English".into(), flag_path(Language::En)),
         ],
         s.language,
         ui,
         cx,
         |language, cx| settings_store::update(cx, |s| s.language = language),
     );
-    let text_size = text_size_control(app, ui, tr, s, cx);
     let explain = explain_control(app, ui, tr, s, cx);
-    let reading = section(tr.reading, &p)
+    section(tr.language, &p)
         .child(row(tr.language, "", language, &p))
         .child(row(tr.explain_title, tr.explain_desc, explain, &p))
-        .child(row(tr.text_size, tr.text_size_desc, text_size, &p));
+}
 
+fn animations_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let m = ui.m;
     let levels = segmented(
         "animations",
         vec![
@@ -929,7 +814,7 @@ fn accessibility_tab(
         (AnimationLevel::Auto, false) => tr.anim_auto_off,
         _ => tr.anim_desc,
     };
-    let animations = section(tr.animations, &p)
+    section(tr.animations, &p)
         .child(row(tr.animations, levels_desc, levels, &p))
         // While animations are off the speed has no effect: the text says so,
         // instead of fading the row (faded text would be hard to read).
@@ -943,12 +828,7 @@ fn accessibility_tab(
             speeds,
             &p,
         ))
-        .child(row(tr.smooth_scroll, tr.smooth_scroll_desc, smooth, &p));
-
-    vec![
-        (reading, "settings-reading"),
-        (animations, "settings-animations"),
-    ]
+        .child(row(tr.smooth_scroll, tr.smooth_scroll_desc, smooth, &p))
 }
 
 /// What the app may do on this PC, plainly: each line with its state.
@@ -1312,13 +1192,16 @@ fn news_tab(
 
 /// Version, license and the project's pages; the reset of every setting.
 /// The legal notice, readable again after installing (PRD §6.10).
-fn legal_section(ui: &Ui, tr: &'static Tr) -> Div {
+fn legal_section(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     card(&p)
         .gap_3()
-        .child(section_title(tr.inst_legal_title))
-        .child(body_text(tr.inst_legal, &p))
-        .child(div().text_xs().text_color(p.dim).child(tr.inst_license))
+        .child(section_title(crate::i18n::legal::DOCS_TITLE[tr.at()]))
+        .child(
+            div()
+                .h(size_px(420.))
+                .child(crate::legal::docs_view(&app.docs, ui, tr, cx)),
+        )
 }
 
 /// "If Windows won't start" (TRD §7.3): what to do, in order.
@@ -1471,125 +1354,6 @@ fn about_section(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
         ))
 }
 
-fn presets_section(
-    app: &AflaApp,
-    ui: &Ui,
-    tr: &'static Tr,
-    s: Settings,
-    cx: &mut Context<AflaApp>,
-) -> Div {
-    let p = ui.p;
-    let list = presets(cx);
-    let save_button = button(
-        "save-preset",
-        tr.save_preset,
-        Some(IconName::Save),
-        ButtonKind::Primary,
-        cx.listener(|this, _: &ClickEvent, window, cx| {
-            let name = this.preset_name.read(cx).value().to_string();
-            settings_store::save_preset(cx, &name);
-            this.preset_name
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }),
-        ui,
-        cx,
-    );
-    let save = h_flex()
-        .gap_3()
-        .items_center()
-        .child(
-            div()
-                .flex_1()
-                .min_w(size_px(240.))
-                .child(Input::new(&app.preset_name)),
-        )
-        .child(save_button);
-
-    let mut rows = v_flex();
-    if list.is_empty() {
-        rows = rows.child(list_row(&p).child(body_text(tr.no_presets, &p)));
-    }
-    for (index, preset) in list.into_iter().enumerate() {
-        let key: SharedString = format!("preset:{}", preset.name).into();
-        let confirming = app.confirm.as_ref() == Some(&key);
-        // In use when applying it would change nothing (`keep_personal`).
-        let in_use = settings_store::keep_personal(&s, preset.settings) == s;
-        let summary = preset_summary(&preset.settings, tr);
-        let apply_name = preset.name.clone();
-        let delete_name = preset.name.clone();
-        let apply = button(
-            format!("apply-preset-{index}"),
-            tr.apply,
-            Some(IconName::Check),
-            ButtonKind::Secondary,
-            move |_, _, cx| settings_store::apply_preset(cx, &apply_name),
-            ui,
-            cx,
-        );
-        let delete = button(
-            format!("delete-preset-{index}"),
-            if confirming {
-                tr.confirm_delete
-            } else {
-                tr.delete
-            },
-            Some(IconName::Trash),
-            ButtonKind::Danger,
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if this.confirm.as_ref() == Some(&key) {
-                    settings_store::delete_preset(cx, &delete_name);
-                    this.confirm = None;
-                } else {
-                    this.confirm = Some(key.clone());
-                }
-                cx.notify();
-            }),
-            ui,
-            cx,
-        );
-        rows = rows.child(
-            list_row(&p)
-                .child(icon_badge(IconName::Bookmark, p.accent, 36., &p))
-                .child(
-                    row_text(
-                        preset.name.clone(),
-                        format!("{summary} · {}", format_time(preset.created_unix)),
-                        &p,
-                    )
-                    .when(in_use, |text| {
-                        text.child(div().pt_1().child(badge(tr.in_use, Tone::Success, &p)))
-                    }),
-                )
-                .child(apply)
-                .child(delete),
-        );
-    }
-
-    section(tr.presets, &p)
-        .child(body_text(tr.presets_desc, &p))
-        .child(save)
-        .child(notice_banner(notice(cx), &p))
-        .child(rows)
-}
-
-/// e.g. "Scuro · Pro · Italiano".
-fn preset_summary(settings: &Settings, tr: &'static Tr) -> String {
-    let theme = match settings.theme {
-        ThemeChoice::Dark => tr.theme_dark,
-        ThemeChoice::Oled => "OLED",
-        ThemeChoice::Light => tr.theme_light,
-    };
-    let mode = match settings.mode {
-        UiMode::Base => "Base",
-        UiMode::Pro => "Pro",
-    };
-    let language = match settings.language {
-        Language::It => "Italiano",
-        Language::En => "English",
-    };
-    format!("{theme} · {mode} · {language}")
-}
-
 /// Speeds as integer keys, so they compare exactly.
 #[derive(Clone, Copy, PartialEq)]
 struct SpeedKey(u32);
@@ -1631,7 +1395,7 @@ fn label(title: &'static str, description: &'static str, p: &Palette) -> Div {
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
+                .child(crate::details::option_title(title, description, p)),
         )
         .when(!description.is_empty(), |label| {
             label.child(div().text_xs().text_color(p.muted).child(description))
@@ -2138,7 +1902,12 @@ fn glow_control(
 
 /// Automatic backups: how often, before every change, and the limits on the
 /// automatic ones (the user's own backups are never deleted).
-fn backup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+pub(crate) fn backup_section(
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let o = s.backups;
     let auto = segmented(
@@ -2185,15 +1954,6 @@ fn backup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaAp
         cx,
         |mb, cx| settings_store::update(cx, |s| s.backups.max_mb = mb),
     );
-    let open = button(
-        "settings-open-backup",
-        tr.open_backup,
-        Some(IconName::DatabaseBackup),
-        ButtonKind::Secondary,
-        cx.listener(|this, _: &ClickEvent, _, cx| this.navigate(Page::Backup, cx)),
-        ui,
-        cx,
-    );
     section(tr.tab_backup, &p)
         .child(row(tr.auto_backup_title, tr.auto_backup_desc, auto, &p))
         .child(row(
@@ -2204,15 +1964,7 @@ fn backup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaAp
         ))
         .child(row(tr.backup_count_title, tr.backup_count_desc, count, &p))
         .child(row(tr.backup_space_title, tr.backup_space_desc, space, &p))
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .flex_wrap()
-                .child(body_text(tr.backup_manual_note, &p))
-                .child(open),
-        )
+        .child(body_text(tr.backup_manual_note, &p))
 }
 
 /// Every keyboard shortcut: click its keys, then press the new ones (Esc

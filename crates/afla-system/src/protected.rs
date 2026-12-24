@@ -376,6 +376,54 @@ fn try_install(sid: &str) -> Result<(), String> {
     result
 }
 
+/// Uses the emergency kit while Windows runs: with it, the account's SID.
+pub const USE_KIT_ARG: &str = "--use-emergency-kit";
+/// The exit code of [`use_kit`] when something could not go back.
+const KIT_PARTLY_EXIT: i32 = 3;
+
+/// The elevated part of the installer's "use the emergency kit": puts the
+/// system changes back as they were before the app, for the account `sid`.
+/// Exit code 0 when all of them did, 3 when some stay in the kit.
+pub fn use_kit(sid: &str) -> i32 {
+    if !crate::resident::is_elevated() || !valid_sid(sid) {
+        return 1;
+    }
+    let dir = crate::recovery::kit_dir();
+    let errors = crate::admin_tweaks::AdminTweaks::new(sid, dir.clone()).restore_everything();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    let line = serde_json::json!({
+        "unix_ms": now,
+        "kind": "kit_used",
+        "what": sid,
+        "ok": errors.is_empty(),
+        "err": errors.join("; "),
+    });
+    let _ = crate::recovery::append_admin_log(&dir, &line.to_string());
+    if errors.is_empty() {
+        0
+    } else {
+        KIT_PARTLY_EXIT
+    }
+}
+
+/// Asks Windows for the administrator and runs [`use_kit`]. Ok(Some(true)):
+/// everything went back; Ok(Some(false)): something stays in the kit;
+/// Ok(None): the user said no. Blocks like [`run_elevated`].
+pub fn run_elevated_kit(sid: &str) -> Result<Option<bool>, String> {
+    match run_elevated_with(&format!("{USE_KIT_ARG} {sid}"), false) {
+        Ok(true) => Ok(Some(true)),
+        Ok(false) => Ok(None),
+        Err(error) if error == exit_text(KIT_PARTLY_EXIT as u32) => Ok(Some(false)),
+        Err(error) => Err(error),
+    }
+}
+
+fn exit_text(code: u32) -> String {
+    format!("exit code {code}")
+}
+
 /// The elevated part of turning it off: removes the task and the copy, and
 /// with `with_kit` (the uninstaller's choice) the emergency kit. Exit code 0
 /// when all of it is gone, 2 when only the kit is left.
@@ -558,7 +606,7 @@ fn run_elevated_with(parameters: &str, install: bool) -> Result<bool, String> {
             } else if !install && code == KIT_LEFT_EXIT as u32 {
                 Err("the emergency kit could not be deleted".into())
             } else {
-                Err(format!("exit code {code}"))
+                Err(exit_text(code))
             };
         }
         if since.elapsed() > std::time::Duration::from_secs(60) {

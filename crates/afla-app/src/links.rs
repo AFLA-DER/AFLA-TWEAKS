@@ -20,8 +20,6 @@ pub const GITHUB: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS")
 /// (only with automatic updates on).
 pub const RELEASES_API: Option<&str> =
     Some("https://api.github.com/repos/AFLA-DER/AFLA-TWEAKS/releases/latest");
-/// The GPL-3.0 text of the project (the LICENSE file), opened from the installer.
-pub const LICENSE: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS/blob/main/LICENSE");
 /// Microsoft's guide to making an account an administrator, from the notice
 /// shown when Pro mode can't start on a standard account (PRD §6.1).
 pub const ACCOUNT_TYPE: Option<&str> = Some(
@@ -63,17 +61,9 @@ mod tests {
 
     #[test]
     fn links_are_secure_addresses() {
-        for link in [
-            DONATE,
-            DISCORD,
-            WEBSITE,
-            GITHUB,
-            RELEASES_API,
-            LICENSE,
-            ACCOUNT_TYPE,
-        ]
-        .into_iter()
-        .flatten()
+        for link in [DONATE, DISCORD, WEBSITE, GITHUB, RELEASES_API, ACCOUNT_TYPE]
+            .into_iter()
+            .flatten()
         {
             assert!(
                 link.starts_with("https://"),

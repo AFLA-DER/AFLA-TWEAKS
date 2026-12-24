@@ -4,10 +4,12 @@
 mod app;
 mod assets;
 mod backup_page;
+mod card_page;
 mod cleanup_page;
 mod cleanup_plan;
 mod core_temps;
 mod desktop_link;
+mod details;
 mod diagnostics_page;
 mod downloads;
 mod downloads_page;
@@ -26,6 +28,7 @@ mod motion;
 mod network_page;
 mod notifications;
 mod optimize_page;
+mod page_options;
 mod pages;
 mod personalize_page;
 mod power_page;
@@ -52,6 +55,7 @@ mod switch;
 mod system_backup;
 mod tasks_page;
 mod theme;
+mod transfer;
 mod tray_menu;
 mod tray_requests;
 mod uninstall_open;
@@ -83,16 +87,18 @@ use crate::pages::Page;
 use crate::tray_requests::Ask;
 
 /// Brand fonts, embedded so the app looks the same on every PC (SIL Open Font License).
+const FONTS: [&[u8]; 7] = [
+    include_bytes!("../../../assets/fonts/Archivo-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/Archivo-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/Archivo-SemiBold.ttf"),
+    include_bytes!("../../../assets/fonts/Archivo-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/Archivo-ExtraBold.ttf"),
+    include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf"),
+    include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
+];
+
 fn load_fonts(cx: &mut App) {
-    let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/Archivo-Regular.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/Archivo-Medium.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/Archivo-SemiBold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/Archivo-Bold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/Archivo-ExtraBold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf").as_slice()),
-    ];
+    let fonts = FONTS.map(Cow::Borrowed).to_vec();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("Could not load the brand fonts: {error}");
     }
@@ -847,6 +853,14 @@ fn main() {
         let sid = all_args.get(at + 1).map_or("", String::as_str);
         std::process::exit(protected::install(sid));
     }
+    // The installer's "use the emergency kit", elevated.
+    if let Some(at) = all_args
+        .iter()
+        .position(|arg| arg == protected::USE_KIT_ARG)
+    {
+        let sid = all_args.get(at + 1).map_or("", String::as_str);
+        std::process::exit(protected::use_kit(sid));
+    }
     if all_args.iter().any(|arg| arg == protected::REMOVE_ARG) {
         let with_kit = all_args.iter().any(|arg| arg == protected::WITH_KIT_ARG);
         std::process::exit(protected::remove(with_kit));
@@ -918,7 +932,11 @@ fn main() {
     if installer.is_none() && by_hand && open_through_resident() {
         return;
     }
-    only_copy();
+    // Not for the installer: the app it starts while its last animation still
+    // plays would find the place taken.
+    if installer.is_none() {
+        only_copy();
+    }
     // The full Lucide icon set used by the sidebar and pages, plus the brand icons.
     gpui_kit::application()
         .with_assets(assets::AppAssets)

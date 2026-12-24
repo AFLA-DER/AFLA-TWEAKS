@@ -220,6 +220,8 @@ pub struct Network {
     pub services: [&'static str; 5],
     /// What a service does, in the order of `DnsTrait`.
     pub traits: [&'static str; 4],
+    /// Its name beside the icon, in the same order.
+    pub trait_names: [&'static str; 4],
     pub ask_text: &'static str,
     pub ask_automatic_text: &'static str,
     pub ask_yes: &'static str,
@@ -747,6 +749,7 @@ static IT: Tools = Tools {
             "Privacy: dichiara di non conservare il tuo indirizzo IP completo",
             "Va bene per i giochi: di norma non blocca nessun sito, quindi giochi e launcher si collegano. Il ping in partita non cambia",
         ],
+        trait_names: ["Senza pubblicità", "Sicurezza", "Privacy", "Giochi"],
         ask_text: "Il DNS cambia solo per la connessione in uso. Da quel momento questo servizio vede i nomi dei siti che apri, al posto di quello di adesso. Sulle reti di aziende, scuole e hotel alcuni siti interni o la pagina di accesso possono non aprirsi: in quel caso torna all'automatico. I DNS di adesso restano salvati e li rimetti da questa pagina.",
         ask_automatic_text: "La connessione in uso userà il DNS che le dà il router, di solito quello del tuo operatore. I DNS di adesso restano salvati e li rimetti da questa pagina.",
         ask_yes: "Cambia DNS",
@@ -1285,6 +1288,7 @@ static EN: Tools = Tools {
             "Privacy: states it doesn't keep your full IP address",
             "Fine for games: it normally blocks no site, so games and launchers connect. The ping in a match doesn't change",
         ],
+        trait_names: ["No ads", "Security", "Privacy", "Games"],
         ask_text: "The DNS changes only for the connection in use. From then on this service sees the names of the sites you open, in place of the current one. On company, school and hotel networks some internal sites or the sign-in page may not open: in that case go back to automatic. The current DNS servers stay saved and you put them back from this page.",
         ask_automatic_text: "The connection in use will use the DNS its router gives, usually your provider's. The current DNS servers stay saved and you put them back from this page.",
         ask_yes: "Change DNS",

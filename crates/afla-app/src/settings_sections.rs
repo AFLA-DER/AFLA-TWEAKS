@@ -4,7 +4,6 @@
 use afla_core::look::Rgb;
 use afla_core::settings::{
     Accent, LOG_DAYS, NotifyOptions, REFRESH_INTERVALS_MS, Settings, StartPage, TemperatureUnit,
-    UiMode, ViewLayout,
 };
 use afla_system::core_temps::Missing;
 use gpui_kit::assets::IconName;
@@ -88,7 +87,7 @@ impl SettingsState {
 }
 
 /// Whether the window may close now; otherwise it asks, with the job still
-/// running (Settings › Startup).
+/// running (Settings › General).
 pub fn may_close(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
     let busy = crate::downloads::active_count(cx) > 0
         || app.cleanup.cleaning()
@@ -555,24 +554,6 @@ pub fn monitoring(
 pub fn data(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let at = s.language as usize;
     let p = ui.p;
-    let export = button(
-        "settings-export",
-        tr.export_file,
-        Some(IconName::Upload),
-        ButtonKind::Secondary,
-        |_, _, cx| settings_store::export_to_file(cx),
-        ui,
-        cx,
-    );
-    let import = button(
-        "settings-import",
-        tr.import_file,
-        Some(IconName::Download),
-        ButtonKind::Secondary,
-        |_, _, cx| settings_store::import_from_file(cx),
-        ui,
-        cx,
-    );
     let days = segmented(
         "log-days",
         LOG_DAYS
@@ -615,59 +596,9 @@ pub fn data(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) ->
         ui,
         cx,
     );
-    section(text::TAB_DATA[at], &p)
-        .child(row(
-            text::SAVE_ALL[at],
-            text::SAVE_ALL_TEXT[at],
-            h_flex().flex_wrap().gap_2().child(export).child(import),
-            &p,
-        ))
+    section(crate::i18n::transfer::APP_DATA[at], &p)
         .child(row(text::LOG_KEEP[at], text::LOG_KEEP_TEXT[at], days, &p))
         .child(row(tr.reset, text::RESET_TEXT[at], reset, &p))
         .child(row(text::DELETE[at], text::DELETE_TEXT[at], delete, &p))
         .child(notice_banner(notice(cx), &p))
-}
-
-/// How the Optimization page looks, and the file with what is on.
-pub fn optimizations(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 2] {
-    let at = s.language as usize;
-    let p = ui.p;
-    let layout = segmented(
-        "optimize-layout-setting",
-        [ViewLayout::List, ViewLayout::Grid, ViewLayout::Tiles]
-            .into_iter()
-            .zip(text::LAYOUTS)
-            .map(|(layout, name)| (layout, name[at].into()))
-            .collect(),
-        s.optimize_layout,
-        ui,
-        cx,
-        |layout, cx| settings_store::update(cx, |s| s.optimize_layout = layout),
-    );
-    let names = switch(
-        "optimize-labels-setting",
-        s.optimize.labels(s.mode),
-        |_, _, cx| {
-            settings_store::update(cx, |s| match s.mode {
-                UiMode::Base => s.optimize.labels_base = !s.optimize.labels_base,
-                UiMode::Pro => s.optimize.labels_pro = !s.optimize.labels_pro,
-            })
-        },
-        ui,
-        cx,
-    );
-    let file = h_flex()
-        .flex_wrap()
-        .gap_3()
-        .child(crate::optimize_page::export_button(ui, at, cx))
-        .child(crate::optimize_page::import_button(ui, at, cx));
-    [
-        section(text::TAB_OPTIMIZE[at], &p)
-            .child(row(text::LAYOUT[at], text::LAYOUT_TEXT[at], layout, &p))
-            .child(row(tr.opt_labels, "", names, &p)),
-        section(text::TWEAK_FILE[at], &p)
-            .child(body_text(text::TWEAK_FILE_TEXT[at], &p))
-            .child(file)
-            .child(notice_banner(notice(cx), &p)),
-    ]
 }

@@ -504,6 +504,10 @@ fn language_step(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
                     settings_store::update(cx, |s| s.language = language)
                 }))
                 .items_center()
+                .child(crate::widgets::flag(
+                    crate::assets::flag_path(language),
+                    28.,
+                ))
                 .child(div().text_lg().font_weight(FontWeight::BOLD).child(name))
                 .child(div().text_xs().text_color(p.muted).child(other));
             div()

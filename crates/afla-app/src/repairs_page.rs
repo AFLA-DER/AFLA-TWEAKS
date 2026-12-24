@@ -243,13 +243,39 @@ fn row(app: &AflaApp, repair: Repair, ui: &Ui, s: Settings, cx: &mut Context<Afl
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(text.title))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(crate::details::title(
+                            text.title,
+                            move |_| Some(detail(text, s)),
+                            &p,
+                        )),
+                )
                 .child(body_text(s.explain.pick(text.what), &p))
                 .children(
                     status.map(|(text, color)| div().text_sm().text_color(color).child(text)),
                 ),
         )
         .child(actions)
+}
+
+/// Everything about a repair, opened from its name: two of its explanations,
+/// the technical one in Pro.
+fn detail(text: &'static crate::i18n::tools::RepairText, s: Settings) -> crate::details::Detail {
+    let from = usize::from(s.mode == UiMode::Pro);
+    let know = crate::i18n::details::KNOW[s.language as usize];
+    crate::details::Detail {
+        title: text.title.into(),
+        short: text.what[from].into(),
+        more: text.what[from + 1].into(),
+        facts: text
+            .warning
+            .map(|warning| (IconName::Info, know, warning.into()))
+            .into_iter()
+            .collect(),
+        writes: None,
+    }
 }
 
 /// What a repair takes away, before it starts.

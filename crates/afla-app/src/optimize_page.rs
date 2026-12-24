@@ -2815,22 +2815,7 @@ fn import(at: usize, cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |app, cx| {
             let tr = crate::i18n::tr(cx);
             let refused = match read_list(&path) {
-                Ok(Ok(list)) => {
-                    let pro = settings_store::settings(cx).mode == UiMode::Pro;
-                    let plan = ImportPlan::new(
-                        &list,
-                        pro,
-                        afla_system::tweaks::is_applied,
-                        afla_system::tweaks::on_this_pc,
-                    );
-                    if !plan.apply.is_empty() || !plan.pro.is_empty() {
-                        app.optimize.import = Some(plan);
-                        cx.notify();
-                        return;
-                    }
-                    settings_store::set_notice(cx, texts::TWEAK_ALL_ON[at], true);
-                    return;
-                }
+                Ok(Ok(list)) => return offer_import(app, &list, cx),
                 Ok(Err(BackupError::TooNew)) => tr.backup_too_new.to_string(),
                 Ok(Err(BackupError::NotABackup)) => texts::TWEAK_NOT_A_LIST[at].to_string(),
                 Err(error) => error.to_string(),
@@ -2842,19 +2827,28 @@ fn import(at: usize, cx: &mut Context<AflaApp>) {
 }
 
 fn read_list(path: &std::path::Path) -> std::io::Result<Result<TweakList, BackupError>> {
-    use std::io::Read as _;
-    // One byte more than allowed: a bigger file is not one of these lists,
-    // and is never read whole.
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(tweak_file::MAX_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > tweak_file::MAX_BYTES {
-        return Ok(Err(BackupError::NotABackup));
-    }
-    Ok(String::from_utf8(bytes)
-        .map_err(|_| BackupError::NotABackup)
+    Ok(settings_store::read_capped(path, tweak_file::MAX_BYTES)?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or(BackupError::NotABackup)
         .and_then(|text| tweak_file::from_json(&text)))
+}
+
+/// Shows what a list would turn on, for a yes; says so when all of it is on.
+pub fn offer_import(app: &mut AflaApp, list: &TweakList, cx: &mut Context<AflaApp>) {
+    let pro = settings_store::settings(cx).mode == UiMode::Pro;
+    let plan = ImportPlan::new(
+        list,
+        pro,
+        afla_system::tweaks::is_applied,
+        afla_system::tweaks::on_this_pc,
+    );
+    if plan.apply.is_empty() && plan.pro.is_empty() {
+        let at = crate::i18n::at(cx);
+        settings_store::set_notice(cx, texts::TWEAK_ALL_ON[at], true);
+        return;
+    }
+    app.optimize.import = Some(plan);
+    cx.notify();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3045,39 +3039,11 @@ fn detail_dialog(
             p.green_text,
         ));
     }
-    let facts = div()
-        .grid()
-        .grid_cols(2)
-        .gap(size_px(8.))
-        .children(facts.into_iter().map(|(name, value, icon, color)| {
-            h_flex()
-                .gap_3()
-                .items_center()
-                .px(size_px(14.))
-                .py(size_px(12.))
-                .rounded(px(R_TILE))
-                .bg(p.background)
-                .border_1()
-                .border_color(p.border)
-                .child(Icon::new(icon).size(size_px(17.)).text_color(color))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .gap(size_px(2.))
-                        .child(
-                            div()
-                                .text_size(text_px(11.))
-                                .text_color(p.muted)
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .text_size(text_px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(value),
-                        ),
-                )
-        }));
+    let facts = div().grid().grid_cols(2).gap(size_px(8.)).children(
+        facts
+            .into_iter()
+            .map(|(name, value, icon, color)| crate::details::fact(icon, color, name, value, &p)),
+    );
 
     // Pro: what it writes in Windows, and how to copy it.
     let writes = shows_writes(s).then(|| writes_block(app, id, ui, tr, cx));
@@ -3105,26 +3071,8 @@ fn detail_dialog(
         )
         .child(saved);
 
-    let panel = v_flex()
-        .id("opt-detail")
-        .role(Role::Dialog)
-        .aria_label(title)
-        .w(size_px(if writes.is_some() { 660. } else { 520. }))
-        .max_w(relative(0.92))
-        .max_h(relative(0.9))
-        .overflow_y_scroll()
-        .occlude()
-        .p(size_px(26.))
-        .gap(size_px(20.))
-        .rounded(px(R_PANEL + 6.))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border_strong)
-        .shadow({
-            let mut shadow = p.card_shadow();
-            shadow.extend(p.glow(crate::theme::PANEL_GLOW));
-            shadow
-        })
+    let width = if writes.is_some() { 660. } else { 520. };
+    let panel = crate::details::panel("opt-detail", title, width, &p)
         .child(head)
         .child(
             div()

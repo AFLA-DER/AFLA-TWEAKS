@@ -11,7 +11,7 @@
 //! once with that preview theme, for screenshots.
 
 use afla_core::settings::{
-    ANIMATION_SPEEDS, Accent, AnimationLevel, FontChoice, ThemeChoice, ViewLayout,
+    ANIMATION_SPEEDS, Accent, AnimationLevel, FontChoice, Language, ThemeChoice, ViewLayout,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -22,7 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{AflaApp, dev_env, emblem, home_logo};
-use crate::assets::DISCORD_ICON;
+use crate::assets::{DISCORD_ICON, flag_path};
 use crate::i18n::settings::ACCENT;
 use crate::i18n::{Tr, tr};
 use crate::motion::{Motion, reveal};
@@ -32,11 +32,11 @@ use crate::theme::{Palette, contrast, scrollbar_thumb};
 use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, badge, body_text, button, card, choice_card,
-    eyebrow, feature_line, flash_card, floating_panel, glow, icon_badge, icon_button, id2,
+    eyebrow, feature_line, flag, flash_card, floating_panel, glow, icon_badge, icon_button, id2,
     layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with, notice_banner,
     page, page_header, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
-    segmented_with_counts, segmented_with_fonts, size_px, small_button, star_button, text_field,
-    text_px, usage_bar,
+    segmented_with_counts, segmented_with_flags, segmented_with_fonts, size_px, small_button,
+    star_button, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -58,6 +58,7 @@ pub struct Catalog {
     switches: [bool; 2],
     /// The live segmented control and layout choice.
     segment: ThemeChoice,
+    language: Language,
     /// The filter of the segmented control with counts.
     filter: afla_core::tweaks::TweakFilter,
     /// The live font picker.
@@ -306,6 +307,7 @@ impl Catalog {
             replay: 0,
             switches: [false, true],
             segment: ThemeChoice::Dark,
+            language: Language::It,
             filter: afla_core::tweaks::TweakFilter::All,
             font: FontChoice::ALL[0],
             layout: ViewLayout::List,
@@ -1330,16 +1332,19 @@ const ICONS: &[IconName] = &[
     IconName::House,
     IconName::Image,
     IconName::ImagePlus,
+    IconName::IdCard,
     IconName::Info,
     IconName::Keyboard,
     IconName::Languages,
     IconName::Layers,
     IconName::LayoutGrid,
+    IconName::LifeBuoy,
     IconName::List,
     IconName::ListChecks,
     IconName::ListClock,
     IconName::ListFilter,
     IconName::ListOrdered,
+    IconName::LoaderCircle,
     IconName::Lock,
     IconName::LockOpen,
     IconName::LogIn,
@@ -1377,6 +1382,7 @@ const ICONS: &[IconName] = &[
     IconName::Pause,
     IconName::Pencil,
     IconName::Phone,
+    IconName::PictureInPicture2,
     IconName::Pin,
     IconName::PinOff,
     IconName::Play,
@@ -1667,6 +1673,18 @@ fn components(
         ui,
         cx,
         on_font,
+    );
+    let on_language = on_catalog(cx, |c, language| c.language = language);
+    let flags = segmented_with_flags(
+        "catalog-flags",
+        vec![
+            (Language::It, "Italiano".into(), flag_path(Language::It)),
+            (Language::En, "English".into(), flag_path(Language::En)),
+        ],
+        c.language,
+        ui,
+        cx,
+        on_language,
     );
     // The Optimization page's filters: each option with its icon and count.
     let on_filter = on_catalog(cx, |c, filter| c.filter = filter);
@@ -2083,6 +2101,15 @@ fn components(
         .child(switches)
         .child(group("segmented", segment.into_any_element()))
         .child(group("segmented_with_fonts", fonts.into_any_element()))
+        .child(group(
+            "segmented_with_flags · flag",
+            h_flex()
+                .gap_4()
+                .items_center()
+                .child(flags)
+                .child(flag(flag_path(Language::It), 28.))
+                .into_any_element(),
+        ))
         .child(group("segmented_with_counts", counts.into_any_element()))
         .child(group("choice_card", choices.into_any_element()))
         .child(group("layout_choice", layout))

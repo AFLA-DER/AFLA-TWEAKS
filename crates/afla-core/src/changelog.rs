@@ -53,12 +53,12 @@ pub const RELEASES: &[Release] = &[
                 "App color red, green or your own, only among those that show well, and compact rows.",
             ),
             text(
-                "Impostazioni in diciassette parti, con notifiche, dati e ripristino, °C o °F e pagina all'apertura.",
-                "Settings in seventeen parts, with notifications, data and recovery, °C or °F and the page it opens with.",
+                "Impostazioni in nove parti: l'aspetto sta tutto insieme e le opzioni di una pagina stanno in quella pagina.",
+                "Settings in nine parts: the looks are all together and the options of a page are on that page.",
             ),
             text(
-                "Esporta e importa tutti i tweak attivi con un file.",
-                "Export and import every tweak that is on with a file.",
+                "Esporta e importa solo quello che scegli: aspetto, preferenze, profilo, tweak e altro.",
+                "Export and import only what you pick: looks, preferences, profile, tweaks and more.",
             ),
             text(
                 "Backup del sistema: punti di ripristino, copia dei driver e modifiche annullate una alla volta.",
@@ -73,8 +73,8 @@ pub const RELEASES: &[Release] = &[
                 "Programs › Startup explains each entry: what it is for, who signed it and what it weighs.",
             ),
             text(
-                "Personalizzazione cambia anche la barra delle applicazioni e il menu Start, con le anteprime.",
-                "Personalization also changes the taskbar and the Start menu, with previews.",
+                "Personalizzazione cambia anche la barra, il menu Start e la disposizione degli schermi, con anteprime in una finestra a parte.",
+                "Personalization also changes the taskbar, the Start menu and the arrangement of the screens, with previews in their own window.",
             ),
             text(
                 "Pulizia programmata ogni settimana o ogni mese, e cartelle da non toccare mai.",
@@ -87,6 +87,14 @@ pub const RELEASES: &[Release] = &[
             text(
                 "Temperatura di ogni core in Monitor live, con PawnIO, che si installa solo dopo un sì.",
                 "Temperature of each core in Live monitor, with PawnIO, installed only after a yes.",
+            ),
+            text(
+                "La tua card in fibra di carbonio: si inclina, riflette la luce e si trascina fuori dall'app.",
+                "Your carbon fiber card: it tilts, reflects the light and can be dragged out of the app.",
+            ),
+            text(
+                "Installer e disinstallazione ridisegnati, con il kit d'emergenza a portata di clic.",
+                "Installer and uninstaller redrawn, with the emergency kit a click away.",
             ),
             text(
                 "Collegamento sul desktop dall'installer, da Start e dalle Impostazioni.",

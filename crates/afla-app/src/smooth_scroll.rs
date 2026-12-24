@@ -1,4 +1,4 @@
-//! Smooth scrolling (Settings › Accessibility, on by default): a notch of the
+//! Smooth scrolling (Settings › Appearance, on by default): a notch of the
 //! mouse wheel glides the page instead of jumping, so text scrolled quickly
 //! stays readable (the user's request, 28/11/2026). The touchpad, which
 //! scrolls by pixels, is already smooth and is left alone.

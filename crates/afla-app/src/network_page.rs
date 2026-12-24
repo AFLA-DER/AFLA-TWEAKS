@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use afla_core::log::LogTag;
 use afla_core::network::{
-    Advice, DnsChoice, DnsTime, DnsTrait, Link, Medium, PUBLIC_DNS, Report, advice,
+    Advice, DnsChoice, DnsServer, DnsTime, DnsTrait, Link, Medium, PUBLIC_DNS, Report, advice,
     bufferbloat_grade, dns_in_use, dns_to_compare,
 };
 use afla_core::settings::{InternetUse, Settings, UiMode};
@@ -564,26 +564,64 @@ fn dns_rows(report: Option<&Report>, in_use: &[Ipv4Addr]) -> Vec<DnsTime> {
         .collect()
 }
 
-/// What a DNS service does, as an icon that explains itself under the mouse.
-fn trait_icon(
-    row: usize,
-    one: DnsTrait,
-    about: &'static str,
-    p: &Palette,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let (icon, color) = match one {
+fn trait_look(one: DnsTrait, p: &Palette) -> (IconName, Hsla) {
+    match one {
         DnsTrait::Ads => (IconName::Ban, p.danger),
         DnsTrait::Security => (IconName::ShieldCheck, p.green),
         DnsTrait::Privacy => (IconName::Lock, p.series.memory),
-        DnsTrait::Games => (IconName::Gamepad2, p.series.network),
-    };
-    div()
+        // Yellow, the user's choice of 24/12/2026.
+        DnsTrait::Games => (IconName::Gamepad2, p.series.disk),
+    }
+}
+
+/// What a DNS service does: an icon with its name, like the ones of a tweak,
+/// that says more under the mouse.
+fn trait_icon(
+    row: usize,
+    one: DnsTrait,
+    (name, about): (&'static str, &'static str),
+    p: &Palette,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let (icon, color) = trait_look(one, p);
+    h_flex()
         .id(ElementId::Name(format!("network-dns-{row}-{one:?}").into()))
         .role(Role::Image)
         .aria_label(about)
-        .child(Icon::new(icon).size(size_px(15.)).text_color(color))
+        .gap(size_px(5.))
+        .items_center()
+        .child(
+            Icon::new(icon)
+                .size(size_px(14.))
+                .flex_shrink_0()
+                .text_color(color),
+        )
+        .child(div().text_xs().text_color(p.muted).child(name))
         .safe_tooltip(cx, move |window, cx| Tooltip::new(about).build(window, cx))
+}
+
+/// Everything about a public DNS service.
+fn dns_detail(
+    server: &DnsServer,
+    texts: &'static crate::i18n::tools::Network,
+    p: &Palette,
+) -> Option<crate::details::Detail> {
+    let place = PUBLIC_DNS.iter().position(|one| one == server)?;
+    Some(crate::details::Detail {
+        title: server.name.into(),
+        short: texts.services[place].into(),
+        more: texts.ask_text.into(),
+        facts: server
+            .traits
+            .iter()
+            .map(|&one| {
+                let icon = trait_look(one, p).0;
+                let index = one as usize;
+                (icon, texts.trait_names[index], texts.traits[index].into())
+            })
+            .collect(),
+        writes: None,
+    })
 }
 
 fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
@@ -673,20 +711,30 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                 .border_color(p.border)
                 .child(
                     v_flex()
-                        .w(size_px(150.))
+                        .w(size_px(260.))
                         .flex_shrink_0()
-                        .child(
+                        .gap(size_px(3.))
+                        .child(match known {
+                            Some(server) => crate::details::title(
+                                server.name,
+                                move |_| dns_detail(server, texts, &p),
+                                &p,
+                            )
+                            .into_any_element(),
+                            None => dns.name().unwrap_or(texts.local_dns).into_any_element(),
+                        })
+                        .child(div().text_xs().text_color(p.dim).child(address))
+                        .children(known.map(|server| {
                             h_flex()
-                                .gap(size_px(7.))
-                                .items_center()
-                                .child(dns.name().unwrap_or(texts.local_dns))
-                                .children(known.into_iter().flat_map(|server| {
-                                    server.traits.iter().map(|&one| {
-                                        trait_icon(at, one, texts.traits[one as usize], &p, cx)
-                                    })
-                                })),
-                        )
-                        .child(div().text_xs().text_color(p.dim).child(address)),
+                                .flex_wrap()
+                                .gap_x(size_px(12.))
+                                .gap_y(size_px(3.))
+                                .children(server.traits.iter().map(|&one| {
+                                    let index = one as usize;
+                                    let words = (texts.trait_names[index], texts.traits[index]);
+                                    trait_icon(at, one, words, &p, cx)
+                                }))
+                        })),
                 )
                 .child(div().flex_1().when(report.is_some(), |bar| {
                     bar.child(usage_bar(

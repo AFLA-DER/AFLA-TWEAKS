@@ -330,7 +330,7 @@ impl AflaApp {
 
     /// On the home page its own widgets show the notifications and the
     /// downloads, so the title bar leaves out those buttons, as it does the
-    /// search box. A widget turned off in Settings › Home keeps its button.
+    /// search box. A widget turned off in Home › Options keeps its button.
     pub(super) fn shown_on_home(&self, item: TitleItem, s: Settings) -> bool {
         // The design catalog covers the home page and its widgets.
         self.page == Page::Dashboard
@@ -1082,6 +1082,15 @@ impl AflaApp {
             cx,
             |this, _, cx| this.navigate(Page::Backup, cx),
         );
+        let card = self.menu_row(
+            "profile-menu-card",
+            IconName::IdCard,
+            Page::Card.info(s.language, s.mode).title.into(),
+            None,
+            ui,
+            cx,
+            |this, _, cx| this.navigate(Page::Card, cx),
+        );
         // Buttons hidden from the title bar are still one click away here.
         // The update notice only while there is an update.
         let has_update = crate::updates::offered(cx).is_some();
@@ -1290,6 +1299,7 @@ impl AflaApp {
                     .border_t_1()
                     .border_color(p.border)
                     .child(edit)
+                    .child(card)
                     .child(backup)
                     .child(downloads)
                     .children(hidden),
@@ -1462,6 +1472,8 @@ impl AflaApp {
         cx.stop_active_drag(window);
         let picture = picture.filter(|_| {
             !self.legal_pending
+                // The user's own card on its way out.
+                && !self.card.dragging
                 && matches!(
                     self.welcome,
                     None | Some(super::welcome::WelcomeStep::Profile)

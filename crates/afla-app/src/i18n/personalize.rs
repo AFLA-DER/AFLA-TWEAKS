@@ -55,6 +55,58 @@ pub const LIVE: Both = [
     "Con un programma di sfondi animati aperto, lo sfondo che vedi è il suo.",
     "With a live wallpaper program open, the background you see is its own.",
 ];
+pub const SCREENS: Both = ["Disposizione degli schermi", "Arrangement of the screens"];
+pub const SCREENS_TEXT: Both = [
+    "Trascina uno schermo per spostarlo accanto a un altro. L'angolo rosso cambia la risoluzione. Windows cambia solo quando premi Applica.",
+    "Drag a screen to move it beside another. The red corner changes the resolution. Windows changes only when you press Apply.",
+];
+pub const SCREEN_SIZE: Both = ["Risoluzione", "Resolution"];
+pub const SCREEN_TURN: Both = ["Orientamento", "Orientation"];
+/// In the order of `Turn::ALL`.
+pub const TURNS: [Both; 4] = [
+    ["Orizzontale", "Landscape"],
+    ["Verticale", "Portrait"],
+    ["Orizzontale capovolto", "Landscape, flipped"],
+    ["Verticale capovolto", "Portrait, flipped"],
+];
+pub const SCREENS_APPLY_TEXT: Both = [
+    "Dopo Applica hai 15 secondi per confermare, altrimenti torna tutto com'era.",
+    "After Apply you have 15 seconds to confirm, otherwise everything goes back.",
+];
+pub const SCREENS_ASK: Both = ["Vedi tutto bene?", "Does everything look right?"];
+/// "{seconds}" counts down.
+pub const SCREENS_ASK_TEXT: Both = [
+    "Se non confermi, tra {seconds} secondi gli schermi tornano com'erano.",
+    "Unless you confirm, in {seconds} seconds the screens go back as they were.",
+];
+pub const SCREENS_KEEP: Both = ["Tieni così", "Keep it"];
+pub const SCREENS_UNDO: Both = ["Torna com'era", "Go back"];
+pub const SCREENS_KEPT: Both = [
+    "Nuova disposizione degli schermi salvata",
+    "New arrangement of the screens saved",
+];
+pub const SCREENS_BACK: Both = [
+    "Gli schermi sono tornati com'erano",
+    "The screens are back as they were",
+];
+pub const SCREENS_LATE: Both = [
+    "Nessuna conferma: gli schermi sono tornati com'erano",
+    "No confirmation: the screens are back as they were",
+];
+/// "{code}" is Windows' answer.
+pub const SCREENS_FAILED: Both = [
+    "Windows non accetta questa disposizione (codice {code}). Non è cambiato nulla.",
+    "Windows doesn't accept this arrangement (code {code}). Nothing changed.",
+];
+pub const PREVIEW_LARGE: Both = ["Ingrandisci l'anteprima", "Enlarge the preview"];
+pub const PREVIEW_WINDOW: Both = [
+    "Apri l'anteprima in una finestra",
+    "Open the preview in a window",
+];
+pub const PREVIEW_BACK: Both = [
+    "Rimetti l'anteprima nell'app",
+    "Put the preview back in the app",
+];
 pub const PICTURE_DONE: Both = ["Sfondo cambiato", "Background changed"];
 
 pub const SELECTION: Both = ["Rettangolo di selezione", "Selection rectangle"];
@@ -185,10 +237,16 @@ pub fn choices(key: &str) -> &'static [Both] {
     }
 }
 
-/// The title of a switch and what it does (empty: the title says it all).
+/// The title of a switch and what it does.
 pub fn switch(key: &str) -> [Both; 2] {
     match key {
-        "dark_apps" => [["App scure", "Dark apps"], ["", ""]],
+        "dark_apps" => [
+            ["App scure", "Dark apps"],
+            [
+                "Sfondo scuro nelle finestre dei programmi che lo prevedono.",
+                "A dark background in the windows of programs that support it.",
+            ],
+        ],
         "dark_windows" => [
             ["Windows scuro", "Dark Windows"],
             [
@@ -196,7 +254,13 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "Taskbar, Start and notifications.",
             ],
         ],
-        "transparency" => [["Trasparenza", "Transparency"], ["", ""]],
+        "transparency" => [
+            ["Trasparenza", "Transparency"],
+            [
+                "Barra, Start e pannelli lasciano intravedere cosa c'è dietro.",
+                "The taskbar, Start and panels let what is behind show through.",
+            ],
+        ],
         "accent_taskbar" => [
             [
                 "Colore principale su Start e barra",
@@ -217,10 +281,25 @@ pub fn switch(key: &str) -> [Both; 2] {
         ],
         "task_view" => [
             ["Pulsante Visualizzazione attività", "Task view button"],
-            ["", ""],
+            [
+                "Accanto a Start: mostra tutte le finestre aperte e i desktop.",
+                "Next to Start: shows every open window and desktop.",
+            ],
         ],
-        "seconds" => [["Secondi nell'orologio", "Seconds in the clock"], ["", ""]],
-        "taskbar_search" => [["Ricerca nella barra", "Search on the taskbar"], ["", ""]],
+        "seconds" => [
+            ["Secondi nell'orologio", "Seconds in the clock"],
+            [
+                "L'orologio della barra mostra anche i secondi.",
+                "The taskbar's clock shows the seconds too.",
+            ],
+        ],
+        "taskbar_search" => [
+            ["Ricerca nella barra", "Search on the taskbar"],
+            [
+                "Come si presenta la ricerca di Windows accanto a Start.",
+                "How Windows' search looks next to Start.",
+            ],
+        ],
         "taskbar_buttons" => [
             [
                 "Unisci i pulsanti dello stesso programma",
@@ -243,14 +322,20 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "Con più barre, i pulsanti stanno su",
                 "With more taskbars, buttons are on",
             ],
-            ["", ""],
+            [
+                "Su quale barra compare ogni finestra aperta.",
+                "The taskbar on which each open window shows.",
+            ],
         ],
         "taskbar_other_buttons" => [
             [
                 "Unisci i pulsanti sugli altri schermi",
                 "Combine buttons on the other screens",
             ],
-            ["", ""],
+            [
+                "Come sopra, ma per le barre degli schermi secondari.",
+                "As above, but for the taskbars of the other screens.",
+            ],
         ],
         "start_layout" => [
             ["Spazio nel menu Start", "Space in the Start menu"],
@@ -298,7 +383,10 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "App installate da poco in Start",
                 "Recently added apps in Start",
             ],
-            ["", ""],
+            [
+                "I programmi installati da poco compaiono in evidenza.",
+                "Programs installed recently are shown first.",
+            ],
         ],
         "start_recent_files" => [
             ["File recenti", "Recent files"],
@@ -314,7 +402,13 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "For example .exe and .pdf: dangerous files are easier to spot.",
             ],
         ],
-        "hidden_files" => [["Mostra i file nascosti", "Show hidden files"], ["", ""]],
+        "hidden_files" => [
+            ["Mostra i file nascosti", "Show hidden files"],
+            [
+                "Cartelle come AppData, che Windows di solito non mostra.",
+                "Folders like AppData, which Windows usually doesn't show.",
+            ],
+        ],
         "system_files" => [
             [
                 "Mostra i file protetti di sistema",
@@ -330,7 +424,10 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "Caselle per selezionare i file",
                 "Check boxes to select files",
             ],
-            ["", ""],
+            [
+                "Una casella accanto a ogni file: ne scegli più di uno senza tastiera.",
+                "A box next to each file: pick several without the keyboard.",
+            ],
         ],
         "compact" => [
             ["Righe più vicine", "Rows closer together"],
@@ -362,107 +459,158 @@ pub fn switch(key: &str) -> [Both; 2] {
                 "Animazioni di controlli ed elementi nelle finestre",
                 "Animate controls and elements inside windows",
             ],
-            ["", ""],
+            [
+                "Pulsanti ed elenchi cambiano con un breve movimento.",
+                "Buttons and lists change with a short movement.",
+            ],
         ],
         "minimize" => [
             [
                 "Animazione delle finestre ridotte a icona e ingrandite",
                 "Animate windows when minimizing and maximizing",
             ],
-            ["", ""],
+            [
+                "Le finestre si muovono quando le riduci o le ingrandisci.",
+                "Windows move when you minimize or maximize them.",
+            ],
         ],
         "taskbar" => [
             [
                 "Animazioni della barra delle applicazioni",
                 "Animations in the taskbar",
             ],
-            ["", ""],
+            [
+                "I pulsanti della barra si muovono quando apri e chiudi.",
+                "The taskbar's buttons move when you open and close things.",
+            ],
         ],
         "peek" => [
             ["Anteprima del desktop (Peek)", "Desktop preview (Peek)"],
-            ["", ""],
+            [
+                "Il mouse nell'angolo in basso a destra mostra il desktop.",
+                "The mouse in the bottom right corner shows the desktop.",
+            ],
         ],
         "menus" => [
             ["Dissolvenza o scorrimento dei menu", "Fade or slide menus"],
-            ["", ""],
+            [
+                "I menu classici compaiono piano invece che di colpo.",
+                "Classic menus appear gradually instead of at once.",
+            ],
         ],
         "tooltips" => [
             [
                 "Dissolvenza o scorrimento dei suggerimenti",
                 "Fade or slide tooltips",
             ],
-            ["", ""],
+            [
+                "I riquadri con le spiegazioni compaiono piano.",
+                "The boxes with explanations appear gradually.",
+            ],
         ],
         "selection_fade" => [
             [
                 "Dissolvenza della voce di menu dopo il clic",
                 "Fade out menu items after clicking",
             ],
-            ["", ""],
+            [
+                "La voce scelta sfuma mentre il menu si chiude.",
+                "The chosen item fades while the menu closes.",
+            ],
         ],
         "saved_previews" => [
             [
                 "Salva le anteprime della barra delle applicazioni",
                 "Save taskbar thumbnail previews",
             ],
-            ["", ""],
+            [
+                "Windows conserva le miniature delle finestre anche dopo.",
+                "Windows keeps the small pictures of windows for later.",
+            ],
         ],
         "pointer_shadow" => [
             [
                 "Ombra sotto il puntatore del mouse",
                 "Shadow under the mouse pointer",
             ],
-            ["", ""],
+            [
+                "Una piccola ombra che stacca la freccia dallo sfondo.",
+                "A small shadow that lifts the arrow off the background.",
+            ],
         ],
         "window_shadows" => [
             ["Ombra sotto le finestre", "Shadows under windows"],
-            ["", ""],
+            [
+                "Un'ombra attorno a finestre e menu li separa da ciò che è dietro.",
+                "A shadow around windows and menus sets them apart from what is behind.",
+            ],
         ],
         "thumbnails" => [
             ["Anteprime anziché icone", "Thumbnails instead of icons"],
-            ["", ""],
+            [
+                "Foto e video mostrano il loro contenuto nelle cartelle.",
+                "Photos and videos show their content in folders.",
+            ],
         ],
         "translucent_selection" => [
             [
                 "Rettangolo di selezione semitrasparente",
                 "Translucent selection rectangle",
             ],
-            ["", ""],
+            [
+                "Il riquadro che disegni col mouse lascia vedere cosa c'è sotto.",
+                "The box you draw with the mouse lets what is below show through.",
+            ],
         ],
         "dragging" => [
             [
                 "Contenuto della finestra mentre la trascini",
                 "Window contents while dragging",
             ],
-            ["", ""],
+            [
+                "Vedi la finestra intera mentre la sposti, non solo il bordo.",
+                "You see the whole window while you move it, not just its edge.",
+            ],
         ],
         "combo_boxes" => [
             [
                 "Scorrimento delle caselle combinate",
                 "Slide open combo boxes",
             ],
-            ["", ""],
+            [
+                "Gli elenchi a discesa si aprono scorrendo.",
+                "Drop-down lists slide open.",
+            ],
         ],
         "font_smoothing" => [
             [
                 "Caratteri dello schermo smussati",
                 "Smooth edges of screen fonts",
             ],
-            ["", ""],
+            [
+                "I bordi delle lettere sono morbidi invece che a gradini.",
+                "The edges of letters are smooth instead of stepped.",
+            ],
         ],
         "list_boxes" => [
             [
                 "Scorrimento uniforme delle caselle di riepilogo",
                 "Smooth-scroll list boxes",
             ],
-            ["", ""],
+            [
+                "Gli elenchi classici scorrono in modo continuo.",
+                "Classic lists scroll smoothly.",
+            ],
         ],
         "label_shadows" => [
             [
                 "Ombra sotto i nomi delle icone del desktop",
                 "Shadows under desktop icon names",
             ],
-            ["", ""],
+            [
+                "I nomi delle icone si leggono anche su uno sfondo chiaro.",
+                "Icon names stay readable on a light background too.",
+            ],
         ],
         _ => [["", ""], ["", ""]],
     }
@@ -475,8 +623,9 @@ mod tests {
     #[test]
     fn every_switch_has_a_title() {
         for switch in afla_core::look::all() {
-            let [title, _] = super::switch(switch.key);
-            assert!(title.iter().all(|text| !text.is_empty()), "{}", switch.key);
+            for text in super::switch(switch.key).iter().flatten() {
+                assert!(!text.is_empty(), "{}", switch.key);
+            }
             if let Place::Number { values, .. } = switch.place {
                 assert_eq!(super::choices(switch.key).len(), values.len());
             }

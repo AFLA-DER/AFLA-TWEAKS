@@ -163,7 +163,17 @@ pub fn render(
             monitor.cores.as_ref().map(|(_, last)| last.clone()),
         )
     };
-    let mut blocks = vec![page_header(info.title, text::SUBTITLE[at], &p).into_any_element()];
+    let mut blocks = vec![
+        crate::page_options::header(
+            info.title,
+            text::SUBTITLE[at],
+            crate::page_options::PageOptions::Monitor,
+            ui,
+            tr,
+            cx,
+        )
+        .into_any_element(),
+    ];
     if failed {
         blocks.push(
             card(&p)

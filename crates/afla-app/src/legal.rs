@@ -1,12 +1,13 @@
-//! The legal notice accepted in the app (PRD §6.10): when its text changes,
-//! the app shows it again and asks to accept it before anything else.
+//! The legal texts (PRD §6.10): the terms of use, the legal notice and the
+//! license, read and accepted in the installer; when they change, the app
+//! shows them again and asks to accept them before anything else.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::{AflaApp, dev_env, dev_start_page};
-use crate::i18n::Tr;
+use crate::i18n::{Both, Tr, installer as inst, legal as texts};
 use crate::installer::LEGAL_VERSION;
 use crate::settings_store;
 use crate::widgets::*;
@@ -49,8 +50,183 @@ fn accepted_version(text: Option<&str>) -> u32 {
     .unwrap_or(0)
 }
 
-/// The notice over the whole app. It does not close by itself: a click outside
-/// or Esc does nothing, and no button answers Enter, so it is read and chosen.
+/// The three texts, in the order they are read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Doc {
+    #[default]
+    Terms,
+    Notice,
+    License,
+}
+
+impl Doc {
+    const ALL: [Doc; 3] = [Doc::Terms, Doc::Notice, Doc::License];
+
+    fn title(self) -> Both {
+        match self {
+            Doc::Terms => texts::TERMS_TITLE,
+            Doc::Notice => texts::NOTICE_TITLE,
+            Doc::License => texts::LICENSE_TITLE,
+        }
+    }
+}
+
+/// Which text is open, and which ones were: all three before "I accept".
+#[derive(Default)]
+pub struct Docs {
+    open: Doc,
+    seen: [bool; 3],
+    scroll: ScrollHandle,
+}
+
+impl Docs {
+    pub fn show(&mut self, doc: Doc) {
+        // The one left was in front of the reader.
+        self.seen[self.open as usize] = true;
+        self.open = doc;
+        self.scroll.set_offset(Point::default());
+    }
+
+    /// The first text not opened yet, the open one aside.
+    pub fn next(&self) -> Option<Doc> {
+        Doc::ALL
+            .into_iter()
+            .find(|doc| *doc != self.open && !self.seen[*doc as usize])
+    }
+}
+
+/// Who shows the texts: the installer and the app.
+pub trait DocsHost: HoverHost {
+    fn docs_mut(&mut self) -> &mut Docs;
+}
+
+/// The texts with a tab each, as tall as the space given; only the text
+/// scrolls.
+pub fn docs_view<T: DocsHost>(
+    docs: &Docs,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let (p, at) = (ui.p, tr.at());
+    let host = cx.weak_entity();
+    let tabs = segmented(
+        "legal-tabs",
+        Doc::ALL
+            .map(|doc| (doc, doc.title()[at].into()))
+            .into_iter()
+            .collect(),
+        docs.open,
+        ui,
+        cx,
+        move |doc, cx| {
+            let _ = host.update(cx, |host, cx| {
+                host.docs_mut().show(doc);
+                cx.notify();
+            });
+        },
+    );
+    let clauses = |list: &'static [texts::Clause]| {
+        v_flex()
+            .gap_4()
+            .children(list.iter().enumerate().map(|(index, (title, text))| {
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{}. {}", index + 1, title[at])),
+                    )
+                    .child(body_text(text[at], &p).line_height(relative(1.5)))
+            }))
+    };
+    let text = match docs.open {
+        Doc::Terms => clauses(&texts::TERMS),
+        Doc::Notice => clauses(&texts::NOTICE),
+        Doc::License => v_flex()
+            .gap_4()
+            .child(body_text(texts::LICENSE_NOTE[at], &p).line_height(relative(1.5)))
+            .child(
+                div()
+                    .font_family("JetBrains Mono")
+                    .text_size(text_px(10.5))
+                    .line_height(relative(1.5))
+                    .text_color(p.muted)
+                    .child(texts::LICENSE_TEXT),
+            ),
+    };
+    v_flex()
+        .size_full()
+        .min_h_0()
+        .gap_3()
+        .child(h_flex().flex_shrink_0().child(tabs))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .rounded(px(R_INNER))
+                .border_1()
+                .border_color(p.border)
+                .bg(p.background)
+                .child(scroll_frame(
+                    "legal-text",
+                    div()
+                        .id("legal-text")
+                        .size_full()
+                        .p_4()
+                        .pr_6()
+                        .overflow_y_scroll()
+                        .track_scroll(&docs.scroll)
+                        .child(text),
+                    &docs.scroll,
+                )),
+        )
+        .into_any_element()
+}
+
+/// "Next" to the texts not opened yet, then "I accept", which only the last
+/// of them brings.
+pub fn docs_button<T: DocsHost>(
+    docs: &Docs,
+    ui: &Ui,
+    tr: &'static Tr,
+    accept: fn(&mut T, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let next = docs.next();
+    let (label, icon) = match next {
+        Some(_) => (inst::NEXT[tr.at()], IconName::ArrowRight),
+        None => (texts::DOCS_AGREE[tr.at()], IconName::Check),
+    };
+    button(
+        "legal-accept",
+        label,
+        Some(icon),
+        ButtonKind::Primary,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            match next {
+                Some(doc) => this.docs_mut().show(doc),
+                None => accept(this, cx),
+            }
+            cx.notify();
+        }),
+        ui,
+        cx,
+    )
+}
+
+/// What is left to do before accepting, or what accepting means.
+pub fn docs_hint(docs: &Docs, tr: &'static Tr) -> &'static str {
+    match docs.next() {
+        Some(_) => texts::DOCS_HINT[tr.at()],
+        None => texts::DOCS_ALL_READ[tr.at()],
+    }
+}
+
+/// The texts over the whole app. The dialog does not close by itself: a click
+/// outside or Esc does nothing, and no button answers Enter, so it is read
+/// and chosen.
 pub fn dialog(
     app: &AflaApp,
     ui: &Ui,
@@ -63,34 +239,45 @@ pub fn dialog(
     let p = ui.p;
     let panel = card(&p)
         .id("legal-notice")
-        .w(size_px(540.))
-        .max_w(relative(0.92))
-        .max_h(relative(0.86))
+        .w(size_px(680.))
+        .h(size_px(620.))
+        .max_w(relative(0.94))
+        .max_h(relative(0.9))
         .occlude()
         .gap_4()
         .child(
             h_flex()
                 .gap_3()
                 .items_center()
+                .flex_shrink_0()
                 .child(icon_badge(IconName::FileText, p.accent, 40., &p))
-                .child(section_title(tr.inst_legal_title)),
+                .child(section_title(texts::DOCS_TITLE[tr.at()])),
         )
-        .child(body_text(tr.legal_again, &p).text_color(p.text))
-        // The text scrolls; the buttons stay in view at any text size.
+        .child(
+            body_text(tr.legal_again, &p)
+                .text_color(p.text)
+                .flex_shrink_0(),
+        )
         .child(
             div()
-                .id("legal-notice-text")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .child(body_text(tr.inst_legal, &p)),
+                .child(docs_view(&app.docs, ui, tr, cx)),
         )
         .child(
             h_flex()
                 .flex_wrap()
                 .gap_2()
-                .justify_end()
+                .items_center()
                 .flex_shrink_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(p.dim)
+                        .child(docs_hint(&app.docs, tr)),
+                )
                 .child(button(
                     "legal-notice-quit",
                     tr.legal_quit,
@@ -100,17 +287,14 @@ pub fn dialog(
                     ui,
                     cx,
                 ))
-                .child(button(
-                    "legal-notice-accept",
-                    tr.terms_accept,
-                    Some(IconName::Check),
-                    ButtonKind::Primary,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        save_acceptance();
-                        this.legal_pending = false;
-                        cx.notify();
-                    }),
+                .child(docs_button(
+                    &app.docs,
                     ui,
+                    tr,
+                    |app: &mut AflaApp, _| {
+                        save_acceptance();
+                        app.legal_pending = false;
+                    },
                     cx,
                 )),
         );
@@ -123,7 +307,20 @@ pub fn dialog(
 
 #[cfg(test)]
 mod tests {
-    use super::accepted_version;
+    use super::{Doc, Docs, accepted_version};
+
+    #[test]
+    fn accepting_comes_after_every_text_was_open() {
+        let mut docs = Docs::default();
+        assert_eq!(docs.next(), Some(Doc::Notice));
+        docs.show(Doc::License);
+        // The one skipped is still to read.
+        assert_eq!(docs.next(), Some(Doc::Notice));
+        docs.show(Doc::Notice);
+        assert_eq!(docs.next(), None);
+        docs.show(Doc::Terms);
+        assert_eq!(docs.next(), None);
+    }
 
     #[test]
     fn the_version_accepted_is_read_from_the_file() {
