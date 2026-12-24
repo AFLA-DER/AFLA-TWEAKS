@@ -42,7 +42,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.4.0",
-        date: None,
+        date: Some("2026-12-25"),
         title: text(
             "Impostazioni rifatte, backup del sistema e il tuo colore",
             "Settings rebuilt, system backup and your own color",
