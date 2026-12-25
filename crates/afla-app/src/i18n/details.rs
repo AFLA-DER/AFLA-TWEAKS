@@ -13,7 +13,7 @@ pub const UNDO_SETTING: Both = [
 /// The full explanation of the option called `title`, in the language of `tr`.
 pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
     let at = tr.at();
-    let of_tr: [(&'static str, Both); 38] = [
+    let of_tr: [(&'static str, Both); 39] = [
         (
             tr.menu_position,
             [
@@ -201,6 +201,13 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
             [
                 "Conta i tweak accesi su quelli disponibili per questo PC. In Base non conta quelli visibili solo in Pro. Un clic apre la pagina Tweak.",
                 "Counts the tweaks that are on out of those available on this PC. Base doesn't count the ones shown only in Pro. A click opens the Tweaks page.",
+            ],
+        ),
+        (
+            super::advice::TITLE[tr.at()],
+            [
+                "Controlla dischi, schermi, programmi all'avvio, spazio, memoria, temperature, rete, riavvii, tweak e blocchi ogni volta che apri la Home. Ogni consiglio ha un pulsante per la pagina giusta e uno per ignorarlo. Non cambia niente da solo e non usa Internet.",
+                "It checks drives, displays, startup programs, space, memory, temperatures, network, restarts, tweaks and failures each time you open Home. Each advice has a button for the right page and one to ignore it. It changes nothing on its own and doesn't use the Internet.",
             ],
         ),
         (

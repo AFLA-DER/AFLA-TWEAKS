@@ -2467,7 +2467,7 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
                     let folder = afla_system::installed::package_folder(full_name);
                     return Some((id.to_lowercase(), png, None, folder));
                 }
-                let app = if id.starts_with("ARP\\") {
+                let app = if id.starts_with("ARP\\") || id.starts_with(afla_system::epic::ID) {
                     apps.iter().find(|app| app.arp_id.eq_ignore_ascii_case(&id))
                 } else {
                     crate::leftovers::entry_for(&name, &apps)
@@ -2640,6 +2640,7 @@ fn installed_card(
     let choosable: Vec<(String, String)> = shown
         .iter()
         .filter(|package| !downloads::is_active(cx, &package.id) && !package.system)
+        .filter(|package| package.origin != Origin::Epic)
         .map(|package| (package.id.clone(), package.name.clone()))
         .collect();
     let all_chosen = !choosable.is_empty()
@@ -2759,6 +2760,7 @@ fn origin_name(origin: Origin, tr: &'static Tr) -> &'static str {
     match origin {
         Origin::Winget => tr.programs_origin_winget,
         Origin::Store => tr.programs_origin_store,
+        Origin::Epic => "Epic Games",
         Origin::Elsewhere => tr.programs_origin_other,
     }
 }
@@ -2808,6 +2810,15 @@ fn version_action(
                     }),
                 )
             }
+            Origin::Epic => (
+                tr.programs_open_epic,
+                IconName::Gamepad2,
+                tr.programs_open_epic_tip.to_string(),
+                Box::new(|_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(afla_system::epic::OPEN);
+                }),
+            ),
             Origin::Elsewhere => {
                 let query = format!("{} latest version", package.name);
                 (
@@ -2990,7 +3001,9 @@ fn installed_item(
         None => version_action(package, ui, tr, cx)
             .unwrap_or_else(|| badge(tr.programs_up_to_date, Tone::Neutral, &p).into_any_element()),
     };
-    let mark = (!busy).then(|| check_mark(chosen, &p));
+    // Only the Epic Games Launcher can update or remove its games.
+    let fixed = busy || package.origin == Origin::Epic;
+    let mark = (!fixed).then(|| check_mark(chosen, &p));
     let item = match layout {
         ViewLayout::Grid => v_flex()
             .id(ElementId::Name(key.clone().into()))
@@ -3071,7 +3084,7 @@ fn installed_item(
     } else {
         p.border
     };
-    if busy {
+    if fixed {
         return item.bg(p.surface).border_color(outline).into_any_element();
     }
     let id = package.id.clone();

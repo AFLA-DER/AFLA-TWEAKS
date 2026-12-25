@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 
 use afla_core::install_progress::{ConsoleReader, InstallEvent};
 use afla_core::winget::{
-    INSTALL_DONE_CODES, InstallKind, InstalledPackage, Package, favicon_url, install_args,
+    INSTALL_DONE_CODES, InstallKind, InstalledPackage, Origin, Package, favicon_url, install_args,
     parse_installed, parse_packages, source_of,
 };
 
@@ -114,6 +114,17 @@ pub fn installed() -> Result<Vec<InstalledPackage>, WingetError> {
             .and_then(|entry| entry.publisher.clone())
             .unwrap_or_default();
     }
+    // Neither WinGet nor Windows lists the games of the Epic Games launcher.
+    let games = crate::epic::games().into_iter();
+    list.extend(games.map(|(game, version)| InstalledPackage {
+        name: game.name,
+        id: game.arp_id,
+        version,
+        available: None,
+        origin: Origin::Epic,
+        system: false,
+        publisher: String::new(),
+    }));
     Ok(list)
 }
 

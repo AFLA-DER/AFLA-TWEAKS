@@ -2,6 +2,7 @@
 //! programs in Drivers.
 
 use afla_core::graphics::{Part, Video};
+use afla_system::display::filter::Filter;
 use afla_system::maker_apps::MakerApp;
 
 use super::Both;
@@ -81,6 +82,37 @@ pub const HDR_VIDEO_NOTE: Both = [
     "HDR videos in the browser and in apps. For all the screens.",
 ];
 pub const HDR_WINDOWS: Both = ["Calibra in Windows", "Calibrate in Windows"];
+
+pub const FILTERS: Both = ["Filtri per daltonici", "Color blindness filters"];
+pub const FILTERS_TEXT: Both = [
+    "Windows può cambiare i colori di tutti gli schermi per chi ne confonde alcuni. Il filtro si sceglie nelle impostazioni di Windows.",
+    "Windows can change the colors of all the screens for people who confuse some of them. The filter is chosen in Windows' settings.",
+];
+pub const FILTERS_OPEN: Both = ["Scegli in Windows", "Choose in Windows"];
+pub const FILTERS_OFF: Both = ["Nessun filtro acceso.", "No filter is on."];
+/// "{name}": the filter.
+pub const FILTERS_ON: Both = ["Acceso: {name}.", "On: {name}."];
+pub const FILTERS_UNREADABLE: Both = [
+    "Non riesco a leggere se un filtro è acceso.",
+    "Can't read whether a filter is on.",
+];
+
+pub fn filter(filter: Filter) -> Both {
+    match filter {
+        Filter::Gray => ["scala di grigi", "grayscale"],
+        Filter::Inverted => ["colori invertiti", "inverted colors"],
+        Filter::GrayInverted => ["scala di grigi invertita", "inverted grayscale"],
+        Filter::GreenWeak => [
+            "rosso-verde, verde debole (deuteranopia)",
+            "red-green, green weak (deuteranopia)",
+        ],
+        Filter::RedWeak => [
+            "rosso-verde, rosso debole (protanopia)",
+            "red-green, red weak (protanopia)",
+        ],
+        Filter::BlueYellow => ["blu-giallo (tritanopia)", "blue-yellow (tritanopia)"],
+    }
+}
 
 pub const VIDEOS: Both = ["Video più nitidi", "Sharper videos"];
 pub const VIDEOS_TEXT: Both = [

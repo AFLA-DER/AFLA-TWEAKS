@@ -26,6 +26,13 @@ impl Sensors {
     }
 }
 
+/// The degrees of each graphics card, without the counters: 0 while one is
+/// asleep, or never says them.
+#[cfg(windows)]
+pub fn card_degrees() -> Vec<f64> {
+    imp::card_degrees()
+}
+
 /// What a battery says of itself, in milliwatt-hours.
 #[derive(Clone, Copy, Debug, Default)]
 struct Battery {
@@ -325,9 +332,7 @@ mod imp {
                     if data.MemoryFrequency > 0 {
                         add(Quantity::MemoryFrequency, data.MemoryFrequency as f64 / 1e6);
                     }
-                    // In tenths of a degree; 0 while the card sleeps.
-                    let degrees = f64::from(data.Temperature) / 10.;
-                    if (5. ..=125.).contains(&degrees) {
+                    if let Some(degrees) = degrees(&data) {
                         add(Quantity::Temperature, degrees);
                     }
                     if data.FanRPM > 0 && data.FanRPM < 20_000 {
@@ -588,6 +593,22 @@ mod imp {
     }
 
     /// The graphics cards: not Windows' software one nor screens without one.
+    /// In tenths of a degree; 0 while the card sleeps.
+    fn degrees(data: &D3DKMT_ADAPTER_PERFDATA) -> Option<f64> {
+        Some(f64::from(data.Temperature) / 10.).filter(|degrees| (5. ..=125.).contains(degrees))
+    }
+
+    pub fn card_degrees() -> Vec<f64> {
+        cards()
+            .iter()
+            .filter_map(|card| {
+                let mut data = D3DKMT_ADAPTER_PERFDATA::default();
+                query(card.handle, KMTQAITYPE_ADAPTERPERFDATA, &mut data)
+                    .then(|| degrees(&data).unwrap_or(0.))
+            })
+            .collect()
+    }
+
     fn cards() -> Vec<Card> {
         let mut found = [D3DKMT_ADAPTERINFO::default(); 16];
         let mut list = D3DKMT_ENUMADAPTERS2 {

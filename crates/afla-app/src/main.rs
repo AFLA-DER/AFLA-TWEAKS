@@ -1,6 +1,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod advice;
 mod app;
 mod assets;
 mod backup_page;
@@ -87,7 +88,7 @@ use crate::pages::Page;
 use crate::tray_requests::Ask;
 
 /// Brand fonts, embedded so the app looks the same on every PC (SIL Open Font License).
-const FONTS: [&[u8]; 7] = [
+const FONTS: [&[u8]; 9] = [
     include_bytes!("../../../assets/fonts/Archivo-Regular.ttf"),
     include_bytes!("../../../assets/fonts/Archivo-Medium.ttf"),
     include_bytes!("../../../assets/fonts/Archivo-SemiBold.ttf"),
@@ -95,6 +96,8 @@ const FONTS: [&[u8]; 7] = [
     include_bytes!("../../../assets/fonts/Archivo-ExtraBold.ttf"),
     include_bytes!("../../../assets/fonts/JetBrainsMono-Medium.ttf"),
     include_bytes!("../../../assets/fonts/JetBrainsMono-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/OpenDyslexic-Regular.otf"),
+    include_bytes!("../../../assets/fonts/OpenDyslexic-Bold.otf"),
 ];
 
 fn load_fonts(cx: &mut App) {

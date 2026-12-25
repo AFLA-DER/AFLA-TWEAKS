@@ -32,7 +32,7 @@ $gpl = (Get-Content -Raw -Encoding UTF8 (Join-Path $root 'LICENSE')).TrimEnd() -
 $lines = @('# AFLA TWEAKS is licensed under the GNU General Public License v3.', '') + $gpl + @('')
 $lines += @(
     '# Rust libraries built into AFLA TWEAKS, by license.'
-    '# Fonts: Archivo and JetBrains Mono, SIL Open Font License 1.1 (assets/fonts).'
+    '# Fonts: Archivo, JetBrains Mono and OpenDyslexic, SIL Open Font License 1.1 (assets/fonts).'
     '# Icons: Lucide (ISC license), Simple Icons (CC0 1.0).'
     ''
 )

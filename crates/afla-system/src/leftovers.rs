@@ -164,8 +164,14 @@ impl Search {
                 .iter()
                 .map(|app| keys(&app.name, app.publisher.as_deref()))
                 .collect(),
-            other_folders: others
+            // A game of Epic's stays whole even next to a copy with the same
+            // name from elsewhere, the one uninstalled.
+            other_folders: installed
                 .iter()
+                .filter(|app| {
+                    app.arp_id.starts_with(crate::epic::ID)
+                        || !app.name.eq_ignore_ascii_case(&program.name)
+                })
                 .filter_map(|app| app.location.clone())
                 .collect(),
         }
@@ -1215,6 +1221,34 @@ mod tests {
             Path::new(r"C:\Program Files (x86)"),
             Path::new(r"C:\Program Files")
         ));
+    }
+
+    #[test]
+    fn an_epic_copy_of_the_same_game_is_protected() {
+        let root = std::env::temp_dir().join(format!("afla-copies-{}", std::process::id()));
+        let (from_steam, from_epic) = (root.join("steam"), root.join("epic"));
+        std::fs::create_dir_all(&from_steam).unwrap();
+        std::fs::create_dir_all(&from_epic).unwrap();
+        let game = |arp_id: &str, folder: &Path| InstalledApp {
+            arp_id: arp_id.to_string(),
+            name: "Game".to_string(),
+            location: Some(folder.into()),
+            ..InstalledApp::default()
+        };
+        let steam = game(r"ARP\Machine\X64\Steam App 7", &from_steam);
+        let installed = [steam.clone(), game(r"EPIC\1", &from_epic)];
+        let allowed = |search: Search| {
+            let guard = Guard::new(&search);
+            (guard.allows(&from_steam), guard.allows(&from_epic))
+        };
+        let alone = allowed(Search::new(&steam, &installed[..1]));
+        let exact = allowed(Search::new(&steam, &installed));
+        let named = allowed(Search::by_name("Game", &installed));
+        let _ = std::fs::remove_dir_all(&root);
+        // Without the Epic copy nothing would stop it: the check is real.
+        assert_eq!(alone, (true, true));
+        assert_eq!(exact, (true, false));
+        assert_eq!(named, (true, false));
     }
 
     #[test]

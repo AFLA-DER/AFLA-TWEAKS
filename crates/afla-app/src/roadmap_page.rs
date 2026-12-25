@@ -10,6 +10,9 @@ use crate::pages::Page;
 use crate::settings_store::settings;
 use crate::widgets::*;
 
+/// Two columns of text side by side need more room than one.
+const COLUMNS_MAX_WIDTH: f32 = 1200.;
+
 struct Item {
     icon: IconName,
     title: Both,
@@ -59,27 +62,19 @@ const GROUPS: [Group; 2] = [
                 ],
             ),
             item(
-                IconName::TrendingDown,
-                ["Prestazioni perse", "Lost performance"],
-                [
-                    "Trova ciò che frena il PC: uno schermo da 144 Hz rimasto a 60, la memoria sotto la sua velocità.",
-                    "Finds what holds the PC back: a 144 Hz display left at 60, memory below its speed.",
-                ],
-            ),
-            item(
                 IconName::HeartPulse,
-                ["Salute dei dischi", "Disk health"],
+                ["Usura dei dischi", "Disk wear"],
                 [
-                    "Usura, ore d'uso e temperatura di SSD e dischi, con un avviso prima che si rompano.",
-                    "Wear, hours of use and temperature of SSDs and disks, with a warning before they fail.",
+                    "Usura, ore d'uso e temperatura di ogni SSD e disco. Oggi la Home avvisa solo se Windows segnala un problema.",
+                    "Wear, hours of use and temperature of each SSD and disk. Today Home only warns when Windows reports a problem.",
                 ],
             ),
             item(
                 IconName::Thermometer,
                 ["Avviso di temperatura", "Temperature warning"],
                 [
-                    "Una notifica se il processore o la scheda video restano troppo caldi.",
-                    "A notification if the processor or the graphics card stays too hot.",
+                    "Una notifica se il processore o la scheda video restano troppo caldi, mentre fai altro. Oggi lo dice la Home.",
+                    "A notification if the processor or the graphics card stays too hot while you do something else. Today Home says it.",
                 ],
             ),
         ],
@@ -156,7 +151,7 @@ pub fn render(ui: &Ui, cx: &App) -> AnyElement {
     let s = settings(cx);
     let at = s.language as usize;
     let info = Page::Roadmap.info(s.language, s.mode);
-    let mut blocks = vec![page_header(info.title, info.short, &p).into_any_element()];
+    let mut groups = fitting_grid("roadmap-groups", 2, 400. * s.text_factor(), cx).gap_5();
     for group in &GROUPS {
         let rows = group.items.iter().map(|item| {
             list_row(&p)
@@ -174,17 +169,21 @@ pub fn render(ui: &Ui, cx: &App) -> AnyElement {
                         .child(body_text(item.text[at], &p)),
                 )
         });
-        blocks.push(
+        groups = groups.child(
             card(&p)
+                .min_w_0()
                 .child(
                     v_flex()
                         .gap_1()
                         .child(section_title(group.title[at]))
                         .child(body_text(group.text[at], &p)),
                 )
-                .children(rows)
-                .into_any_element(),
+                .children(rows),
         );
     }
-    page("roadmap", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+    let blocks = vec![
+        page_header(info.title, info.short, &p).into_any_element(),
+        groups.into_any_element(),
+    ];
+    page("roadmap", Some(COLUMNS_MAX_WIDTH), blocks, &ui.scroll)
 }

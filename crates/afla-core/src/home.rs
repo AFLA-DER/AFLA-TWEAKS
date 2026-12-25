@@ -18,6 +18,8 @@ pub struct HomeOptions {
     pub notifications: bool,
     /// The downloads, top left under the optimizations.
     pub downloads: bool,
+    /// What is worth doing on this PC, under the search.
+    pub advice: bool,
     /// The search box in the middle; the one in the title bar steps aside.
     pub search: bool,
     /// At night, a reminder that changes are better made rested.
@@ -38,6 +40,7 @@ impl Default for HomeOptions {
             tweaks: true,
             notifications: true,
             downloads: true,
+            advice: true,
             search: true,
             night_notice: true,
             discord: true,
@@ -174,6 +177,6 @@ mod tests {
             serde_json::from_str(r#"{"backup":false,"notifications":false}"#).unwrap();
         assert!(!options.notifications);
         assert!(options.tweaks && options.search && options.discord && options.downloads);
-        assert!(options.support_hint);
+        assert!(options.support_hint && options.advice);
     }
 }

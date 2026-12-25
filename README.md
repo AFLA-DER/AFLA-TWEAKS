@@ -50,11 +50,11 @@ You pick a mode the first time you open the app, and you can switch whenever you
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. Download `AFLA-TWEAKS-0.4.0-setup.exe` from [Releases](../../releases/latest).
+1. Download `AFLA-TWEAKS-0.5.0-setup.exe` from [Releases](../../releases/latest).
 2. Check that its SHA-256 hash matches the one written in the release:
 
    ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.4.0-setup.exe -Algorithm SHA256
+   Get-FileHash .\AFLA-TWEAKS-0.5.0-setup.exe -Algorithm SHA256
    ```
 
 3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.
@@ -109,6 +109,6 @@ Copyright (C) 2026 AFLA DER
 
 AFLA TWEAKS is free software under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`); the full text is in [LICENSE](LICENSE).
 
-The Rust libraries, the fonts (Archivo and JetBrains Mono, SIL Open Font License, in `assets/fonts`) and the icons (Lucide, ISC; Simple Icons, CC0) keep their own licenses. They're listed in [crates/afla-app/licenses.txt](crates/afla-app/licenses.txt) and in the app under Settings › About › Licenses.
+The Rust libraries, the fonts (Archivo, JetBrains Mono and OpenDyslexic, SIL Open Font License, in `assets/fonts`) and the icons (Lucide, ISC; Simple Icons, CC0) keep their own licenses. They're listed in [crates/afla-app/licenses.txt](crates/afla-app/licenses.txt) and in the app under Settings › About › Licenses.
 
 The name **"AFLA TWEAKS"** and its logo aren't covered by the code license: derived versions must use a different name and logo.

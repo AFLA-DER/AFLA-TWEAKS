@@ -325,6 +325,8 @@ pub struct AflaApp {
     support_hint_shown: bool,
     /// Counts visits to the home page, so a timer from an earlier visit is ignored.
     home_visit: u32,
+    /// What the home page's advice knows of the PC.
+    pub(crate) advice: crate::advice::AdviceState,
     /// When the home page was first drawn in this visit: its counter counts up from then.
     home_entered: Option<std::time::Instant>,
     /// Where the home page's greeting and notifications were drawn last.
@@ -1113,6 +1115,7 @@ impl AflaApp {
             support_hint: dev_env("AFLA_DEV_SUPPORT_HINT").is_some(),
             support_hint_shown: false,
             home_visit: 0,
+            advice: crate::advice::AdviceState::default(),
             home_entered: None,
             home_measures: Default::default(),
             welcome: None,
@@ -1342,6 +1345,7 @@ impl AflaApp {
             app.hover = Hover::new(dev_env("AFLA_DEV_HOVER").map(SharedString::from));
         }
         if app.page == Page::Dashboard {
+            crate::advice::read(&mut app, cx);
             app.start_help_timer(cx);
         }
         // Development builds only: AFLA_DEV_PROGRAMS_POPUP=later|later-custom|order|uninstall|filter|schedule|schedule-pick|leftovers
@@ -1706,6 +1710,7 @@ impl AflaApp {
             Page::Dashboard => {
                 self.refresh_tweaks();
                 self.backups = list_backups();
+                crate::advice::read(self, cx);
                 self.start_help_timer(cx);
             }
             _ => {}
@@ -2996,6 +3001,10 @@ impl Render for AflaApp {
                         .detach();
                     }
                     let flame = (entered.elapsed().as_secs_f32() * m.speed / 2.4).fract();
+                    // Also when its switch goes on over this page.
+                    if !self.advice.started() {
+                        crate::advice::read(self, cx);
+                    }
                     let data = home::HomeData {
                         tweaks,
                         flame,
@@ -3003,6 +3012,10 @@ impl Render for AflaApp {
                             .display_name()
                             .map(str::to_string),
                         search: s.home.search.then(|| self.home_search(&ui, tr, cx)),
+                        advice: s
+                            .home
+                            .advice
+                            .then(|| crate::advice::render(self, &ui, s, cx)),
                         help_hint: self.help_hint,
                         support_hint: self.support_hint,
                         notifications_lit: self.highlight.as_deref()

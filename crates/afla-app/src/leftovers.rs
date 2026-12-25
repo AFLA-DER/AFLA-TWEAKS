@@ -152,16 +152,18 @@ impl Review {
 
 /// Windows' entry for the program WinGet calls `name` ("Notion" is
 /// "Notion 7.44.1" there): the same name, or the same once versions and
-/// brackets are left out.
+/// brackets are left out. Never a game of Epic's, which WinGet doesn't know.
 pub fn entry_for<'a>(name: &str, installed: &'a [InstalledApp]) -> Option<&'a InstalledApp> {
     let wanted = afla_core::leftovers::keys(name, None).full;
-    installed
-        .iter()
+    let entries = || {
+        installed
+            .iter()
+            .filter(|app| !app.arp_id.starts_with(afla_system::epic::ID))
+    };
+    entries()
         .find(|app| afla_core::winget::same_program(name, &app.name))
         .or_else(|| {
-            installed
-                .iter()
-                .find(|app| afla_core::leftovers::keys(&app.name, None).full == wanted)
+            entries().find(|app| afla_core::leftovers::keys(&app.name, None).full == wanted)
         })
 }
 
@@ -881,6 +883,11 @@ mod tests {
             Some("Notion Calendar")
         );
         assert!(entry_for("Brave", &installed).is_none());
+        let epic = InstalledApp {
+            arp_id: r"EPIC\1".to_string(),
+            ..app("Brave")
+        };
+        assert!(entry_for("Brave", &[epic]).is_none());
     }
 
     #[test]

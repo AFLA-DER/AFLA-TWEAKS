@@ -31,8 +31,8 @@ pub const INDEX_TEXT: Both = [
 ];
 pub const DAYS: Both = ["giorni", "days"];
 pub const CHART_HINT: Both = [
-    "Clicca su un giorno per vedere cosa è successo.",
-    "Click a day to see what happened.",
+    "Sotto ogni giorno, un punto rosso segna gli errori e uno giallo gli avvisi. Clicca su un giorno per vedere cosa è successo.",
+    "Under each day, a red dot marks errors and a yellow one warnings. Click a day to see what happened.",
 ];
 /// In the order of `Kind::ALL`.
 pub const KINDS: [Both; 5] = [
@@ -47,6 +47,14 @@ pub const WHOLE_PERIOD: Both = ["Tutto il periodo", "The whole period"];
 pub const NOTHING: Both = [
     "Nessun problema e nessuna novità.",
     "No problems and nothing new.",
+];
+pub const HISTORY_SEARCH: Both = [
+    "Cerca un programma o un errore",
+    "Search for a program or an error",
+];
+pub const NOTHING_FILTERED: Both = [
+    "Niente con questi filtri. Accendi altri tipi o cancella la ricerca.",
+    "Nothing with these filters. Turn on other types or clear the search.",
 ];
 
 // Events.

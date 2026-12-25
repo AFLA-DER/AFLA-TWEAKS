@@ -268,7 +268,7 @@ impl SettingAnchor {
                 "linea line barra bar titolo title separatore separator bordo border grigia grey rossa red finestra window"
             }
             Self::Font => {
-                "carattere font tipo typeface scrittura segoe archivo bahnschrift verdana mono"
+                "carattere font tipo typeface scrittura segoe archivo bahnschrift verdana mono opendyslexic dislessia dislessico dyslexia dyslexic accessibilita accessibility"
             }
             Self::TextSize => {
                 "dimensione size testo text grande large piccolo small zoom leggibilita readability cursore slider percentuale percent scala scale accessibilita accessibility"
@@ -291,7 +291,7 @@ impl SettingAnchor {
                 "profilo profile nome name immagine image picture avatar foto photo account utente user"
             }
             Self::Home => {
-                "home pagina iniziale start page saluto greeting discord aiuto help notte night ricerca search contatore counter backup"
+                "home pagina iniziale start page saluto greeting discord aiuto help notte night ricerca search contatore counter backup consigli advice suggerimenti tips"
             }
             Self::Downloads => {
                 "download scaricamenti winget programmi programs installa install aggiorna update"
@@ -380,7 +380,7 @@ fn page_keywords(page: Page) -> &'static str {
             "home dashboard panoramica overview inizio start benvenuto welcome ciao hi saluto greeting ottimizzazioni attive active backup"
         }
         Page::Monitor => {
-            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt"
+            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt moduli modules slot xmp expo ddr4 ddr5 profilo"
         }
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
@@ -426,7 +426,7 @@ fn page_keywords(page: Page) -> &'static str {
             "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel profile inspector nvidiaprofileinspector pannello di controllo control panel nvidia app adrenalin amd software profili profiles firmware componenti components dispositivi devices"
         }
         Page::Hardware => {
-            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast gamma brillantezza hdr streaming calibra calibrate calibrazione calibration immagine di prova test picture trascina drag disposizione arrangement rtx video super resolution vsr amd upscale"
+            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast gamma brillantezza hdr streaming calibra calibrate calibrazione calibration immagine di prova test picture trascina drag disposizione arrangement rtx video super resolution vsr amd upscale daltonismo daltonico daltonici color blind blindness filtro filtri filter filters deuteranopia protanopia tritanopia accessibilita accessibility"
         }
         Page::Backup => {
             "backup ripristina restore esporta export importa import salva save punto di ripristino restore point system restore copia dei driver copy drivers torna indietro undo annulla modifiche changes"

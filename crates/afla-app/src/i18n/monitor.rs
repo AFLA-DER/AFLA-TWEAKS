@@ -1,5 +1,6 @@
 //! Texts of the Live monitor page.
 
+use afla_core::memory::Profile;
 use afla_core::monitor::{Part, Quantity};
 
 use super::Both;
@@ -137,6 +138,54 @@ pub fn part(part: Part) -> Both {
         Part::Disk(_) => ["Disco", "Disk"],
         Part::Network => ["Rete", "Network"],
         Part::Battery => ["Batteria", "Battery"],
+    }
+}
+
+pub const MODULES: Both = ["Moduli di memoria", "Memory modules"];
+/// "{used}": the slots with a module; "{slots}": all of them.
+pub const SLOTS: Both = [
+    "{used} slot occupati su {slots}. Lo dice il firmware del PC.",
+    "{used} of {slots} slots in use, says the PC's firmware.",
+];
+pub const SOLDERED: Both = [
+    "La memoria è saldata alla scheda madre: non si cambia.",
+    "The memory is soldered to the motherboard: it can't be changed.",
+];
+pub const SLOTS_UNKNOWN: Both = [
+    "Il firmware di questo PC non elenca i moduli: non si può sapere quanti sono.",
+    "This PC's firmware doesn't list the modules: there is no way to know how many there are.",
+];
+pub const EMPTY_SLOT: Both = ["Libero", "Free"];
+/// "{number}": counted from 1.
+pub const SLOT: Both = ["Slot {number}", "Slot {number}"];
+/// "{speed}": in MT/s.
+pub const RATED: Both = ["dichiarato per {speed}", "declared for {speed}"];
+pub const PROFILE: Both = ["Profilo XMP o EXPO", "XMP or EXPO profile"];
+
+/// The guess on the profile, and why.
+pub fn profile(profile: Profile) -> [Both; 2] {
+    match profile {
+        Profile::ProbablyOn => [
+            ["Probabilmente attivo", "Probably on"],
+            [
+                "La memoria va più veloce della velocità dichiarata.",
+                "The memory runs faster than its declared speed.",
+            ],
+        ],
+        Profile::MaybeOff => [
+            ["Potrebbe essere spento", "It may be off"],
+            [
+                "La memoria va più piano della velocità dichiarata. Il profilo si accende nel BIOS, non da qui. A volte il limite è del processore o della scheda madre.",
+                "The memory runs slower than its declared speed. The profile is turned on in the BIOS, not here. Sometimes the limit is the processor's or the motherboard's.",
+            ],
+        ],
+        Profile::Unknown => [
+            ["Non si può sapere", "There is no way to know"],
+            [
+                "Le velocità lette non bastano per capirlo. Lo stato si vede nel BIOS.",
+                "The speeds read are not enough to tell. The BIOS shows it.",
+            ],
+        ],
     }
 }
 

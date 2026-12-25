@@ -41,6 +41,15 @@ pub const SEARCH_HEIGHT: f32 = 52.;
 const SEARCH_WIDTH: f32 = 600.;
 /// Below this height (pixels at 100% text) the page scrolls instead of squeezing.
 const MIN_HEIGHT: f32 = 480.;
+/// Room kept for the buttons at the bottom (pixels at 100% text).
+const BOTTOM_ROW: f32 = 84.;
+/// The same with a hint open among them, when it can't stay beside the advice.
+const HINT_ROW: f32 = 170.;
+/// What the buttons take at the bottom left and right, a hint's gaps included.
+const LEFT_BUTTONS: f32 = 88.;
+const RIGHT_BUTTONS: f32 = 140.;
+/// Under this a hint would be a column of single words.
+const HINT_MIN_WIDTH: f32 = 200.;
 /// Width of the corner widgets (optimizations, downloads, notifications).
 const CORNER_WIDTH: f32 = 300.;
 /// Space between the logo and the greeting, and under the greeting.
@@ -77,6 +86,8 @@ pub struct HomeData {
     /// The search box in the middle, closed or open (the app draws it); `None`
     /// when it is turned off.
     pub search: Option<AnyElement>,
+    /// The box with the advice, under the search; `None` when it is turned off.
+    pub advice: Option<AnyElement>,
     /// The Discord button is offering help.
     pub help_hint: bool,
     /// The donation heart is asking for support.
@@ -263,6 +274,27 @@ pub fn render(
             .child(search)
             .into_any_element()
     });
+    // The hints next to the bottom buttons stay beside the advice; where they
+    // don't fit there, the advice ends above them.
+    let asking = options.donate && data.support_hint && options.support_hint;
+    let helping = options.discord && data.help_hint && options.help_hint;
+    let beside = data.measures.search.get().filter(|_| data.advice.is_some());
+    let beside = beside.map_or(f32::MAX, |page| {
+        (f32::from(page.size.width) / s.text_factor() - SEARCH_WIDTH) / 2.
+    });
+    let (support_room, help_room) = (beside - LEFT_BUTTONS, beside - RIGHT_BUTTONS);
+    let covered = asking && support_room < HINT_MIN_WIDTH || helping && help_room < HINT_MIN_WIDTH;
+    let hint_room = |room: f32| {
+        let fits = (HINT_MIN_WIDTH..330.).contains(&room);
+        div().when(fits, |hint| hint.max_w(size_px(room)))
+    };
+    let advice = data.advice.map(|advice| {
+        div()
+            .w_full()
+            .max_w(size_px(SEARCH_WIDTH))
+            .flex_shrink_0()
+            .child(advice)
+    });
     // The logo goes in what is left of the space above the greeting (in the
     // flow, so it never ends up under the text), keeping clear of the corner
     // widgets sideways. Its size comes from where that space was last measured:
@@ -337,7 +369,8 @@ pub fn render(
     // night reminder. The corners float over the page, so a long list of
     // notifications never pushes anything down.
     let middle = v_flex()
-        .size_full()
+        .flex_1()
+        .w_full()
         .relative()
         .items_center()
         .when(!data.setup, |column| {
@@ -396,32 +429,30 @@ pub fn render(
                             .child(measure(&data.measures, |m| &m.search)),
                     )
                 })
-                // Under the search: the night reminder. It sits in the lower
-                // half, so it never pushes the search up or down (the padding
-                // is on the inner box, as above).
+                // Under the search: the advice and the night reminder. They sit
+                // in the lower half, so they never push the search up or down
+                // (the padding is on the inner box, as above); when they are
+                // taller than it the page grows and scrolls. They end above
+                // the buttons at the bottom.
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .flex_basis(px(0.))
-                        .min_h_0()
-                        .w_full()
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .items_center()
-                                .pt(size_px(26.))
-                                .when_some(night, |column, night| column.child(night)),
-                        ),
+                    v_flex().flex_1().flex_basis(px(0.)).w_full().child(
+                        v_flex()
+                            .w_full()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_3()
+                            .px_6()
+                            .pt(size_px(26.))
+                            .pb(size_px(if covered { HINT_ROW } else { BOTTOM_ROW }))
+                            .children(night)
+                            .children(advice),
+                    ),
                 )
         });
 
     // Bottom left: the donation heart, with its request for support next to it
     // after a while. Bottom right: Discord, with the help hint next to it.
-    let support = (options.donate && data.support_hint && options.support_hint)
-        .then(|| support_bubble(ui, tr, cx));
-    let asking = options.donate && data.support_hint && options.support_hint;
+    let support = asking.then(|| hint_room(support_room).child(support_bubble(ui, tr, cx)));
     let donate = options.donate.then(|| {
         div()
             .child(donate_button(asking, ui, tr, cx))
@@ -432,8 +463,7 @@ pub fn render(
             .child(discord_button(data.help_hint, ui, tr, cx))
             .into_any_element()
     });
-    let hint =
-        (options.discord && data.help_hint && options.help_hint).then(|| help_bubble(ui, tr, cx));
+    let hint = helping.then(|| hint_room(help_room).child(help_bubble(ui, tr, cx)));
     let customize = crate::widgets::icon_button(
         "home-options",
         IconName::SlidersHorizontal,
@@ -460,12 +490,12 @@ pub fn render(
             .when_some(discord, |row, discord| row.child(discord))
     };
 
-    let content = div()
+    let content = v_flex()
         .relative()
+        .flex_shrink_0()
         .w_full()
-        .h_full()
-        .min_h(size_px(MIN_HEIGHT))
-        .child(middle)
+        .min_h_full()
+        .child(middle.min_h(size_px(MIN_HEIGHT)))
         .child(div().absolute().top_0().left_0().right_0().p_6().child(top))
         .child(
             div()
@@ -817,14 +847,16 @@ fn notifications_widget(
     let shown = notifications::shown(cx, m);
     let unread = notifications::unread(cx);
     let pro = settings_store::settings(cx).mode == afla_core::settings::UiMode::Pro;
+    // A wide font leaves no room for both on a line: the button goes under.
     let header = h_flex()
+        .flex_wrap()
         .gap_3()
         .items_center()
         .child(icon_badge(IconName::Bell, p.accent, 34., &p))
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(size_px(64.))
                 .child(
                     div()
                         .text_sm()

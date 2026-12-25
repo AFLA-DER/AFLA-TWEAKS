@@ -75,6 +75,96 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.5.0",
+        changes: &[
+            new(
+                IconName::Lightbulb,
+                0,
+                t("Consigli nella Home", "Advice in Home"),
+                t(
+                    "Sotto la ricerca trovi al massimo tre cose da sistemare, dalla più importante: un disco che segnala problemi, lo schermo fermo a 60 Hz, troppi programmi all'avvio. Un pulsante apre la pagina giusta, Ignora la toglie. Se non c'è niente, leggi Tutto a posto.",
+                    "Under the search you find at most three things to fix, the most important first: a drive that reports problems, a display stuck at 60 Hz, too many startup programs. One button opens the right page, Ignore takes it away. When there is nothing, you read All good.",
+                ),
+            ),
+            new(
+                IconName::MemoryStick,
+                1,
+                t("Moduli di memoria", "Memory modules"),
+                t(
+                    "In Monitor live vedi ogni slot: capacità, tipo, marca e velocità, quanti sono liberi e se il profilo XMP o EXPO sembra spento.",
+                    "In Live monitor you see each slot: size, type, brand and speed, how many are free and whether the XMP or EXPO profile seems off.",
+                ),
+            ),
+            new(
+                IconName::Gamepad2,
+                2,
+                t("Giochi di Epic", "Epic games"),
+                t(
+                    "I giochi installati con l'Epic Games Launcher compaiono in Programmi › Installati con icona, versione e spazio. Si aggiornano e si tolgono da Epic: un pulsante lo apre.",
+                    "Games installed with the Epic Games Launcher show in Programs › Installed with icon, version and size. They are updated and removed in Epic: a button opens it.",
+                ),
+            ),
+            new(
+                IconName::Type,
+                3,
+                t(
+                    "Un font per chi ha la dislessia",
+                    "A font for people with dyslexia",
+                ),
+                t(
+                    "Tra i caratteri di Impostazioni › Aspetto c'è OpenDyslexic, disegnato per chi ha la dislessia. Non aiuta tutti allo stesso modo: provalo e tieni quello con cui leggi meglio.",
+                    "Among the fonts in Settings › Appearance there is OpenDyslexic, designed for people with dyslexia. It doesn't help everyone in the same way: try it and keep the one you read best.",
+                ),
+            ),
+            new(
+                IconName::Eye,
+                1,
+                t("Filtri colore di Windows", "Windows color filters"),
+                t(
+                    "In Schermo vedi se è acceso un filtro di Windows per chi confonde alcuni colori, e apri la pagina di Windows dove si sceglie.",
+                    "In Display you see whether a Windows filter for people who confuse some colors is on, and open the Windows page where you pick it.",
+                ),
+            ),
+            new(
+                IconName::ListFilter,
+                2,
+                t("Filtri in Diagnostica", "Filters in Diagnostics"),
+                t(
+                    "In Affidabilità scegli quali tipi di errore vedere e cerchi per programma, numero o testo.",
+                    "In Reliability you choose which kinds of errors to see and search by program, number or text.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Miglioramenti", "Improvements"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "La pagina In arrivo mette le due parti una accanto all'altra.",
+                        "The Coming next page puts its two parts side by side.",
+                    ),
+                    t(
+                        "La notifica di poco spazio libero arriva prima per gli SSD: sotto il 25% invece del 20%.",
+                        "The low space notification comes earlier for SSDs: under 25% instead of 20%.",
+                    ),
+                ],
+            },
+            Change {
+                kind: Kind::Fixed,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Correzioni", "Fixes"),
+                text: t("", ""),
+                points: &[t(
+                    "Nella Home, con un carattere largo, il titolo Notifiche non va più a capo a ogni lettera.",
+                    "In Home, with a wide font, the Notifications title no longer breaks at every letter.",
+                )],
+            },
+        ],
+    },
+    Release {
         version: "0.4.0",
         changes: &[
             new(

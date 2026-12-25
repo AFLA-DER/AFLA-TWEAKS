@@ -96,7 +96,8 @@ fn set_hibernation(on: bool) -> Result<(), String> {
 /// Registry helpers shared with the installer (HKCU only).
 #[cfg(windows)]
 pub(crate) use imp::{
-    delete_key, read_dword, read_text, read_text_in, write_dword, write_dword_in, write_text,
+    delete_key, machine_key_exists, read_dword, read_text, read_text_in, write_dword,
+    write_dword_in, write_text,
 };
 
 /// Opens Regedit on `root\path`: Regedit starts on the key saved as its last

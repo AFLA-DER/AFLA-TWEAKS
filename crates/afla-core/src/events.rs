@@ -111,6 +111,9 @@ pub struct DiagnosticsView {
     pub grouped: bool,
     /// Days of reliability shown.
     pub days: u16,
+    /// Which records of the reliability history show, in the order of
+    /// [`Kind::ALL`].
+    pub kinds: [bool; 5],
 }
 
 impl Default for DiagnosticsView {
@@ -122,6 +125,7 @@ impl Default for DiagnosticsView {
             period: Period::Week,
             grouped: false,
             days: 30,
+            kinds: [true; 5],
         }
     }
 }
@@ -381,6 +385,21 @@ pub struct Record {
     pub message: String,
 }
 
+impl Record {
+    /// Whether its program, source, number or text has all these words
+    /// (lowercase).
+    pub fn has(&self, words: &[String]) -> bool {
+        words.is_empty() || {
+            let text = format!(
+                "{} {} {} {}",
+                self.product, self.source, self.id, self.message
+            )
+            .to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reliability {
     /// When, and Windows' index from 1 to 10.
@@ -490,6 +509,41 @@ pub fn csv(rows: impl IntoIterator<Item = Vec<String>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_is_found_by_any_of_its_words() {
+        let record = Record {
+            time: 0,
+            kind: Kind::AppFailure,
+            source: "Application Error".into(),
+            id: 1000,
+            product: "Game.exe".into(),
+            message: "Faulting module: Engine.dll".into(),
+        };
+        let has = |text: &str| {
+            let words: Vec<String> = text.split_whitespace().map(str::to_string).collect();
+            record.has(&words)
+        };
+        assert!(has("") && has("game") && has("1000 engine"));
+        assert!(!has("game driver"));
+    }
+
+    #[test]
+    fn a_file_from_before_the_types_shows_them_all() {
+        let view: DiagnosticsView = serde_json::from_str("{}").unwrap();
+        assert_eq!(view.kinds, [true; 5]);
+        let chosen = DiagnosticsView {
+            kinds: [true, false, true, false, true],
+            ..view
+        };
+        let text = serde_json::to_string(&chosen).unwrap();
+        assert_eq!(
+            serde_json::from_str::<DiagnosticsView>(&text)
+                .unwrap()
+                .kinds,
+            chosen.kinds
+        );
+    }
 
     #[test]
     fn questions_for_windows() {

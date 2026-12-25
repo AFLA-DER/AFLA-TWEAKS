@@ -26,7 +26,10 @@
 #>
 param(
     [int]$Seconds = 5,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # Several copies can run at the same time, each on its own part of the screens.
+    [int]$Part = 1,
+    [int]$Parts = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +76,8 @@ $startupPro = New-DataFolder 'pro-startup' '{"mode": "pro", "intro": false, "pro
 $startupBase = New-DataFolder 'base-startup' '{"mode": "base", "intro": false, "programs": {"startup_view": true}}'
 # The app's own color with compact rows (0.4.0).
 $compact = New-DataFolder 'pro-compact' '{"mode": "pro", "intro": false, "accent": "green", "compact_rows": true}'
+# The widest font (0.5.0).
+$dyslexia = New-DataFolder 'pro-dyslexia' '{"mode": "pro", "intro": false, "font": "open_dyslexic"}'
 # Disk space in each style, with the preview and in full view.
 $disk = @{}
 foreach ($style in 'icons', 'large', 'map') {
@@ -151,7 +156,7 @@ foreach ($page in 'dashboard', 'optimize', 'services', 'tasks', 'hardware', 'set
     Add-Case "slim window, $page" $pro @{ AFLA_DEV_PAGE = $page; AFLA_DEV_WINDOW_SIZE = '720x800' }
     Add-Case "slim window, side menu, $page" $base @{ AFLA_DEV_PAGE = $page; AFLA_DEV_WINDOW_SIZE = '720x800' }
 }
-Add-Case 'slim window, new version' $bigText @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_WINDOW_SIZE = '720x800'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = 'found' }
+Add-Case 'slim window, new version' $bigText @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_WINDOW_SIZE = '720x800'; AFLA_DEV_UPDATE = '0.6.0'; AFLA_DEV_UPDATE_STAGE = 'found' }
 # New in 0.4.0: the color and compact rows, the questions of Settings (nothing
 # is clicked), the core temperatures (made up) and the legal notice.
 foreach ($page in 'dashboard', 'processes', 'services', 'optimize', 'programs', 'backup') {
@@ -163,9 +168,9 @@ Add-Case 'close question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_
 Add-Case 'restart to update question' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_SETTINGS_ASK = 'restart' }
 # The app's own update at each point: the button in the title bar and its window.
 foreach ($stage in 'found', 'page', '42', 'ready', 'restarting', 'download', 'damaged', 'open', 'back') {
-    Add-Case "update, $stage" $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = $stage; AFLA_DEV_UPDATE_OPEN = '1' }
+    Add-Case "update, $stage" $pro @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_UPDATE = '0.6.0'; AFLA_DEV_UPDATE_STAGE = $stage; AFLA_DEV_UPDATE_OPEN = '1' }
 }
-Add-Case 'update in Settings' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'about'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = 'ready' }
+Add-Case 'update in Settings' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'about'; AFLA_DEV_UPDATE = '0.6.0'; AFLA_DEV_UPDATE_STAGE = 'ready' }
 Add-Case 'delete data question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_SETTINGS_ASK = 'delete' }
 Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_OPTIONS = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
 Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }
@@ -181,6 +186,15 @@ foreach ($tab in 0..5) {
     Add-Case "personalization, light pictures, tab $tab" $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = "$tab"; AFLA_DEV_LOOK = 'dark_apps=0,dark_windows=0,taskbar_search=0,taskbar_screens=0,start_new_apps=0,start_recent_files=0,thumbnails=0,dragging=0,font_smoothing=0' }
 }
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
+# New in 0.5.0: the advice with made-up facts, and the hints beside it.
+foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait') {
+    Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }
+}
+Add-Case 'advice, big text' $bigText @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = 'many'; AFLA_DEV_HOUR = '23' }
+Add-Case 'advice, hints open' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = 'many'; AFLA_DEV_HELP_HINT = '1'; AFLA_DEV_SUPPORT_HINT = '1' }
+foreach ($page in 'dashboard', 'settings', 'monitor') {
+    Add-Case "OpenDyslexic, $page" $dyslexia @{ AFLA_DEV_PAGE = $page; AFLA_DEV_ADVICE = 'many' }
+}
 # The hidden design catalog, in each preview theme and with the biggest text.
 foreach ($theme in 'dark', 'oled', 'light') {
     Add-Case "design catalog $theme" $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_CATALOG = $theme }
@@ -189,6 +203,11 @@ Add-Case 'design catalog, big text' $bigText @{ AFLA_DEV_PAGE = 'settings'; AFLA
 foreach ($step in 'language', 'explain', 'theme', 'menu', 'profile', 'mode', 'updates', 'backup', 'community') {
     Add-Case "first run $step" $fresh @{ AFLA_DEV_WELCOME = $step }
 }
+
+if ($Part -lt 1 -or $Part -gt $Parts) { throw "Part must be from 1 to $Parts" }
+$total = $cases.Count
+$cases = @(for ($i = $Part - 1; $i -lt $total; $i += $Parts) { $cases[$i] })
+Write-Host "Part $Part of ${Parts}: $($cases.Count) of $total screens."
 
 $failed = New-Object System.Collections.Generic.List[string]
 $index = 0

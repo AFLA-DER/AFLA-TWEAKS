@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use afla_core::advice::{DRIVER_OLD_DAYS, Seen};
 use afla_core::driver_choices::{DriverChoice, Picked, Wish};
 use afla_core::drivers::{
     AMD_PAGE, Device, InstallReport, Latest, Offer, UpdateRef, Vendor, newer, nvidia_version,
@@ -423,6 +424,14 @@ fn check(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         let latest = makers.await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.latest = latest;
+            settings_store::save_latest_drivers(
+                (this.drivers.latest.iter())
+                    .filter_map(|(id, answer)| {
+                        let first = answer.as_ref().ok()?.first()?;
+                        Some((id.clone(), first.version.clone()))
+                    })
+                    .collect(),
+            );
             // Development builds only, one of the questions:
             // AFLA_DEV_CLEAN=maker, program, prepare or restart, then the maker.
             if let Some(ask) = crate::app::dev_env("AFLA_DEV_CLEAN") {
@@ -906,6 +915,35 @@ fn standing(state: &DriversState, device: &Device) -> Standing {
         }
         _ => Standing::Unknown,
     }
+}
+
+/// A card whose driver is old while its maker had a newer one at the user's
+/// last check, for the home page's advice: its name and that version. The
+/// makers are asked only from this page. `today`: days since 1970.
+pub(crate) fn old_driver(today: i64) -> Seen<Option<(String, String)>> {
+    let state = DriversState {
+        devices: drivers::devices(),
+        adrenalin: drivers::adrenalin_version(),
+        ..DriversState::default()
+    };
+    let saved = crate::settings_store::latest_drivers();
+    let mut found = Seen::Is(None);
+    let cards = state.devices.iter().filter(|device| {
+        device.display
+            && !device.off
+            && matches!(device.vendor(), Some(Vendor::Nvidia | Vendor::Amd))
+    });
+    for card in cards {
+        match (state.version(card), saved.get(card.id())) {
+            (Some(here), Some(latest)) => {
+                if newer(latest, &here) && today - card.date >= DRIVER_OLD_DAYS {
+                    return Seen::Is(Some((card.name.clone(), latest.clone())));
+                }
+            }
+            _ => found = Seen::NotChecked,
+        }
+    }
+    found
 }
 
 /// One of the two numbers of a card: its name, the version, a line under it.

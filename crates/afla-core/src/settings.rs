@@ -300,8 +300,8 @@ pub enum MenuPosition {
     Right,
 }
 
-/// Interface typefaces. Archivo and JetBrains Mono ship with the app; the
-/// others are part of Windows 11.
+/// Interface typefaces. Archivo, JetBrains Mono and OpenDyslexic ship with the
+/// app; the others are part of Windows 11.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FontChoice {
@@ -311,15 +311,17 @@ pub enum FontChoice {
     Bahnschrift,
     Verdana,
     JetBrainsMono,
+    OpenDyslexic,
 }
 
 impl FontChoice {
-    pub const ALL: [FontChoice; 5] = [
+    pub const ALL: [FontChoice; 6] = [
         FontChoice::Archivo,
         FontChoice::SegoeUi,
         FontChoice::Bahnschrift,
         FontChoice::Verdana,
         FontChoice::JetBrainsMono,
+        FontChoice::OpenDyslexic,
     ];
 
     /// The font family name as the system knows it.
@@ -330,6 +332,7 @@ impl FontChoice {
             FontChoice::Bahnschrift => "Bahnschrift",
             FontChoice::Verdana => "Verdana",
             FontChoice::JetBrainsMono => "JetBrains Mono",
+            FontChoice::OpenDyslexic => "OpenDyslexic",
         }
     }
 }

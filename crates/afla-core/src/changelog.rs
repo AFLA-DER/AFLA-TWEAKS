@@ -41,6 +41,36 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.5.0",
+        date: None,
+        title: text(
+            "Consigli nella Home, moduli di memoria e giochi di Epic",
+            "Advice in Home, memory modules and Epic games",
+        ),
+        changes: &[
+            text(
+                "Consigli nella Home: al massimo tre cose da sistemare, dalla più importante, con il pulsante giusto.",
+                "Advice in Home: at most three things to fix, the most important first, with the right button.",
+            ),
+            text(
+                "Moduli di memoria in Monitor live: slot, velocità e una stima del profilo XMP o EXPO.",
+                "Memory modules in Live monitor: slots, speed and an estimate of the XMP or EXPO profile.",
+            ),
+            text(
+                "I giochi dell'Epic Games Launcher tra i programmi installati.",
+                "The Epic Games Launcher's games among the installed programs.",
+            ),
+            text(
+                "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",
+                "The OpenDyslexic font, and Windows' color filters in the Display page.",
+            ),
+            text(
+                "Filtri e ricerca in Diagnostica › Affidabilità.",
+                "Filters and search in Diagnostics › Reliability.",
+            ),
+        ],
+    },
+    Release {
         version: "0.4.0",
         date: Some("2026-12-25"),
         title: text(
@@ -360,9 +390,9 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Settings rebuilt, system backup and your own color"
+            "Advice in Home, memory modules and Epic games"
         );
-        assert_eq!(older().len(), 4);
+        assert_eq!(older().len(), 5);
     }
 
     /// The release workflow runs the tests from the version's tag: without

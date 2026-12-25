@@ -3,6 +3,8 @@
 //! turning one on or off need the administrator, so the resident does it.
 
 #[cfg(windows)]
+pub(crate) use imp::physical_disks;
+#[cfg(windows)]
 pub use imp::{clear, detail, export, log_info, logs, read, reliability};
 
 /// The file with the logs' original settings, in the kit's folder.
@@ -90,6 +92,7 @@ mod imp {
     use std::collections::HashMap;
     use std::path::Path;
 
+    use afla_core::advice::DriveHealth;
     use afla_core::events::{
         Event, EventDetail, Kind, LogInfo, Record, Reliability, SECURITY, Source, event_data,
         main_query, wmi_time,
@@ -564,8 +567,13 @@ mod imp {
 
     // ------------------------------------------------------------ Reliability
 
-    /// Runs `row` on every answer of a WMI question.
-    fn ask(question: &str, mut row: impl FnMut(&IWbemClassObject)) -> Result<(), String> {
+    /// Runs `row` on every answer of a WMI question. `place`: where WMI
+    /// keeps the classes asked about.
+    fn ask(
+        place: &str,
+        question: &str,
+        mut row: impl FnMut(&IWbemClassObject),
+    ) -> Result<(), String> {
         // SAFETY: plain COM calls; every object is released when dropped.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -573,15 +581,7 @@ mod imp {
                 CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).map_err(text_of)?;
             let empty = BSTR::new();
             let services = locator
-                .ConnectServer(
-                    &BSTR::from(r"ROOT\CIMV2"),
-                    &empty,
-                    &empty,
-                    &empty,
-                    0,
-                    &empty,
-                    None,
-                )
+                .ConnectServer(&BSTR::from(place), &empty, &empty, &empty, 0, &empty, None)
                 .map_err(text_of)?;
             // The numbers are Windows' "default" authentication (WinNT, none).
             CoSetProxyBlanket(
@@ -654,10 +654,35 @@ mod imp {
         text.to_string()
     }
 
+    /// The PC's drives, and whether each says it is healthy.
+    pub fn physical_disks() -> Result<Vec<DriveHealth>, String> {
+        const HEALTHY: i32 = 0;
+        const WARNING: i32 = 1;
+        const UNHEALTHY: i32 = 2;
+        let mut found = Vec::new();
+        ask(
+            r"ROOT\Microsoft\Windows\Storage",
+            "SELECT FriendlyName, HealthStatus FROM MSFT_PhysicalDisk",
+            |row| {
+                let healthy = match i32::try_from(&field(row, "HealthStatus")) {
+                    Ok(HEALTHY) => Some(true),
+                    Ok(WARNING | UNHEALTHY) => Some(false),
+                    _ => None,
+                };
+                found.push(DriveHealth {
+                    name: text(row, "FriendlyName").trim().to_string(),
+                    healthy,
+                });
+            },
+        )?;
+        Ok(found)
+    }
+
     /// Windows' reliability history: about a year at most.
     pub fn reliability() -> Result<Reliability, String> {
         let mut found = Reliability::default();
         ask(
+            r"ROOT\CIMV2",
             "SELECT TimeGenerated, SystemStabilityIndex FROM Win32_ReliabilityStabilityMetrics",
             |row| {
                 let index = f64::try_from(&field(row, "SystemStabilityIndex"));
@@ -667,6 +692,7 @@ mod imp {
             },
         )?;
         ask(
+            r"ROOT\CIMV2",
             "SELECT TimeGenerated, SourceName, EventIdentifier, ProductName, Message, \
              InsertionStrings FROM Win32_ReliabilityRecords",
             |row| {

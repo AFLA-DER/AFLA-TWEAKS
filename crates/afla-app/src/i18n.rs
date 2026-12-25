@@ -7,6 +7,7 @@ use gpui_kit::App;
 
 use crate::settings_store::settings;
 
+pub mod advice;
 pub mod details;
 pub mod diagnostics;
 pub mod downloads;
@@ -821,6 +822,8 @@ pub struct Tr {
     pub programs_origin_winget: &'static str,
     pub programs_origin_store: &'static str,
     pub programs_origin_other: &'static str,
+    pub programs_open_epic: &'static str,
+    pub programs_open_epic_tip: &'static str,
     pub programs_system: &'static str,
     pub programs_system_tip: &'static str,
     pub programs_open_store: &'static str,
@@ -1431,7 +1434,7 @@ pub static IT: Tr = Tr {
     search_top: "In alto",
     search_center: "Al centro",
     font: "Carattere",
-    font_desc: "Il tipo di carattere di tutta l'interfaccia.",
+    font_desc: "Il tipo di carattere di tutta l'interfaccia. OpenDyslexic è disegnato per chi ha la dislessia.",
     text_size: "Dimensione del testo",
     text_size_desc: "Ingrandisce o rimpicciolisce testi, spazi e pulsanti in tutta l'app. Al 100% il testo è di 14 px. Ctrl + 0 torna al 100%; Ctrl + e Ctrl - cambiano del 10%.",
     text_size_reset: "Torna al 100%",
@@ -1954,7 +1957,7 @@ pub static IT: Tr = Tr {
     notif_available_title: "Aggiornamento disponibile",
     notif_available_text: "È pronta la versione {version}.",
     notif_disk_title: "Poco spazio libero",
-    notif_disk_text: "Sul disco {drive} restano {free}, meno del 20%.",
+    notif_disk_text: "Sul disco {drive} restano {free}: è poco spazio libero.",
     just_now: "adesso",
     minutes_ago: "min fa",
     hours_ago: "h fa",
@@ -2010,6 +2013,8 @@ pub static IT: Tr = Tr {
     programs_origin_winget: "WinGet",
     programs_origin_store: "Store",
     programs_origin_other: "Altra fonte",
+    programs_open_epic: "Apri Epic",
+    programs_open_epic_tip: "Questo gioco si aggiorna e si toglie dall'Epic Games Launcher: lo apre.",
     programs_system: "Sistema",
     programs_system_tip: "Serve ad altri programmi: toglierlo può farli smettere di funzionare.",
     programs_open_store: "Apri Store",
@@ -2865,7 +2870,7 @@ pub static EN: Tr = Tr {
     search_top: "Top",
     search_center: "Centered",
     font: "Font",
-    font_desc: "The typeface of the whole interface.",
+    font_desc: "The typeface of the whole interface. OpenDyslexic is designed for people with dyslexia.",
     text_size: "Text size",
     text_size_desc: "Makes text, spacing and buttons bigger or smaller across the app. At 100% text is 14 px. Ctrl + 0 goes back to 100%; Ctrl + and Ctrl - change it by 10%.",
     text_size_reset: "Back to 100%",
@@ -3388,7 +3393,7 @@ pub static EN: Tr = Tr {
     notif_available_title: "Update available",
     notif_available_text: "Version {version} is ready.",
     notif_disk_title: "Low disk space",
-    notif_disk_text: "Only {free} left on drive {drive}, less than 20%.",
+    notif_disk_text: "Drive {drive} has only {free} left: that's little free space.",
     just_now: "just now",
     minutes_ago: "min ago",
     hours_ago: "h ago",
@@ -3444,6 +3449,8 @@ pub static EN: Tr = Tr {
     programs_origin_winget: "WinGet",
     programs_origin_store: "Store",
     programs_origin_other: "Elsewhere",
+    programs_open_epic: "Open Epic",
+    programs_open_epic_tip: "This game is updated and removed in the Epic Games Launcher: opens it.",
     programs_system: "System",
     programs_system_tip: "Other programs need it: removing it can stop them working.",
     programs_open_store: "Open Store",

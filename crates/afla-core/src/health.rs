@@ -5,7 +5,8 @@
 
 use crate::SystemSnapshot;
 
-/// Free share of the Windows drive below which it counts as low on space.
+/// Free share of the Windows drive below which it counts as low on space, when
+/// it is not an SSD: those have their own limit in `advice`.
 pub const DISK_FREE_PERCENT: f32 = 20.0;
 /// Share of memory in use from which it counts as almost full.
 pub const MEMORY_FULL_PERCENT: f32 = 90.0;
@@ -22,7 +23,8 @@ impl Health {
     /// it lasts until the user acts, while memory frees up when apps close.
     pub fn of(snapshot: &SystemSnapshot) -> Health {
         let low_disk = snapshot.system_disk().is_some_and(|disk| {
-            disk.total_bytes > 0 && 100.0 - disk.used_percent() < DISK_FREE_PERCENT
+            let free = 100.0 - disk.used_percent();
+            crate::advice::low_ssd(disk) || (disk.total_bytes > 0 && free < DISK_FREE_PERCENT)
         });
         let memory = snapshot.memory;
         let memory_full = memory.total_bytes > 0 && memory.used_percent() >= MEMORY_FULL_PERCENT;
@@ -73,6 +75,16 @@ mod tests {
     fn little_free_space_or_full_memory_is_flagged() {
         assert_eq!(Health::of(&snapshot(81, 50)), Health::LowDiskSpace);
         assert_eq!(Health::of(&snapshot(50, 95)), Health::MemoryAlmostFull);
+    }
+
+    #[test]
+    fn an_ssd_needs_more_free_space() {
+        let mut ssd = snapshot(76, 50);
+        assert_eq!(Health::of(&ssd), Health::Good);
+        ssd.disks[0].is_ssd = Some(true);
+        assert_eq!(Health::of(&ssd), Health::LowDiskSpace);
+        ssd.disks[0].available_bytes = 25;
+        assert_eq!(Health::of(&ssd), Health::Good);
     }
 
     #[test]

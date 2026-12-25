@@ -6,6 +6,7 @@
 //! for native Windows APIs.
 
 pub mod admin_tweaks;
+pub mod advice;
 pub mod atomic_file;
 pub mod browser;
 pub mod clean_driver;
@@ -20,6 +21,7 @@ pub mod dns;
 pub mod driver_copy;
 pub mod driver_setup;
 pub mod drivers;
+pub mod epic;
 pub mod events;
 pub mod exe_info;
 pub mod file_clipboard;
@@ -29,6 +31,7 @@ pub mod installed;
 pub mod leftovers;
 pub mod look;
 pub mod maker_apps;
+pub mod memory;
 pub mod network;
 pub mod power;
 pub mod processes;

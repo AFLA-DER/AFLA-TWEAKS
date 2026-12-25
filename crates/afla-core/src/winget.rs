@@ -325,6 +325,8 @@ pub enum Origin {
     Winget,
     /// From the Microsoft Store (an app package): the Store updates it.
     Store,
+    /// A game of the Epic Games launcher, which updates and removes it.
+    Epic,
     /// Installed some other way: neither WinGet nor the Store knows its
     /// versions.
     Elsewhere,
@@ -733,7 +735,8 @@ pub fn installed_ids(text: &str) -> HashSet<String> {
 pub struct InstalledPackage {
     pub name: String,
     /// WinGet's id ("Discord.Discord"), or Windows' own entry for the others:
-    /// "ARP\Machine\X64\<uninstall key>", "MSIX\<package full name>".
+    /// "ARP\Machine\X64\<uninstall key>", "MSIX\<package full name>"; a game of
+    /// the Epic Games launcher, which WinGet doesn't list: "EPIC\<its id>".
     pub id: String,
     pub version: String,
     /// A newer version WinGet can install ("Available" column), if any.
@@ -762,7 +765,8 @@ pub struct InstalledIndex {
 impl InstalledIndex {
     pub fn new(list: &[InstalledPackage]) -> Self {
         let mut index = Self::default();
-        for package in list {
+        // A game is not a program of the catalog, even with the same name.
+        for package in list.iter().filter(|one| one.origin != Origin::Epic) {
             let id = package.id.to_lowercase();
             if package.origin == Origin::Winget {
                 let base = id.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');

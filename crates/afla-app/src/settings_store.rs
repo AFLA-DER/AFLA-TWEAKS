@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 19] = [
+    const FILES: [&str; 21] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -186,6 +186,8 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "colori.json",
         "picture-window.json",
         "screen-sizes.json",
+        "ignored-advice.json",
+        "latest-drivers.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -832,6 +834,47 @@ pub fn save_screen_sizes(sizes: &std::collections::BTreeMap<String, u16>) {
         // Only how the drawing looks: not worth a message.
         let _ = write(&path, &text);
     }
+}
+
+fn latest_drivers_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("latest-drivers.json"))
+}
+
+/// The makers' latest driver for each graphics card, by the card's id, as the
+/// user's last check found it.
+pub fn latest_drivers() -> std::collections::BTreeMap<String, String> {
+    read(latest_drivers_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Keeps what a check found; a card whose maker didn't answer stays as it was.
+pub fn save_latest_drivers(found: std::collections::BTreeMap<String, String>) {
+    let mut all = latest_drivers();
+    all.extend(found);
+    if let Some(path) = latest_drivers_path()
+        && let Ok(text) = serde_json::to_string(&all)
+        && let Err(error) = write(&path, &text)
+    {
+        eprintln!("Could not save the latest drivers: {error}");
+    }
+}
+
+fn ignored_advice_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("ignored-advice.json"))
+}
+
+/// The home page's advice the user ignores, by its key.
+pub fn ignored_advice() -> std::collections::BTreeSet<String> {
+    read(ignored_advice_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_ignored_advice(all: &std::collections::BTreeSet<String>) -> Result<(), String> {
+    let path = ignored_advice_path().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&path, &text).map_err(|error| error.to_string())
 }
 
 /// The screen colors the user chose (`colori.json`), given back to a driver

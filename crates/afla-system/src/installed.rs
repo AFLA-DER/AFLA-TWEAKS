@@ -129,7 +129,8 @@ pub fn installed_apps() -> Vec<InstalledApp> {
     apps
 }
 
-/// Every uninstall entry, the same name twice included (32 and 64 bit, all
+/// Every uninstall entry and the games of the Epic Games launcher, which have
+/// none ("EPIC\…" ids); the same name twice included (32 and 64 bit, all
 /// users and this one): each has its own WinGet id.
 pub fn every_entry() -> Vec<InstalledApp> {
     let mut apps = imp::read();
@@ -139,6 +140,7 @@ pub fn every_entry() -> Vec<InstalledApp> {
             app.size = Some(size);
         }
     }
+    apps.extend(crate::epic::games().into_iter().map(|(game, _)| game));
     apps.sort_by_key(|app| app.name.to_lowercase());
     apps
 }

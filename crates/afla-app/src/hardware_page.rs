@@ -523,6 +523,8 @@ pub fn render(
     }
     let video = colors::video_card(app, ui, tr.at(), cx);
     blocks.extend(video.map(|video| reveal(video, "hw-videos", ui.m)));
+    let filter = colors::filter_card(app, ui, tr.at(), cx);
+    blocks.extend(filter.map(|filter| reveal(filter, "hw-filter", ui.m)));
     blocks.push(help(ui, tr, s, cx).into_any_element());
     page("hardware", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }

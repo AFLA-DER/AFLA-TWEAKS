@@ -676,7 +676,7 @@ Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 
 # Rust libraries built into AFLA TWEAKS, by license.
-# Fonts: Archivo and JetBrains Mono, SIL Open Font License 1.1 (assets/fonts).
+# Fonts: Archivo, JetBrains Mono and OpenDyslexic, SIL Open Font License 1.1 (assets/fonts).
 # Icons: Lucide (ISC license), Simple Icons (CC0 1.0).
 
 [(Apache-2.0 OR MIT) AND BSD-3-Clause]

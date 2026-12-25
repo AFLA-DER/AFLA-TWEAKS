@@ -3,6 +3,7 @@
 //! This crate has no UI and makes no operating-system calls, so every other
 //! crate can depend on it and its logic can be unit-tested anywhere.
 
+pub mod advice;
 pub mod backup;
 pub mod changelog;
 pub mod cleanup;
@@ -11,6 +12,7 @@ pub mod driver_choices;
 pub mod drivers;
 pub mod easing;
 pub mod emergency_kit;
+pub mod epic;
 pub mod events;
 pub mod format;
 pub mod graphics;
@@ -22,6 +24,7 @@ pub mod leftovers;
 pub mod light;
 pub mod log;
 pub mod look;
+pub mod memory;
 pub mod monitor;
 pub mod network;
 pub mod notifications;

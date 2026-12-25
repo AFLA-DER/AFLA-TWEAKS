@@ -37,6 +37,8 @@ const TIME_COLUMN: f32 = 170.;
 const FIRST_COUNT: usize = 500;
 const LAST_COUNT: usize = 8_000;
 const CHART_HEIGHT: f32 = 120.;
+/// The list's card is never shorter: its head and a few rows.
+const LIST_MIN_HEIGHT: f32 = 340.;
 /// How big a log can be, in MB.
 const SIZES: [u64; 5] = [1, 20, 64, 256, 1024];
 
@@ -125,6 +127,7 @@ impl DiagnosticsState {
 
 /// The page's fields.
 pub struct DiagnosticsFields {
+    history: Entity<InputState>,
     search: Entity<InputState>,
     ids: Entity<InputState>,
     logs: Entity<InputState>,
@@ -137,21 +140,23 @@ impl DiagnosticsFields {
         let mut field =
             |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let fields = Self {
+            history: field(text::HISTORY_SEARCH[at]),
             search: field(text::SEARCH[at]),
             ids: field(text::IDS[at]),
             logs: field(text::LOGS_SEARCH[at]),
             name: field(""),
         };
-        let mut subscriptions: Vec<Subscription> = [&fields.search, &fields.ids, &fields.logs]
-            .into_iter()
-            .map(|field| {
-                cx.subscribe(field, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        cx.notify();
-                    }
+        let mut subscriptions: Vec<Subscription> =
+            [&fields.history, &fields.search, &fields.ids, &fields.logs]
+                .into_iter()
+                .map(|field| {
+                    cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    })
                 })
-            })
-            .collect();
+                .collect();
         subscriptions.push(
             cx.subscribe(&fields.name, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
@@ -662,21 +667,27 @@ pub fn render(
             |tab, cx| settings_store::save_view(cx, |s| s.diagnostics.tab = tab),
         ));
     let body = match tab {
-        DiagnosticsTab::Reliability => reliability(app, ui, s, cx),
+        DiagnosticsTab::Reliability => reliability(app, window, ui, tr, s, cx),
         DiagnosticsTab::Events => events(app, window, ui, tr, s, cx),
     };
-    v_flex()
+    // In a short window the page scrolls, so the list keeps room for its rows.
+    let column = v_flex()
+        .id("diagnostics")
         .size_full()
         .p_7()
         .gap_4()
-        .child(head)
-        .children(body)
-        .into_any_element()
+        .overflow_y_scroll()
+        .track_scroll(&ui.scroll)
+        .child(head.flex_shrink_0())
+        .children(body);
+    scroll_frame("diagnostics", column, &ui.scroll)
 }
 
 fn reliability(
     app: &mut AflaApp,
+    window: &Window,
     ui: &Ui,
+    tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> Vec<AnyElement> {
@@ -701,43 +712,55 @@ fn reliability(
     let shown = days(history, today, span, local);
     let first = today - i64::from(span) + 1;
     let day = app.diagnostics.day.filter(|day| *day >= first);
-    let records: Vec<usize> = history
-        .records
-        .iter()
-        .enumerate()
-        .filter(|(_, record)| {
-            let of = day_of(local(record.time));
-            day.map_or(of >= first, |day| of == day)
-        })
-        .map(|(index, _)| index)
+    let kinds = s.diagnostics.kinds;
+    let words: Vec<String> = app
+        .diagnostics_fields
+        .history
+        .read(cx)
+        .value()
+        .split_whitespace()
+        .map(str::to_lowercase)
         .collect();
+    let filtered = !words.is_empty() || kinds.contains(&false);
+    // How many of each type the buttons can show.
+    let mut totals = [0usize; 5];
+    let mut records = Vec::new();
+    for (index, record) in history.records.iter().enumerate() {
+        let of = day_of(local(record.time));
+        if !day.map_or(of >= first, |day| of == day) || !record.has(&words) {
+            continue;
+        }
+        totals[record.kind as usize] += 1;
+        if kinds[record.kind as usize] {
+            records.push(index);
+        }
+    }
     let newest = history.index.iter().max_by_key(|(time, _)| *time);
     let since = Local::now().timestamp() - i64::from(span) * 86_400;
     let worst: Vec<String> = worst(&history.records, since)
         .into_iter()
         .map(|(name, count)| format!("{name} ({count})"))
         .collect();
-    let mut totals = [0usize; 5];
-    for day in &shown {
-        for (total, count) in totals.iter_mut().zip(day.counts) {
-            *total += count;
-        }
-    }
-    let mut legend = h_flex().flex_wrap().gap_x_5().gap_y_1();
+    let mut types = h_flex().flex_wrap().gap_2();
     for kind in Kind::ALL {
-        let (icon, color) = kind_look(kind, &p);
-        legend = legend.child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .text_sm()
-                .child(Icon::new(icon).size(size_px(15.)).text_color(color))
-                .child(format!(
-                    "{}: {}",
-                    text::KINDS[kind as usize][at],
-                    totals[kind as usize]
-                )),
-        );
+        let index = kind as usize;
+        types = types.child(small_button(
+            format!("history-kind-{index}"),
+            format!("{} {}", text::KINDS[index][at], totals[index]),
+            Some(kind_look(kind, &p).0),
+            if kinds[index] {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                settings_store::save_view(cx, |s| {
+                    s.diagnostics.kinds[index] = !s.diagnostics.kinds[index];
+                });
+            },
+            ui,
+            cx,
+        ));
     }
     let top = h_flex()
         .flex_wrap()
@@ -793,6 +816,7 @@ fn reliability(
             cx,
         ));
     let chart = card(&p)
+        .flex_shrink_0()
         .gap_3()
         .child(top)
         .child(body_text(
@@ -800,7 +824,6 @@ fn reliability(
             &p,
         ))
         .child(chart(&shown, day, &p, cx))
-        .child(legend)
         .when(!worst.is_empty(), |card| {
             card.child(div().text_sm().text_color(p.muted).child(format!(
                 "{} {}",
@@ -840,7 +863,7 @@ fn reliability(
     });
     let list = card(&p)
         .flex_1()
-        .min_h(size_px(200.))
+        .min_h(size_px(LIST_MIN_HEIGHT))
         .gap_2()
         .child(
             h_flex()
@@ -849,8 +872,33 @@ fn reliability(
                 .child(section_title(title).flex_1())
                 .children(all),
         )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .child(
+                    search_box(
+                        "history-search",
+                        &app.diagnostics_fields.history,
+                        false,
+                        tr.programs_clear_search,
+                        window,
+                        ui,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w(size_px(240.)),
+                )
+                .child(types),
+        )
         .when(count == 0, |card| {
-            card.child(body_text(text::NOTHING[at], &p))
+            let text = if filtered {
+                text::NOTHING_FILTERED
+            } else {
+                text::NOTHING
+            };
+            card.child(body_text(text[at], &p))
         })
         .child(fast_list("history", rows, &app.diagnostics.record_scroll));
     vec![chart.into_any_element(), list.into_any_element()]
@@ -1244,6 +1292,7 @@ fn events(
         cx,
     ));
     let filters = v_flex()
+        .flex_shrink_0()
         .gap_3()
         .child(
             h_flex()
@@ -1330,7 +1379,7 @@ fn events(
     );
     let list = card(&p)
         .flex_1()
-        .min_h(size_px(200.))
+        .min_h(size_px(LIST_MIN_HEIGHT))
         .gap_2()
         .child(status)
         .child(titles)

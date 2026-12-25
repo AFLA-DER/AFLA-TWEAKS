@@ -4,6 +4,7 @@
 //! choice for this user, as the Settings app does.
 
 pub mod curve;
+pub mod filter;
 pub mod hdr;
 pub mod layout;
 

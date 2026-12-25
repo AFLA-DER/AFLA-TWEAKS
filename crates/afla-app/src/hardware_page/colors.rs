@@ -10,6 +10,7 @@ use afla_core::graphics::{Level, Part, ScreenColors, VIDEO_LEVELS, Video, note};
 use afla_core::light::{self, Light};
 use afla_core::log::LogTag;
 use afla_core::originals::Original;
+use afla_system::display::filter::{self, Filter};
 use afla_system::display::hdr::{self, Hdr};
 use afla_system::display::{Monitor, curve, layout};
 use afla_system::graphics;
@@ -67,6 +68,8 @@ pub struct Colors {
     videos: Vec<(Video, u32)>,
     hdr: Vec<Hdr>,
     hdr_video: Option<u32>,
+    /// Windows' color filter, once read.
+    filter: Option<Result<Option<Filter>, String>>,
     /// The curve is following a bar.
     following: bool,
 }
@@ -127,12 +130,14 @@ pub fn read(cx: &mut Context<AflaApp>) {
     let colors = cx.background_executor().spawn(async { reading() });
     let hdr = cx
         .background_executor()
-        .spawn(async { (hdr::read(), hdr::video()) });
+        .spawn(async { (hdr::read(), hdr::video(), filter::read()) });
     let videos = cx.background_executor().spawn(async { graphics::videos() });
     cx.spawn(async move |this, cx| {
         let hdr = hdr.await;
         let _ = this.update(cx, |this, cx| {
-            (this.hardware.colors.hdr, this.hardware.colors.hdr_video) = hdr;
+            let colors = &mut this.hardware.colors;
+            (colors.hdr, colors.hdr_video) = (hdr.0, hdr.1);
+            colors.filter = Some(hdr.2);
             cx.notify();
         });
         let colors = colors.await;
@@ -647,6 +652,29 @@ pub fn hdr_card(
             .children(video)
             .children(rtx),
     )
+}
+
+/// Which of Windows' filters for color blindness is on, and the way to its
+/// settings: only Windows turns them on.
+pub fn filter_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<Div> {
+    let p = ui.p;
+    let said = match app.hardware.colors.filter.as_ref()? {
+        Ok(Some(filter)) => text::FILTERS_ON[at].replace("{name}", text::filter(*filter)[at]),
+        Ok(None) => text::FILTERS_OFF[at].to_string(),
+        Err(_) => text::FILTERS_UNREADABLE[at].to_string(),
+    };
+    let windows = small_button(
+        "hw-filter-windows",
+        text::FILTERS_OPEN[at],
+        Some(IconName::ExternalLink),
+        ButtonKind::Secondary,
+        |_, _, cx| cx.open_url("ms-settings:easeofaccess-colorfilter"),
+        ui,
+        cx,
+    );
+    let about = format!("{} {said}", text::FILTERS_TEXT[at]);
+    let head = super::head(IconName::Eye, text::FILTERS[at], about, ui);
+    Some(card(&p).child(head.child(windows)))
 }
 
 /// What the driver does to videos, for all the screens; nothing on the cards

@@ -2,6 +2,7 @@
 //! table with the lowest, average and highest values, measured for as long as
 //! the user wants. The readings come from `monitor.rs`.
 
+use afla_core::memory::{self, Slot};
 use afla_core::monitor::{
     GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, MonitorView, Part, Parts, Quantity, Sensor,
     Stat,
@@ -229,6 +230,7 @@ pub fn render(
         }
         blocks.push(grid.into_any_element());
     }
+    blocks.push(modules_card(afla_system::memory::slots(), ui, at).into_any_element());
     let about = match &cores {
         Some(Ok(temps)) if temps.cores.is_empty() => text::CORES_UNKNOWN[at].to_string(),
         Some(Ok(_)) => text::ABOUT_CORES[at].to_string(),
@@ -597,6 +599,98 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
                     ),
             )
         })
+}
+
+/// The memory's slots, what is in each and the guess on its profile.
+fn modules_card(slots: &[Slot], ui: &Ui, at: usize) -> Div {
+    let p = ui.p;
+    let modules = || slots.iter().filter_map(|slot| slot.module.as_ref());
+    let said = if slots.is_empty() {
+        text::SLOTS_UNKNOWN[at].to_string()
+    } else if modules().any(|module| module.soldered) {
+        text::SOLDERED[at].to_string()
+    } else {
+        text::SLOTS[at]
+            .replace("{used}", &modules().count().to_string())
+            .replace("{slots}", &slots.len().to_string())
+    };
+    let rows = slots.iter().enumerate().map(|(index, slot)| {
+        // Many boards call them all alike: numbered here, with their names after.
+        let number = text::SLOT[at].replace("{number}", &(index + 1).to_string());
+        let names = [number.as_str(), &slot.name, &slot.bank];
+        let names: Vec<&str> = names.into_iter().filter(|name| !name.is_empty()).collect();
+        let (what, speed) = match &slot.module {
+            None => (text::EMPTY_SLOT[at].to_string(), None),
+            Some(module) => {
+                let size = module
+                    .bytes
+                    .map(afla_core::format::bytes)
+                    .unwrap_or_default();
+                let words = [&size, module.kind, &module.maker, &module.model];
+                let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+                let unit = |speed: u32| format!("{speed} MT/s");
+                (
+                    words.join(" · "),
+                    module.speed.map(|now| (unit(now), module.rated.map(unit))),
+                )
+            }
+        };
+        list_row(&p)
+            .child(row_text(what, names.join(" · "), &p))
+            .children(speed.map(|(now, rated)| {
+                v_flex()
+                    .flex_shrink_0()
+                    .items_end()
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .font_weight(FontWeight::BOLD)
+                            .child(now),
+                    )
+                    .children(rated.map(|rated| {
+                        div()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(text::RATED[at].replace("{speed}", &rated))
+                    }))
+            }))
+    });
+    let profile = memory::profile(slots).map(|profile| {
+        let [state, why] = text::profile(profile);
+        list_row(&p)
+            .items_start()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text::PROFILE[at]),
+                    )
+                    .child(div().text_sm().text_color(p.muted).child(why[at])),
+            )
+            .child(badge(state[at], Tone::Neutral, &p))
+    });
+    card(&p)
+        .gap_0()
+        .child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .pb_3()
+                .child(icon_badge(IconName::MemoryStick, p.series.memory, 36., &p))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(section_title(text::MODULES[at]))
+                        .child(body_text(said, &p)),
+                ),
+        )
+        .children(rows)
+        .children(profile)
 }
 
 /// One small bar per thread.

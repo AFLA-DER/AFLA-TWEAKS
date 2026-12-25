@@ -602,6 +602,16 @@ pub(crate) fn home_section(
             ),
         ),
         (
+            crate::i18n::advice::TITLE[tr.at()],
+            crate::i18n::advice::OPTION[tr.at()],
+            toggle(
+                "home-opt-advice",
+                o.advice,
+                |s| s.home.advice = !s.home.advice,
+                cx,
+            ),
+        ),
+        (
             tr.downloads_title,
             tr.home_opt_downloads_desc,
             toggle(
