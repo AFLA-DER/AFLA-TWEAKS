@@ -24,6 +24,12 @@ pub const COLORS_FAILED: Both = [
     "The driver gave no answer: below is only what Windows offers",
 ];
 pub const DEFAULTS: Both = ["Valori iniziali", "Defaults"];
+/// As they were before the app changed them, not the defaults.
+pub const PUT_BACK: Both = ["Rimetti com'era", "Put back as it was"];
+pub const PUT_BACK_FAILED: Both = [
+    "Alcuni colori non sono tornati com'erano",
+    "Some colors did not go back to how they were",
+];
 pub const SET_FAILED: Both = [
     "Il cambio non è stato accettato",
     "The change was not accepted",
@@ -264,8 +270,61 @@ pub const UPDATE: Both = ["C'è una versione nuova", "New version available"];
 pub const MISSING: Both = ["Driver mancante", "Driver missing"];
 pub const OFF: Both = ["Disattivata", "Turned off"];
 pub const OFF_TEXT: Both = [
-    "Questa scheda è disattivata in Gestione dispositivi, quindi Windows non la usa. Per usarla riattivala lì, poi installa il suo driver.",
-    "This card is turned off in Device Manager, so Windows doesn't use it. To use it, turn it on there, then install its driver.",
+    "Questa scheda è disattivata in Gestione dispositivi, quindi Windows non la usa. Per usarla riattivala, poi installa il suo driver.",
+    "This card is turned off in Device Manager, so Windows doesn't use it. To use it, turn it on, then install its driver.",
+];
+pub const TURN_ON: Both = ["Riattiva la scheda", "Turn the card on"];
+/// "{maker}": of the card, as Windows may only know it as a basic one.
+pub const ASK_ON: Both = [
+    "Riattivare la scheda video {maker}?",
+    "Turn the {maker} graphics card on?",
+];
+pub const ASK_ON_TEXT: Both = [
+    "Windows ricomincia a usare la scheda, come da Gestione dispositivi. Lo schermo può sfarfallare o diventare nero per qualche secondo. Windows può anche cercare e installare da solo il suo driver.\n\nPer tornare indietro disattivala in Gestione dispositivi.",
+    "Windows goes back to using the card, as from Device Manager. The screen may flicker or go black for a few seconds. Windows may also look for its driver and install it by itself.\n\nTo go back, turn it off in Device Manager.",
+];
+pub const ASK_ON_PRO: Both = [
+    "Riattivare una scheda cambia Windows per tutti gli account: l'app lo fa solo in modalità Pro, con il permesso dell'amministratore, che Windows ti chiede subito dopo. Poi confermi la riattivazione.",
+    "Turning a card on changes Windows for every account: the app only does it in Pro mode, with the administrator's permission, which Windows asks for right after. Then you confirm.",
+];
+pub const TURNING_ON: Both = ["Riattivo la scheda…", "Turning the card on…"];
+pub const TURNED_ON: Both = ["Scheda riattivata.", "The card is on."];
+pub const ON_AFTER_RESTART: Both = [
+    "Scheda riattivata: riavvia il PC per finire.",
+    "The card is on: restart the PC to finish.",
+];
+
+/// "{version}": the one in use.
+pub const AGAIN: Both = ["Reinstalla la {version}", "Reinstall {version}"];
+pub const IN_USE: Both = ["in uso", "in use"];
+pub const NOT_THERE: Both = [
+    "{maker} non offre più la versione {version}: puoi installare solo le altre.",
+    "{maker} no longer offers version {version}: you can only install the others.",
+];
+
+/// "{maker}" and "{version}": the package on the disk.
+pub const KEPT: Both = [
+    "File del driver {maker} {version} conservato",
+    "{maker} driver {version}: file kept",
+];
+/// "{size}": of the package.
+pub const KEPT_TEXT: Both = [
+    "L'app non ha ancora confermato che è installato. Se riprovi non riscarichi il file ({size}).",
+    "The app hasn't confirmed yet that it is installed. If you try again you don't download the file ({size}) again.",
+];
+pub const KEPT_RESTART: Both = [
+    "Driver {maker} {version} installato: riavvia il PC per finire",
+    "{maker} driver {version} installed: restart the PC to finish",
+];
+pub const KEPT_DELETE: Both = ["Elimina il file", "Delete the file"];
+pub const KEPT_ELSEWHERE: Both = [
+    "Eliminazione di un driver scaricato",
+    "Deletion of a downloaded driver",
+];
+pub const FOLDER: Both = ["Cartella dei driver scaricati", "Downloaded drivers folder"];
+pub const NO_FOLDER: Both = [
+    "Non c'è nessun driver scaricato: la cartella si crea con il primo download e il file si elimina quando il driver è installato.",
+    "There is no downloaded driver: the folder is made with the first download, and the file is deleted once the driver is installed.",
 ];
 pub const STUDIO: Both = [
     "Studio, per i programmi creativi",

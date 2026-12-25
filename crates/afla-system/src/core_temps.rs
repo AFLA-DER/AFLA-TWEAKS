@@ -176,7 +176,8 @@ mod imp {
     use std::time::Duration;
 
     use afla_core::core_temps::{
-        CoreTemps, intel, intel_valid, ryzen_cores, ryzen_package, ryzen_places,
+        CoreTemps, intel, intel_valid, ryzen_cores, ryzen_off_registers, ryzen_package,
+        ryzen_places, unless_silent,
     };
     use windows::Win32::Foundation::{
         CloseHandle, FreeLibrary, HANDLE, HMODULE, WAIT_ABANDONED, WAIT_OBJECT_0,
@@ -407,8 +408,9 @@ mod imp {
     enum Kind {
         Ryzen {
             registers: Module,
-            /// Its power manager and its table's version, when it is known.
-            manager: Option<(Module, u32)>,
+            /// Its power manager, its table's version and which cores are off,
+            /// when it answers.
+            manager: Option<(Module, u32, u32)>,
             bus: Bus,
         },
         Intel(Module),
@@ -429,17 +431,24 @@ mod imp {
                     let bus = Bus::open()?;
                     // A Ryzen the module or the app doesn't know still has the
                     // whole processor's temperature.
+                    let registers = Module::load(&library, "AMDFamily17.bin")?;
                     let manager = Module::load(&library, "RyzenSMU.bin").and_then(|module| {
                         let [version, _] = bus.hold(|| {
                             tries(|| module.call::<2>(s!("ioctl_resolve_pm_table"), &[]))
                         })?;
-                        Ok((module, version as u32))
+                        let version = version as u32;
+                        let mut off = 0;
+                        for (die, register) in ryzen_off_registers(version).iter().enumerate() {
+                            let read = || registers.call::<1>(s!("ioctl_read_smn"), &[*register]);
+                            // Without an answer the table is read as it is.
+                            let [map] = bus.hold(|| tries(read)).unwrap_or_default();
+                            off |= (map as u32 & 0xFF) << (die * 8);
+                        }
+                        Ok((module, version, off))
                     });
                     Kind::Ryzen {
-                        registers: Module::load(&library, "AMDFamily17.bin")?,
-                        manager: manager
-                            .ok()
-                            .filter(|(_, version)| ryzen_places(*version).is_some()),
+                        registers,
+                        manager: manager.ok(),
                         bus,
                     }
                 }
@@ -463,7 +472,7 @@ mod imp {
                     let [register] = bus
                         .hold(|| registers.call::<1>(s!("ioctl_read_smn"), &[RYZEN_TEMPERATURE]))?;
                     let cores = match manager {
-                        Some((manager, version)) => {
+                        Some((manager, version, off)) if ryzen_places(*version).is_some() => {
                             // Asks for a fresh table, then copies it.
                             bus.hold(|| {
                                 tries(|| manager.call::<0>(s!("ioctl_update_pm_table"), &[]))
@@ -471,11 +480,13 @@ mod imp {
                             let table = manager.call::<TABLE>(s!("ioctl_read_pm_table"), &[])?;
                             let bytes: Vec<u8> =
                                 table.iter().flat_map(|word| word.to_le_bytes()).collect();
-                            ryzen_cores(&bytes, *version, self.cores.len())
+                            ryzen_cores(&bytes, *version, self.cores.len(), *off)
                         }
-                        None => Vec::new(),
+                        _ => Vec::new(),
                     };
+                    let table = manager.as_ref().map(|(_, version, _)| *version);
                     Ok(CoreTemps {
+                        table: table.filter(|_| cores.is_empty()),
                         cores,
                         package: ryzen_package(register, &self.model),
                     })
@@ -488,30 +499,34 @@ mod imp {
                     };
                     let limit = read(INTEL_LIMIT)?;
                     let mut cores = Vec::new();
-                    // SAFETY: only this thread moves, to a core at a time.
-                    let before = unsafe { SetThreadAffinityMask(GetCurrentThread(), usize::MAX) };
+                    // Where this thread could run before the first move.
+                    let mut before = 0;
                     for mask in &self.cores {
-                        // SAFETY: a mask Windows gave.
-                        if unsafe { SetThreadAffinityMask(GetCurrentThread(), *mask) } == 0 {
-                            break;
+                        // SAFETY: only this thread moves, to a mask Windows gave.
+                        let old = unsafe { SetThreadAffinityMask(GetCurrentThread(), *mask) };
+                        if before == 0 {
+                            before = old;
                         }
-                        let status = read(INTEL_CORE)?;
-                        let limit = read(INTEL_LIMIT).unwrap_or(limit);
-                        let degrees = intel(status, limit).filter(|_| intel_valid(status));
-                        cores.extend(degrees);
+                        // A core that does not answer keeps its place, without a
+                        // number: the others go on.
+                        let status = (old != 0).then(|| read(INTEL_CORE).ok()).flatten();
+                        cores.push(
+                            status
+                                .filter(|status| intel_valid(*status))
+                                .and_then(|status| {
+                                    intel(status, read(INTEL_LIMIT).unwrap_or(limit))
+                                }),
+                        );
                     }
                     if before != 0 {
                         // SAFETY: the mask it had.
                         unsafe { SetThreadAffinityMask(GetCurrentThread(), before) };
                     }
-                    // One missing would give its number to the next.
-                    if cores.len() != self.cores.len() {
-                        cores.clear();
-                    }
                     let package = read(INTEL_PACKAGE).ok();
                     Ok(CoreTemps {
-                        cores,
+                        cores: unless_silent(cores),
                         package: package.and_then(|status| intel(status, limit)),
+                        table: None,
                     })
                 }
             }

@@ -21,6 +21,7 @@ use afla_core::look::{
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{Settings, UiMode};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::color_picker::ColorPickerState;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -40,6 +41,7 @@ use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::settings_store::{self, change_with_original};
 use crate::switch::{Switches, switch};
+use crate::theme::{from_rgb, to_rgb};
 use crate::widgets::*;
 
 /// The page's cards that can be put back, as the originals name them.
@@ -177,13 +179,21 @@ fn group(tab: LookTab) -> (&'static str, crate::i18n::Both, &'static [Switch]) {
     }
 }
 
-/// The colors typed: fill and border.
-pub struct LookFields([Entity<InputState>; 2]);
+/// The colors of the selection: typed, fill and border, or picked with the bars.
+pub struct LookFields {
+    typed: [Entity<InputState>; 2],
+    pub picker: Entity<ColorPickerState>,
+    picking: bool,
+}
 
 impl LookFields {
     pub fn new(window: &mut Window, cx: &mut Context<AflaApp>) -> (Self, Vec<Subscription>) {
         let fields = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
-        let subscriptions = fields
+        // Development builds only: AFLA_DEV_PICKER=<RRGGBB> opens it on that color.
+        let shown = crate::app::dev_env("AFLA_DEV_PICKER").and_then(|hex| Rgb::from_hex(&hex));
+        let start = from_rgb(shown.unwrap_or(Part::Fill.default()));
+        let picker = cx.new(|cx| ColorPickerState::new(window, cx).default_value(start));
+        let mut subscriptions: Vec<Subscription> = fields
             .iter()
             .zip(Part::BOTH)
             .map(|(field, part)| {
@@ -203,7 +213,13 @@ impl LookFields {
                 )
             })
             .collect();
-        (Self(fields), subscriptions)
+        subscriptions.push(cx.observe(&picker, |_, _, cx| cx.notify()));
+        let look = Self {
+            typed: fields,
+            picker,
+            picking: shown.is_some(),
+        };
+        (look, subscriptions)
     }
 }
 
@@ -1326,7 +1342,7 @@ fn selection_card(
                 .w(size_px(250.))
                 .child(text_field(
                     text::PARTS[part as usize][at],
-                    &app.look_fields.0[part as usize],
+                    &app.look_fields.typed[part as usize],
                     window,
                     &p,
                     cx,
@@ -1356,6 +1372,65 @@ fn selection_card(
         &p,
         cx,
     );
+    let picker = app.look_fields.picker.clone();
+    let picking = app.look_fields.picking;
+    let pick = small_button(
+        "look-selection-pick",
+        text::SELECTION_PICK[at],
+        Some(IconName::Palette),
+        ButtonKind::Secondary,
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.look_fields.picking = !picking;
+            if !picking {
+                // It starts from the color in use.
+                let state = this.look_fields.picker.clone();
+                state.update(cx, |state, cx| state.set_value(from_rgb(fill), window, cx));
+            }
+            cx.notify();
+        }),
+        ui,
+        cx,
+    );
+    let bars = picking.then(|| {
+        let shown = picker.read(cx).displayed_color();
+        let color = shown.unwrap_or(from_rgb(fill));
+        let chosen = to_rgb(color);
+        let apply = (chosen != fill).then(|| {
+            button(
+                "look-selection-use",
+                crate::i18n::settings::PICK_USE[at],
+                Some(IconName::Check),
+                ButtonKind::Primary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    // The button goes away with the click, and its preview too.
+                    this.look.over = None;
+                    set_selection(this, &both(chosen), cx)
+                }),
+                ui,
+                cx,
+            )
+        });
+        v_flex()
+            .gap_4()
+            .p_4()
+            .rounded(px(R_INNER))
+            .bg(p.background)
+            .border_1()
+            .border_color(p.border)
+            .child(crate::settings_sections::color_bars(
+                &picker, color, at, &p, cx,
+            ))
+            .children(apply.map(|apply| {
+                let over = div().id("look-selection-use-over").on_hover(cx.listener(
+                    move |this, over: &bool, _, cx| {
+                        let shown = Shown::Selection(both(chosen).into());
+                        this.look.over = over.then(|| ("look-selection-use".into(), shown));
+                        cx.notify();
+                    },
+                ));
+                h_flex().child(over.child(apply))
+            }))
+    });
     let windows = Part::BOTH.map(|part| (part, part.default()));
     let as_windows = (windows != [(Part::Fill, fill), (Part::Border, border)]).then(|| {
         small_button(
@@ -1371,7 +1446,15 @@ fn selection_card(
     card(&p)
         .child(head(read, (SELECTION, text::SELECTION[at], &[]), ui, at, cx).children(as_windows))
         .child(body_text(text::SELECTION_TEXT[at], &p))
-        .child(colors)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .child(colors)
+                .child(pick),
+        )
+        .children(bars)
         .child(fields)
         .when(fill.too_light(), |panel| {
             panel.child(body_text(text::TOO_LIGHT[at], &p))

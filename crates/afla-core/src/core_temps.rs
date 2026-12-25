@@ -7,10 +7,31 @@ use serde::{Deserialize, Serialize};
 /// One reading, in degrees Celsius.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CoreTemps {
-    /// One for each core; empty when this processor's places are not known.
-    pub cores: Vec<f64>,
+    /// One for each core, in order; `None` when that core gave no good reading.
+    /// Empty when none of them can be read.
+    pub cores: Vec<Option<f64>>,
     /// The whole processor's.
     pub package: Option<f64>,
+    /// The version of a table whose places are not known: what is needed to add
+    /// this processor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<u32>,
+}
+
+impl CoreTemps {
+    /// How many cores gave a reading.
+    pub fn read(&self) -> usize {
+        self.cores.iter().flatten().count()
+    }
+}
+
+/// A list where no core answered is no list.
+pub fn unless_silent(cores: Vec<Option<f64>>) -> Vec<Option<f64>> {
+    if cores.iter().any(Option::is_some) {
+        cores
+    } else {
+        Vec::new()
+    }
 }
 
 /// Leaves out what can't be a working processor's temperature.
@@ -41,22 +62,40 @@ pub fn ryzen_places(version: u32) -> Option<(usize, usize)> {
     })
 }
 
+/// The registers that say which cores of each die were turned off by the maker,
+/// one bit each: a six-core processor has eight places in its table, and those
+/// two may be filled. Addresses from the ryzen_monitor project.
+pub fn ryzen_off_registers(version: u32) -> &'static [u64] {
+    match version >> 8 {
+        0x3808 => &[0x3008_1D98, 0x3208_1D98],
+        0x3809 => &[0x3008_1D98],
+        0x2408 => &[0x3008_1A38, 0x3208_1A38],
+        0x2409 => &[0x3008_1A38],
+        _ => &[],
+    }
+}
+
 /// The cores' temperatures from the table. A processor sold with some cores
-/// off may keep their places filled: then nobody can tell which is which, and
-/// nothing is better than another core's number.
-pub fn ryzen_cores(table: &[u8], version: u32, cores: usize) -> Vec<f64> {
+/// off may keep their places filled: `off` says which ones (a bit each). When
+/// it doesn't add up nobody can tell which is which, and nothing is better
+/// than another core's number.
+pub fn ryzen_cores(table: &[u8], version: u32, cores: usize, off: u32) -> Vec<Option<f64>> {
     let Some((first, places)) = ryzen_places(version) else {
         return Vec::new();
     };
-    let read: Vec<f64> = (0..places)
-        .filter_map(|place| {
+    let read: Vec<Option<f64>> = (0..places)
+        .map(|place| {
             let at = first + place * 4;
             let bytes = table.get(at..at + 4)?.try_into().ok()?;
             real(f64::from(f32::from_le_bytes(bytes)))
         })
         .collect();
-    if read.len() == cores {
-        read
+    let on = |place: &usize| off & (1 << place) == 0;
+    if off != 0 && (0..places).filter(on).count() == cores {
+        return unless_silent((0..places).filter(on).map(|place| read[place]).collect());
+    }
+    if read.iter().flatten().count() == cores {
+        read.into_iter().filter(Option::is_some).collect()
     } else {
         Vec::new()
     }
@@ -110,16 +149,23 @@ mod tests {
 
     #[test]
     fn a_ryzens_cores_are_read_from_their_places() {
-        let read = ryzen_cores(&table(0x45_0005, &[51.5; 8]), 0x45_0005, 8);
-        assert_eq!(read, [51.5; 8]);
+        let read = ryzen_cores(&table(0x45_0005, &[51.5; 8]), 0x45_0005, 8, 0);
+        assert_eq!(read, [Some(51.5); 8]);
         // Two cores off, their places at zero: still six known ones.
-        let read = ryzen_cores(&table(0x38_0905, &[40.; 6]), 0x38_0905, 6);
+        let read = ryzen_cores(&table(0x38_0905, &[40.; 6]), 0x38_0905, 6, 0);
         assert_eq!(read.len(), 6);
         // Two cores off, their places filled: nobody can tell which.
-        assert!(ryzen_cores(&table(0x38_0905, &[40.; 8]), 0x38_0905, 6).is_empty());
+        assert!(ryzen_cores(&table(0x38_0905, &[40.; 8]), 0x38_0905, 6, 0).is_empty());
+        // The processor says which: they are left out, the others keep their
+        // order.
+        let filled = table(0x38_0905, &[40., 41., 42., 43., 44., 45., 46., 47.]);
+        let read = ryzen_cores(&filled, 0x38_0905, 6, 0b0010_0100);
+        assert_eq!(read, [40., 41., 43., 44., 46., 47.].map(Some));
+        // It says something that doesn't add up: not trusted.
+        assert!(ryzen_cores(&filled, 0x38_0905, 6, 0b1).is_empty());
         // A version nobody measured, and a table cut short.
-        assert!(ryzen_cores(&[0; 4096], 0x99_0001, 8).is_empty());
-        assert!(ryzen_cores(&[0; 16], 0x45_0005, 8).is_empty());
+        assert!(ryzen_cores(&[0; 4096], 0x99_0001, 8, 0).is_empty());
+        assert!(ryzen_cores(&[0; 16], 0x45_0005, 8, 0).is_empty());
     }
 
     #[test]
@@ -129,6 +175,23 @@ mod tests {
                 assert!(first + places * 4 <= 4096, "{version:X}");
             }
         }
+    }
+
+    #[test]
+    fn a_core_without_a_reading_keeps_its_place() {
+        let cores = unless_silent(vec![Some(50.), None, Some(52.)]);
+        assert_eq!(cores, [Some(50.), None, Some(52.)]);
+        let temps = CoreTemps {
+            cores,
+            ..CoreTemps::default()
+        };
+        assert_eq!(temps.read(), 2);
+        assert!(unless_silent(vec![None; 4]).is_empty());
+        // The window and the resident talk in JSON; an old answer still reads.
+        let json = serde_json::to_string(&temps).unwrap();
+        assert_eq!(serde_json::from_str::<CoreTemps>(&json).unwrap(), temps);
+        let old: CoreTemps = serde_json::from_str(r#"{"cores":[40.5],"package":null}"#).unwrap();
+        assert_eq!(old.cores, [Some(40.5)]);
     }
 
     #[test]

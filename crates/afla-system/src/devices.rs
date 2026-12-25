@@ -78,6 +78,12 @@ pub fn with_drivers() -> Vec<afla_core::drivers::Device> {
     imp::with_drivers()
 }
 
+/// Where Windows keeps the connected devices with this first hardware ID
+/// that someone turned off (`PCI\VEN_1002&DEV_1681\4&31F4EC98&0&0041`).
+pub(crate) fn instances(id: &str) -> Vec<String> {
+    imp::instances(id)
+}
+
 /// A connected device that Windows can't use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trouble {
@@ -98,7 +104,7 @@ pub fn troubles() -> Vec<Trouble> {
 #[cfg(windows)]
 mod imp {
     use super::{Phantom, Trouble};
-    use afla_core::drivers::{Device, pci_place};
+    use afla_core::drivers::{Device, device_ids, pci_place};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_PROB,
         CM_PROB_DISABLED, CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT,
@@ -109,9 +115,9 @@ mod imp {
         SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInfoW,
     };
     use windows::Win32::Devices::Properties::{
-        DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath,
-        DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds,
-        DEVPROPTYPE,
+        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate,
+        DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion,
+        DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
     };
     use windows::Win32::Foundation::{DEVPROPKEY, HWND};
     use windows::core::{GUID, HSTRING, PCWSTR};
@@ -306,10 +312,10 @@ mod imp {
                 version,
                 // From 100 ns since 1601 to days since 1970.
                 date: (date / 864_000_000_000) as i64 - 134_774,
-                ids: texts(data.DevInst, &DEVPKEY_Device_HardwareIds)
-                    .iter()
-                    .map(|id| id.to_lowercase())
-                    .collect(),
+                ids: device_ids(
+                    &texts(data.DevInst, &DEVPKEY_Device_HardwareIds),
+                    &texts(data.DevInst, &DEVPKEY_Device_CompatibleIds),
+                ),
                 inf: first(&DEVPKEY_Device_DriverInfPath).unwrap_or_default(),
                 key: first(&DEVPKEY_Device_Driver).unwrap_or_default(),
                 integrated: false,
@@ -324,6 +330,41 @@ mod imp {
                 ..device
             })
             .collect()
+    }
+
+    pub fn instances(id: &str) -> Vec<String> {
+        // SAFETY: no pointers are passed.
+        let Ok(handle) = (unsafe {
+            SetupDiGetClassDevsW(
+                Some(&GUID_DEVCLASS_DISPLAY),
+                PCWSTR::null(),
+                None,
+                DIGCF_PRESENT,
+            )
+        }) else {
+            return Vec::new();
+        };
+        let list = List(handle);
+        let mut found = Vec::new();
+        for index in 0.. {
+            let mut data = SP_DEVINFO_DATA {
+                cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the data lives until the call returns.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, index, &mut data) }.is_err() {
+                break;
+            }
+            let ids = texts(data.DevInst, &DEVPKEY_Device_HardwareIds);
+            let same = ids.first().is_some_and(|own| own.to_lowercase() == id);
+            let mut wide = [0u16; 512];
+            // SAFETY: the buffer and data live until the call returns.
+            let read = unsafe { SetupDiGetDeviceInstanceIdW(list.0, &data, Some(&mut wide), None) };
+            if same && read.is_ok() && problem(data.DevInst) == Some(CM_PROB_DISABLED) {
+                found.push(text(&wide));
+            }
+        }
+        found
     }
 
     pub fn troubles() -> Vec<Trouble> {
@@ -397,6 +438,10 @@ mod imp {
         Vec::new()
     }
 
+    pub fn instances(_: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     pub fn troubles() -> Vec<super::Trouble> {
         Vec::new()
     }
@@ -425,6 +470,18 @@ mod tests {
         assert!(kept(r"BTHLEDevice\{00001800}_Dev_VID&02"));
         assert!(!kept(r"USB\VID_0781&PID_5567\4C530001"));
         assert!(!kept(r"DISPLAY\DELA0F4\5&1A2B3C"));
+    }
+
+    #[test]
+    fn a_card_that_is_off_is_found_to_turn_it_on() {
+        // Read only. Most computers have none.
+        for card in crate::drivers::devices() {
+            if card.display && card.off {
+                let found = instances(card.id());
+                println!("{}: {found:?}", card.id());
+                assert!(!found.is_empty(), "{}", card.id());
+            }
+        }
     }
 
     #[test]

@@ -6,10 +6,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use afla_core::driver_choices::{Picked, Wish};
 use afla_core::drivers::{
     AMD_PAGE, Device, Entry, InstallReport, Latest, Update, UpdateRef, Vendor, amd_card,
-    amd_drivers, amd_processor, amd_products, entries, nvidia_address, product,
+    amd_drivers, amd_earlier, amd_processor, amd_products, entries, nvidia_address, nvidia_version,
+    product,
 };
 
 use crate::cleanup::run_quietly;
@@ -32,8 +35,13 @@ const AMD_ASKS: [&str; 4] = [
 ];
 /// How many of NVIDIA's versions to offer, for each kind.
 const VERSIONS: u32 = 5;
+/// Among how many to look for the version in use: with more NVIDIA doesn't
+/// answer.
+const EARLIER: u32 = 30;
 /// Room for the package, closed and opened, and for the driver.
 const OVER_BYTES: u64 = 10_000_000_000;
+/// `pnputil`: done, but for the restart.
+const RESTART_NEEDED: i32 = 3010;
 /// The driver NVIDIA gives is about 1 GB: slow lines need time.
 const DOWNLOAD: Duration = Duration::from_secs(90 * 60);
 
@@ -97,29 +105,52 @@ fn read(url: &str, more: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Adds the version in use, looked for among the `earlier` ones, when the
+/// maker's latest are all others: the user can install it again.
+fn with_the_one_in_use(
+    found: &mut Vec<Latest>,
+    here: Option<String>,
+    earlier: impl FnOnce() -> Vec<Latest>,
+) {
+    let Some(here) = here else { return };
+    if !found.is_empty() && found.iter().all(|one| one.version != here) {
+        found.extend(earlier().into_iter().find(|one| one.version == here));
+    }
+}
+
 /// NVIDIA's drivers for a card, the latest first, then those for creative
 /// programs. None: its name is not in NVIDIA's lists, or is there more than
 /// once.
-fn nvidia_drivers(card: &str) -> Result<Vec<Latest>, String> {
+fn nvidia_drivers(card: &Device) -> Result<Vec<Latest>, String> {
     let list = |kind: u32| read(&format!("{LISTS}{kind}"), &[]).map(|xml| entries(&xml));
     let (products, series) = (list(3)?, list(2)?);
-    let Some(Entry { parent, value, .. }) = product(&products, &series, card, laptop()) else {
+    let Some(Entry { parent, value, .. }) = product(&products, &series, &card.name, laptop())
+    else {
         return Ok(Vec::new());
     };
-    let ask = |kind: &str| {
+    let ask = |studio: bool, many: u32| {
+        let kind = if studio {
+            "beta=null&isWHQL=0&upCRD=1"
+        } else {
+            "beta=0&isWHQL=1&upCRD=0"
+        };
         read(
             &format!(
                 "{LOOKUP}&psfid={parent}&pfid={value}&osID={WINDOWS_11}&languageCode=1033\
-                 &dltype=-1&dch=1&sort1=0&numberOfResults={VERSIONS}&{kind}"
+                 &dltype=-1&dch=1&sort1=0&numberOfResults={many}&{kind}"
             ),
             &[],
         )
+        .map(|answer| drivers_in(&answer, studio))
     };
-    let mut found = drivers_in(&ask("beta=0&isWHQL=1&upCRD=0")?, false);
+    let mut found = ask(false, VERSIONS)?;
     // Only more choice: without an answer the others are enough.
-    if let Ok(answer) = ask("beta=null&isWHQL=0&upCRD=1") {
-        found.extend(drivers_in(&answer, true));
-    }
+    found.extend(ask(true, VERSIONS).unwrap_or_default());
+    with_the_one_in_use(&mut found, nvidia_version(&card.version), || {
+        let mut earlier = ask(false, EARLIER).unwrap_or_default();
+        earlier.extend(ask(true, EARLIER).unwrap_or_default());
+        earlier
+    });
     Ok(found)
 }
 
@@ -133,7 +164,16 @@ fn amd_versions(card: &Device) -> Result<Vec<Latest>, String> {
         amd_card(&products, &card.name)
     };
     match page {
-        Some(page) => Ok(amd_drivers(&read(&page.page, &AMD_ASKS)?, &page.page)),
+        Some(page) => {
+            let mut found = amd_drivers(&read(&page.page, &AMD_ASKS)?, &page.page);
+            with_the_one_in_use(&mut found, adrenalin_version(), || {
+                let earlier = amd_earlier(&page.page);
+                read(&earlier, &AMD_ASKS)
+                    .map(|text| amd_drivers(&text, &earlier))
+                    .unwrap_or_default()
+            });
+            Ok(found)
+        }
         None => Ok(Vec::new()),
     }
 }
@@ -148,7 +188,7 @@ fn processor() -> String {
 /// doesn't list it for Windows 11.
 pub fn latest(card: &Device) -> Result<Vec<Latest>, String> {
     match card.vendor() {
-        Some(Vendor::Nvidia) => nvidia_drivers(&card.name),
+        Some(Vendor::Nvidia) => nvidia_drivers(card),
         Some(Vendor::Amd) => amd_versions(card),
         _ => Ok(Vec::new()),
     }
@@ -211,6 +251,77 @@ pub(crate) fn package(vendor: Vendor) -> PathBuf {
     })
 }
 
+/// A package that stays on the disk until Windows uses its driver.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub wish: Wish,
+    /// Windows' number of its driver, once the installation ended well.
+    pub installed: Option<String>,
+}
+
+/// What the package is, next to it.
+fn note(vendor: Vendor) -> PathBuf {
+    package(vendor).with_extension("json")
+}
+
+fn write_note(vendor: Vendor, kept: &Kept) -> std::io::Result<()> {
+    std::fs::write(note(vendor), serde_json::to_vec(kept)?)
+}
+
+/// The whole package of this maker that is on the disk.
+pub fn kept(vendor: Vendor) -> Option<Kept> {
+    let text = std::fs::read(note(vendor)).ok()?;
+    package(vendor).is_file().then_some(())?;
+    serde_json::from_slice(&text).ok()
+}
+
+/// The folder of the packages, when there is one.
+pub fn download_folder() -> Option<PathBuf> {
+    Some(folder()).filter(|folder| folder.is_dir())
+}
+
+/// The driver of this maker's package was installed, with this number.
+pub(crate) fn note_installed(vendor: Vendor, version: &str) {
+    if let Some(mut kept) = kept(vendor) {
+        kept.installed = Some(version.to_string());
+        let _ = write_note(vendor, &kept);
+    }
+}
+
+/// Whether a package stays on the disk: until its driver was installed and
+/// Windows uses it. One without its note was cut short.
+fn stays(kept: Option<&Kept>, in_use: impl FnOnce(&str, &str) -> bool) -> bool {
+    kept.is_some_and(|kept| match &kept.installed {
+        Some(version) => !in_use(&kept.wish.card, version),
+        None => true,
+    })
+}
+
+fn card_uses(card: &str, version: &str) -> bool {
+    crate::driver_setup::in_use(&devices(), &[card.to_string()], version)
+}
+
+/// After an installation that went well: the package goes, unless Windows
+/// uses its driver only after a restart.
+pub(crate) fn package_done(vendor: Vendor) {
+    crate::driver_setup::discard();
+    // The maker's own installer doesn't write the number.
+    let kept = kept(vendor).filter(|kept| kept.installed.is_some());
+    if !stays(kept.as_ref(), card_uses) {
+        discard_package(vendor);
+    }
+}
+
+/// When the resident starts: deletes the packages whose driver is on since
+/// the restart, and what a download cut short left.
+pub(crate) fn tidy_packages() {
+    for vendor in [Vendor::Nvidia, Vendor::Amd] {
+        if package(vendor).exists() && !stays(kept(vendor).as_ref(), card_uses) {
+            discard_package(vendor);
+        }
+    }
+}
+
 /// How many bytes of the package arrived.
 pub fn arrived(vendor: Vendor) -> u64 {
     std::fs::metadata(package(vendor)).map_or(0, |file| file.len())
@@ -244,17 +355,23 @@ pub(crate) fn check_room(needed: u64) -> Result<(), String> {
 
 /// Downloads the driver wished for in the protected folder, among those its
 /// maker has for this very card, and checks that the maker signed it. Nothing
-/// stays when it fails.
+/// stays when that fails; a good one stays until its driver is on.
 pub(crate) fn get_package(wish: &Wish) -> Result<(), String> {
     let (card, vendor) = wished_card(wish)?;
+    // Before trusting what is in there.
+    crate::recovery::secure_folder(&crate::recovery::kit_dir())?;
+    crate::recovery::secure_folder(&folder())?;
+    // The one that did not go on the time before.
+    if kept(vendor).is_some_and(|kept| kept.wish == *wish) && check_package(vendor).is_ok() {
+        return Ok(());
+    }
     let latest = latest(&card)?
         .into_iter()
         .find(|one| one.version == wish.version && one.studio == wish.studio)
         .ok_or_else(|| format!("not in {}'s list", vendor.name()))?;
-    crate::recovery::secure_folder(&crate::recovery::kit_dir())?;
-    crate::recovery::secure_folder(&folder())?;
     let file = package(vendor);
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(note(vendor));
     let more: &[&str] = if vendor == Vendor::Amd {
         &AMD_ASKS
     } else {
@@ -263,6 +380,15 @@ pub(crate) fn get_package(wish: &Wish) -> Result<(), String> {
     let done = download(&latest.download, &file, more).and_then(|()| check_package(vendor));
     if done.is_err() {
         discard_package(vendor);
+    } else {
+        // Without the note it is only downloaded again the next time.
+        let _ = write_note(
+            vendor,
+            &Kept {
+                wish: wish.clone(),
+                installed: None,
+            },
+        );
     }
     done
 }
@@ -318,7 +444,40 @@ pub(crate) fn run_package(vendor: Vendor) -> Result<(), String> {
 pub(crate) fn discard_package(vendor: Vendor) {
     crate::driver_setup::discard();
     let _ = std::fs::remove_file(package(vendor));
+    let _ = std::fs::remove_file(note(vendor));
     let _ = std::fs::remove_dir(folder());
+}
+
+/// Turns on again a graphics card someone turned off in Device Manager.
+/// Answers whether Windows wants a restart first.
+pub(crate) fn turn_on(card: &str) -> Result<bool, String> {
+    let is_off = || {
+        devices()
+            .iter()
+            .any(|device| device.display && device.off && device.id() == card)
+    };
+    if !is_off() {
+        return Err("no such graphics card turned off".into());
+    }
+    let mut restart = false;
+    for instance in crate::devices::instances(card) {
+        let args = ["/enable-device", &instance];
+        let within = Duration::from_secs(120);
+        let (code, said, _) = run_quietly(&system32("pnputil.exe"), None, &args, within)?;
+        match code {
+            0 => {}
+            RESTART_NEEDED => restart = true,
+            _ => return Err(format!("pnputil.exe: {code} {}", said.trim())),
+        }
+    }
+    let since = std::time::Instant::now();
+    while !restart && is_off() {
+        if since.elapsed() > Duration::from_secs(20) {
+            return Err("Windows still keeps it off".into());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(restart)
 }
 
 /// Downloads a driver, checks it and installs the parts picked, over the one
@@ -340,9 +499,11 @@ pub fn maker_install(
             step("driver_installer");
             crate::driver_setup::install(vendor, &card.ids, &picked.valid(vendor), false)
         });
-    discard_package(vendor);
     if ended.is_ok() {
+        package_done(vendor);
         crate::clean_driver::no_longer_needed();
+    } else {
+        crate::driver_setup::discard();
     }
     ended
 }
@@ -498,6 +659,71 @@ pub fn install(wanted: &[UpdateRef]) -> Result<InstallReport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_stays_until_windows_uses_its_driver() {
+        let kept = |installed: Option<&str>| Kept {
+            wish: Wish {
+                card: "a".into(),
+                version: "621.47".into(),
+                studio: false,
+            },
+            installed: installed.map(String::from),
+        };
+        // Not installed, or the installation failed.
+        assert!(stays(Some(&kept(None)), |_, _| unreachable!()));
+        // Installed, but Windows waits for the restart.
+        assert!(stays(Some(&kept(Some("1"))), |_, _| false));
+        assert!(!stays(Some(&kept(Some("1"))), |card, version| {
+            (card, version) == ("a", "1")
+        }));
+        // A download cut short has no note.
+        assert!(!stays(None, |_, _| unreachable!()));
+        let text = serde_json::to_vec(&kept(Some("1"))).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Kept>(&text).unwrap(),
+            kept(Some("1"))
+        );
+    }
+
+    /// Reads AMD's real page of earlier versions: only by hand.
+    #[test]
+    #[ignore]
+    fn amds_earlier_versions_are_read_from_its_page() {
+        let page = "https://www.amd.com/en/support/downloads/drivers.html/graphics/radeon-rx/radeon-rx-6000-series/amd-radeon-rx-6750-xt.html";
+        let earlier = amd_earlier(page);
+        let found = amd_drivers(&read(&earlier, &AMD_ASKS).unwrap(), &earlier);
+        for one in &found {
+            println!("{} {} {}", one.version, one.size, one.download);
+        }
+        assert!(found.len() > 3);
+    }
+
+    #[test]
+    fn the_version_in_use_can_be_installed_again() {
+        let one = |version: &str| Latest {
+            version: version.into(),
+            page: String::new(),
+            download: String::new(),
+            size: String::new(),
+            studio: false,
+        };
+        let versions = |found: &[Latest]| -> Vec<String> {
+            found.iter().map(|one| one.version.clone()).collect()
+        };
+        let mut found = vec![one("26.12.1")];
+        with_the_one_in_use(&mut found, Some("26.10.1".into()), || {
+            vec![one("26.11.1"), one("26.10.1")]
+        });
+        assert_eq!(versions(&found), ["26.12.1", "26.10.1"]);
+        // Already there, or without a driver: nobody is asked.
+        with_the_one_in_use(&mut found, Some("26.10.1".into()), || unreachable!());
+        with_the_one_in_use(&mut found, None, || unreachable!());
+        // The maker doesn't list the card.
+        let mut none = Vec::new();
+        with_the_one_in_use(&mut none, Some("1".into()), || unreachable!());
+        assert!(none.is_empty());
+    }
 
     #[test]
     fn the_signer_of_a_driver_is_read() {

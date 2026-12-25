@@ -245,6 +245,11 @@ impl Measurement {
             .is_some_and(|limit| self.elapsed() >= limit.into())
     }
 
+    /// Leaves out what these sensors gave, also once the time is over.
+    pub fn forget(&mut self, which: impl Fn(&Sensor) -> bool) {
+        self.stats.retain(|sensor, _| !which(sensor));
+    }
+
     /// Adds a reading; nothing changes any more once the time is over.
     pub fn push(&mut self, now: f64, reading: &Reading) {
         if self.finished() {
@@ -378,6 +383,17 @@ mod tests {
         assert_eq!(measured.stats[&USAGE].average(), 3.);
         measured.push(5000., &vec![(USAGE, 3.)]);
         assert!(!measured.finished());
+    }
+
+    #[test]
+    fn sensors_turned_off_go_even_from_a_finished_measurement() {
+        let core = (Part::Cpu, Quantity::CoreTemperature(3));
+        let mut measured = Measurement::lasting(1);
+        measured.push(0., &vec![(USAGE, 10.), (core, 60.)]);
+        measured.push(2., &vec![(USAGE, 20.), (core, 61.)]);
+        assert!(measured.finished());
+        measured.forget(|(_, quantity)| matches!(quantity, Quantity::CoreTemperature(_)));
+        assert_eq!(measured.stats.keys().collect::<Vec<_>>(), [&USAGE]);
     }
 
     #[test]

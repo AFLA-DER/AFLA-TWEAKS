@@ -1430,6 +1430,7 @@ const ICONS: &[IconName] = &[
     IconName::Turtle,
     IconName::Type,
     IconName::Undo2,
+    IconName::Pipette,
     IconName::Unplug,
     IconName::Upload,
     IconName::Usb,

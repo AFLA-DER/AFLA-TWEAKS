@@ -129,6 +129,7 @@ pub const TOO_LIGHT: Both = [
     "With such a light color, selected white text is hard to read.",
 ];
 pub const SELECTION_DONE: Both = ["Rettangolo di selezione", "Selection rectangle"];
+pub const SELECTION_PICK: Both = ["Scegli un altro colore", "Pick another color"];
 pub const SELECTION_WINDOWS: Both = ["Colori di Windows", "Windows' own colors"];
 
 pub const WINDOWS: Both = ["Aspetto di Windows", "Windows' look"];

@@ -191,31 +191,67 @@ fn open_file(cx: &mut Context<AflaApp>) {
         let Some(path) = paths.into_iter().next() else {
             return;
         };
-        let _ = this.update(cx, |app, cx| {
-            let tr = crate::i18n::tr(cx);
-            let refused = match read_export(&path) {
-                Ok(Ok(export)) => {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    opened(app, name.into_owned(), export);
-                    cx.notify();
-                    return;
-                }
-                Ok(Err(BackupError::TooNew)) => tr.backup_too_new.to_string(),
-                Ok(Err(BackupError::NotABackup)) => text::NOT_OURS[tr.at()].to_string(),
-                Err(error) => error.to_string(),
-            };
-            settings_store::set_notice_in(cx, LogTag::Backup, refused, false);
+        let _ = this.update(cx, |app, cx| match read_file(&path, crate::i18n::tr(cx)) {
+            Ok((name, _, export)) => {
+                opened(app, name, export);
+                cx.notify();
+            }
+            Err(refused) => {
+                settings_store::set_notice_in(cx, LogTag::Backup, refused, false);
+            }
         });
     })
     .detach();
 }
 
-fn read_export(path: &Path) -> std::io::Result<Result<Export, BackupError>> {
-    let bytes = settings_store::read_capped(path, MAX_BYTES)?;
-    Ok(bytes
+/// A chosen file: its name, its text and what it holds; otherwise why it can't
+/// be used, ready to show.
+pub fn read_file(path: &Path, tr: &'static Tr) -> Result<(String, String, Export), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let text = settings_store::read_capped(path, MAX_BYTES)
+        .map_err(|error| error.to_string())?
         .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or(BackupError::NotABackup)
-        .and_then(|text| Export::from_json(&text)))
+        .ok_or(text::NOT_OURS[tr.at()])?;
+    match Export::from_json(&text) {
+        Ok(export) => Ok((name.into_owned(), text, export)),
+        Err(BackupError::TooNew) => Err(tr.backup_too_new.to_string()),
+        Err(BackupError::NotABackup) => Err(text::NOT_OURS[tr.at()].to_string()),
+    }
+}
+
+/// The file chosen in the installer, for the app's first start: its name on the
+/// first line, then its text.
+const WAITING: &str = "import-at-start.txt";
+
+/// The installer leaves the chosen file in the app's data, already emptied.
+pub fn leave_for_start(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    settings_store::write(&dir.join(WAITING), &format!("{name}\n{text}"))
+}
+
+/// Takes it back, once: it is not offered again at the next start.
+pub fn take_waiting(dir: &Path) -> Option<(String, Export)> {
+    let file = dir.join(WAITING);
+    let bytes = settings_store::read_capped(&file, MAX_BYTES + 1024).ok()??;
+    let _ = std::fs::remove_file(&file);
+    let text = String::from_utf8(bytes).ok()?;
+    let (name, text) = text.split_once('\n')?;
+    Some((name.to_string(), Export::from_json(text).ok()?))
+}
+
+/// Whether the installer left a file for this start.
+pub fn is_waiting() -> bool {
+    settings_store::data_dir().is_some_and(|dir| dir.join(WAITING).is_file())
+}
+
+/// Opens it in Settings, where the user picks what to take.
+pub fn open_waiting(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if let Some((name, export)) = settings_store::data_dir().and_then(|dir| take_waiting(&dir)) {
+        let import = crate::search::SettingAnchor::Import;
+        app.go_to(crate::search::Target::Setting(import), cx);
+        opened(app, name, export);
+        cx.notify();
+    }
 }
 
 fn opened(app: &mut AflaApp, name: String, export: Export) {
@@ -636,7 +672,22 @@ fn pick_section(incoming: &Incoming, ui: &Ui, tr: &'static Tr, cx: &mut Context<
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, free_name, free_preset_name};
+    use super::{file_name, free_name, free_preset_name, leave_for_start, take_waiting};
+    use afla_core::transfer::{Export, Part, Parts};
+
+    #[test]
+    fn the_installers_file_opens_once_at_the_first_start() {
+        let dir = std::env::temp_dir().join(format!("afla-waiting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(take_waiting(&dir).is_none());
+        let now = afla_core::settings::Settings::default();
+        let export = Export::new("0.4.1", 7).with_settings(&now, Parts::of([Part::Look]));
+        leave_for_start(&dir, "mie scelte.json", &export.to_json()).unwrap();
+        let (name, read) = take_waiting(&dir).unwrap();
+        assert_eq!((name.as_str(), read), ("mie scelte.json", export));
+        assert!(take_waiting(&dir).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_name_typed_becomes_a_file_name() {

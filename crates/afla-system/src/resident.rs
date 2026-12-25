@@ -18,7 +18,7 @@
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
 use afla_core::driver_choices::{Picked, Wish};
-use afla_core::drivers::UpdateRef;
+use afla_core::drivers::{UpdateRef, Vendor};
 use afla_core::events::LogChoice;
 use afla_core::network::DnsChoice;
 use afla_core::repairs::Repair;
@@ -461,6 +461,35 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // Only a graphics card that is off when it runs.
+        Some("card_turn_on") => {
+            let card = request.get("card").and_then(|card| card.as_str());
+            let body = match crate::drivers::turn_on(card.unwrap_or_default()) {
+                Ok(restart) => serde_json::json!({ "ok": true, "restart": restart }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // A package the user no longer wants to install.
+        Some("driver_package_remove") => {
+            let vendor = request
+                .get("vendor")
+                .and_then(|vendor| serde_json::from_value::<Vendor>(vendor.clone()).ok());
+            // A clean installation left halfway still needs its own.
+            let body = match vendor {
+                Some(vendor) if !crate::clean_driver::needs_package(vendor) => {
+                    crate::drivers::discard_package(vendor);
+                    serde_json::json!({ "ok": true })
+                }
+                _ => {
+                    let error = "a clean installation still needs it".to_string();
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // The driver's settings the user picked, back as they were.
         Some("driver_settings_undo") => {
             crate::driver_setup::undo_settings();
@@ -610,6 +639,8 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         }
         "driver_clean_restart" => "clean".into(),
         "driver_settings_undo" => "settings".into(),
+        "card_turn_on" => "graphics card".into(),
+        "driver_package_remove" => "driver file".into(),
         "core_temps_prepare" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
@@ -3708,6 +3739,9 @@ mod audit_tests {
             r#"{"kind":"maker_install"}"#,
             r#"{"kind":"maker_install","wish":{"card":"none","version":"1","studio":false}}"#,
             r#"{"kind":"driver_clean_prepare"}"#,
+            r#"{"kind":"card_turn_on"}"#,
+            r#"{"kind":"card_turn_on","card":"none"}"#,
+            r#"{"kind":"driver_package_remove","vendor":"C:\\x"}"#,
             // A list of kept folders it can't read never becomes an empty one.
             r#"{"kind":"cleanup_run","items":[],"rules":{"keep":7}}"#,
             r#"{"kind":"driver_copy"}"#,

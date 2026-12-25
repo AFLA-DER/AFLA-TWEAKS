@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use afla_core::SystemSnapshot;
 use afla_core::core_temps::CoreTemps;
-use afla_core::monitor::{Measurement, Part, Parts, Quantity, Reading as SensorReading, Recent};
+use afla_core::monitor::{
+    Measurement, Part, Parts, Quantity, Reading as SensorReading, Recent, Sensor,
+};
 use afla_core::settings::UiMode;
 use afla_system::Sampler;
 use afla_system::exe_info::read_exe_info;
@@ -168,10 +170,26 @@ impl Monitor {
         let s = settings(cx);
         // Development builds only: AFLA_DEV_CORES=1 makes up a reading.
         if crate::app::dev_env("AFLA_DEV_CORES").is_some() {
-            let cores = (0..8).map(|core| 58.4 + f64::from(core) * 5.1).collect();
-            let package = Some(94.);
-            self.cores = Some((Instant::now(), Ok(CoreTemps { cores, package })));
-        } else if !s.core_temps || s.mode != UiMode::Pro || !crate::resident_link::ready(cx) {
+            let cores = (0..8)
+                .map(|core| (core != 5).then_some(58.4 + f64::from(core) * 5.1))
+                .collect();
+            let temps = CoreTemps {
+                cores,
+                package: Some(94.),
+                table: None,
+            };
+            self.cores = Some((Instant::now(), Ok(temps)));
+        } else if !s.core_temps || s.mode != UiMode::Pro {
+            // Turned off: what they read goes from the page at once. The
+            // processor's own number came with them, not from Windows.
+            let were_on = self.cores.take().is_some();
+            let core = |(_, quantity): &Sensor| matches!(quantity, Quantity::CoreTemperature(_));
+            if were_on || self.measured.stats.keys().any(core) {
+                self.measured
+                    .forget(|one| core(one) || *one == (Part::Cpu, Quantity::Temperature));
+            }
+            return;
+        } else if !crate::resident_link::ready(cx) {
             self.cores = None;
             return;
         }
@@ -186,9 +204,9 @@ impl Monitor {
                     values.retain(|value| !of_windows(value));
                     values.push(((Part::Cpu, Quantity::Temperature), degrees));
                 }
-                values.extend(temps.cores.iter().enumerate().map(|(at, degrees)| {
+                values.extend(temps.cores.iter().enumerate().filter_map(|(at, degrees)| {
                     let core = Quantity::CoreTemperature(at as u16);
-                    ((Part::Cpu, core), *degrees)
+                    Some(((Part::Cpu, core), (*degrees)?))
                 }));
             }
             Some(_) => {}

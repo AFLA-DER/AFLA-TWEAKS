@@ -183,7 +183,8 @@ fn watch_heat(cx: &mut Context<AflaApp>) {
                     None => Seen::NotChecked,
                     Some(temps) => {
                         let hottest = temps.ok().and_then(|temps| {
-                            let cores = temps.cores.iter().copied().max_by(f64::total_cmp);
+                            let cores =
+                                temps.cores.iter().flatten().copied().max_by(f64::total_cmp);
                             temps.package.or(cores)
                         });
                         state.processor.push(minute, hottest, HOT_PROCESSOR);

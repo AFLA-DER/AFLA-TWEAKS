@@ -201,6 +201,9 @@ pub struct StorageState {
     area: look::Area,
     pictures: look::Pictures,
     side: Option<look::Side>,
+    /// The whole screen, without the app's bar and menu and the page's title.
+    /// Never kept: the app always opens in its window.
+    pub full: bool,
 }
 
 impl StorageState {
@@ -1021,7 +1024,7 @@ enum Act {
     Up,
     WritePath,
     CloseTab,
-    /// The full view, on or off.
+    /// The whole screen, on or off.
     Full,
     /// The tab after the one on screen, or the one before.
     Turn(bool),
@@ -1057,6 +1060,13 @@ fn act_for(keys: &Keystroke) -> Option<Act> {
             _ => return None,
         },
     )
+}
+
+/// The whole screen, or the window again. The only place that asks Windows for
+/// it, so `full` always says what was asked last.
+pub fn turn_full(app: &mut AflaApp, window: &Window) {
+    app.storage.full = !app.storage.full;
+    window.toggle_fullscreen();
 }
 
 fn act(app: &mut AflaApp, what: Act, window: &mut Window, cx: &mut Context<AflaApp>) {
@@ -1135,12 +1145,10 @@ fn act(app: &mut AflaApp, what: Act, window: &mut Window, cx: &mut Context<AflaA
             let names = tab.items().iter().map(|item| item.name.clone()).collect();
             app.storage.tab_mut().selected = names;
         }
-        // With nothing chosen, Esc leaves the full view.
-        Act::Unselect if tab.selected.is_empty() => {
-            settings_store::save_view(cx, |s| s.storage.full = false);
-        }
+        // Esc leaves the full screen first, as everywhere.
+        Act::Unselect if app.storage.full => turn_full(app, window),
         Act::Unselect => app.storage.tab_mut().selected.clear(),
-        Act::Full => settings_store::save_view(cx, |s| s.storage.full = !s.storage.full),
+        Act::Full => turn_full(app, window),
         Act::Refresh => measure(app, cx),
         Act::Properties => {
             let path = tab.chosen_or_folder()[0].clone();
@@ -1319,7 +1327,7 @@ pub fn render(
     v_flex()
         .size_full()
         .map(|page| {
-            if view.full {
+            if app.storage.full {
                 page.p_3().gap_3()
             } else {
                 let header = page_header(info.title, s.explain.pick(texts.subtitle), &p);
@@ -1333,7 +1341,7 @@ pub fn render(
                 .min_h_0()
                 .gap_3()
                 .child(path_bar(app, ui, cx))
-                .child(look::tool_bar(s, ui, cx))
+                .child(look::tool_bar(s, app.storage.full, ui, cx))
                 .child(
                     h_flex()
                         .flex_1()
@@ -1359,7 +1367,7 @@ pub fn render(
         .into_any_element()
 }
 
-/// Development builds only: AFLA_DEV_STORAGE_VIEW=menu|shown|path|tabs|sweep shows
+/// Development builds only: AFLA_DEV_STORAGE_VIEW=menu|shown|path|full|tabs|sweep shows
 /// that part once, and a folder's path goes there, for screenshots.
 fn dev_view(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
     static DONE: std::sync::Once = std::sync::Once::new();
@@ -1377,6 +1385,7 @@ fn dev_view(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
             app.storage.menu = Some((MenuKind::Shown, point(px(900.), px(420.))));
         }
         Some("path") => act(app, Act::WritePath, window, cx),
+        Some("full") => act(app, Act::Full, window, cx),
         Some(folder) if folder.contains(':') => go(app, Some(folder.into()), cx),
         Some("tabs") => {
             let folder = app.storage.tab().folder.clone();
