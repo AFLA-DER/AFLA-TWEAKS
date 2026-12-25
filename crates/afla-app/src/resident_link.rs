@@ -406,6 +406,17 @@ pub fn undo_driver_settings(cx: &App) -> Long {
     send_long(cx, "driver_settings_undo", serde_json::json!({}))
 }
 
+/// Turns on again a graphics card that is off (`Device::id`).
+pub fn turn_card_on(cx: &App, card: &str) -> Long {
+    send_long(cx, "card_turn_on", serde_json::json!({ "card": card }))
+}
+
+/// Deletes a maker's package that was downloaded and not installed.
+pub fn remove_driver_package(cx: &App, vendor: afla_core::drivers::Vendor) -> Long {
+    let fields = serde_json::json!({ "vendor": vendor });
+    send_long(cx, "driver_package_remove", fields)
+}
+
 /// The temperatures of the processor's cores, now.
 pub fn core_temps(cx: &App) -> Long {
     send_long(cx, "core_temps", serde_json::json!({}))
@@ -771,6 +782,10 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         }
         "drivers_install" | "maker_install" | "driver_clean_restart" | "driver_settings_undo" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
+        }
+        "card_turn_on" => crate::i18n::graphics::TURN_ON[language as usize].to_string(),
+        "driver_package_remove" => {
+            crate::i18n::graphics::KEPT_ELSEWHERE[language as usize].to_string()
         }
         "core_temps_prepare" => crate::i18n::monitor::CORE_ELSEWHERE[language as usize].to_string(),
         "restore_point" => {

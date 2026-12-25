@@ -482,6 +482,11 @@ pub fn amd_drivers(page: &str, address: &str) -> Vec<Latest> {
         .collect()
 }
 
+/// The page with a product's earlier drivers, which is made like its own.
+pub fn amd_earlier(page: &str) -> String {
+    page.replacen("/drivers.html/", "/previous-drivers.html/", 1)
+}
+
 /// The IDs a maker's driver can name a device by. AMD's files go by maker, model
 /// and revision, which Windows lists as a compatible ID and not as a hardware one.
 /// Those that don't say the model would fit other devices too, so they stay out.
@@ -700,6 +705,10 @@ mod tests {
         assert_eq!(
             found[0].download,
             format!("https://drivers.amd.com/drivers/{good}")
+        );
+        assert_eq!(
+            amd_earlier("https://www.amd.com/en/support/downloads/drivers.html/graphics/x.html"),
+            "https://www.amd.com/en/support/downloads/previous-drivers.html/graphics/x.html"
         );
         // Old cards have nothing for Windows 11.
         let old = section(

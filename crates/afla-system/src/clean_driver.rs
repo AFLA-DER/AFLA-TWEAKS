@@ -86,6 +86,9 @@ struct State {
     searching: Option<u32>,
     /// The installation started, with these parts.
     picked: Option<Picked>,
+    /// The new driver is on: its package is no longer needed.
+    #[serde(skip)]
+    installed: bool,
 }
 
 /// The makers with a clean installation.
@@ -406,6 +409,7 @@ fn choose(world: &mut impl World, state: &mut State, texts: &Texts) {
         };
         if outcome.is_ok() {
             installed = true;
+            state.installed = true;
             close(world, state);
         }
         if window && world.answer(&outcome) {
@@ -810,13 +814,17 @@ pub fn restart_to_remove() -> Result<(), String> {
     arm(&mut Pc::default(), &mut state, &windows_drive())
 }
 
-/// Throws away what `prepare` made, but the old driver's copy.
+/// Throws away what `prepare` made, but the old driver's copy and the package,
+/// which stays until its driver is on.
 fn forget() {
     let _ = std::fs::remove_file(state_file());
     let _ = std::fs::remove_file(program());
-    for maker in [Vendor::Nvidia, Vendor::Amd] {
-        crate::drivers::discard_package(maker);
-    }
+    crate::driver_setup::discard();
+}
+
+/// Whether the old driver is being removed and this package comes next.
+pub(crate) fn needs_package(vendor: Vendor) -> bool {
+    load().is_some_and(|state| state.phase != Phase::Ready && state.vendor.vendor() == vendor)
 }
 
 /// A driver was installed another way: the question of an installation left
@@ -849,6 +857,9 @@ pub fn tidy() {
     }
     if state.phase == Phase::Ready && state.entry.is_none() && program().exists() {
         forget();
+    }
+    if load().is_none() {
+        crate::drivers::tidy_packages();
     }
 }
 
@@ -884,8 +895,10 @@ pub fn run(texts: &Texts) -> i32 {
     }
     let vendor = state.vendor.vendor();
     go_on(&mut Pc::default(), &mut state, texts);
-    if load().is_none() {
-        crate::drivers::discard_package(vendor);
+    if state.installed {
+        crate::drivers::package_done(vendor);
+    } else if load().is_none() {
+        crate::driver_setup::discard();
     }
     0
 }

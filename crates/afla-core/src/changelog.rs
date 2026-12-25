@@ -44,14 +44,10 @@ pub const RELEASES: &[Release] = &[
         version: "0.4.1",
         date: None,
         title: text(
-            "Correzioni: icona, temperature dei core, colori e schermo intero",
-            "Fixes: icon, core temperatures, colors and full screen",
+            "Correzioni: driver AMD, temperature dei core, colori e schermo intero",
+            "Fixes: AMD drivers, core temperatures, colors and full screen",
         ),
         changes: &[
-            text(
-                "L'icona si vede anche piccola: barra delle applicazioni, Gestione attività, Start e area di notifica.",
-                "The icon shows at small sizes too: taskbar, Task Manager, Start and notification area.",
-            ),
             text(
                 "Temperature dei core: spariscono appena le spegni, e i Ryzen 3000 e 5000 da 6 o 12 core indicano quali core leggere.",
                 "Core temperatures: they go as soon as you turn them off, and 6 or 12-core Ryzen 3000 and 5000 say which cores to read.",
@@ -75,6 +71,10 @@ pub const RELEASES: &[Release] = &[
             text(
                 "Driver AMD: l'app riconosce la scheda nel pacchetto ufficiale e installa la versione che scegli.",
                 "AMD drivers: the app recognizes the card in the official package and installs the version you choose.",
+            ),
+            text(
+                "Driver: riattivi una scheda video disattivata, reinstalli la versione che hai, il file scaricato resta fino all'installazione e puoi aprirne la cartella.",
+                "Drivers: turn a disabled graphics card on, reinstall the version you have, the downloaded file stays until it is installed and you can open its folder.",
             ),
         ],
     },
@@ -398,7 +398,7 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Fixes: icon, core temperatures, colors and full screen"
+            "Fixes: AMD drivers, core temperatures, colors and full screen"
         );
         assert_eq!(older().len(), 5);
     }

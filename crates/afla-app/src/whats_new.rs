@@ -78,6 +78,15 @@ pub const HISTORY: &[Release] = &[
         version: "0.4.1",
         changes: &[
             new(
+                IconName::Cpu,
+                1,
+                t("Driver: più scelte", "Drivers: more choices"),
+                t(
+                    "Una scheda video disattivata si riattiva con un pulsante. Puoi reinstallare da zero la versione che hai già. Il file scaricato resta finché il driver non è installato, così se qualcosa va storto non lo riscarichi, e un pulsante apre la sua cartella.",
+                    "A graphics card that is turned off comes back with a button. You can reinstall from scratch the version you already have. The downloaded file stays until the driver is installed, so if something goes wrong you don't download it again, and a button opens its folder.",
+                ),
+            ),
+            new(
                 IconName::Pipette,
                 0,
                 t("Il colore della selezione", "The selection's color"),
@@ -105,10 +114,6 @@ pub const HISTORY: &[Release] = &[
                 title: t("Correzioni", "Fixes"),
                 text: t("", ""),
                 points: &[
-                    t(
-                        "L'icona dell'app si vede anche nelle misure piccole: barra delle applicazioni, Gestione attività, Start e area di notifica.",
-                        "The app's icon shows at small sizes too: taskbar, Task Manager, Start and notification area.",
-                    ),
                     t(
                         "Le temperature dei core spariscono da Monitor live appena le spegni.",
                         "The core temperatures leave Live monitor as soon as you turn them off.",

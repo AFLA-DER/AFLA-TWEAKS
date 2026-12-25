@@ -14,6 +14,7 @@ use afla_core::drivers::{
 use afla_core::log::LogTag;
 use afla_core::settings::{InternetUse, Settings, UiMode};
 use afla_system::devices::{Trouble, troubles};
+use afla_system::drivers::Kept;
 use afla_system::maker_apps::{self, MakerApp, Opens};
 use afla_system::resident::serde_json;
 use afla_system::{drivers, processes, profile_inspector};
@@ -52,6 +53,8 @@ enum Ask {
     Clean(String),
     /// It is ready: restart in safe mode.
     Restart(String),
+    /// Turn this card on again.
+    TurnOn(String),
     /// In Base: go to Pro first, then this.
     Pro(Box<Ask>),
 }
@@ -60,7 +63,9 @@ impl Ask {
     fn card(&self) -> Option<&str> {
         match self {
             Self::Updates(..) => None,
-            Self::Maker(card) | Self::Clean(card) | Self::Restart(card) => Some(card),
+            Self::Maker(card) | Self::Clean(card) | Self::Restart(card) | Self::TurnOn(card) => {
+                Some(card)
+            }
             Self::Pro(then) => then.card(),
         }
     }
@@ -78,6 +83,7 @@ enum Work {
     Restarting,
     /// The driver's settings go back as they were.
     Undo,
+    TurnOn,
 }
 
 /// The page's state while the app runs.
@@ -112,6 +118,8 @@ pub struct DriversState {
     picked: Picked,
     parts_scroll: ScrollHandle,
     work: Option<Work>,
+    /// The packages on the disk whose driver is not in use yet, with their size.
+    kept: Vec<(Vendor, Kept, u64)>,
     /// The size of the driver that is arriving.
     size: String,
     /// The card whose clean installation is ready; whether BitLocker is on.
@@ -192,6 +200,27 @@ impl DriversState {
     }
 }
 
+/// The packages that wait on the disk.
+fn kept() -> Vec<(Vendor, Kept, u64)> {
+    // Development builds only: AFLA_DEV_KEPT=1 makes one up.
+    if crate::app::dev_env("AFLA_DEV_KEPT").is_some() {
+        let wish = Wish {
+            card: String::new(),
+            version: "26.12.1".into(),
+            studio: false,
+        };
+        let kept = Kept {
+            wish,
+            installed: None,
+        };
+        return vec![(Vendor::Amd, kept, 1_002_346_680)];
+    }
+    [Vendor::Nvidia, Vendor::Amd]
+        .into_iter()
+        .filter_map(|vendor| Some((vendor, drivers::kept(vendor)?, drivers::arrived(vendor))))
+        .collect()
+}
+
 /// Reads the devices again: no Internet.
 fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.drivers.asked = true;
@@ -205,17 +234,27 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             .collect();
         let changed = afla_system::driver_setup::settings_changed();
         let adrenalin = drivers::adrenalin_version();
-        (devices, signers, adrenalin, changed, troubles())
+        (devices, signers, adrenalin, changed, troubles(), kept())
     });
     cx.spawn(async move |this, cx| {
-        let (devices, signers, adrenalin, changed, troubles) = task.await;
+        let (devices, signers, adrenalin, changed, troubles, kept) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.read = true;
             this.drivers.devices = devices;
             this.drivers.troubles = troubles;
             this.drivers.signers = signers;
+            this.drivers.kept = kept;
             this.drivers.adrenalin = adrenalin;
             this.drivers.settings_changed = changed;
+            // Development builds only: AFLA_DEV_ASK_ON=1 asks about the card
+            // that is off.
+            if crate::app::dev_env("AFLA_DEV_ASK_ON").is_some()
+                && let Some(card) = this.drivers.devices.iter().find(|one| one.off)
+            {
+                let card = card.id().to_string();
+                this.drivers.ask_about(Ask::TurnOn(card));
+                in_pro(this, cx);
+            }
             // Development builds only: AFLA_DEV_DRIVERS=1 checks at once.
             if crate::app::dev_env("AFLA_DEV_DRIVERS").is_some()
                 && this.drivers.offers.is_none()
@@ -321,13 +360,25 @@ fn open_maker_app(app: MakerApp, what: Opens, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// Opens the question about a card's driver; in Base, first the one about Pro.
+/// Opens the question about a card's driver, on this one of its versions.
 /// `program`: with the maker's own program too.
-fn propose(app: &mut AflaApp, card: String, program: bool, cx: &mut Context<AflaApp>) {
+fn propose(
+    app: &mut AflaApp,
+    card: String,
+    version: usize,
+    program: bool,
+    cx: &mut Context<AflaApp>,
+) {
     app.drivers.ask_about(Ask::Maker(card));
+    app.drivers.version = version;
     if program {
         app.drivers.picked.set(DriverChoice::MakerApp, true);
     }
+    in_pro(app, cx);
+}
+
+/// In Base, the question about Pro comes before the open one.
+fn in_pro(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if settings_store::settings(cx).mode != UiMode::Pro {
         let then = app.drivers.ask.take().map(Box::new);
         app.drivers.ask = then.map(Ask::Pro);
@@ -344,7 +395,7 @@ fn get_program(app: &mut AflaApp, card: String, cx: &mut Context<AflaApp>) {
         return;
     }
     if !app.drivers.drivers_of(&card).is_empty() {
-        propose(app, card, true, cx);
+        propose(app, card, 0, true, cx);
         return;
     }
     let Some(device) = app.drivers.card(&card).cloned() else {
@@ -367,7 +418,7 @@ fn get_program(app: &mut AflaApp, card: String, cx: &mut Context<AflaApp>) {
             // What went wrong shows in the card's own panel.
             this.drivers.latest.insert(card.clone(), answer);
             if found && this.page == Page::Drivers {
-                propose(this, card, true, cx);
+                propose(this, card, 0, true, cx);
             }
             cx.notify();
         });
@@ -507,6 +558,10 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             app.drivers.work = Some(Work::Restarting);
             (crate::resident_link::restart_for_clean_driver(cx), None)
         }
+        Ask::TurnOn(card) => {
+            app.drivers.work = Some(Work::TurnOn);
+            (crate::resident_link::turn_card_on(cx, card), None)
+        }
         Ask::Pro(_) => return,
     };
     cx.notify();
@@ -533,13 +588,14 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let answer = job.answer;
     cx.spawn(async move |this, cx| {
         let result = answer.await.unwrap_or(Err(TweakError::NoResident));
-        let (devices, adrenalin, changed) = cx
+        let (devices, adrenalin, changed, kept) = cx
             .background_executor()
             .spawn(async {
                 (
                     drivers::devices(),
                     drivers::adrenalin_version(),
                     afla_system::driver_setup::settings_changed(),
+                    kept(),
                 )
             })
             .await;
@@ -548,6 +604,7 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             this.drivers.devices = devices;
             this.drivers.adrenalin = adrenalin;
             this.drivers.settings_changed = changed;
+            this.drivers.kept = kept;
             let (text, well) = match result {
                 Err(error) => {
                     // What was prepared may be gone: the next click starts over.
@@ -571,6 +628,20 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 }
                 Ok(_) if matches!(ask, Ask::Restart(_)) => {
                     this.drivers.work = Some(Work::Restarting);
+                    cx.notify();
+                    return;
+                }
+                Ok(reply) if matches!(ask, Ask::TurnOn(_)) => {
+                    let restart = reply["restart"].as_bool() == Some(true);
+                    let done = if restart {
+                        text::ON_AFTER_RESTART
+                    } else {
+                        text::TURNED_ON
+                    };
+                    settings_store::set_notice_in(cx, LogTag::Windows, done[at], true);
+                    this.drivers.ended = Some((done[at].to_string(), true));
+                    // Its driver, and what Windows says of it now.
+                    read(this, cx);
                     cx.notify();
                     return;
                 }
@@ -741,6 +812,15 @@ pub fn render(
             .text_color(p.dim)
             .child(text::CHECKED_AT[at].replace("{time}", time))
     });
+    let folder = small_button(
+        "drivers-folder",
+        text::FOLDER[at],
+        Some(IconName::FolderOpen),
+        ButtonKind::Ghost,
+        cx.listener(|_, _: &ClickEvent, _, cx| open_downloads(cx)),
+        ui,
+        cx,
+    );
     let info = Page::Drivers.info(s.language, s.mode);
     let header = h_flex()
         .flex_wrap()
@@ -756,13 +836,19 @@ pub fn render(
                 .items_end()
                 .gap_1()
                 .children(check_button)
-                .children(checked),
+                .children(checked)
+                .child(folder),
         );
     let mut blocks = vec![header.into_any_element()];
     if !allowed {
         blocks.push(consent_notice(InternetUse::Drivers, ui, tr, s, cx).into_any_element());
     }
     blocks.extend(activity(app, ui, s, cx).map(IntoElement::into_any_element));
+    if !busy {
+        for at in 0..app.drivers.kept.len() {
+            blocks.push(kept_card(app, at, ui, tr, cx).into_any_element());
+        }
+    }
     let cards: Vec<Device> = (app.drivers.devices.iter())
         .filter(|device| device.display && device.vendor().is_some())
         .cloned()
@@ -800,6 +886,7 @@ fn activity(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> O
         Some(Work::Backup) => Some(texts.backing_up.to_string()),
         Some(Work::Restarting) => Some(texts.restarting.to_string()),
         Some(Work::Undo) => Some(texts.settings_undoing.to_string()),
+        Some(Work::TurnOn) => Some(text::TURNING_ON[crate::i18n::at(cx)].to_string()),
         Some(Work::Download(vendor, bytes)) => {
             let mut text = format!(
                 "{} {}",
@@ -874,6 +961,96 @@ fn activity(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> O
                 }
             }))
             .children(undo),
+    )
+}
+
+/// Opens the folder of the makers' packages; only while there is one.
+fn open_downloads(cx: &mut Context<AflaApp>) {
+    let Some(folder) = drivers::download_folder() else {
+        let at = crate::i18n::at(cx);
+        settings_store::set_notice(cx, text::NO_FOLDER[at], true);
+        return;
+    };
+    if let Err(error) = processes::open_file(&folder) {
+        settings_store::set_failure_in(cx, LogTag::App, error.to_string());
+    }
+}
+
+/// Deletes a package that was downloaded and not installed.
+fn delete_package(vendor: Vendor, cx: &mut Context<AflaApp>) {
+    let answer = crate::resident_link::remove_driver_package(cx, vendor).answer;
+    cx.spawn(async move |this, cx| {
+        let result = answer.await.unwrap_or(Err(TweakError::NoResident));
+        let left = cx.background_executor().spawn(async { kept() }).await;
+        let _ = this.update(cx, |this, cx| {
+            this.drivers.kept = left;
+            if let Err(error) = result {
+                let error = crate::resident_link::error_text(cx, error);
+                settings_store::set_failure_in(cx, LogTag::App, error);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// A package on the disk: what it waits for, its folder, and how to delete it.
+fn kept_card(
+    app: &AflaApp,
+    index: usize,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let at = tr.at();
+    let (vendor, kept, size) = &app.drivers.kept[index];
+    let vendor = *vendor;
+    let title = if kept.installed.is_some() {
+        text::KEPT_RESTART
+    } else {
+        text::KEPT
+    };
+    let title = title[at]
+        .replace("{maker}", vendor.name())
+        .replace("{version}", &kept.wish.version);
+    let size = afla_core::format::bytes(*size);
+    let open = small_button(
+        format!("drivers-kept-open-{index}"),
+        tr.open_folder,
+        Some(IconName::FolderOpen),
+        ButtonKind::Secondary,
+        cx.listener(|_, _: &ClickEvent, _, cx| open_downloads(cx)),
+        ui,
+        cx,
+    );
+    let pro = settings_store::settings(cx).mode == UiMode::Pro;
+    let delete = pro.then(|| {
+        small_button(
+            format!("drivers-kept-delete-{index}"),
+            text::KEPT_DELETE[at],
+            Some(IconName::Trash),
+            ButtonKind::Ghost,
+            cx.listener(move |_, _: &ClickEvent, _, cx| delete_package(vendor, cx)),
+            ui,
+            cx,
+        )
+    });
+    card(&p).child(
+        h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(size_px(260.))
+                    .gap_1()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(body_text(text::KEPT_TEXT[at].replace("{size}", &size), &p)),
+            )
+            .child(open)
+            .children(delete),
     )
 }
 
@@ -1021,7 +1198,52 @@ fn graphics_card(
             .map(|signer| format!("{} \"{signer}\".", texts.signed_by)),
     };
     let page = official_page(vendor, latest);
-    let install = (latest.is_some() && !busy).then(|| {
+    // The version in use, among those its maker still offers.
+    let own = (!device.basic() && !device.off)
+        .then(|| state.version(device))
+        .flatten();
+    let here_at = (own.as_ref())
+        .and_then(|own| (state.drivers_of(&id).iter()).position(|one| one.version == *own));
+    let gone = (own.as_ref())
+        .filter(|_| latest.is_some() && here_at.is_none())
+        .map(|own| {
+            let text = text::NOT_THERE[at].replace("{maker}", vendor.name());
+            div()
+                .text_xs()
+                .text_color(p.dim)
+                .child(text.replace("{version}", own))
+        });
+    let again = own.zip(here_at).filter(|_| !busy).map(|(own, version)| {
+        let id = id.clone();
+        button(
+            format!("drivers-again-{id}"),
+            text::AGAIN[at].replace("{version}", &own),
+            Some(IconName::RotateCcw),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                propose(this, id.clone(), version, false, cx)
+            }),
+            ui,
+            cx,
+        )
+    });
+    let turn_on = (device.off && !busy).then(|| {
+        let id = id.clone();
+        button(
+            format!("drivers-turn-on-{id}"),
+            text::TURN_ON[at],
+            Some(IconName::Power),
+            ButtonKind::Primary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.drivers.ask_about(Ask::TurnOn(id.clone()));
+                in_pro(this, cx);
+            }),
+            ui,
+            cx,
+        )
+    });
+    // The latest is the one in use: only that button.
+    let install = (latest.is_some() && !busy && here_at != Some(0)).then(|| {
         let id = id.clone();
         button(
             format!("drivers-install-{id}"),
@@ -1032,13 +1254,13 @@ fn graphics_card(
             } else {
                 ButtonKind::Secondary
             },
-            cx.listener(move |this, _: &ClickEvent, _, cx| propose(this, id.clone(), false, cx)),
+            cx.listener(move |this, _: &ClickEvent, _, cx| propose(this, id.clone(), 0, false, cx)),
             ui,
             cx,
         )
     });
     let pro = s.mode == UiMode::Pro;
-    let in_pro = (install.is_some() && !pro)
+    let in_pro = ((install.is_some() || again.is_some()) && !pro)
         .then(|| div().text_xs().text_color(p.dim).child(text::IN_PRO[at]));
     // With Windows' basic driver there is nothing to clean.
     let clean = (!device.basic() && latest.is_some() && pro && !busy).then(|| {
@@ -1098,15 +1320,23 @@ fn graphics_card(
                 .children(theirs),
         )
         .children(warning.map(|text| attention(text, &p)))
-        .children(install.map(|install| {
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .items_center()
-                .child(install)
-                .children(clean)
-                .children(in_pro)
-        }))
+        .when(
+            turn_on.is_some() || install.is_some() || again.is_some(),
+            |card| {
+                card.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .items_center()
+                        .children(turn_on)
+                        .children(install)
+                        .children(again)
+                        .children(clean)
+                        .children(in_pro),
+                )
+            },
+        )
+        .children(gone)
 }
 
 /// The connected devices Windows can't use, when there are any.
@@ -1656,6 +1886,11 @@ fn everything(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
 fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Option<Div> {
     let texts = &tools(cx).drivers;
     let drivers = app.drivers.drivers_of(card);
+    let here = app
+        .drivers
+        .card(card)
+        .and_then(|card| app.drivers.version(card));
+    let in_use = text::IN_USE[crate::i18n::at(cx)];
     if drivers.len() < 2 {
         return None;
     }
@@ -1676,7 +1911,11 @@ fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Op
             any = true;
             row = row.child(small_button(
                 format!("drivers-version-{at}"),
-                one.version.clone(),
+                if here.as_ref() == Some(&one.version) {
+                    format!("{} · {in_use}", one.version)
+                } else {
+                    one.version.clone()
+                },
                 None,
                 if at == app.drivers.version {
                     ButtonKind::Primary
@@ -1719,9 +1958,14 @@ pub fn dialog(
         Ask::Maker(_) => (texts.ask_maker, texts.ask_maker_text, accept),
         Ask::Clean(_) => (texts.ask_clean, texts.ask_clean_text, texts.prepare),
         Ask::Restart(_) => (texts.ask_restart, texts.ask_restart_text, texts.restart_now),
-        Ask::Pro(_) => (
+        Ask::TurnOn(_) => (text::ASK_ON[at], text::ASK_ON_TEXT[at], text::TURN_ON[at]),
+        Ask::Pro(then) => (
             text::ASK_PRO[at],
-            text::ASK_PRO_TEXT[at],
+            if matches!(**then, Ask::TurnOn(_)) {
+                text::ASK_ON_PRO[at]
+            } else {
+                text::ASK_PRO_TEXT[at]
+            },
             text::SWITCH_TO_PRO[at],
         ),
     };

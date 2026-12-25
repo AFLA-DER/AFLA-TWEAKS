@@ -328,9 +328,9 @@ pub(crate) fn install(
                 Err(error) => missed.push(format!("{} ({error})", part.name)),
             }
         }
-        // Windows keeps the driver it has when that one is newer: the version
-        // chosen goes on all the same, as from Device Manager.
-        if !in_use(&devices(), ids, &version) {
+        // Windows keeps the driver it has when that one is newer, or the same:
+        // the version chosen goes on all the same, as from Device Manager.
+        if before || !in_use(&devices(), ids, &version) {
             restart |= force_driver(&inf, ids)?;
         }
         if picked.has(DriverChoice::MakerApp) {
@@ -381,6 +381,7 @@ pub(crate) fn install(
     if vendor == Vendor::Nvidia {
         missed.extend(nvidia_missed(picked, &crate::installed::every_entry()));
     }
+    crate::drivers::note_installed(vendor, &version);
     // The ones from before are the old driver's.
     undo_settings();
     missed.extend(change_settings(vendor, picked));
@@ -416,7 +417,7 @@ fn key(choice: DriverChoice) -> String {
 }
 
 /// Whether the card uses this version.
-fn in_use(devices: &[Device], ids: &[String], version: &str) -> bool {
+pub(crate) fn in_use(devices: &[Device], ids: &[String], version: &str) -> bool {
     devices.iter().any(|device| {
         ids.first().is_some_and(|id| device.ids.contains(id))
             && !device.basic()
