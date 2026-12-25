@@ -42,7 +42,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.4.1",
-        date: None,
+        date: Some("2026-12-26"),
         title: text(
             "Correzioni: driver AMD, temperature dei core, colori e schermo intero",
             "Fixes: AMD drivers, core temperatures, colors and full screen",
