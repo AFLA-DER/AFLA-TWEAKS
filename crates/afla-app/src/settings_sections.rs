@@ -19,7 +19,7 @@ use crate::i18n::{Tr, monitor, settings as text};
 use crate::settings_page::{refresh_label, row, section};
 use crate::settings_store::{self, notice, settings};
 use crate::switch::switch;
-use crate::theme::{GRAPHICS, from_rgb, to_rgb};
+use crate::theme::{GRAPHICS, Palette, from_rgb, to_rgb};
 use crate::widgets::{
     ButtonKind, R_CONTROL, R_INNER, Ui, at_base_size, body_text, button, notice_banner, segmented,
     size_px,
@@ -235,13 +235,25 @@ pub fn accent(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         .when(picking, |part| part.child(picker(app, ui, s, cx)))
 }
 
-/// Hue, strength and lightness, the color's code, and whether it shows well
-/// enough: a color that doesn't can't be used.
-pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let at = s.language as usize;
-    let state = app.settings_state.picker.read(cx);
-    let color = state.displayed_color().unwrap_or(p.accent);
+fn color_sample(color: Hsla, size: f32, p: &Palette) -> Div {
+    div()
+        .flex_shrink_0()
+        .size(size_px(size))
+        .rounded(px(R_INNER))
+        .border_1()
+        .border_color(p.border_strong)
+        .bg(color)
+}
+
+/// The color a picker has now, its three bars and its code.
+pub fn color_bars(
+    picker: &Entity<ColorPickerState>,
+    color: Hsla,
+    at: usize,
+    p: &Palette,
+    cx: &App,
+) -> Div {
+    let state = picker.read(cx);
     let sliders = state.sliders();
     let sliders = [
         sliders.hue().clone(),
@@ -249,25 +261,6 @@ pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         sliders.lightness().clone(),
     ];
     let code = state.hex_input().clone();
-    let ratio = p.accent_contrast(color);
-    let fits = ratio >= GRAPHICS;
-    let nearest = p.nearest_readable(color);
-    let number = |value: f32| {
-        // Rounded down: 2.96 must not read as the 3 it fails to reach.
-        let text = format!("{:.1}", (value * 10.).floor() / 10.);
-        if at == 0 {
-            text.replace('.', ",")
-        } else {
-            text
-        }
-    };
-    let verdict = if fits {
-        text::PICK_GOOD
-    } else {
-        text::PICK_BAD
-    }[at]
-        .replace("{ratio}", &number(ratio))
-        .replace("{least}", &format!("{GRAPHICS:.0}"));
     let bars = v_flex()
         .gap_3()
         .children(
@@ -314,15 +307,40 @@ pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                 .border_color(p.border_strong)
                 .child(Input::new(&code).appearance(false)),
         );
-    let sample = |color: Hsla, size: f32| {
-        div()
-            .flex_shrink_0()
-            .size(size_px(size))
-            .rounded(px(R_INNER))
-            .border_1()
-            .border_color(p.border_strong)
-            .bg(color)
+    h_flex()
+        .flex_wrap()
+        .gap_5()
+        .items_center()
+        .child(color_sample(color, 92., p))
+        .child(v_flex().gap_3().child(bars).child(field))
+}
+
+/// Hue, strength and lightness, the color's code, and whether it shows well
+/// enough: a color that doesn't can't be used.
+pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let at = s.language as usize;
+    let state = app.settings_state.picker.read(cx);
+    let color = state.displayed_color().unwrap_or(p.accent);
+    let ratio = p.accent_contrast(color);
+    let fits = ratio >= GRAPHICS;
+    let nearest = p.nearest_readable(color);
+    let number = |value: f32| {
+        // Rounded down: 2.96 must not read as the 3 it fails to reach.
+        let text = format!("{:.1}", (value * 10.).floor() / 10.);
+        if at == 0 {
+            text.replace('.', ",")
+        } else {
+            text
+        }
     };
+    let verdict = if fits {
+        text::PICK_GOOD
+    } else {
+        text::PICK_BAD
+    }[at]
+        .replace("{ratio}", &number(ratio))
+        .replace("{least}", &format!("{GRAPHICS:.0}"));
     let used = s.accent == Accent::Custom(to_rgb(color));
     let action = if fits {
         (!used).then(|| {
@@ -360,14 +378,7 @@ pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         .bg(p.background)
         .border_1()
         .border_color(p.border)
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_5()
-                .items_center()
-                .child(sample(color, 92.))
-                .child(v_flex().gap_3().child(bars).child(field)),
-        )
+        .child(color_bars(&app.settings_state.picker, color, at, &p, cx))
         .child(
             h_flex()
                 .flex_wrap()
@@ -383,7 +394,7 @@ pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                         .text_color(if fits { p.green_text } else { p.danger_text })
                         .child(verdict),
                 )
-                .when(!fits, |line| line.child(sample(nearest, 26.)))
+                .when(!fits, |line| line.child(color_sample(nearest, 26., &p)))
                 .children(action),
         )
         .child(div().text_xs().text_color(p.dim).child(text::PICK_NOTE[at]))

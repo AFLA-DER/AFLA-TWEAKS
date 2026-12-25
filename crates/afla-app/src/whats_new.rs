@@ -75,6 +75,65 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.4.1",
+        changes: &[
+            new(
+                IconName::Pipette,
+                0,
+                t("Il colore della selezione", "The selection's color"),
+                t(
+                    "In Personalizzazione il rettangolo di selezione ha lo stesso selettore del colore dell'app: tinta, intensità, luminosità e codice. Il colore cambia solo quando premi il pulsante.",
+                    "In Personalization the selection rectangle has the same picker as the app's color: hue, saturation, lightness and code. The color changes only when you press the button.",
+                ),
+            ),
+            new(
+                IconName::FolderOpen,
+                2,
+                t(
+                    "Installazione pulita con le tue scelte",
+                    "Clean installation with your choices",
+                ),
+                t(
+                    "Se installi da zero sopra l'app che hai, puoi scegliere un preset, un file esportato, un backup o una lista di tweak. Al primo avvio l'app lo apre e decidi cosa prendere.",
+                    "If you install from scratch over the app you have, you can choose a preset, an exported file, a backup or a list of tweaks. At the first start the app opens it and you decide what to take.",
+                ),
+            ),
+            Change {
+                kind: Kind::Fixed,
+                icon: IconName::CheckCheck,
+                color: 0,
+                title: t("Correzioni", "Fixes"),
+                text: t("", ""),
+                points: &[
+                    t(
+                        "L'icona dell'app si vede anche nelle misure piccole: barra delle applicazioni, Gestione attività, Start e area di notifica.",
+                        "The app's icon shows at small sizes too: taskbar, Task Manager, Start and notification area.",
+                    ),
+                    t(
+                        "Le temperature dei core spariscono da Monitor live appena le spegni.",
+                        "The core temperatures leave Live monitor as soon as you turn them off.",
+                    ),
+                    t(
+                        "Ryzen 3000 e 5000 da 6 o 12 core: l'app chiede al processore quali core sono attivi. Sugli Intel un core che non risponde non nasconde più gli altri.",
+                        "6 or 12-core Ryzen 3000 and 5000: the app asks the processor which cores are on. On Intel a core that doesn't answer no longer hides the others.",
+                    ),
+                    t(
+                        "In Colori dello schermo \"Rimetti com'era\" riporta i valori di prima dell'app; \"Valori iniziali\" resta per quelli di fabbrica.",
+                        "In the screen colors \"Put back as it was\" brings back the values from before the app; \"Defaults\" stays for the factory ones.",
+                    ),
+                    t(
+                        "In Spazio su disco F11 usa tutto lo schermo, anche mentre scrivi un percorso. Esci con F11, con Esc o aprendo un'altra pagina.",
+                        "In Disk space F11 uses the whole screen, also while you write a path. Leave it with F11, with Esc or by opening another page.",
+                    ),
+                    t(
+                        "Driver AMD: l'app ora riconosce la scheda nel pacchetto ufficiale. Prima si fermava con \"not in this package\". La versione scelta si installa anche se quella presente è più recente.",
+                        "AMD drivers: the app now recognizes the card in the official package. Before, it stopped with \"not in this package\". The version you choose goes on even if the one in place is newer.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Release {
         version: "0.4.0",
         changes: &[
             new(

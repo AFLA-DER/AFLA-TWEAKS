@@ -347,6 +347,8 @@ pub struct AflaApp {
     pub preset_name: Entity<InputState>,
     /// An export that was opened, waiting for what to take.
     pub(crate) incoming: Option<crate::transfer::Incoming>,
+    /// The installer left a file to import: it opens once the first run is over.
+    import_waiting: bool,
     /// The options of the open page, over it.
     pub(crate) page_options: Option<crate::page_options::PageOptions>,
     pub(crate) options_scroll: ScrollHandle,
@@ -472,11 +474,14 @@ pub fn remembers_window() -> bool {
         || dev_env("AFLA_DEV_SAVE_WINDOW").is_some()
 }
 
-/// The window's position and size as saved on disk (logical pixels).
+/// The window's position and size as saved on disk (logical pixels); none in
+/// full screen.
 pub fn window_state_of(window: &Window) -> Option<WindowState> {
     let (bounds, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(bounds) => (bounds, false),
-        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+        WindowBounds::Maximized(bounds) => (bounds, true),
+        // The place from before the full screen is already saved.
+        WindowBounds::Fullscreen(_) => return None,
     };
     WindowState {
         x: f32::from(bounds.origin.x),
@@ -1127,6 +1132,7 @@ impl AflaApp {
                 .unwrap_or_default(),
             preset_name,
             incoming: None,
+            import_waiting: crate::transfer::is_waiting(),
             // Development builds only: AFLA_DEV_OPTIONS=<page id>.
             page_options: dev_env("AFLA_DEV_OPTIONS")
                 .and_then(|id| crate::page_options::PageOptions::from_id(&id)),
@@ -2066,6 +2072,17 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        // F11 also from the fields of the page.
+        if keys.key == "f11"
+            && !keys.modifiers.modified()
+            && self.page == Page::Storage
+            && !self.page_covered()
+        {
+            crate::storage_page::turn_full(self, window);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         // Not while a text field has the keyboard, nor under a panel.
         if self.page == Page::Storage
             && !self.page_covered()
@@ -2848,6 +2865,15 @@ impl Render for AflaApp {
         if !self.page.visible_in(s.mode) {
             self.page = Page::Dashboard;
         }
+        if self.import_waiting && self.welcome.is_none() && !self.legal_pending {
+            self.import_waiting = false;
+            let this = cx.entity();
+            cx.defer(move |cx| this.update(cx, crate::transfer::open_waiting));
+        }
+        // Another page goes back to the window.
+        if self.storage.full && self.page != Page::Storage {
+            crate::storage_page::turn_full(self, window);
+        }
         if s.sidebar != SidebarMode::Floating {
             self.floating_open = false;
         }
@@ -2919,6 +2945,9 @@ impl Render for AflaApp {
             }
         }
         self.settings_state
+            .picker
+            .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
+        self.look_fields
             .picker
             .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
         // So does the explanation level's.
@@ -3069,6 +3098,8 @@ impl Render for AflaApp {
             }
         };
 
+        // The whole screen is the page's; a panel opened over it keeps the bar away.
+        let full = self.storage.full;
         // After the opening animation the title bar fades in instead of popping up.
         let title_bar = self
             .render_title_bar(window, &ui, tr, s, cx)
@@ -3250,7 +3281,7 @@ impl Render for AflaApp {
             )
             .child(self.ctrl_wheel_zoom(cx))
             .child(self.picture_drop_listener(cx))
-            .child(title_bar)
+            .when(!full, |root| root.child(title_bar))
             .child(div().flex_1().min_h_0().flex().child(body))
             .when(resizing, |root| {
                 root.child(self.drag_tracker(right, s.text_factor(), cx))

@@ -73,10 +73,10 @@ $startupPro = New-DataFolder 'pro-startup' '{"mode": "pro", "intro": false, "pro
 $startupBase = New-DataFolder 'base-startup' '{"mode": "base", "intro": false, "programs": {"startup_view": true}}'
 # The app's own color with compact rows (0.4.0).
 $compact = New-DataFolder 'pro-compact' '{"mode": "pro", "intro": false, "accent": "green", "compact_rows": true}'
-# Disk space in each style, with the preview and in full view.
+# Disk space in each style, with the preview.
 $disk = @{}
 foreach ($style in 'icons', 'large', 'map') {
-    $disk[$style] = New-DataFolder "pro-disk-$style" ('{"mode": "pro", "intro": false, "storage": {"style": "' + $style + '", "preview": true, "full": true, "hide_hidden": true, "hide_extensions": true}}')
+    $disk[$style] = New-DataFolder "pro-disk-$style" ('{"mode": "pro", "intro": false, "storage": {"style": "' + $style + '", "preview": true, "hide_hidden": true, "hide_extensions": true}}')
 }
 $fresh = Join-Path $work 'fresh'
 New-Item -ItemType Directory -Force $fresh | Out-Null
@@ -125,7 +125,7 @@ Add-Case 'cleanup, big text' $bigText @{ AFLA_DEV_PAGE = 'cleaner' }
 # The installer and the uninstaller (PRD 6.13): only shown, nothing is clicked.
 Add-Case 'installer' $pro @{ AFLA_DEV_INSTALLER = 'install' }
 Add-Case 'uninstaller' $pro @{ AFLA_DEV_INSTALLER = 'uninstall' }
-foreach ($step in 'docs', 'restore', 'kit', 'open', 'failed', 'accepted', 'unticked', 'clean', 'leaving', 'gone', 'restore-only', 'restored') {
+foreach ($step in 'docs', 'restore', 'import', 'kit', 'open', 'failed', 'accepted', 'unticked', 'clean', 'leaving', 'gone', 'restore-only', 'restored') {
     Add-Case "installer, $step" $pro @{ AFLA_DEV_INSTALLER = 'install'; AFLA_DEV_INSTALLER_STEP = $step }
 }
 foreach ($moment in '0.5', '1.2', '2') {
@@ -175,6 +175,8 @@ foreach ($style in 'icons', 'large', 'map') {
     Add-Case "disk space, $style" $disk[$style] @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'C:\Windows'; AFLA_DEV_STORAGE = 'explorer.exe' }
 }
 Add-Case 'disk space, what is shown' $pro @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'shown' }
+Add-Case 'disk space, full screen' $pro @{ AFLA_DEV_PAGE = 'storage'; AFLA_DEV_STORAGE_VIEW = 'full' }
+Add-Case 'selection color picker' $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = '1'; AFLA_DEV_PICKER = '8A2BE2' }
 # The pictures of Windows in every tab, with values the PC may not have.
 foreach ($tab in 0..5) {
     Add-Case "personalization, dark pictures, tab $tab" $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = "$tab"; AFLA_DEV_LOOK = 'dark_apps=1,dark_windows=1,accent_taskbar=1,accent_titles=1,taskbar_buttons=2,start_layout=2,hidden_files=1,compact=1' }

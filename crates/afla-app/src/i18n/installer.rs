@@ -31,6 +31,21 @@ pub const NEXT: Both = ["Avanti", "Next"];
 /// Over an installed copy, unless the installation is clean.
 pub const UPDATE: Both = ["Aggiorna", "Update"];
 pub const UPDATE_TITLE: Both = ["Aggiorna AFLA TWEAKS", "Update AFLA TWEAKS"];
+/// Clean install: a file of choices for the new app.
+pub const IMPORT: Both = [
+    "Importa un file nella nuova app",
+    "Import a file in the new app",
+];
+pub const IMPORT_TEXT: Both = [
+    "Un preset, un file esportato, un backup o una lista di tweak. Al primo avvio scegli tu cosa prendere.",
+    "A preset, an exported file, a backup or a list of tweaks. At the first start you pick what to take.",
+];
+pub const IMPORT_CHOSEN: Both = [
+    "{name}: al primo avvio scegli cosa prendere.",
+    "{name}: at the first start you pick what to take.",
+];
+pub const IMPORT_PICK: Both = ["Scegli il file", "Choose the file"];
+pub const IMPORT_REMOVE: Both = ["Togli", "Remove"];
 /// A backup restored while the app is not installed.
 pub const RESTORE: Both = ["Ripristina", "Restore"];
 pub const RESTORE_SUBTITLE: Both = [

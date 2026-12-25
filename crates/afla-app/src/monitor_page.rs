@@ -230,7 +230,16 @@ pub fn render(
         blocks.push(grid.into_any_element());
     }
     let about = match &cores {
-        Some(Ok(temps)) if temps.cores.is_empty() => text::CORES_UNKNOWN[at].to_string(),
+        Some(Ok(temps)) if temps.cores.is_empty() => match temps.table {
+            Some(table) => {
+                let number = format!("{table:X}");
+                text::CORES_UNKNOWN[at].replace("{table}", &number)
+            }
+            None => text::CORES_SILENT[at].to_string(),
+        },
+        Some(Ok(temps)) if temps.read() < temps.cores.len() => text::CORES_PARTLY[at]
+            .replace("{read}", &temps.read().to_string())
+            .replace("{cores}", &temps.cores.len().to_string()),
         Some(Ok(_)) => text::ABOUT_CORES[at].to_string(),
         Some(Err(error)) => format!("{}: {error}", text::CORES_FAILED[at]),
         None => text::ABOUT[at].to_string(),

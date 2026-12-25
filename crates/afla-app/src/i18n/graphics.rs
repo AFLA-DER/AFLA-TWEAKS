@@ -23,6 +23,12 @@ pub const COLORS_FAILED: Both = [
     "The driver gave no answer: below is only what Windows offers",
 ];
 pub const DEFAULTS: Both = ["Valori iniziali", "Defaults"];
+/// As they were before the app changed them, not the defaults.
+pub const PUT_BACK: Both = ["Rimetti com'era", "Put back as it was"];
+pub const PUT_BACK_FAILED: Both = [
+    "Alcuni colori non sono tornati com'erano",
+    "Some colors did not go back to how they were",
+];
 pub const SET_FAILED: Both = [
     "Il cambio non è stato accettato",
     "The change was not accepted",

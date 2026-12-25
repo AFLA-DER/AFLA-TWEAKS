@@ -71,10 +71,20 @@ pub const ABOUT_CORES: Both = [
 ];
 pub const CORES_WANTED: Both = ["Temperatura di ogni core", "Temperature of each core"];
 pub const CORES_SHOWN: Both = ["Temperatura dei core", "Temperature of the cores"];
-/// The processor is not in `afla_core::core_temps`.
+/// The processor is not in `afla_core::core_temps`; "{table}" says which one it
+/// is to whoever adds it.
 pub const CORES_UNKNOWN: Both = [
-    "Le temperature dei singoli core di questo processore non sono ancora note all'app: vedi solo quella complessiva.",
-    "The app doesn't know yet where this processor keeps the temperature of each core: you only see the overall one.",
+    "L'app non conosce ancora le temperature dei singoli core di questo processore (tabella {table}): vedi solo quella complessiva.",
+    "The app doesn't know the temperature of each core of this processor yet (table {table}): you only see the overall one.",
+];
+/// No core gave a reading, and there is no table to name.
+pub const CORES_SILENT: Both = [
+    "I singoli core di questo processore non danno la loro temperatura all'app: vedi solo quella complessiva.",
+    "The cores of this processor don't give the app their temperature: you only see the overall one.",
+];
+pub const CORES_PARTLY: Both = [
+    "Hanno risposto {read} core su {cores}: gli altri non danno una temperatura valida in questo momento.",
+    "{read} cores out of {cores} answered: the others give no valid temperature right now.",
 ];
 pub const CORES_FAILED: Both = [
     "Temperature dei core non lette",

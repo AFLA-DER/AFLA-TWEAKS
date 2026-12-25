@@ -18,8 +18,8 @@ pub const SHOWN: [Both; 3] = [
 ];
 pub const VISIBLE: [Both; 2] = [["No", "No"], ["Sì", "Yes"]];
 pub const PREVIEW: Both = ["Anteprima", "Preview"];
-pub const FULL: Both = ["Vista piena (F11)", "Full view (F11)"];
-pub const LEAVE_FULL: Both = ["Esci dalla vista piena (F11)", "Leave full view (F11)"];
+pub const FULL: Both = ["Schermo intero (F11)", "Full screen (F11)"];
+pub const LEAVE_FULL: Both = ["Esci dallo schermo intero (F11)", "Leave full screen (F11)"];
 /// "N hidden", in the line at the bottom.
 pub const HIDDEN: Both = ["nascosti dalla vista", "hidden from view"];
 /// "N more", the last block of the map.

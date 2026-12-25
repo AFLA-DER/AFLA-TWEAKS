@@ -41,6 +41,44 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.4.1",
+        date: None,
+        title: text(
+            "Correzioni: icona, temperature dei core, colori e schermo intero",
+            "Fixes: icon, core temperatures, colors and full screen",
+        ),
+        changes: &[
+            text(
+                "L'icona si vede anche piccola: barra delle applicazioni, Gestione attività, Start e area di notifica.",
+                "The icon shows at small sizes too: taskbar, Task Manager, Start and notification area.",
+            ),
+            text(
+                "Temperature dei core: spariscono appena le spegni, e i Ryzen 3000 e 5000 da 6 o 12 core indicano quali core leggere.",
+                "Core temperatures: they go as soon as you turn them off, and 6 or 12-core Ryzen 3000 and 5000 say which cores to read.",
+            ),
+            text(
+                "Colori dello schermo: \"Rimetti com'era\" riporta quelli che avevi prima di usare l'app.",
+                "Screen colors: \"Put back as it was\" brings back the ones you had before using the app.",
+            ),
+            text(
+                "Spazio su disco: F11 usa davvero tutto lo schermo, e si esce con F11, con Esc o cambiando pagina.",
+                "Disk space: F11 really uses the whole screen, and F11, Esc or another page leaves it.",
+            ),
+            text(
+                "Selettore per il colore del rettangolo di selezione, con tinta, intensità, luminosità e codice.",
+                "A picker for the color of the selection rectangle, with hue, saturation, lightness and code.",
+            ),
+            text(
+                "Installazione pulita: puoi scegliere un file da importare al primo avvio.",
+                "Clean installation: you can choose a file to import at the first start.",
+            ),
+            text(
+                "Driver AMD: l'app riconosce la scheda nel pacchetto ufficiale e installa la versione che scegli.",
+                "AMD drivers: the app recognizes the card in the official package and installs the version you choose.",
+            ),
+        ],
+    },
+    Release {
         version: "0.4.0",
         date: Some("2026-12-25"),
         title: text(
@@ -360,9 +398,9 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Settings rebuilt, system backup and your own color"
+            "Fixes: icon, core temperatures, colors and full screen"
         );
-        assert_eq!(older().len(), 4);
+        assert_eq!(older().len(), 5);
     }
 
     /// The release workflow runs the tests from the version's tag: without

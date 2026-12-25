@@ -67,6 +67,8 @@ pub struct Colors {
     videos: Vec<(Video, u32)>,
     hdr: Vec<Hdr>,
     hdr_video: Option<u32>,
+    /// The keys of what the app changed here and still knows the original of.
+    changed: Vec<String>,
     /// The curve is following a bar.
     following: bool,
 }
@@ -122,9 +124,19 @@ fn reading() -> Reading {
     reading
 }
 
+/// The keys of this page in the originals.
+fn changed_keys() -> Vec<String> {
+    let all = settings_store::originals();
+    all.under(PREFIX)
+        .map(|(rest, _)| format!("{PREFIX}{rest}"))
+        .collect()
+}
+
 /// Asks Windows and the drivers, off the window's thread.
 pub fn read(cx: &mut Context<AflaApp>) {
-    let colors = cx.background_executor().spawn(async { reading() });
+    let colors = cx
+        .background_executor()
+        .spawn(async { (reading(), changed_keys()) });
     let hdr = cx
         .background_executor()
         .spawn(async { (hdr::read(), hdr::video()) });
@@ -135,8 +147,11 @@ pub fn read(cx: &mut Context<AflaApp>) {
             (this.hardware.colors.hdr, this.hardware.colors.hdr_video) = hdr;
             cx.notify();
         });
-        let colors = colors.await;
-        let _ = this.update(cx, |this, cx| shown(this, colors, cx));
+        let (colors, changed) = colors.await;
+        let _ = this.update(cx, |this, cx| {
+            this.hardware.colors.changed = changed;
+            shown(this, colors, cx);
+        });
         let videos = videos.await;
         let _ = this.update(cx, |this, cx| {
             this.hardware.colors.videos = videos.unwrap_or_default();
@@ -251,11 +266,13 @@ fn follow(app: &mut AflaApp, device: &str, cx: &mut Context<AflaApp>) {
 fn work(cx: &mut Context<AflaApp>, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let task = cx.background_executor().spawn(async move {
         let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
-        job()
+        (job(), changed_keys())
     });
     cx.spawn(async move |this, cx| {
-        let result = task.await;
-        let _ = this.update(cx, |_, cx| {
+        let (result, changed) = task.await;
+        let _ = this.update(cx, |this, cx| {
+            this.hardware.colors.changed = changed;
+            cx.notify();
             if let Err(error) = result {
                 let said = text::SET_FAILED[crate::i18n::at(cx)];
                 settings_store::set_failure_in(cx, LogTag::Windows, format!("{said}: {error}"));
@@ -421,6 +438,42 @@ pub fn undo(key: &str) -> Result<(), String> {
     settings_store::edit_originals(|all| all.forget(key))
 }
 
+/// Puts back the colors of one screen as they were before the app: `keys` are
+/// those of its colors in the originals. One that fails does not stop the others.
+fn put_back(app: &mut AflaApp, keys: Vec<String>, cx: &mut Context<AflaApp>) {
+    // The button goes at once: `read` brings it back for what stays changed.
+    app.hardware
+        .colors
+        .changed
+        .retain(|key| !keys.contains(key));
+    cx.notify();
+    // `undo` takes `CHANGING` by itself.
+    let task = cx.background_executor().spawn(async move {
+        let failed = keys.iter().filter_map(|key| undo(key).err());
+        failed.collect::<Vec<_>>()
+    });
+    cx.spawn(async move |this, cx| {
+        let failed = task.await;
+        let _ = this.update(cx, |_, cx| {
+            if let Some(error) = failed.first() {
+                let said = text::PUT_BACK_FAILED[crate::i18n::at(cx)];
+                settings_store::set_failure_in(cx, LogTag::Windows, format!("{said}: {error}"));
+            }
+            read(cx);
+        });
+    })
+    .detach();
+}
+
+/// Of the keys changed, those of the colors of the screen `id`: not its HDR.
+fn colors_of(changed: &[String], id: &str) -> Vec<String> {
+    ORDER
+        .into_iter()
+        .map(|part| key(id, part))
+        .filter(|key| changed.contains(key))
+        .collect()
+}
+
 /// What a changed value is called, from its key without `PREFIX`.
 pub fn change_title(rest: &str, at: usize) -> String {
     match rest.split_once('/') {
@@ -491,6 +544,19 @@ pub fn colors_card(
             cx,
         )
     });
+    let before = (screen.map(|screen| colors_of(&state.changed, &screen.id)))
+        .filter(|keys| !keys.is_empty())
+        .map(|keys| {
+            small_button(
+                "hw-colors-before",
+                text::PUT_BACK[at],
+                Some(IconName::Undo2),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| put_back(this, keys.clone(), cx)),
+                ui,
+                cx,
+            )
+        });
     let bars: Vec<Div> = (state.bars.iter())
         .filter(|bar| bar.device == monitor.device)
         .filter_map(|bar| Some((bar, offered(bar.part)?.light)))
@@ -566,7 +632,11 @@ pub fn colors_card(
         .child(super::picture::small(ui, at, cx));
     card(&p)
         .gap_5()
-        .child(super::head(IconName::Palette, text::COLORS[at], said, ui).children(defaults))
+        .child(
+            super::head(IconName::Palette, text::COLORS[at], said, ui)
+                .children(before)
+                .children(defaults),
+        )
         .children(failed)
         // Another screen's colors come in as a page does.
         .child(reveal(
@@ -706,7 +776,19 @@ fn video_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{HDR, HDR_VIDEO, Part, Video, change_title};
+    use super::{HDR, HDR_VIDEO, Part, Video, change_title, colors_of, key};
+
+    #[test]
+    fn putting_back_takes_only_the_colors_of_that_screen() {
+        let gamma = key("a", Part::Gamma);
+        let changed = [
+            gamma.clone(),
+            key("b", Part::Gamma),
+            format!("{}{HDR}/a", super::PREFIX),
+        ];
+        assert_eq!(colors_of(&changed, "a"), [gamma]);
+        assert!(colors_of(&changed, "c").is_empty());
+    }
 
     #[test]
     fn every_change_has_its_own_name_in_backup() {

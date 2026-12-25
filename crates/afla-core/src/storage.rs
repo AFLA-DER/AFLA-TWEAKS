@@ -205,8 +205,6 @@ pub struct StorageView {
     pub style: StorageStyle,
     /// What the chosen file holds, at the side.
     pub preview: bool,
-    /// Without the app's menu and the page's title.
-    pub full: bool,
     pub hide_extensions: bool,
     pub hide_hidden: bool,
     pub hide_system: bool,

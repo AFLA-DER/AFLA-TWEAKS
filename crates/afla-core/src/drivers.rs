@@ -16,7 +16,7 @@ pub struct Device {
     pub version: String,
     /// Days since 1970.
     pub date: i64,
-    /// Hardware IDs, lowercase.
+    /// The IDs its driver can go by, lowercase, the most exact first.
     pub ids: Vec<String>,
     /// The driver's file in Windows' store (`oem15.inf`).
     pub inf: String,
@@ -482,6 +482,16 @@ pub fn amd_drivers(page: &str, address: &str) -> Vec<Latest> {
         .collect()
 }
 
+/// The IDs a maker's driver can name a device by. AMD's files go by maker, model
+/// and revision, which Windows lists as a compatible ID and not as a hardware one.
+/// Those that don't say the model would fit other devices too, so they stay out.
+pub fn device_ids(hardware: &[String], compatible: &[String]) -> Vec<String> {
+    let model = |id: &String| id.contains("ven_") && id.contains("&dev_");
+    let compatible = compatible.iter().map(|id| id.to_lowercase()).filter(model);
+    let hardware = hardware.iter().map(|id| id.to_lowercase());
+    hardware.chain(compatible).collect()
+}
+
 /// Whether a driver's file names one of a device's hardware IDs, as Windows
 /// itself will check. Lines without a value are the devices it refuses.
 pub fn inf_supports(inf: &str, ids: &[String]) -> bool {
@@ -521,6 +531,29 @@ pub fn nvidia_address(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_amd_card_is_found_by_its_revision() {
+        let own = |ids: &[&str]| -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() };
+        let hardware = own(&[
+            r"PCI\VEN_1002&DEV_73DF&SUBSYS_12345678&REV_C0",
+            r"PCI\VEN_1002&DEV_73DF&SUBSYS_12345678",
+            r"PCI\VEN_1002&DEV_73DF&CC_030000",
+        ]);
+        let compatible = own(&[
+            r"PCI\VEN_1002&DEV_73DF&REV_C0",
+            r"PCI\VEN_1002&DEV_73DF",
+            r"PCI\VEN_1002&CC_0300",
+            r"PCI\CC_0300",
+        ]);
+        let ids = device_ids(&hardware, &compatible);
+        assert_eq!(ids.len(), 5);
+        assert_eq!(ids[0], hardware[0].to_lowercase());
+        let inf = |id: &str| format!("%A% = Navi, {id}\r\n");
+        assert!(inf_supports(&inf(r"PCI\VEN_1002&DEV_73DF&REV_C0"), &ids));
+        assert!(!inf_supports(&inf(r"PCI\VEN_1002&DEV_73DF&REV_C1"), &ids));
+        assert!(!inf_supports(&inf(r"PCI\VEN_1002&CC_0300"), &ids));
+    }
 
     fn products() -> Vec<Product> {
         const ROOT: &str = "https://www.amd.com/en/support/downloads/drivers.html";

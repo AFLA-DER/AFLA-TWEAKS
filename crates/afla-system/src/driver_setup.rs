@@ -88,8 +88,8 @@ fn read_text(file: &Path) -> Option<String> {
     })
 }
 
-/// The version of the driver a folder has for a device; `None`: none.
-fn version_for(folder: &Path, ids: &[String]) -> Option<String> {
+/// The driver a folder has for a device, and its version; `None`: none.
+fn driver_for(folder: &Path, ids: &[String]) -> Option<(PathBuf, String)> {
     std::fs::read_dir(folder)
         .ok()?
         .flatten()
@@ -98,12 +98,12 @@ fn version_for(folder: &Path, ids: &[String]) -> Option<String> {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("inf"))
         })
-        .filter_map(|file| read_text(&file.path()))
-        .find(|inf| {
+        .filter_map(|file| Some((file.path(), read_text(&file.path())?)))
+        .find(|(_, inf)| {
             inf_value(inf, "class").is_some_and(|class| class.eq_ignore_ascii_case("display"))
                 && inf_supports(inf, ids)
         })
-        .and_then(|inf| inf_version(&inf))
+        .and_then(|(path, inf)| Some((path, inf_version(&inf)?)))
 }
 
 /// Whether the opened package has a driver for each of these cards.
@@ -111,7 +111,7 @@ pub(crate) fn check_cards(vendor: Vendor, cards: &[Device]) -> Result<(), String
     let folder = display_folder(&opened(), vendor);
     match cards
         .iter()
-        .find(|card| version_for(&folder, &card.ids).is_none())
+        .find(|card| driver_for(&folder, &card.ids).is_none())
     {
         Some(card) => Err(format!("{}: not in this package", card.name)),
         None => Ok(()),
@@ -271,6 +271,30 @@ fn add_drivers(folder: &Path) -> Result<bool, String> {
     }
 }
 
+/// Puts a driver on the devices with the first of these hardware IDs, whatever
+/// they use now. Answers whether it needs a restart.
+#[cfg(windows)]
+fn force_driver(inf: &Path, ids: &[String]) -> Result<bool, String> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        INSTALLFLAG_FORCE, UpdateDriverForPlugAndPlayDevicesW,
+    };
+    use windows::core::{BOOL, HSTRING};
+    let id = HSTRING::from(ids.first().ok_or("no hardware id")?.as_str());
+    let file = HSTRING::from(inf.as_os_str());
+    let mut restart = BOOL::default();
+    // SAFETY: both texts and the answer live until the call returns.
+    unsafe {
+        UpdateDriverForPlugAndPlayDevicesW(None, &id, &file, INSTALLFLAG_FORCE, Some(&mut restart))
+    }
+    .map_err(|error| format!("{}: {}", inf.display(), error.message()))?;
+    Ok(restart.as_bool())
+}
+
+#[cfg(not(windows))]
+fn force_driver(_: &Path, _: &[String]) -> Result<bool, String> {
+    Err("Windows only".into())
+}
+
 /// Installs the parts picked from the opened package, on the card with these
 /// hardware IDs. Answers with the parts that did not go on.
 pub(crate) fn install(
@@ -281,8 +305,8 @@ pub(crate) fn install(
 ) -> Result<Vec<String>, String> {
     let root = opened();
     crate::drivers::check_signer(&root.join("setup.exe"), vendor)?;
-    let version =
-        version_for(&display_folder(&root, vendor), ids).ok_or("not for this graphics card")?;
+    let (inf, version) =
+        driver_for(&display_folder(&root, vendor), ids).ok_or("not for this graphics card")?;
     let mut missed = Vec::new();
     let mut restart = false;
     // Already in use, it can't tell whether the installer worked.
@@ -303,6 +327,11 @@ pub(crate) fn install(
                 Err(error) if part.name == "AMD Display Driver" => return Err(error),
                 Err(error) => missed.push(format!("{} ({error})", part.name)),
             }
+        }
+        // Windows keeps the driver it has when that one is newer: the version
+        // chosen goes on all the same, as from Device Manager.
+        if !in_use(&devices(), ids, &version) {
+            restart |= force_driver(&inf, ids)?;
         }
         if picked.has(DriverChoice::MakerApp) {
             // The driver is on already: only the program can be missing.
@@ -691,12 +720,13 @@ mod tests {
             .collect();
         for bytes in [inf.as_bytes(), &wide] {
             std::fs::write(root.join("a.inf"), bytes).unwrap();
-            let version = |id: &str| version_for(&root, &[id.to_string()]);
+            let version =
+                |id: &str| driver_for(&root, &[id.to_string()]).map(|(_, version)| version);
             assert_eq!(version(r"pci\ven_10de&dev_1").as_deref(), Some("1.2"));
             assert_eq!(version(r"pci\ven_10de&dev_2"), None);
         }
         std::fs::write(root.join("a.inf"), inf.replace("Display", "Extension")).unwrap();
-        assert_eq!(version_for(&root, &[r"pci\ven_10de&dev_1".into()]), None);
+        assert_eq!(driver_for(&root, &[r"pci\ven_10de&dev_1".into()]), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -800,10 +830,10 @@ mod tests {
             .into_iter()
             .find(|device| device.display && device.vendor() == Some(Vendor::Nvidia));
         let since = Instant::now();
-        println!("{:?}", version_for(&nvidia, &card.unwrap().ids));
+        println!("{:?}", driver_for(&nvidia, &card.unwrap().ids));
         let amd = display_folder(&root.join(r"amd\full"), Vendor::Amd);
         for id in [r"pci\ven_1002&dev_744c&rev_c8", r"pci\ven_1002&dev_1681"] {
-            println!("{id} {:?}", version_for(&amd, &[id.to_string()]));
+            println!("{id} {:?}", driver_for(&amd, &[id.to_string()]));
         }
         println!("{:?}", since.elapsed());
         let names = |root: &Path| -> Vec<_> {

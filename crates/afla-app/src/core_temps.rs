@@ -99,7 +99,7 @@ pub fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     let said = if temps.cores.is_empty() {
                         text::CORE_ONLY_PACKAGE[at].to_string()
                     } else {
-                        text::CORE_ON[at].replace("{cores}", &temps.cores.len().to_string())
+                        text::CORE_ON[at].replace("{cores}", &temps.read().to_string())
                     };
                     settings_store::set_notice_in(cx, LogTag::App, said, true);
                 }

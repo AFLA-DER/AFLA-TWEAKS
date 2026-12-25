@@ -98,7 +98,7 @@ pub fn troubles() -> Vec<Trouble> {
 #[cfg(windows)]
 mod imp {
     use super::{Phantom, Trouble};
-    use afla_core::drivers::{Device, pci_place};
+    use afla_core::drivers::{Device, device_ids, pci_place};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_PROB,
         CM_PROB_DISABLED, CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT,
@@ -109,9 +109,9 @@ mod imp {
         SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInfoW,
     };
     use windows::Win32::Devices::Properties::{
-        DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath,
-        DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds,
-        DEVPROPTYPE,
+        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate,
+        DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion,
+        DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
     };
     use windows::Win32::Foundation::{DEVPROPKEY, HWND};
     use windows::core::{GUID, HSTRING, PCWSTR};
@@ -306,10 +306,10 @@ mod imp {
                 version,
                 // From 100 ns since 1601 to days since 1970.
                 date: (date / 864_000_000_000) as i64 - 134_774,
-                ids: texts(data.DevInst, &DEVPKEY_Device_HardwareIds)
-                    .iter()
-                    .map(|id| id.to_lowercase())
-                    .collect(),
+                ids: device_ids(
+                    &texts(data.DevInst, &DEVPKEY_Device_HardwareIds),
+                    &texts(data.DevInst, &DEVPKEY_Device_CompatibleIds),
+                ),
                 inf: first(&DEVPKEY_Device_DriverInfPath).unwrap_or_default(),
                 key: first(&DEVPKEY_Device_Driver).unwrap_or_default(),
                 integrated: false,

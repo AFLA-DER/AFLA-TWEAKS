@@ -225,7 +225,7 @@ pub(super) fn follow_chosen(
 
 /// Styles on the left; what is shown, the preview and the full view on the
 /// right.
-pub(super) fn tool_bar(s: Settings, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
+pub(super) fn tool_bar(s: Settings, full: bool, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
     let at = s.language as usize;
     let view = s.storage;
     let styles = [
@@ -287,16 +287,12 @@ pub(super) fn tool_bar(s: Settings, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 ))
                 .child(icon_button(
                     "storage-full",
-                    if view.full {
+                    if full {
                         IconName::Minimize2
                     } else {
                         IconName::Maximize2
                     },
-                    if view.full {
-                        text::LEAVE_FULL
-                    } else {
-                        text::FULL
-                    }[at],
+                    if full { text::LEAVE_FULL } else { text::FULL }[at],
                     34.,
                     ui.p.surface,
                     Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {

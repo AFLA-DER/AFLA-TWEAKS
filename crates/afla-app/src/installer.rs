@@ -288,6 +288,8 @@ struct Files {
     existing: Option<PathBuf>,
     clean: bool,
     desktop_link: bool,
+    /// Clean: the name and the text of the file the new app offers to import.
+    import: Option<(String, String)>,
 }
 
 /// What an uninstall leaves to delete once this process has ended.
@@ -334,6 +336,10 @@ pub struct Installer {
     /// The backup restored before removing (`None`: Windows stays as it is).
     restore: Option<PathBuf>,
     backups: Vec<BackupFile>,
+    /// Clean install: the file to import in the new app, by name and text, or
+    /// why the one chosen can't be used. Read at once: it may be in the folder
+    /// that is deleted.
+    import: Option<Result<(String, String), String>>,
     /// The folder was refused: the proposed one came back.
     refused: bool,
     show: Show,
@@ -444,6 +450,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 point: PointState::Checking,
                 restore,
                 backups,
+                import: None,
                 refused: false,
                 show: Show::new(),
                 hover: Hover::default(),
@@ -477,6 +484,11 @@ impl Installer {
             Some("docs") => self.step = Step::Docs,
             Some("restore") => {
                 self.clean = true;
+                self.step = Step::Restore;
+            }
+            Some("import") => {
+                self.clean = true;
+                self.import = Some(Ok(("AFLA-TWEAKS-20261225.json".into(), String::new())));
                 self.step = Step::Restore;
             }
             Some("kit") => {
@@ -601,6 +613,28 @@ impl Installer {
         .detach();
     }
 
+    /// The file with the choices to find again in the new app.
+    fn pick_import(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| {
+                    let read = crate::transfer::read_file(&path, crate::i18n::tr(cx));
+                    this.import = Some(read.map(|(name, text, _)| (name, text)));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn fail(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
         self.step = Step::Failed(error.into());
         cx.notify();
@@ -619,7 +653,10 @@ impl Installer {
                 return;
             }
         }
-        if self.step == Step::Form && self.removes() && !self.backups.is_empty() {
+        if self.step == Step::Form
+            && self.removes()
+            && (self.mode == Mode::Install || !self.backups.is_empty())
+        {
             self.step = Step::Restore;
             cx.notify();
             return;
@@ -795,6 +832,9 @@ impl Installer {
                     existing: self.existing.clone(),
                     clean: self.clean,
                     desktop_link: self.desktop_link,
+                    import: (self.import.clone())
+                        .and_then(Result::ok)
+                        .filter(|_| self.removes()),
                 };
                 self.play(
                     move || install_files(&files, &stage),
@@ -898,6 +938,10 @@ fn install_files(files: &Files, stage: &AtomicUsize) -> Result<PathBuf, String> 
     }
     stage.store(1, Ordering::Relaxed);
     let program = install::copy_program(&files.exe, target)?;
+    if let Some((name, text)) = &files.import {
+        let dir = settings_store::data_dir().ok_or("no data folder")?;
+        crate::transfer::leave_for_start(&dir, name, text).map_err(|error| error.to_string())?;
+    }
     stage.store(2, Ordering::Relaxed);
     // A development build runs from the build folder, not a download:
     // the uninstaller must never offer to delete it.
@@ -1339,13 +1383,21 @@ impl Installer {
             ));
         }
         let list = v_flex()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .rounded(px(R_PANEL))
             .border_1()
             .border_color(p.border)
             .bg(p.surface)
             .overflow_hidden()
-            .child(scroll_frame("inst-backups", choices, &self.backup_scroll))
+            .child(scroll_frame("inst-backups", choices, &self.backup_scroll));
+        let body = v_flex()
+            .size_full()
+            .gap_4()
+            .child(list)
+            .when(self.mode == Mode::Install && !only, |body| {
+                body.child(self.import_card(ui, tr, cx))
+            })
             .into_any_element();
         let actions = h_flex()
             .child(self.to_form("inst-restore-back", tr.back, ButtonKind::Secondary, ui, cx))
@@ -1363,7 +1415,65 @@ impl Installer {
             } else {
                 self.go_button(ui, tr, cx)
             });
-        (list, actions)
+        (body, actions)
+    }
+
+    /// A file to import in the new app, besides the backup of Windows above.
+    fn import_card(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> Div {
+        let (p, at) = (ui.p, tr.at());
+        let (about, wrong) = match &self.import {
+            None => (words::IMPORT_TEXT[at].to_string(), false),
+            Some(Ok((name, _))) => (words::IMPORT_CHOSEN[at].replace("{name}", name), false),
+            Some(Err(reason)) => (reason.clone(), true),
+        };
+        let chosen = matches!(self.import, Some(Ok(_)));
+        card(&p).flex_shrink_0().child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(words::IMPORT[at]),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(if wrong { p.danger_text } else { p.muted })
+                                .child(about),
+                        ),
+                )
+                .child(button(
+                    "inst-import",
+                    if chosen {
+                        words::IMPORT_REMOVE[at]
+                    } else {
+                        words::IMPORT_PICK[at]
+                    },
+                    Some(if chosen {
+                        IconName::X
+                    } else {
+                        IconName::FolderOpen
+                    }),
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if chosen {
+                            this.import = None;
+                            cx.notify();
+                        } else {
+                            this.pick_import(cx);
+                        }
+                    }),
+                    ui,
+                    cx,
+                )),
+        )
     }
 
     fn kit_step(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> (AnyElement, Div) {
