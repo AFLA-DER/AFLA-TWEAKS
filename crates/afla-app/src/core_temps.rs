@@ -121,7 +121,7 @@ fn pawnio() -> Result<(), String> {
         return Ok(());
     }
     let stop = Arc::new(AtomicBool::new(false));
-    winget::install(InstallKind::Install, PAWNIO, true, stop, |_| {})
+    winget::install(InstallKind::Install, PAWNIO, true, None, stop, |_| {})
         .map_err(|error| error.to_string())?;
     if missing() == Missing::PawnIo {
         return Err("PawnIO".into());

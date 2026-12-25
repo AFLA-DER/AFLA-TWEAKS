@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use afla_core::install_progress::{ConsoleReader, InstallEvent};
 use afla_core::winget::{
     INSTALL_DONE_CODES, InstallKind, InstalledPackage, Package, favicon_url, install_args,
-    parse_installed, parse_packages,
+    parse_installed, parse_packages, source_of,
 };
 
 /// Why WinGet couldn't answer.
@@ -119,7 +119,8 @@ pub fn installed() -> Result<Vec<InstalledPackage>, WingetError> {
 
 /// Installs or updates `id` with WinGet (`silent`: no installer windows),
 /// telling `on_event` what WinGet shows: the download's percent and sizes,
-/// and when it works with no known end. Windows may ask for administrator
+/// and when it works with no known end. `folder`: where to put it, for the
+/// programs that let WinGet choose. Windows may ask for administrator
 /// rights, for installers that need them. Blocks until WinGet ends, or until
 /// `stop`: only while it downloads, never with an installer at work.
 ///
@@ -130,15 +131,19 @@ pub fn install(
     kind: InstallKind,
     id: &str,
     silent: bool,
+    folder: Option<&std::path::Path>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     mut on_event: impl FnMut(InstallEvent),
 ) -> Result<(), WingetError> {
     let mut args = install_args(kind, id, silent);
     args.push("--disable-interactivity".to_string());
+    if let Some(folder) = folder {
+        args.extend(["--location".to_string(), folder.display().to_string()]);
+    }
     // Programs WinGet's catalog doesn't have ("ARP\…", "MSIX\…") are
     // uninstalled by Windows' own entry: no source then.
     if kind != InstallKind::Uninstall {
-        args.extend(["--source", "winget"].map(String::from));
+        args.extend(["--source", source_of(id)].map(String::from));
     }
     if !silent {
         let_installer_come_forward();
@@ -221,7 +226,7 @@ pub fn homepage(id: &str) -> Result<Option<String>, WingetError> {
     run(&["show", "--id", id, "--exact"]).map(|text| afla_core::winget::homepage(&text))
 }
 
-/// Downloads a site's icon (PNG) from Google's favicon service, with the
+/// Downloads a site's icon (PNG or JPEG) from Google's favicon service, with the
 /// `curl.exe` that ships with Windows. Sends only the site's address.
 pub fn favicon(site: &str) -> Result<Vec<u8>, String> {
     let mut command = Command::new("curl.exe");
@@ -242,8 +247,11 @@ pub fn favicon(site: &str) -> Result<Vec<u8>, String> {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
-    if !output.stdout.starts_with(&PNG_SIGNATURE) {
-        return Err("not a PNG picture".into());
+    // Some sites have only a JPEG (cpuid.com); it is drawn by its content, so
+    // the cache's ".png" name does no harm.
+    const JPEG_SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
+    if !output.stdout.starts_with(&PNG_SIGNATURE) && !output.stdout.starts_with(&JPEG_SIGNATURE) {
+        return Err("not a picture".into());
     }
     Ok(output.stdout)
 }
@@ -262,6 +270,7 @@ mod tests {
             InstallKind::Install,
             "AFLA.Smoke.DoesNotExist",
             true,
+            None,
             Default::default(),
             |event| events.push(event),
         );

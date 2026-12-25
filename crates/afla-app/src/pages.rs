@@ -214,8 +214,8 @@ impl Page {
                 ("Disk space", "See what takes up space"),
             ),
             Page::Hardware => (
-                ("Schermo", "Frequenza e risoluzione"),
-                ("Display", "Refresh rate and resolution"),
+                ("Schermo", "Risoluzione, orientamento e colori"),
+                ("Display", "Resolution, orientation and colors"),
             ),
             Page::Drivers => (
                 ("Driver", "Versioni, aggiornamenti e installazione"),

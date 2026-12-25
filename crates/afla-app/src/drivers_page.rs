@@ -3,16 +3,19 @@
 //! the resident does it.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use afla_core::driver_choices::{DriverChoice, Picked, Wish};
 use afla_core::drivers::{
     AMD_PAGE, Device, InstallReport, Latest, Offer, UpdateRef, Vendor, newer, nvidia_version,
     offers,
 };
 use afla_core::log::LogTag;
 use afla_core::settings::{InternetUse, Settings, UiMode};
-use afla_system::drivers;
+use afla_system::maker_apps::{self, MakerApp, Opens};
 use afla_system::resident::serde_json;
+use afla_system::{drivers, processes, profile_inspector};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -21,9 +24,11 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
+use crate::i18n::driver_parts;
+use crate::i18n::graphics as text;
 use crate::i18n::tools::tools;
 use crate::pages::Page;
-use crate::programs_page::consent_card;
+use crate::programs_page::{consent_card, install_one};
 use crate::resident_link::TweakError;
 use crate::sched_fields::date_text;
 use crate::settings_store;
@@ -33,20 +38,26 @@ const WINDOWS_UPDATE: &str = "ms-settings:windowsupdate-optionalupdates";
 /// How often the page reads how much of the maker's package arrived.
 const TICK: Duration = Duration::from_millis(500);
 
-/// The makers whose latest driver the app looks for and installs.
-const MAKERS: [Vendor; 2] = [Vendor::Nvidia, Vendor::Amd];
-
-/// What waits for a yes.
+/// What waits for a yes. A graphics card goes by its `Device::id`.
 #[derive(Clone, PartialEq)]
 enum Ask {
     /// Drivers of Windows Update, with the names to show.
     Updates(Vec<UpdateRef>, Vec<String>),
-    /// The latest driver of the graphics card's maker.
-    Maker(Vendor),
-    /// Get the clean installation ready.
-    Clean,
+    /// A driver of this graphics card's maker.
+    Maker(String),
+    /// Get the clean installation ready for this card.
+    Clean(String),
     /// It is ready: restart in safe mode.
-    Restart,
+    Restart(String),
+}
+
+impl Ask {
+    fn card(&self) -> Option<&str> {
+        match self {
+            Self::Updates(..) => None,
+            Self::Maker(card) | Self::Clean(card) | Self::Restart(card) => Some(card),
+        }
+    }
 }
 
 /// What the resident is doing.
@@ -55,9 +66,12 @@ enum Work {
     Updates,
     /// How many bytes arrived.
     Download(Vendor, u64),
+    Unpack(Vendor),
     Backup,
     Installer(Vendor),
     Restarting,
+    /// The driver's settings go back as they were.
+    Undo,
 }
 
 /// The page's state while the app runs.
@@ -71,18 +85,34 @@ pub struct DriversState {
     checking: bool,
     /// What Windows Update has; `None`: not asked yet.
     offers: Option<Result<Vec<Offer>, String>>,
-    /// NVIDIA's and AMD's latest, for the cards of this PC; the inner
-    /// `None`: the card is not in the maker's lists.
-    latest: [Option<Result<Option<Latest>, String>>; 2],
+    /// The makers' drivers for each graphics card, the latest first; none:
+    /// the maker doesn't list the card.
+    latest: HashMap<String, Result<Vec<Latest>, String>>,
     /// The version of AMD's program in use.
     adrenalin: Option<String>,
     ask: Option<Ask>,
+    /// In the open question: which of the drivers, and which parts of it.
+    version: usize,
+    picked: Picked,
+    parts_scroll: ScrollHandle,
     work: Option<Work>,
-    /// The clean installation is ready; whether BitLocker is on.
-    prepared: Option<bool>,
+    /// The size of the driver that is arriving.
+    size: String,
+    /// The card whose clean installation is ready; whether BitLocker is on.
+    prepared: Option<(String, bool)>,
+    /// A choice changed the driver's settings.
+    settings_changed: bool,
     /// How the last installation went, and whether all is well.
     ended: Option<(String, bool)>,
     show_all: bool,
+    /// NVIDIA Profile Inspector's program, when it is installed.
+    inspector: Option<PathBuf>,
+    /// The folder picked for it, before it is downloaded.
+    inspector_folder: Option<PathBuf>,
+    /// The user can't write in the last folder picked.
+    inspector_refused: bool,
+    /// The makers' own programs on this PC.
+    maker_apps: Vec<(MakerApp, Opens)>,
 }
 
 impl DriversState {
@@ -95,15 +125,45 @@ impl DriversState {
         self.ask.take().is_some()
     }
 
-    fn card(&self, vendor: Vendor) -> Option<&Device> {
+    fn card(&self, id: &str) -> Option<&Device> {
         self.devices
             .iter()
-            .find(|device| device.display && device.vendor() == Some(vendor))
+            .find(|device| device.display && device.id() == id)
     }
 
-    fn latest(&self, vendor: Vendor) -> Option<&Result<Option<Latest>, String>> {
-        let at = MAKERS.iter().position(|maker| *maker == vendor)?;
-        self.latest[at].as_ref()
+    fn drivers_of(&self, id: &str) -> &[Latest] {
+        match self.latest.get(id) {
+            Some(Ok(drivers)) => drivers,
+            _ => &[],
+        }
+    }
+
+    /// Opens a question on a graphics card, with nothing but the driver
+    /// picked.
+    fn ask_about(&mut self, ask: Ask) {
+        let vendor = ask
+            .card()
+            .and_then(|id| self.card(id))
+            .and_then(Device::vendor);
+        self.version = 0;
+        self.picked = vendor.map_or_else(Picked::default, |vendor| {
+            Picked::first(vendor, drivers::laptop())
+        });
+        // AMD Software only works with its own version of the driver.
+        if vendor == Some(Vendor::Amd) && self.adrenalin.is_some() {
+            self.picked.set(DriverChoice::MakerApp, true);
+        }
+        self.parts_scroll.set_offset(point(px(0.), px(0.)));
+        self.ask = Some(ask);
+    }
+
+    /// The driver chosen in the open question.
+    fn wish(&self, card: &str) -> Option<Wish> {
+        self.drivers_of(card).get(self.version).map(|one| Wish {
+            card: card.to_string(),
+            version: one.version.clone(),
+            studio: one.studio,
+        })
     }
 
     /// The driver's version as its maker writes it.
@@ -119,6 +179,7 @@ impl DriversState {
 /// Reads the devices again: no Internet.
 fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.drivers.asked = true;
+    find_programs(cx);
     let task = cx.background_executor().spawn(async {
         let devices = drivers::devices();
         let signers: HashMap<String, String> = devices
@@ -126,14 +187,16 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             .filter(|device| device.display && !device.basic())
             .filter_map(|device| Some((device.inf.clone(), drivers::signer(&device.inf)?)))
             .collect();
-        (devices, signers, drivers::adrenalin_version())
+        let changed = afla_system::driver_setup::settings_changed();
+        (devices, signers, drivers::adrenalin_version(), changed)
     });
     cx.spawn(async move |this, cx| {
-        let (devices, signers, adrenalin) = task.await;
+        let (devices, signers, adrenalin, changed) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.devices = devices;
             this.drivers.signers = signers;
             this.drivers.adrenalin = adrenalin;
+            this.drivers.settings_changed = changed;
             // Development builds only: AFLA_DEV_DRIVERS=1 checks at once.
             if crate::app::dev_env("AFLA_DEV_DRIVERS").is_some()
                 && this.drivers.offers.is_none()
@@ -141,16 +204,99 @@ fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             {
                 check(this, cx);
             }
-            // And its two questions: AFLA_DEV_CLEAN=prepare or restart.
-            if let Some(ask) = crate::app::dev_env("AFLA_DEV_CLEAN") {
-                this.drivers.prepared = Some(true);
-                this.drivers.ask = Some(if ask == "restart" {
-                    Ask::Restart
-                } else {
-                    Ask::Clean
-                });
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Looks for NVIDIA Profile Inspector and the makers' own programs: when the
+/// page opens, and after installs and uninstalls.
+pub(crate) fn find_programs(cx: &mut Context<AflaApp>) {
+    let task = cx.background_executor().spawn(async {
+        let makers: Vec<_> = MakerApp::ALL
+            .into_iter()
+            .filter_map(|app| Some((app, maker_apps::find(app)?)))
+            .collect();
+        (profile_inspector::find(), makers)
+    });
+    cx.spawn(async move |this, cx| {
+        let (found, makers) = task.await;
+        // Development builds only: AFLA_DEV_INSPECTOR=1 shows it installed.
+        let found = found.or(crate::app::dev_env("AFLA_DEV_INSPECTOR").map(PathBuf::from));
+        let _ = this.update(cx, |this, cx| {
+            this.drivers.inspector = found;
+            this.drivers.maker_apps = makers;
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Asks where to put NVIDIA Profile Inspector.
+fn pick_inspector_folder(cx: &mut Context<AflaApp>) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |this, cx| {
+        let Ok(Ok(Some(paths))) = paths.await else {
+            return;
+        };
+        let Some(chosen) = paths.into_iter().next() else {
+            return;
+        };
+        let folder = cx
+            .background_executor()
+            .spawn(async move { profile_inspector::folder_in(&chosen) })
+            .await;
+        let _ = this.update(cx, |this, cx| {
+            this.drivers.inspector_refused = folder.is_err();
+            if let Ok(folder) = folder {
+                this.drivers.inspector_folder = Some(folder);
             }
             cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Opens NVIDIA Profile Inspector: it wants the administrator, so Windows
+/// asks. A no there is not an error.
+fn open_inspector(program: PathBuf, cx: &mut Context<AflaApp>) {
+    let task = cx
+        .background_executor()
+        .spawn(async move { processes::run_as_admin(&program) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |_, cx| {
+            if let Err(error) = result {
+                let failed = tools(cx).drivers.inspector_failed;
+                settings_store::set_failure_in(cx, LogTag::App, format!("{failed}: {error}"));
+            }
+            // Its file may be gone.
+            find_programs(cx);
+        });
+    })
+    .detach();
+}
+
+/// Opens a maker's program.
+fn open_maker_app(app: MakerApp, what: Opens, cx: &mut Context<AflaApp>) {
+    let task = cx
+        .background_executor()
+        .spawn(async move { maker_apps::open(&what) });
+    cx.spawn(async move |this, cx| {
+        let result = task.await;
+        let _ = this.update(cx, |_, cx| {
+            if let Err(error) = result {
+                let failed = text::APP_FAILED[crate::i18n::at(cx)].replace("{name}", app.name());
+                settings_store::set_failure_in(cx, LogTag::App, format!("{failed}: {error}"));
+            }
+            // It may be gone.
+            find_programs(cx);
         });
     })
     .detach();
@@ -163,10 +309,27 @@ fn check(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
     app.drivers.checking = true;
     cx.notify();
-    let makers = MAKERS.map(|vendor| {
-        let card = app.drivers.card(vendor).map(|device| device.name.clone());
-        cx.background_executor()
-            .spawn(async move { card.map(|card| drivers::latest(vendor, &card)) })
+    // Each card by itself: two of the same maker may need different drivers.
+    let cards: Vec<Device> = app
+        .drivers
+        .devices
+        .iter()
+        .filter(|device| {
+            device.display && matches!(device.vendor(), Some(Vendor::Nvidia | Vendor::Amd))
+        })
+        .cloned()
+        .collect();
+    let makers = cx.background_executor().spawn(async move {
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = cards
+                .iter()
+                .map(|card| (card, scope.spawn(|| drivers::latest(card))))
+                .collect();
+            asked
+                .into_iter()
+                .filter_map(|(card, answer)| Some((card.id().to_string(), answer.join().ok()?)))
+                .collect::<HashMap<_, _>>()
+        })
     });
     let windows = cx.background_executor().spawn(async {
         // Read again: one may have been installed meanwhile.
@@ -176,10 +339,24 @@ fn check(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     });
     cx.spawn(async move |this, cx| {
         // The makers answer in a second, Windows Update can take a minute.
-        let [nvidia, amd] = makers;
-        let latest = [nvidia.await, amd.await];
+        let latest = makers.await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.latest = latest;
+            // Development builds only, one of the questions:
+            // AFLA_DEV_CLEAN=maker, prepare or restart, then the maker.
+            if let Some(ask) = crate::app::dev_env("AFLA_DEV_CLEAN") {
+                let (ask, maker) = ask.split_once(' ').unwrap_or((&ask, "NVIDIA"));
+                let card = (this.drivers.devices.iter()).find(|device| {
+                    device.display && device.vendor().is_some_and(|one| one.name() == maker)
+                });
+                let id = card.map_or_else(String::new, |card| card.id().to_string());
+                this.drivers.prepared = Some((id.clone(), true));
+                this.drivers.ask_about(match ask {
+                    "maker" => Ask::Maker(id),
+                    "restart" => Ask::Restart(id),
+                    _ => Ask::Clean(id),
+                });
+            }
             cx.notify();
         });
         let (devices, offers) = windows.await;
@@ -202,26 +379,39 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         return;
     }
     let texts = &tools(cx).drivers;
+    let at = crate::i18n::at(cx);
     app.drivers.ended = None;
+    let vendor = ask
+        .card()
+        .and_then(|id| app.drivers.card(id))
+        .and_then(Device::vendor);
+    let wish = ask.card().and_then(|id| app.drivers.wish(id));
+    let chosen = ask
+        .card()
+        .and_then(|id| app.drivers.drivers_of(id).get(app.drivers.version));
+    app.drivers.size = chosen.map_or_else(String::new, |one| one.size.clone());
     let (mut job, maker) = match &ask {
         Ask::Updates(updates, _) => {
             app.drivers.work = Some(Work::Updates);
             let job = crate::resident_link::install_drivers(cx, updates, texts.title);
             (job, None)
         }
-        Ask::Maker(vendor) => {
-            app.drivers.work = Some(Work::Download(*vendor, 0));
-            let job = crate::resident_link::install_maker(cx, *vendor);
-            (job, Some(*vendor))
+        Ask::Maker(_) | Ask::Clean(_) => {
+            // The card went away, or the list was read again.
+            let Some((vendor, wish)) = vendor.zip(wish) else {
+                return;
+            };
+            app.drivers.work = Some(Work::Download(vendor, 0));
+            let job = if matches!(ask, Ask::Maker(_)) {
+                crate::resident_link::install_maker(cx, &wish, &app.drivers.picked)
+            } else {
+                crate::resident_link::prepare_clean_driver(cx, &wish)
+            };
+            (job, Some(vendor))
         }
-        Ask::Clean => {
-            app.drivers.work = Some(Work::Download(Vendor::Nvidia, 0));
-            let job = crate::resident_link::clean_nvidia(cx, false);
-            (job, Some(Vendor::Nvidia))
-        }
-        Ask::Restart => {
+        Ask::Restart(_) => {
             app.drivers.work = Some(Work::Restarting);
-            (crate::resident_link::clean_nvidia(cx, true), None)
+            (crate::resident_link::restart_for_clean_driver(cx), None)
         }
     };
     cx.notify();
@@ -231,6 +421,7 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             while let Some(step) = job.progress.next().await {
                 let work = match step.as_str() {
                     "driver_installer" => Work::Installer(vendor),
+                    "driver_unpack" => Work::Unpack(vendor),
                     "driver_backup" => Work::Backup,
                     _ => continue,
                 };
@@ -247,29 +438,43 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let answer = job.answer;
     cx.spawn(async move |this, cx| {
         let result = answer.await.unwrap_or(Err(TweakError::NoResident));
-        let (devices, adrenalin) = cx
+        let (devices, adrenalin, changed) = cx
             .background_executor()
-            .spawn(async { (drivers::devices(), drivers::adrenalin_version()) })
+            .spawn(async {
+                (
+                    drivers::devices(),
+                    drivers::adrenalin_version(),
+                    afla_system::driver_setup::settings_changed(),
+                )
+            })
             .await;
         let _ = this.update(cx, |this, cx| {
             this.drivers.work = None;
             this.drivers.devices = devices;
             this.drivers.adrenalin = adrenalin;
+            this.drivers.settings_changed = changed;
             let (text, well) = match result {
                 Err(error) => {
                     // What was prepared may be gone: the next click starts over.
                     this.drivers.prepared = None;
                     let error = crate::resident_link::error_text(cx, error);
-                    (format!("{}: {error}", texts.failed), false)
+                    let mut text = format!("{}: {error}", texts.failed);
+                    if let (Ask::Maker(_), Some(vendor)) = (&ask, vendor) {
+                        let page = driver_parts::BY_PAGE[at];
+                        let advice = driver_parts::advice(vendor)[at];
+                        text.push_str(&format!(". {page} {advice}"));
+                    }
+                    (text, false)
                 }
                 // Ready: the second question.
-                Ok(reply) if ask == Ask::Clean => {
-                    this.drivers.prepared = Some(reply["bitlocker"].as_bool() == Some(true));
-                    this.drivers.ask = Some(Ask::Restart);
+                Ok(reply) if let Ask::Clean(card) = &ask => {
+                    let bitlocker = reply["bitlocker"].as_bool() == Some(true);
+                    this.drivers.prepared = Some((card.clone(), bitlocker));
+                    this.drivers.ask = Some(Ask::Restart(card.clone()));
                     cx.notify();
                     return;
                 }
-                Ok(_) if ask == Ask::Restart => {
+                Ok(_) if matches!(ask, Ask::Restart(_)) => {
                     this.drivers.work = Some(Work::Restarting);
                     cx.notify();
                     return;
@@ -277,9 +482,19 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 Ok(reply) => {
                     if let Some(vendor) = maker {
                         let state = &this.drivers;
-                        let version = state.card(vendor).map(|card| shown_version(state, card));
+                        let card = ask.card().and_then(|id| state.card(id));
+                        let version = card.map(|card| shown_version(state, card));
                         let done = texts.done_maker.replace("{maker}", vendor.name());
-                        let done = format!("{done} {}", version.unwrap_or_default());
+                        let mut done = done.replace("{version}", &version.unwrap_or_default());
+                        let missed: Vec<String> =
+                            serde_json::from_value(reply["missed"].clone()).unwrap_or_default();
+                        if !missed.is_empty() {
+                            let name =
+                                |one: &String| crate::driver_window::part_name(one, vendor, at);
+                            let missed: Vec<String> = missed.iter().map(name).collect();
+                            let missed = missed.join(", ");
+                            done.push_str(&format!(" {} {missed}.", driver_parts::MISSED[at]));
+                        }
                         settings_store::set_notice_in(cx, LogTag::Windows, done.clone(), true);
                         this.drivers.ended = Some((done, true));
                         cx.notify();
@@ -304,6 +519,30 @@ fn install(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 settings_store::set_failure_in(cx, LogTag::Windows, text.clone());
             }
             this.drivers.ended = Some((text, well));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+/// Puts back what the choices changed in the driver's settings.
+fn undo_settings(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    app.drivers.work = Some(Work::Undo);
+    cx.notify();
+    let answer = crate::resident_link::undo_driver_settings(cx).answer;
+    let texts = &tools(cx).drivers;
+    cx.spawn(async move |this, cx| {
+        let result = answer.await.unwrap_or(Err(TweakError::NoResident));
+        let _ = this.update(cx, |this, cx| {
+            this.drivers.work = None;
+            this.drivers.settings_changed = afla_system::driver_setup::settings_changed();
+            this.drivers.ended = Some(match result {
+                Ok(_) => (texts.settings_undone.to_string(), true),
+                Err(error) => {
+                    let error = crate::resident_link::error_text(cx, error);
+                    (format!("{}: {error}", texts.failed), false)
+                }
+            });
             cx.notify();
         });
     })
@@ -356,7 +595,7 @@ fn official_page(vendor: Vendor, latest: Option<&Latest>) -> String {
         Vendor::Nvidia => latest.map_or("https://www.nvidia.com/en-us/drivers/", |latest| {
             latest.page.as_str()
         }),
-        Vendor::Amd => AMD_PAGE,
+        Vendor::Amd => latest.map_or(AMD_PAGE, |latest| latest.page.as_str()),
         Vendor::Intel => "https://www.intel.com/content/www/us/en/support/detect.html",
     }
     .to_string()
@@ -393,18 +632,18 @@ pub fn render(
         (Some(Work::Installer(vendor)), _) => {
             Some(texts.installer_open.replace("{maker}", vendor.name()))
         }
+        (Some(Work::Unpack(vendor)), _) => Some(texts.unpacking.replace("{maker}", vendor.name())),
         (Some(Work::Backup), _) => Some(texts.backing_up.to_string()),
         (Some(Work::Restarting), _) => Some(texts.restarting.to_string()),
+        (Some(Work::Undo), _) => Some(texts.settings_undoing.to_string()),
         (Some(Work::Download(vendor, bytes)), _) => {
             let mut text = format!(
                 "{} {}",
                 texts.downloading.replace("{maker}", vendor.name()),
                 afla_core::format::bytes(bytes)
             );
-            if let Some(Ok(Some(latest))) = state.latest(vendor)
-                && !latest.size.is_empty()
-            {
-                text.push_str(&format!(" / {}", latest.size));
+            if !state.size.is_empty() {
+                text.push_str(&format!(" / {}", state.size));
             }
             Some(text)
         }
@@ -421,6 +660,27 @@ pub fn render(
         .filter(|device| device.display && device.vendor().is_some())
         .map(|device| graphics_card(app, device, busy, ui, s, cx).into_any_element())
         .collect();
+    let undo = (state.settings_changed && s.mode == UiMode::Pro && !busy).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(size_px(260.))
+                    .child(body_text(texts.settings_changed, &p)),
+            )
+            .child(small_button(
+                "drivers-settings-undo",
+                texts.settings_undo,
+                Some(IconName::Undo2),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| undo_settings(this, cx)),
+                ui,
+                cx,
+            ))
+    });
     let main = card(&p)
         .child(
             h_flex()
@@ -438,12 +698,20 @@ pub fn render(
         )
         .children(status.map(|text| div().font_weight(FontWeight::SEMIBOLD).child(text)))
         .children(ended)
+        .children(undo)
         .children(cards);
     let info = Page::Drivers.info(s.language, s.mode);
     let mut blocks = vec![
         page_header(info.title, s.explain.pick(texts.text), &p).into_any_element(),
         main.into_any_element(),
     ];
+    let nvidia = |device: &Device| {
+        device.display && !device.basic() && device.vendor() == Some(Vendor::Nvidia)
+    };
+    blocks.extend(maker_programs(app, ui, tr, cx).map(IntoElement::into_any_element));
+    if app.drivers.devices.iter().any(nvidia) {
+        blocks.push(inspector(app, ui, tr, s, cx).into_any_element());
+    }
     if !allowed {
         blocks.push(consent_card(InternetUse::Drivers, ui, tr, s, cx).into_any_element());
     }
@@ -466,24 +734,20 @@ fn graphics_card(
     let texts = &tools(cx).drivers;
     let state = &app.drivers;
     let vendor = device.vendor().unwrap_or(Vendor::Nvidia);
-    let nvidia = vendor == Vendor::Nvidia;
-    let latest = match state.latest(vendor) {
-        Some(Ok(latest)) => latest.as_ref(),
-        _ => None,
-    };
+    let id = device.id().to_string();
+    let latest = state.drivers_of(&id).first();
     let update = latest.is_some_and(|latest| {
         (state.version(device)).is_none_or(|installed| newer(&latest.version, &installed))
     });
-    let status = match state.latest(vendor) {
-        Some(Ok(Some(latest))) => Some(if update {
-            (format!("{} {}", texts.latest, latest.version), p.text)
-        } else {
-            (texts.newest.to_string(), p.green_text)
+    let status = match state.latest.get(&id) {
+        Some(Ok(drivers)) => Some(match drivers.first() {
+            Some(latest) if update => (format!("{} {}", texts.latest, latest.version), p.text),
+            Some(_) => (texts.newest.to_string(), p.green_text),
+            None => {
+                let text = texts.unknown_card.replace("{maker}", vendor.name());
+                (text, p.muted)
+            }
         }),
-        Some(Ok(None)) => {
-            let text = texts.unknown_card.replace("{maker}", vendor.name());
-            Some((text, p.muted))
-        }
         Some(Err(error)) => Some((format!("{}: {error}", vendor.name()), p.danger_text)),
         None => None,
     };
@@ -504,8 +768,9 @@ fn graphics_card(
     };
     let page = official_page(vendor, latest);
     let install = (latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
+        let id = id.clone();
         small_button(
-            format!("drivers-install-{}", vendor.name()),
+            format!("drivers-install-{id}"),
             texts.download,
             Some(IconName::Download),
             if update {
@@ -514,24 +779,28 @@ fn graphics_card(
                 ButtonKind::Secondary
             },
             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.drivers.ask = Some(Ask::Maker(vendor));
+                this.drivers.ask_about(Ask::Maker(id.clone()));
                 cx.notify();
             }),
             ui,
             cx,
         )
     });
-    let clean = (nvidia && latest.is_some() && s.mode == UiMode::Pro && !busy).then(|| {
+    // With Windows' basic driver there is nothing to clean.
+    let clean = !device.basic() && latest.is_some() && s.mode == UiMode::Pro && !busy;
+    let clean = clean.then(|| {
+        let id = id.clone();
         small_button(
-            "drivers-clean",
+            format!("drivers-clean-{id}"),
             texts.clean_button,
             None,
             ButtonKind::Ghost,
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.drivers.ask = Some(if this.drivers.prepared.is_some() {
-                    Ask::Restart
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let ready = (this.drivers.prepared.as_ref()).is_some_and(|(card, _)| *card == id);
+                this.drivers.ask_about(if ready {
+                    Ask::Restart(id.clone())
                 } else {
-                    Ask::Clean
+                    Ask::Clean(id.clone())
                 });
                 cx.notify();
             }),
@@ -569,7 +838,7 @@ fn graphics_card(
                 ),
         )
         .child(small_button(
-            format!("drivers-page-{}", vendor.name()),
+            format!("drivers-page-{id}"),
             texts.page,
             Some(IconName::ExternalLink),
             ButtonKind::Secondary,
@@ -579,6 +848,236 @@ fn graphics_card(
         ))
         .children(clean)
         .children(install)
+}
+
+/// The programs of the makers of this PC's graphics cards: open them, or
+/// download those that are not here.
+fn maker_programs(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
+    let p = ui.p;
+    let at = tr.at();
+    let texts = &tools(cx).drivers;
+    let here = |vendor: Vendor| {
+        let devices = &app.drivers.devices;
+        devices
+            .iter()
+            .any(|device| device.display && device.vendor() == Some(vendor))
+    };
+    let mut rows = Vec::new();
+    for program in MakerApp::ALL {
+        if !here(program.vendor()) {
+            continue;
+        }
+        let found = app
+            .drivers
+            .maker_apps
+            .iter()
+            .find(|(one, _)| *one == program);
+        let key = format!("drivers-maker-{program:?}");
+        let mut said = text::app(program)[at];
+        let action = if let Some((_, opens)) = found {
+            let opens = opens.clone();
+            small_button(
+                key,
+                texts.inspector_open,
+                Some(IconName::ExternalLink),
+                ButtonKind::Primary,
+                cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    open_maker_app(program, opens.clone(), cx)
+                }),
+                ui,
+                cx,
+            )
+        } else if let Some(id) = program.id() {
+            if crate::downloads::is_active(cx, id) {
+                badge(tr.programs_in_progress, Tone::Accent, &p).into_any_element()
+            } else {
+                small_button(
+                    key,
+                    texts.download,
+                    Some(IconName::Download),
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        install_one(this, id, program.name(), None, cx);
+                    }),
+                    ui,
+                    cx,
+                )
+            }
+        } else {
+            said = text::AMD_WITH_DRIVER[at];
+            small_button(
+                key,
+                texts.page,
+                Some(IconName::ExternalLink),
+                ButtonKind::Secondary,
+                |_, _, cx| cx.open_url(AMD_PAGE),
+                ui,
+                cx,
+            )
+        };
+        rows.push(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(size_px(240.))
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(program.name()),
+                        )
+                        .child(body_text(said, &p)),
+                )
+                .child(action),
+        );
+    }
+    (!rows.is_empty()).then(|| {
+        card(&p)
+            .gap_4()
+            .child(section_title(text::APPS[at]))
+            .child(body_text(text::APPS_TEXT[at], &p))
+            .children(rows)
+    })
+}
+
+/// NVIDIA Profile Inspector, for who has an NVIDIA card: download it, then
+/// open it.
+fn inspector(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let texts = &tools(cx).drivers;
+    let busy = crate::downloads::is_active(cx, profile_inspector::ID);
+    let program = app.drivers.inspector.as_deref();
+    let folder = match program {
+        Some(program) => program.parent(),
+        None => app.drivers.inspector_folder.as_deref(),
+    };
+    let folder = folder.map_or_else(
+        || texts.inspector_default.to_string(),
+        |folder| folder.display().to_string(),
+    );
+    let folder_button = if let Some(program) = app.drivers.inspector.clone() {
+        Some(small_button(
+            "drivers-inspector-show",
+            tr.open_folder,
+            Some(IconName::FolderOpen),
+            ButtonKind::Ghost,
+            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                if let Err(error) = processes::show_in_folder(&program) {
+                    settings_store::set_failure_in(cx, LogTag::App, error.to_string());
+                }
+                // Its file may be gone.
+                find_programs(cx);
+            }),
+            ui,
+            cx,
+        ))
+    } else if !busy {
+        Some(small_button(
+            "drivers-inspector-folder",
+            texts.inspector_change,
+            Some(IconName::FolderOpen),
+            ButtonKind::Ghost,
+            cx.listener(|_, _: &ClickEvent, _, cx| pick_inspector_folder(cx)),
+            ui,
+            cx,
+        ))
+    } else {
+        None
+    };
+    let place = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(
+            div()
+                .flex_1()
+                .min_w(size_px(240.))
+                .text_sm()
+                .child(format!("{} {folder}", texts.inspector_folder)),
+        )
+        .children(folder_button);
+    let refused = (app.drivers.inspector_refused && program.is_none()).then(|| {
+        div()
+            .text_sm()
+            .text_color(p.danger_text)
+            .child(texts.inspector_refused)
+    });
+    let action = if busy {
+        badge(tr.programs_in_progress, Tone::Accent, &p).into_any_element()
+    } else if let Some(program) = app.drivers.inspector.clone() {
+        small_button(
+            "drivers-inspector-open",
+            texts.inspector_open,
+            Some(IconName::SlidersHorizontal),
+            ButtonKind::Primary,
+            cx.listener(move |_, _: &ClickEvent, _, cx| open_inspector(program.clone(), cx)),
+            ui,
+            cx,
+        )
+        .into_any_element()
+    } else {
+        small_button(
+            "drivers-inspector-install",
+            texts.download,
+            Some(IconName::Download),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                let folder = this.drivers.inspector_folder.clone();
+                install_one(
+                    this,
+                    profile_inspector::ID,
+                    profile_inspector::NAME,
+                    folder,
+                    cx,
+                );
+            }),
+            ui,
+            cx,
+        )
+        .into_any_element()
+    };
+    card(&p)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .child(icon_badge(IconName::SlidersHorizontal, p.accent, 40., &p))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(size_px(240.))
+                        .child(section_title(profile_inspector::NAME)),
+                )
+                .child(small_button(
+                    "drivers-inspector-page",
+                    texts.inspector_page,
+                    Some(IconName::ExternalLink),
+                    ButtonKind::Secondary,
+                    |_, _, cx| cx.open_url(profile_inspector::PAGE),
+                    ui,
+                    cx,
+                ))
+                .child(action),
+        )
+        .child(body_text(s.explain.pick(texts.inspector_text), &p))
+        .child(place)
+        .children(refused)
 }
 
 /// What Windows Update has that is newer.
@@ -779,38 +1278,106 @@ fn everything(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
     list
 }
 
+/// The versions to pick from, NVIDIA's for creative programs on their own
+/// line; nothing when there is only one.
+fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Option<Div> {
+    let texts = &tools(cx).drivers;
+    let drivers = app.drivers.drivers_of(card);
+    if drivers.len() < 2 {
+        return None;
+    }
+    let mut rows = v_flex().gap_2();
+    for (studio, label) in [(false, texts.version), (true, texts.studio)] {
+        let mut row = h_flex().flex_wrap().gap_1().items_center().child(
+            div()
+                .w(size_px(76.))
+                .text_sm()
+                .text_color(ui.p.muted)
+                .child(label),
+        );
+        let mut any = false;
+        for (at, one) in drivers.iter().enumerate() {
+            if one.studio != studio {
+                continue;
+            }
+            any = true;
+            row = row.child(small_button(
+                format!("drivers-version-{at}"),
+                one.version.clone(),
+                None,
+                if at == app.drivers.version {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.drivers.version = at;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        if any {
+            rows = rows.child(row);
+        }
+    }
+    Some(rows)
+}
+
 pub fn dialog(
     app: &AflaApp,
+    window: &Window,
     ui: &Ui,
     tr: &'static Tr,
+    s: &Settings,
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let p = ui.p;
     let texts = &tools(cx).drivers;
     let ask = app.drivers.ask.as_ref()?;
+    let accept = driver_parts::ACCEPT[crate::i18n::at(cx)];
     let (title, text, yes) = match ask {
         Ask::Updates(..) => (texts.ask_updates, texts.ask_updates_text, texts.install),
-        Ask::Maker(_) => (texts.ask_maker, texts.ask_maker_text, texts.install),
-        Ask::Clean => (texts.ask_clean, texts.ask_clean_text, texts.prepare),
-        Ask::Restart => (texts.ask_restart, texts.ask_restart_text, texts.restart_now),
+        Ask::Maker(_) => (texts.ask_maker, texts.ask_maker_text, accept),
+        Ask::Clean(_) => (texts.ask_clean, texts.ask_clean_text, texts.prepare),
+        Ask::Restart(_) => (texts.ask_restart, texts.ask_restart_text, texts.restart_now),
     };
-    let maker = match ask {
-        Ask::Maker(vendor) => *vendor,
-        _ => Vendor::Nvidia,
-    };
+    let maker = ask
+        .card()
+        .and_then(|id| app.drivers.card(id))
+        .and_then(Device::vendor)
+        .unwrap_or(Vendor::Nvidia);
     let title = title.replace("{maker}", maker.name());
     let text = text.replace("{maker}", maker.name());
     let names = match ask {
         Ask::Updates(_, names) => names.join(", "),
         _ => String::new(),
     };
-    let bitlocker = *ask == Ask::Restart && app.drivers.prepared == Some(true);
+    let restart = matches!(ask, Ask::Restart(_));
+    let bitlocker = restart && matches!(app.drivers.prepared, Some((_, true)));
+    let versions = match ask {
+        Ask::Maker(card) | Ask::Clean(card) => versions(app, card, ui, cx),
+        _ => None,
+    };
+    let parts = matches!(ask, Ask::Maker(_)).then(|| {
+        let toggle = |this: &mut AflaApp, choice| {
+            let on = !this.drivers.picked.has(choice);
+            this.drivers.picked.set(choice, on);
+        };
+        crate::driver_window::parts(&app.drivers.picked, maker, toggle, ui, cx)
+    });
+    let license = parts
+        .is_some()
+        .then(|| crate::driver_window::license(maker, ui, cx));
     let body = v_flex()
         .gap_3()
         .when(!names.is_empty(), |body| {
             body.child(div().text_sm().child(names))
         })
         .child(body_text(text, &p))
+        .children(versions)
+        .children(parts)
         .when(bitlocker, |body| {
             body.child(
                 div()
@@ -819,13 +1386,34 @@ pub fn dialog(
                     .child(texts.bitlocker_on),
             )
         });
+    // The buttons stay on screen however small the window is.
+    let room = f32::from(window.viewport_size().height) / s.text_factor() - 270.;
+    let scroll = &app.drivers.parts_scroll;
+    let area = div()
+        .id("drivers-ask-scroll")
+        .overflow_y_scroll()
+        .track_scroll(scroll);
+    let body = if license.is_some() {
+        let area = area.size_full().child(body.pr_4());
+        v_flex()
+            .gap_3()
+            .child(div().h(size_px(room.min(560.))).child(scroll_frame(
+                "drivers-ask-scroll",
+                area,
+                scroll,
+            )))
+            .children(license)
+            .into_any_element()
+    } else {
+        area.max_h(size_px(room)).child(body).into_any_element()
+    };
     Some(crate::app::ask(
         Question {
             id: "drivers-ask",
             icon: IconName::Cpu,
             title: title.into(),
             yes: yes.into(),
-            kind: if *ask == Ask::Restart {
+            kind: if restart {
                 ButtonKind::Danger
             } else {
                 ButtonKind::Primary

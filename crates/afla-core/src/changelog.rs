@@ -85,8 +85,8 @@ pub const RELEASES: &[Release] = &[
                 "Scheduled cleanup every week or every month, and folders never to touch.",
             ),
             text(
-                "Driver AMD trovati, scaricati e controllati come quelli NVIDIA.",
-                "AMD drivers found, downloaded and checked like NVIDIA's.",
+                "Driver NVIDIA e AMD cercati per la tua scheda e installati dall'app con le sole parti che scegli; installazione pulita anche per AMD.",
+                "NVIDIA and AMD drivers looked up for your card and installed by the app with only the parts you pick; clean installation for AMD too.",
             ),
             text(
                 "Temperatura di ogni core in Monitor live, con PawnIO, che si installa solo dopo un sì.",

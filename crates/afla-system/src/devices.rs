@@ -81,7 +81,7 @@ pub fn with_drivers() -> Vec<afla_core::drivers::Device> {
 #[cfg(windows)]
 mod imp {
     use super::Phantom;
-    use afla_core::drivers::Device;
+    use afla_core::drivers::{Device, pci_place};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_PROB,
         CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT, DiUninstallDevice,
@@ -92,8 +92,9 @@ mod imp {
         SetupDiOpenDeviceInfoW,
     };
     use windows::Win32::Devices::Properties::{
-        DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider,
-        DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
+        DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath,
+        DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds,
+        DEVPROPTYPE,
     };
     use windows::Win32::Foundation::{DEVPROPKEY, HWND};
     use windows::core::{GUID, HSTRING, PCWSTR};
@@ -235,6 +236,9 @@ mod imp {
         };
         let list = List(handle);
         let mut found = Vec::new();
+        // Where the parts of an AMD processor are: a graphics card in the same
+        // place is inside it.
+        let mut processor = Vec::new();
         for index in 0.. {
             let mut data = SP_DEVINFO_DATA {
                 cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
@@ -243,6 +247,18 @@ mod imp {
             // SAFETY: the data lives until the call returns.
             if unsafe { SetupDiEnumDeviceInfo(list.0, index, &mut data) }.is_err() {
                 break;
+            }
+            let mut wide = [0u16; 512];
+            // SAFETY: the buffer and data live until the call returns.
+            let read = unsafe { SetupDiGetDeviceInstanceIdW(list.0, &data, Some(&mut wide), None) };
+            let instance = if read.is_ok() {
+                text(&wide)
+            } else {
+                String::new()
+            };
+            let place = pci_place(&instance);
+            if instance.to_uppercase().starts_with(r"PCI\VEN_1022") {
+                processor.extend(place.clone());
             }
             let first = |key| texts(data.DevInst, key).into_iter().next();
             let Some(version) = first(&DEVPKEY_Device_DriverVersion) else {
@@ -256,7 +272,7 @@ mod imp {
             let date = raw(data.DevInst, &DEVPKEY_Device_DriverDate)
                 .and_then(|bytes| bytes.try_into().ok())
                 .map_or(0, u64::from_le_bytes);
-            found.push(Device {
+            let device = Device {
                 name,
                 class: class_name(&data.ClassGuid, &list, &data),
                 display: data.ClassGuid == GUID_DEVCLASS_DISPLAY,
@@ -269,9 +285,18 @@ mod imp {
                     .map(|id| id.to_lowercase())
                     .collect(),
                 inf: first(&DEVPKEY_Device_DriverInfPath).unwrap_or_default(),
-            });
+                key: first(&DEVPKEY_Device_Driver).unwrap_or_default(),
+                integrated: false,
+            };
+            found.push((device, place));
         }
         found
+            .into_iter()
+            .map(|(device, place)| Device {
+                integrated: device.display && place.is_some_and(|at| processor.contains(&at)),
+                ..device
+            })
+            .collect()
     }
 
     pub fn uninstall(id: &str) -> Result<(), String> {

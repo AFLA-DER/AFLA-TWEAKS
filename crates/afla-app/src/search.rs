@@ -423,10 +423,10 @@ fn page_keywords(page: Page) -> &'static str {
             "diagnostica diagnostics problemi problems errori errors affidabilita reliability stabilita stability eventi events visualizzatore viewer event log registro crash arresto anomalo blocco freeze schermata blu blue screen bsod avvisi warnings xml evtx"
         }
         Page::Drivers => {
-            "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel firmware componenti components dispositivi devices"
+            "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel profile inspector nvidiaprofileinspector pannello di controllo control panel nvidia app adrenalin amd software profili profiles firmware componenti components dispositivi devices"
         }
         Page::Hardware => {
-            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport"
+            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast rtx video super resolution vsr"
         }
         Page::Backup => {
             "backup ripristina restore esporta export importa import salva save punto di ripristino restore point system restore copia dei driver copy drivers torna indietro undo annulla modifiche changes"

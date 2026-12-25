@@ -1,0 +1,719 @@
+//! The colors of each screen and NVIDIA's super resolution for videos,
+//! through the drivers' own libraries: `nvapi64.dll`, `atiadlxx.dll` and
+//! `nvcpl.dll`. No administrator.
+//!
+//! NVIDIA documents neither its color functions nor `nvcpl.dll`: a driver
+//! that changes them could end the program that calls them. So the app calls
+//! them only in a short-lived copy of itself (`ARG`) and reads its answer.
+
+use std::time::Duration;
+
+use afla_core::graphics::{Part, Saved, ScreenColors, forgotten};
+
+use crate::cleanup::run_quietly;
+
+/// Starts the app as the copy that talks to the drivers.
+pub const ARG: &str = "--graphics";
+/// A driver that answers does it in less than a second.
+const WITHIN: Duration = Duration::from_secs(20);
+
+fn ask(args: &[&str]) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let args: Vec<&str> = std::iter::once(ARG).chain(args.iter().copied()).collect();
+    match run_quietly(&exe, None, &args, WITHIN)? {
+        (0, answer, _) => Ok(answer),
+        (code, _, error) if error.trim().is_empty() => Err(format!("0x{code:08X}")),
+        (_, _, error) => Err(error.trim().to_string()),
+    }
+}
+
+/// The colors every screen in use offers. Off the window's thread, as all of
+/// these.
+pub fn colors() -> Result<Vec<ScreenColors>, String> {
+    serde_json::from_str(ask(&["colors"])?.trim()).map_err(|error| error.to_string())
+}
+
+pub fn set_color(device: &str, part: Part, value: i32) -> Result<(), String> {
+    ask(&["color", device, part.name(), &value.to_string()]).map(|_| ())
+}
+
+/// NVIDIA's super resolution for videos (`VIDEO_LEVELS`); `None` without a
+/// card that has it.
+pub fn video() -> Result<Option<u32>, String> {
+    serde_json::from_str(ask(&["video"])?.trim()).map_err(|error| error.to_string())
+}
+
+pub fn set_video(level: u32) -> Result<(), String> {
+    ask(&["video", &level.to_string()]).map(|_| ())
+}
+
+/// Starts the copy that gives the drivers back the colors they forgot, and
+/// doesn't wait for it.
+pub fn start_restore() {
+    use std::process::{Command, Stdio};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = Command::new(exe);
+    command
+        .args([ARG, "restore"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = command.spawn();
+}
+
+/// The copy's whole work; `args`: what follows `ARG`.
+pub fn run(args: &[String], saved: &[Saved]) -> i32 {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let answer = match args.as_slice() {
+        ["colors"] => Ok(serde_json::json!(imp::colors()).to_string()),
+        ["color", device, part, value] => match (Part::of(part), value.parse()) {
+            (Some(part), Ok(value)) => imp::set_color(device, part, value).map(|()| String::new()),
+            _ => Err("unknown color".into()),
+        },
+        ["video"] => Ok(serde_json::json!(imp::video()).to_string()),
+        ["video", level] => match level.parse() {
+            Ok(level) if level <= 5 => imp::set_video(level).map(|()| String::new()),
+            _ => Err("unknown level".into()),
+        },
+        ["restore"] => forgotten(saved, &imp::colors())
+            .into_iter()
+            .try_for_each(|(device, part, value)| imp::set_color(&device, part, value))
+            .map(|()| String::new()),
+        _ => Err("unknown request".into()),
+    };
+    match answer {
+        Ok(answer) => {
+            println!("{answer}");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    use super::*;
+
+    pub fn colors() -> Vec<ScreenColors> {
+        Vec::new()
+    }
+
+    pub fn set_color(_: &str, _: Part, _: i32) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+
+    pub fn video() -> Option<u32> {
+        None
+    }
+
+    pub fn set_video(_: u32) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::ffi::{CString, c_char, c_void};
+    use std::path::PathBuf;
+    use std::ptr::null_mut;
+
+    use afla_core::graphics::{Level, Part, ScreenColors};
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW,
+    };
+    use windows::Win32::UI::Shell::FOLDERID_ProgramFiles;
+    use windows::core::{HSTRING, PCSTR};
+
+    pub fn colors() -> Vec<ScreenColors> {
+        let nvidia = Nvidia::load();
+        let amd = Amd::load();
+        crate::display::layout::names()
+            .into_iter()
+            .map(|(id, device)| {
+                let mut levels = nvidia.as_ref().map_or(Vec::new(), |it| it.levels(&device));
+                if levels.is_empty() {
+                    levels = amd.as_ref().map_or(Vec::new(), |it| it.levels(&device));
+                }
+                ScreenColors { id, device, levels }
+            })
+            .collect()
+    }
+
+    /// Sets a color and reads it again: a driver may say yes and do nothing.
+    pub fn set_color(device: &str, part: Part, value: i32) -> Result<(), String> {
+        let find = |levels: Vec<Level>| levels.into_iter().find(|level| level.part == part);
+        let checked = |level: Level, set: &dyn Fn() -> Result<(), String>| {
+            if !(level.min..=level.max).contains(&value) {
+                return Err("out of range".to_string());
+            }
+            set()
+        };
+        let after = |level: Option<Level>| match level {
+            Some(level) if level.now == value => Ok(()),
+            level => Err(format!("{:?}", level.map(|level| level.now))),
+        };
+        if let Some(nvidia) = Nvidia::load()
+            && let Some(level) = find(nvidia.levels(device))
+        {
+            checked(level, &|| nvidia.set(device, part, value))?;
+            return after(find(nvidia.levels(device)));
+        }
+        if let Some(amd) = Amd::load()
+            && let Some(level) = find(amd.levels(device))
+        {
+            checked(level, &|| amd.set(device, part, value))?;
+            return after(find(amd.levels(device)));
+        }
+        Err("not offered by the driver".into())
+    }
+
+    pub fn video() -> Option<u32> {
+        Panel::open()?.level()
+    }
+
+    pub fn set_video(level: u32) -> Result<(), String> {
+        let panel = Panel::open().ok_or("not offered by the driver")?;
+        panel.level().ok_or("not offered by the driver")?;
+        panel.set(level)?;
+        match panel.level() {
+            Some(now) if now == level => Ok(()),
+            now => Err(format!("{now:?}")),
+        }
+    }
+
+    /// Loads a driver's library: by name from System32, or by its full path.
+    /// Never freed: this copy of the app ends right after.
+    fn library(path: &str) -> Option<HMODULE> {
+        let mut flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+        if path.contains('\\') {
+            flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+        }
+        // SAFETY: only System32 or an administrator's folder is searched.
+        unsafe { LoadLibraryExW(&HSTRING::from(path), None, flags) }.ok()
+    }
+
+    /// A function of a library as an address, for `transmute`.
+    fn function(library: HMODULE, name: &str) -> Option<unsafe extern "system" fn() -> isize> {
+        let name = CString::new(name).ok()?;
+        // SAFETY: the name ends with a zero and lives through the call.
+        unsafe { GetProcAddress(library, PCSTR(name.as_ptr().cast())) }
+    }
+
+    fn done(what: &str, code: i32) -> Result<(), String> {
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("{what} ({code})"))
+        }
+    }
+
+    type Handle = *mut c_void;
+
+    /// "Digital vibrance", 20 bytes.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Vibrance {
+        version: u32,
+        now: i32,
+        min: i32,
+        max: i32,
+        default: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Hue {
+        version: u32,
+        now: i32,
+        default: i32,
+    }
+
+    /// NVAPI writes a struct's size and version (1) in its first field.
+    const fn version<T>() -> u32 {
+        size_of::<T>() as u32 | 1 << 16
+    }
+
+    /// NVAPI: every function comes from one, by its number.
+    struct Nvidia {
+        handle: unsafe extern "C" fn(*const c_char, *mut Handle) -> i32,
+        vibrance: unsafe extern "C" fn(Handle, u32, *mut Vibrance) -> i32,
+        set_vibrance: unsafe extern "C" fn(Handle, u32, *mut Vibrance) -> i32,
+        hue: unsafe extern "C" fn(Handle, u32, *mut Hue) -> i32,
+        set_hue: unsafe extern "C" fn(Handle, u32, i32) -> i32,
+    }
+
+    impl Nvidia {
+        fn load() -> Option<Self> {
+            let query = function(library("nvapi64.dll")?, "nvapi_QueryInterface")?;
+            // SAFETY: the signatures and numbers are those the open source
+            // programs that use NVAPI share (NvAPIWrapper, NVIDIA_NvAPI).
+            unsafe {
+                let query: unsafe extern "C" fn(u32) -> *const c_void = std::mem::transmute(query);
+                let find = |number| {
+                    let found = query(number);
+                    (!found.is_null()).then_some(found)
+                };
+                let start: unsafe extern "C" fn() -> i32 = std::mem::transmute(find(0x0150_E828)?);
+                if start() != 0 {
+                    return None;
+                }
+                Some(Self {
+                    handle: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(*const c_char, *mut Handle) -> i32,
+                    >(find(0x35C2_9134)?),
+                    vibrance: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(Handle, u32, *mut Vibrance) -> i32,
+                    >(find(0x0E45_002D)?),
+                    set_vibrance: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(Handle, u32, *mut Vibrance) -> i32,
+                    >(find(0x4A82_C2B1)?),
+                    hue: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(Handle, u32, *mut Hue) -> i32,
+                    >(find(0x95B6_4341)?),
+                    set_hue: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(Handle, u32, i32) -> i32,
+                    >(find(0xF5A0_F22C)?),
+                })
+            }
+        }
+
+        /// The screen, when it is on an NVIDIA card.
+        fn screen(&self, device: &str) -> Option<Handle> {
+            let name = CString::new(device).ok()?;
+            let mut screen = null_mut();
+            // SAFETY: the name ends with a zero; the handle is written there.
+            (unsafe { (self.handle)(name.as_ptr(), &mut screen) } == 0).then_some(screen)
+        }
+
+        fn read_vibrance(&self, screen: Handle) -> Option<Vibrance> {
+            let mut found = Vibrance {
+                version: version::<Vibrance>(),
+                ..Vibrance::default()
+            };
+            // SAFETY: the version field tells NVAPI the struct's size.
+            (unsafe { (self.vibrance)(screen, 0, &mut found) } == 0 && found.min < found.max)
+                .then_some(found)
+        }
+
+        fn levels(&self, device: &str) -> Vec<Level> {
+            let Some(screen) = self.screen(device) else {
+                return Vec::new();
+            };
+            let vibrance = self.read_vibrance(screen).map(|found| Level {
+                part: Part::Vibrance,
+                now: found.now,
+                min: found.min,
+                max: found.max,
+                default: found.default,
+                step: 1,
+            });
+            let mut hue = Hue {
+                version: version::<Hue>(),
+                ..Hue::default()
+            };
+            // SAFETY: as above.
+            let hue = (unsafe { (self.hue)(screen, 0, &mut hue) } == 0).then_some(Level {
+                part: Part::Hue,
+                now: hue.now,
+                min: 0,
+                max: 359,
+                default: hue.default,
+                step: 1,
+            });
+            vibrance.into_iter().chain(hue).collect()
+        }
+
+        fn set(&self, device: &str, part: Part, value: i32) -> Result<(), String> {
+            let screen = self.screen(device).ok_or("no screen")?;
+            if part == Part::Hue {
+                // SAFETY: a handle NVAPI gave and a number in its range.
+                return done("NVAPI", unsafe { (self.set_hue)(screen, 0, value) });
+            }
+            let mut asked = self.read_vibrance(screen).ok_or("no vibrance")?;
+            asked.version = version::<Vibrance>();
+            asked.now = value;
+            // SAFETY: as in `read_vibrance`.
+            done("NVAPI", unsafe {
+                (self.set_vibrance)(screen, 0, &mut asked)
+            })
+        }
+    }
+
+    const PATH: usize = 256;
+
+    /// `AdapterInfo` of AMD's `adl_structures.h`.
+    #[repr(C)]
+    #[derive(Clone)]
+    struct Adapter {
+        size: i32,
+        index: i32,
+        udid: [u8; PATH],
+        bus: i32,
+        device: i32,
+        function: i32,
+        vendor: i32,
+        name: [u8; PATH],
+        display: [u8; PATH],
+        present: i32,
+        exists: i32,
+        driver: [u8; PATH],
+        driver_ext: [u8; PATH],
+        pnp: [u8; PATH],
+        os_index: i32,
+    }
+
+    /// `ADLDisplayInfo` of the same file.
+    #[repr(C)]
+    struct Shown {
+        logical: i32,
+        physical: i32,
+        logical_adapter: i32,
+        physical_adapter: i32,
+        controller: i32,
+        name: [u8; PATH],
+        maker: [u8; PATH],
+        kind: i32,
+        output: i32,
+        connector: i32,
+        mask: i32,
+        value: i32,
+    }
+
+    /// The sizes the C header gives them.
+    const _: () = assert!(size_of::<Adapter>() == 1572 && size_of::<Shown>() == 552);
+
+    /// Connected, and in use on the desktop.
+    const IN_USE: i32 = 0x1 | 0x2;
+
+    /// ADL asks the program for the memory of its lists. Never given back:
+    /// this copy of the app ends right after.
+    unsafe extern "system" fn memory(size: i32) -> *mut c_void {
+        let words = (size.max(0) as usize).div_ceil(8);
+        Box::leak(vec![0u64; words].into_boxed_slice())
+            .as_mut_ptr()
+            .cast()
+    }
+
+    type Memory = unsafe extern "system" fn(i32) -> *mut c_void;
+
+    /// ADL, documented by AMD (GPUOpen, display-library).
+    struct Amd {
+        context: Handle,
+        count: unsafe extern "C" fn(Handle, *mut i32) -> i32,
+        adapters: unsafe extern "C" fn(Handle, *mut Adapter, i32) -> i32,
+        shown: unsafe extern "C" fn(Handle, i32, *mut i32, *mut *mut Shown, i32) -> i32,
+        #[allow(clippy::type_complexity)]
+        color: unsafe extern "C" fn(
+            Handle,
+            i32,
+            i32,
+            i32,
+            *mut i32,
+            *mut i32,
+            *mut i32,
+            *mut i32,
+            *mut i32,
+        ) -> i32,
+        set_color: unsafe extern "C" fn(Handle, i32, i32, i32, i32) -> i32,
+    }
+
+    impl Amd {
+        fn load() -> Option<Self> {
+            let module = library("atiadlxx.dll")?;
+            let find = |name: &str| function(module, &format!("ADL2_{name}"));
+            // SAFETY: the signatures are those of AMD's headers and sample.
+            unsafe {
+                let create: unsafe extern "C" fn(Memory, i32, *mut Handle) -> i32 =
+                    std::mem::transmute(find("Main_Control_Create")?);
+                let mut context = null_mut();
+                // 1: only the adapters in use.
+                if create(memory, 1, &mut context) != 0 {
+                    return None;
+                }
+                Some(Self {
+                    context,
+                    count: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "C" fn(Handle, *mut i32) -> i32,
+                    >(find("Adapter_NumberOfAdapters_Get")?),
+                    adapters: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "C" fn(Handle, *mut Adapter, i32) -> i32,
+                    >(find("Adapter_AdapterInfo_Get")?),
+                    shown: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "C" fn(Handle, i32, *mut i32, *mut *mut Shown, i32) -> i32,
+                    >(find("Display_DisplayInfo_Get")?),
+                    color: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "C" fn(
+                            Handle,
+                            i32,
+                            i32,
+                            i32,
+                            *mut i32,
+                            *mut i32,
+                            *mut i32,
+                            *mut i32,
+                            *mut i32,
+                        ) -> i32,
+                    >(find("Display_Color_Get")?),
+                    set_color: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "C" fn(Handle, i32, i32, i32, i32) -> i32,
+                    >(find("Display_Color_Set")?),
+                })
+            }
+        }
+
+        /// ADL's numbers of the adapter and of the screen.
+        fn screen(&self, device: &str) -> Option<(i32, i32)> {
+            let mut count = 0;
+            // SAFETY: the list has the length ADL gave, and its size goes along.
+            let adapters = unsafe {
+                if (self.count)(self.context, &mut count) != 0 || count <= 0 {
+                    return None;
+                }
+                let mut list = vec![std::mem::zeroed::<Adapter>(); count as usize];
+                let size = (size_of::<Adapter>() * list.len()) as i32;
+                if (self.adapters)(self.context, list.as_mut_ptr(), size) != 0 {
+                    return None;
+                }
+                list
+            };
+            let named = |adapter: &&Adapter| {
+                let end = adapter.display.iter().position(|&byte| byte == 0);
+                adapter.present != 0
+                    && adapter.display[..end.unwrap_or(PATH)]
+                        .eq_ignore_ascii_case(device.as_bytes())
+            };
+            adapters.iter().filter(named).find_map(|adapter| {
+                let (mut count, mut list) = (0, null_mut());
+                // SAFETY: ADL fills a list from `memory`, `count` long.
+                let shown = unsafe {
+                    let code = (self.shown)(self.context, adapter.index, &mut count, &mut list, 0);
+                    if code != 0 || list.is_null() || count <= 0 {
+                        return None;
+                    }
+                    std::slice::from_raw_parts(list, count as usize)
+                };
+                let here = shown.iter().find(|one| {
+                    one.logical_adapter == adapter.index && one.value & IN_USE == IN_USE
+                })?;
+                Some((adapter.index, here.logical))
+            })
+        }
+
+        /// ADL's number of a color.
+        fn number(part: Part) -> Option<i32> {
+            match part {
+                Part::Brightness => Some(1),
+                Part::Contrast => Some(2),
+                Part::Saturation => Some(4),
+                Part::Hue => Some(8),
+                Part::Vibrance => None,
+            }
+        }
+
+        fn levels(&self, device: &str) -> Vec<Level> {
+            let Some((adapter, screen)) = self.screen(device) else {
+                return Vec::new();
+            };
+            let read = |part| {
+                let (mut now, mut default, mut min, mut max, mut step) = (0, 0, 0, 0, 0);
+                // SAFETY: five numbers ADL writes.
+                let code = unsafe {
+                    (self.color)(
+                        self.context,
+                        adapter,
+                        screen,
+                        Self::number(part)?,
+                        &mut now,
+                        &mut default,
+                        &mut min,
+                        &mut max,
+                        &mut step,
+                    )
+                };
+                (code == 0 && min < max).then_some(Level {
+                    part,
+                    now,
+                    min,
+                    max,
+                    default,
+                    step: step.max(1),
+                })
+            };
+            Part::ALL.into_iter().filter_map(read).collect()
+        }
+
+        fn set(&self, device: &str, part: Part, value: i32) -> Result<(), String> {
+            let (adapter, screen) = self.screen(device).ok_or("no screen")?;
+            let number = Self::number(part).ok_or("no such color")?;
+            // SAFETY: numbers ADL gave, and one in its range.
+            done("ADL", unsafe {
+                (self.set_color)(self.context, adapter, screen, number, value)
+            })
+        }
+    }
+
+    /// NVIDIA's control panel library, that of the NVIDIA app or the
+    /// driver's own: each has its numbers for the same setting. Only these
+    /// numbers are asked: an unknown one can crash it. As found by the open
+    /// source program RHI (RtxVideoService.cs).
+    struct Panel {
+        app: bool,
+        close: unsafe extern "system" fn() -> i32,
+        get: Setting,
+        set: Setting,
+        execute: unsafe extern "system" fn(u32, *const c_void, i32) -> i32,
+    }
+
+    type Setting = unsafe extern "system" fn(u32, *mut u64, u32, *mut u32, u64) -> i32;
+
+    /// Of the driver's library: the level, and whether the card can.
+    const DRIVER_LEVEL: u32 = 0x308;
+    const DRIVER_CAN: u32 = 0x30C;
+    /// Of the app's: both together (20 bytes), and the level to set.
+    const APP_STATE: u32 = 0x315;
+    const APP_LEVEL: u32 = 0x317;
+    /// Makes the driver use what was set.
+    const APPLY: u32 = 0x10000;
+    /// More than any setting asked here takes.
+    const ROOM: usize = 256;
+
+    impl Drop for Panel {
+        fn drop(&mut self) {
+            // SAFETY: opened in `load`.
+            unsafe { (self.close)() };
+        }
+    }
+
+    impl Panel {
+        fn open() -> Option<Self> {
+            let nvidia = |name: &String| name.to_uppercase().contains("NVIDIA");
+            if !crate::display::adapters().iter().any(nvidia) {
+                return None;
+            }
+            let app = crate::shortcuts::known(&FOLDERID_ProgramFiles)
+                .ok()
+                .map(|programs: PathBuf| {
+                    programs.join(r"NVIDIA Corporation\NVIDIA App\NvCpl\NvCpl.dll")
+                })
+                .filter(|path| path.is_file())
+                .and_then(|path| Self::load(&path.to_string_lossy(), true))
+                // Left behind by an app uninstalled: it says it can't.
+                .filter(|panel| panel.level().is_some());
+            // By its full path: the name alone would give the app's library again,
+            // already loaded, which takes other numbers.
+            let driver = crate::drivers::system32("nvcpl.dll");
+            app.or_else(|| Self::load(&driver.to_string_lossy(), false))
+        }
+
+        fn load(path: &str, app: bool) -> Option<Self> {
+            let module = library(path)?;
+            let find = |name: &str| function(module, &format!("NvCplApi{name}"));
+            // SAFETY: the signatures are those RHI uses.
+            unsafe {
+                let start: unsafe extern "system" fn(*const c_void, *const c_void) -> i32 =
+                    std::mem::transmute(find("Init")?);
+                let panel = Self {
+                    app,
+                    close: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "system" fn() -> i32,
+                    >(find("Close")?),
+                    get: std::mem::transmute::<unsafe extern "system" fn() -> isize, Setting>(
+                        find("GetSetting")?,
+                    ),
+                    set: std::mem::transmute::<unsafe extern "system" fn() -> isize, Setting>(
+                        find("SetSetting")?,
+                    ),
+                    execute: std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "system" fn(u32, *const c_void, i32) -> i32,
+                    >(find("Execute")?),
+                };
+                if start(std::ptr::null(), std::ptr::null()) != 0 {
+                    // Not opened: nothing to close.
+                    std::mem::forget(panel);
+                    return None;
+                }
+                Some(panel)
+            }
+        }
+
+        fn read(&self, setting: u32, bytes: u64) -> Option<[u32; ROOM]> {
+            let mut target = 0;
+            let mut found = [0; ROOM];
+            // SAFETY: there is far more room than the size said.
+            let code = unsafe { (self.get)(1, &mut target, setting, found.as_mut_ptr(), bytes) };
+            (code == 0).then_some(found)
+        }
+
+        /// The level in use; `None` when the card has no super resolution.
+        fn level(&self) -> Option<u32> {
+            let (can, level) = if self.app {
+                let state = self.read(APP_STATE, 20)?;
+                (state[0] != 0, state[1])
+            } else {
+                let level = self.read(DRIVER_LEVEL, 4)?[0];
+                let can = self.read(DRIVER_CAN, 4).is_some_and(|can| can[0] != 0);
+                // Some drivers say no while it is off.
+                let rtx = || {
+                    crate::display::adapters()
+                        .iter()
+                        .any(|name| name.contains("RTX"))
+                };
+                (can || level != 0 || rtx(), level)
+            };
+            (can && level <= 5).then_some(level)
+        }
+
+        fn set(&self, level: u32) -> Result<(), String> {
+            let setting = if self.app { APP_LEVEL } else { DRIVER_LEVEL };
+            let mut target = 0;
+            let mut asked = [0; ROOM];
+            asked[0] = level;
+            // SAFETY: as in `read`.
+            unsafe {
+                done(
+                    "NvCpl",
+                    (self.set)(1, &mut target, setting, asked.as_mut_ptr(), 4),
+                )?;
+                done("NvCpl", (self.execute)(APPLY, std::ptr::null(), -1))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// By hand: only reads.
+        #[test]
+        #[ignore = "asks the drivers of this PC"]
+        fn what_the_drivers_offer() {
+            println!("{:#?}", colors());
+            println!("video: {:?}", video());
+        }
+    }
+}

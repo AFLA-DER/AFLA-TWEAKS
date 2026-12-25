@@ -22,6 +22,8 @@ use afla_core::winget::{
     InstalledPackage, InstalledSort, Origin, Package, RECOMMENDED, Recommended, icon_file_name,
     icons_to_remove, sort_installed,
 };
+use afla_system::maker_apps::MakerApp;
+use afla_system::profile_inspector;
 use afla_system::winget::WingetError;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -149,6 +151,9 @@ pub struct Programs {
     with_installer: HashSet<String>,
     /// The license terms are being asked, before installing or updating.
     terms_for: Option<InstallKind>,
+    /// One program asked for with its own button on another page (id and
+    /// name): it waits here for the permission and the license terms.
+    direct: Option<(&'static str, &'static str, Option<PathBuf>)>,
     /// The Internet permission box is open (PRD §6.8).
     consent_for: Option<InternetUse>,
     /// The box opened by itself once in this run for each permission.
@@ -228,8 +233,10 @@ impl Programs {
         names
     }
 
-    /// Closes the license terms box (Esc), if open; says whether it was.
+    /// Closes the license terms and permission boxes, if open; says whether
+    /// one was. The program that waited for them is not installed.
     pub fn close_terms(&mut self) -> bool {
+        self.direct = None;
         self.terms_for.take().is_some() | self.consent_for.take().is_some()
     }
 
@@ -257,6 +264,19 @@ fn opened(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     // Development builds only: AFLA_DEV_PROGRAM_SEARCH=<text> searches at once.
     if let Some(query) = dev_env("AFLA_DEV_PROGRAM_SEARCH") {
         search(app, query, true, cx);
+    }
+}
+
+/// Until 0.4.0 the icon downloaded for Chrome was Google's: one kept from
+/// before 26/12/2026 is downloaded again.
+fn drop_old_chrome_icon() {
+    const CHANGED: Duration = Duration::from_secs(1_798_243_200);
+    let Some(file) = cache_dir().map(|dir| dir.join(icon_file_name("Google.Chrome"))) else {
+        return;
+    };
+    let saved = std::fs::metadata(&file).and_then(|data| data.modified());
+    if saved.is_ok_and(|saved| saved < std::time::UNIX_EPOCH + CHANGED) {
+        let _ = std::fs::remove_file(&file);
     }
 }
 
@@ -324,6 +344,35 @@ pub(crate) fn request_install(app: &mut AflaApp, kind: InstallKind, cx: &mut Con
         app.programs.terms_for = Some(kind);
         cx.notify();
     }
+}
+
+/// Installs one program from its own button on another page, whatever is
+/// chosen here, in `folder` if the user picked one: the Internet permission
+/// and the license terms come first, if they were never given.
+pub(crate) fn install_one(
+    app: &mut AflaApp,
+    id: &'static str,
+    name: &'static str,
+    folder: Option<PathBuf>,
+    cx: &mut Context<AflaApp>,
+) {
+    let s = settings(cx);
+    app.programs.direct = Some((id, name, folder.clone()));
+    if !s.internet.programs.allowed() {
+        app.programs.consent_for = Some(InternetUse::Programs);
+    } else if !s.programs.terms_accepted {
+        app.programs.terms_for = Some(InstallKind::Install);
+    } else {
+        app.programs.direct = None;
+        app.show_downloads(cx);
+        let program = Download {
+            notify: true,
+            folder,
+            ..Download::queued(id.into(), name.into(), InstallKind::Install, true)
+        };
+        queue_downloads(app, vec![program], cx);
+    }
+    cx.notify();
 }
 
 /// Whether `id` installs without its installer's windows: always in Base; in
@@ -420,6 +469,10 @@ pub(crate) fn queue(
             ..Download::queued(id, name, kind, silent)
         })
         .collect();
+    queue_downloads(app, queued, cx);
+}
+
+pub(crate) fn queue_downloads(app: &mut AflaApp, queued: Vec<Download>, cx: &mut Context<AflaApp>) {
     downloads::enqueue(cx, queued);
     run_queue(app, cx);
 }
@@ -516,9 +569,17 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 false
             };
             let stopped = stop.clone();
+            let folder = job.folder.clone();
             let task = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                afla_system::winget::install(kind, &id, silent, stop, |event| {
+                // Without it, an update would move it to WinGet's own folder.
+                let folder = if kind == InstallKind::Update && id == profile_inspector::ID {
+                    profile_inspector::find().and_then(|exe| Some(exe.parent()?.to_path_buf()))
+                } else {
+                    folder
+                };
+                let folder = folder.as_deref();
+                afla_system::winget::install(kind, &id, silent, folder, stop, |event| {
                     if let Ok(mut live) = shared.lock() {
                         live.read(event, started.elapsed().as_secs_f64());
                     }
@@ -583,6 +644,10 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 }
             }
             let ok = cx.update(|cx| finish(&job, result, cx));
+            let maker = MakerApp::ALL.iter().any(|app| app.id() == Some(&job.id));
+            if maker || job.id == profile_inspector::ID {
+                let _ = this.update(cx, |_, cx| crate::drivers_page::find_programs(cx));
+            }
             let _ = this.update(cx, |this, cx| match kind {
                 InstallKind::Uninstall if ok => forget_installed(this, &job.id, cx),
                 // Installed again: it belongs in the list.
@@ -725,7 +790,7 @@ pub fn terms_dialog(
                     None,
                     ButtonKind::Secondary,
                     cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.programs.terms_for = None;
+                        this.programs.close_terms();
                         cx.notify();
                     }),
                     ui,
@@ -739,7 +804,10 @@ pub fn terms_dialog(
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.programs.terms_for = None;
                         settings_store::save_view(cx, |s| s.programs.terms_accepted = true);
-                        start_install(this, kind, cx);
+                        match this.programs.direct.take() {
+                            Some((id, name, folder)) => install_one(this, id, name, folder, cx),
+                            None => start_install(this, kind, cx),
+                        }
                     }),
                     ui,
                     cx,
@@ -749,7 +817,7 @@ pub fn terms_dialog(
         "programs-terms-backdrop",
         panel,
         cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.programs.terms_for = None;
+            this.programs.close_terms();
             cx.notify();
         }),
     ))
@@ -820,6 +888,10 @@ fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Co
         Consent::NotNow
     };
     settings_store::update(cx, |s| s.internet.set(what, consent));
+    match app.programs.direct.take() {
+        Some((id, name, folder)) if allow => install_one(app, id, name, folder, cx),
+        _ => {}
+    }
     if allow && what == InternetUse::Icons && app.programs.installed_asked {
         want_recommended_icons(app, cx);
         want_result_icons(app, cx);
@@ -932,7 +1004,7 @@ pub fn consent_dialog(
         "net-consent-backdrop",
         panel,
         cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.programs.consent_for = None;
+            this.programs.close_terms();
             cx.notify();
         }),
     ))
@@ -1033,6 +1105,7 @@ pub(crate) fn toggle_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 }
 
 fn want_recommended_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    drop_old_chrome_icon();
     for recommended in &RECOMMENDED {
         want_icon(app, recommended.id, Some(recommended.site), false, cx);
     }
@@ -3040,8 +3113,24 @@ fn tile(
                             )
                         }),
                 )
-                .when(!installed && !busy, |header| {
-                    header.child(check_mark(selected, &p))
+                .child(if installed {
+                    tile_state(
+                        id,
+                        IconName::CircleCheck,
+                        p.green,
+                        tr.programs_installed,
+                        cx,
+                    )
+                } else if busy {
+                    tile_state(
+                        id,
+                        IconName::Download,
+                        p.accent,
+                        tr.programs_in_progress,
+                        cx,
+                    )
+                } else {
+                    check_mark(selected, &p).into_any_element()
                 }),
         )
         .child(
@@ -3049,14 +3138,7 @@ fn tile(
                 .text_xs()
                 .text_color(p.muted)
                 .child(tr.programs_descs[index]),
-        )
-        // Under the text, so the name keeps the whole width.
-        .when(installed, |tile| {
-            tile.child(h_flex().child(badge(tr.programs_installed, Tone::Success, &p)))
-        })
-        .when(busy && !installed, |tile| {
-            tile.child(h_flex().child(badge(tr.programs_in_progress, Tone::Accent, &p)))
-        });
+        );
     if installed || busy {
         // Already there: not clickable, so no glow.
         return content
@@ -3071,6 +3153,21 @@ fn tile(
         cx.listener(move |this, _: &ClickEvent, _, cx| toggle_selected(this, id, name, cx)),
     );
     choice_card(key, selected, content, ui, cx)
+}
+
+/// Where the round mark would be, on an app that can't be picked: every tile
+/// keeps the same height and the name the same width.
+fn tile_state(id: &str, icon: IconName, color: Hsla, text: &'static str, cx: &App) -> AnyElement {
+    div()
+        .id(ElementId::Name(format!("program-state-{id}").into()))
+        .role(Role::Image)
+        .aria_label(text)
+        .flex_shrink_0()
+        .child(Icon::new(icon).size(size_px(22.)).text_color(color))
+        .safe_tooltip(cx, move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+        })
+        .into_any_element()
 }
 
 /// "Select all" for the results on show that aren't installed, or "Deselect

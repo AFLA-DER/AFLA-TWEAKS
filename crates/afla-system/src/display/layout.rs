@@ -8,6 +8,8 @@ use afla_core::screens::Placed;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spot {
     pub now: Placed,
+    /// Windows' short name, e.g. `\\.\DISPLAY1`.
+    pub device: String,
     /// Its own name, e.g. "LG ULTRAGEAR".
     pub name: String,
     pub main: bool,
@@ -18,6 +20,11 @@ pub struct Spot {
 #[cfg(not(windows))]
 pub fn spots() -> Result<Vec<Spot>, i32> {
     Ok(Vec::new())
+}
+
+#[cfg(not(windows))]
+pub fn names() -> Vec<(String, String)> {
+    Vec::new()
 }
 
 #[cfg(not(windows))]
@@ -36,7 +43,7 @@ pub fn put_back() -> Result<(), i32> {
 }
 
 #[cfg(windows)]
-pub use imp::{keep, place, put_back, spots};
+pub use imp::{keep, names, place, put_back, spots};
 
 #[cfg(windows)]
 mod imp {
@@ -225,23 +232,34 @@ mod imp {
             .then(|| text(&source.viewGdiDeviceName))
     }
 
+    impl Config {
+        fn names(&self) -> Vec<(String, String)> {
+            self.paths
+                .iter()
+                .filter_map(|path| Some((target(path)?.0, device(path)?)))
+                .collect()
+        }
+    }
+
+    /// Every monitor in use: Windows' path of it, and the short name.
+    pub fn names() -> Vec<(String, String)> {
+        Config::now().map_or(Vec::new(), |config| config.names())
+    }
+
     /// Every screen in use, the main one first.
     pub fn spots() -> Result<Vec<Spot>, i32> {
         let config = Config::now()?;
         let monitors = crate::display::monitors();
-        let devices: Vec<(String, String)> = config
-            .paths
-            .iter()
-            .filter_map(|path| Some((target(path)?.0, device(path)?)))
-            .collect();
+        let devices = config.names();
         let mut spots: Vec<Spot> = config
             .screens()
             .into_iter()
             .map(|(name, now)| {
-                let monitor = devices
+                let device = devices
                     .iter()
                     .find(|(id, _)| *id == now.id)
-                    .and_then(|(_, device)| monitors.iter().find(|one| one.device == *device));
+                    .map_or(String::new(), |(_, device)| device.clone());
+                let monitor = monitors.iter().find(|one| one.device == device);
                 let (wide, high) = now.turn.size((now.width, now.height));
                 // Windows lists the sizes the way the screen is turned now.
                 let mut sizes: Vec<(i32, i32)> = monitor
@@ -261,6 +279,7 @@ mod imp {
                     sizes.push((wide, high));
                 }
                 Spot {
+                    device,
                     name: monitor.map_or(name, |monitor| monitor.name.clone()),
                     main: (now.x, now.y) == (0, 0),
                     sizes,

@@ -254,6 +254,16 @@ pub fn package_folder(full_name: &str) -> Option<PathBuf> {
     imp::package_root(full_name).map(PathBuf::from)
 }
 
+/// Whether this user has a Store app; `family`: its package without the version.
+pub fn has_family(family: &str) -> bool {
+    let (name, maker) = family.split_once('_').unwrap_or((family, ""));
+    let (start, end) = (format!("{name}_"), format!("_{maker}"));
+    // "Name_version_processor_resources_maker".
+    imp::packages()
+        .iter()
+        .any(|package| package.starts_with(&start) && package.ends_with(&end))
+}
+
 /// The programs open now, services and this app left out: number and file.
 pub fn running_now() -> Vec<(u32, PathBuf)> {
     let Ok(mut system) = sysinfo::System::new() else {
@@ -411,6 +421,14 @@ mod imp {
             r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\{full_name}"
         );
         string(HKEY_CURRENT_USER, &key, "PackageRootFolder")
+    }
+
+    /// The full names of this user's Store packages.
+    pub fn packages() -> Vec<String> {
+        subkeys(
+            HKEY_CURRENT_USER,
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+        )
     }
 
     pub fn read() -> Vec<InstalledApp> {
@@ -586,6 +604,10 @@ mod imp {
 
     pub fn package_root(_: &str) -> Option<String> {
         None
+    }
+
+    pub fn packages() -> Vec<String> {
+        Vec::new()
     }
 }
 

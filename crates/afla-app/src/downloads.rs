@@ -43,6 +43,8 @@ pub struct Download {
     pub silent: bool,
     /// Started by the schedule: its result goes into one notification at the end.
     pub notify: bool,
+    /// The folder the user picked for it; none: the program's own.
+    pub folder: Option<std::path::PathBuf>,
 }
 
 impl Download {
@@ -59,6 +61,7 @@ impl Download {
             kind,
             silent,
             notify: false,
+            folder: None,
         }
     }
 

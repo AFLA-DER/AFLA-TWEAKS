@@ -390,12 +390,20 @@ pub fn install_drivers(cx: &App, updates: &[afla_core::drivers::UpdateRef], titl
     send_job(cx, "drivers_install", fields, true)
 }
 
-/// Downloads the maker's latest driver and opens its installer.
-pub fn install_maker(cx: &App, vendor: afla_core::drivers::Vendor) -> Long {
-    let before = crate::i18n::tr(cx).restore_point_before;
-    let point = format!("{before} {}", vendor.name());
-    let fields = serde_json::json!({ "maker": vendor, "restore_point": point });
+/// Downloads a driver from its maker and installs the parts picked.
+pub fn install_maker(
+    cx: &App,
+    wish: &afla_core::driver_choices::Wish,
+    picked: &afla_core::driver_choices::Picked,
+) -> Long {
+    let point = format!("{} driver", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "wish": wish, "picked": picked, "restore_point": point });
     send_job(cx, "maker_install", fields, true)
+}
+
+/// Puts the graphics driver's settings back as they were.
+pub fn undo_driver_settings(cx: &App) -> Long {
+    send_long(cx, "driver_settings_undo", serde_json::json!({}))
 }
 
 /// The temperatures of the processor's cores, now.
@@ -422,17 +430,16 @@ pub fn driver_copy(cx: &App, what: &'static str) -> Long {
     send_long(cx, "driver_copy", fields)
 }
 
-/// The clean installation of NVIDIA's driver: gets it ready, or restarts in
-/// safe mode once it is.
-pub fn clean_nvidia(cx: &App, restart: bool) -> Long {
-    let kind = if restart {
-        "driver_clean_restart"
-    } else {
-        "driver_clean_prepare"
-    };
-    let point = format!("{} NVIDIA", crate::i18n::tr(cx).restore_point_before);
-    let fields = serde_json::json!({ "restore_point": point });
-    send_job(cx, kind, fields, true)
+/// The clean installation of a graphics driver: gets this one ready.
+pub fn prepare_clean_driver(cx: &App, wish: &afla_core::driver_choices::Wish) -> Long {
+    let point = format!("{} driver", crate::i18n::tr(cx).restore_point_before);
+    let fields = serde_json::json!({ "wish": wish, "restore_point": point });
+    send_job(cx, "driver_clean_prepare", fields, true)
+}
+
+/// Restarts in safe mode, once it is ready.
+pub fn restart_for_clean_driver(cx: &App) -> Long {
+    send_job(cx, "driver_clean_restart", serde_json::json!({}), true)
 }
 
 fn send_long(cx: &App, kind: &'static str, fields: serde_json::Value) -> Long {
@@ -762,7 +769,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
             let title = Repair::from_key(key).map_or(key, |repair| texts.of(repair).title);
             format!("{}: {title}", texts.elsewhere)
         }
-        "drivers_install" | "maker_install" | "driver_clean_restart" => {
+        "drivers_install" | "maker_install" | "driver_clean_restart" | "driver_settings_undo" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
         }
         "core_temps_prepare" => crate::i18n::monitor::CORE_ELSEWHERE[language as usize].to_string(),

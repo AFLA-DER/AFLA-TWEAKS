@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use afla_core::log::LogTag;
+use afla_system::display::layout::{self, Spot};
 use afla_system::display::{self, Monitor, RateError, Switched};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -15,12 +16,15 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::i18n::Tr;
 use crate::pages::Page;
+use crate::personalize_page::screens;
 use crate::settings_store::{self, notice};
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, PAGE_MAX_WIDTH, Tone, Ui, badge, body_text, button, card, icon_badge,
     notice_banner, page, page_header, section_title, segmented, size_px,
 };
+
+pub mod colors;
 
 /// How long a new rate or resolution waits to be kept before the one before
 /// it comes back, as in Windows' own display settings: a monitor that goes
@@ -32,6 +36,9 @@ pub const KEEP_FOR: Duration = Duration::from_secs(15);
 pub struct HardwareState {
     pub monitors: Vec<Monitor>,
     pub adapters: Vec<String>,
+    /// Where each screen is and how it is turned.
+    pub spots: Vec<Spot>,
+    pub colors: colors::Colors,
     /// The monitor shown, by its Windows name.
     pub chosen: Option<String>,
     /// A change is being made.
@@ -123,6 +130,7 @@ impl HardwareState {
     pub fn refresh(&mut self) {
         self.monitors = display::monitors();
         self.adapters = display::adapters();
+        self.spots = layout::spots().unwrap_or_default();
         if !self
             .monitors
             .iter()
@@ -438,6 +446,10 @@ pub fn render(
     s: afla_core::settings::Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
+    if !app.hardware.colors.asked {
+        app.hardware.colors.asked = true;
+        colors::read(cx);
+    }
     let p = ui.p;
     let state = &app.hardware;
     let info = Page::Hardware.info(s.language, s.mode);
@@ -462,6 +474,7 @@ pub fn render(
                 ButtonKind::Secondary,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.hardware.refresh();
+                    colors::read(cx);
                     cx.notify();
                 }),
                 ui,
@@ -512,6 +525,7 @@ pub fn render(
         None => refresh = refresh.child(body_text(tr.hw_no_monitors, &p)),
         Some(monitor) => {
             refresh = refresh.child(monitor_block(monitor, state, ui, tr, cx));
+            refresh = refresh.children(turn_block(app, monitor, ui, tr.at(), cx));
         }
     }
     refresh = refresh.child(notice_banner(notice(cx), &p));
@@ -543,12 +557,19 @@ pub fn render(
     }
     let cable = hint(IconName::Cable, tr.hw_cable_title, cable_text, &p);
 
-    let blocks = vec![
+    let colors = state
+        .chosen()
+        .map(|monitor| colors::colors_card(app, monitor, ui, tr.at(), cx).into_any_element());
+    let video = colors::video_card(app, ui, tr.at(), cx).map(IntoElement::into_any_element);
+    let blocks = [
         page_header(info.title, tr.hw_subtitle, &p).into_any_element(),
         refresh.into_any_element(),
-        missing.into_any_element(),
-        cable.into_any_element(),
-    ];
+    ]
+    .into_iter()
+    .chain(colors)
+    .chain(video)
+    .chain([missing.into_any_element(), cable.into_any_element()])
+    .collect();
     page("hardware", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
@@ -738,6 +759,40 @@ fn monitor_block(
         .when(state.busy, |block| {
             block.child(body_text(tr.hw_setting, &p))
         })
+}
+
+/// How the chosen monitor is turned; the question after a turn takes its place.
+/// Nothing for a screen that shows the same as another.
+fn turn_block(
+    app: &AflaApp,
+    monitor: &Monitor,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
+    if let Some(question) = screens::pending(app, ui, at, cx) {
+        return Some(question);
+    }
+    let spots = &app.hardware.spots;
+    let spot = spots.iter().find(|spot| spot.device == monitor.device)?;
+    let id = spot.now.id.clone();
+    let this = cx.entity().downgrade();
+    let picker = segmented(
+        "hw-turn",
+        screens::turns(at),
+        spot.now.turn,
+        ui,
+        cx,
+        move |turn, cx| {
+            let _ = this.update(cx, |app, cx| screens::turn(app, &id, turn, cx));
+        },
+    );
+    Some(
+        v_flex()
+            .gap_2()
+            .child(label(crate::i18n::personalize::SCREEN_TURN[at], &ui.p))
+            .child(h_flex().flex_wrap().child(picker)),
+    )
 }
 
 impl AflaApp {

@@ -10,6 +10,8 @@ use crate::settings_store::settings;
 pub mod details;
 pub mod diagnostics;
 pub mod downloads;
+pub mod driver_parts;
+pub mod graphics;
 pub mod installer;
 pub mod legal;
 mod levels;
@@ -2277,7 +2279,7 @@ pub static IT: Tr = Tr {
     programs_descs: [
         "Browser libero e attento alla privacy.",
         "Il browser di Google.",
-        "Browser veloce che blocca pubblicità e tracciamento.",
+        "Browser che blocca pubblicità e traccianti.",
         "Chat vocale e testuale per community e giochi.",
         "Messaggi veloci e sicuri, anche da PC.",
         "Videochiamate e riunioni online.",
@@ -2679,8 +2681,8 @@ pub static IT: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS è ancora attivo",
     tray_hint_text: "Lo trovi nell'area di notifica, vicino all'orologio. Per chiuderlo del tutto: clic destro sull'icona, poi Esci.",
 
-    hw_subtitle: "Risoluzione e frequenza di ogni monitor.",
-    hw_refresh_title: "Risoluzione e frequenza",
+    hw_subtitle: "Risoluzione, frequenza, orientamento e colori di ogni monitor.",
+    hw_refresh_title: "Risoluzione, frequenza e orientamento",
     hw_refresh_text: "La risoluzione è quanti punti formano l'immagine: quella più alta del monitor è la più nitida. La frequenza è quante volte al secondo il monitor ridisegna l'immagine: più è alta, più il movimento è fluido, nei giochi e anche col mouse.",
     hw_reload: "Rileggi",
     hw_monitor: "Monitor",
@@ -4116,8 +4118,8 @@ pub static EN: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS is still running",
     tray_hint_text: "You'll find it in the notification area, next to the clock. To close it completely, right-click its icon and choose Exit.",
 
-    hw_subtitle: "The resolution and refresh rate of every monitor.",
-    hw_refresh_title: "Resolution and refresh rate",
+    hw_subtitle: "The resolution, refresh rate, orientation and colors of every monitor.",
+    hw_refresh_title: "Resolution, refresh rate and orientation",
     hw_refresh_text: "The resolution is how many dots make up the picture: the monitor's highest is the sharpest. The rate is how many times per second the monitor redraws the picture: the higher, the smoother the motion, in games and with the mouse too.",
     hw_reload: "Read again",
     hw_monitor: "Monitor",

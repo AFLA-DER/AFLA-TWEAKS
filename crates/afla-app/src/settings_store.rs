@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
+use afla_core::graphics::{Saved, SavedColors};
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{AnimationLevel, Settings, TemperatureUnit, UiMode};
@@ -19,6 +20,7 @@ use afla_core::startup::StartupState;
 use afla_core::transfer::Export;
 use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
 use afla_core::window_state::WindowState;
+use afla_system::resident::serde_json;
 use gpui_kit::{App, Global, SharedString};
 
 use crate::i18n::{Tr, tr};
@@ -171,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 16] = [
+    const FILES: [&str; 17] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -181,6 +183,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "preview-window.json",
         "export-folder.txt",
         "last-page.txt",
+        "colori.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -808,6 +811,37 @@ pub fn edit_originals(edit: impl FnOnce(&mut Originals)) -> Result<(), String> {
     let mut all = originals();
     edit(&mut all);
     write(&path, &all.to_json()).map_err(|error| error.to_string())
+}
+
+/// The screen colors the user chose (`colori.json`), given back to a driver
+/// that forgets them at a restart.
+fn colors_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("colori.json"))
+}
+
+pub fn colors() -> SavedColors {
+    read(colors_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Notes them as in use in this sign-in.
+pub fn edit_colors(edit: impl FnOnce(&mut Vec<Saved>)) -> Result<(), String> {
+    let path = colors_path().ok_or("no data folder")?;
+    let mut all = colors();
+    edit(&mut all.saved);
+    all.signin = afla_system::session::signin_unix().unwrap_or_default();
+    let text = serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?;
+    write(&path, &text).map_err(|error| error.to_string())
+}
+
+/// At sign-in, or when the first window after it opens.
+pub fn restore_colors() {
+    let signin = afla_system::session::signin_unix().unwrap_or_default();
+    // Noted first: a window opened meanwhile must not do it again.
+    if colors().due(signin) && edit_colors(|_| ()).is_ok() {
+        afla_system::graphics::start_restore();
+    }
 }
 
 /// Changes a value of Windows from `before` to `now` with `change`. No

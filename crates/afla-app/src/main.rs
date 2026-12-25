@@ -12,6 +12,7 @@ mod details;
 mod diagnostics_page;
 mod downloads;
 mod downloads_page;
+mod driver_window;
 mod drivers_page;
 mod hardware_page;
 mod home;
@@ -343,6 +344,7 @@ fn run_launcher() -> i32 {
     let Ok(sid) = resident::current_sid() else {
         return 1;
     };
+    settings_store::restore_colors();
     let settings = settings_store::data_dir()
         .map(|dir| read_settings_capped(&dir.join("settings.json")))
         .unwrap_or_default();
@@ -832,6 +834,14 @@ fn main() {
         let dir = all_args.get(at + 1).map_or("", String::as_str);
         std::process::exit(selftest::write_test_kit(dir));
     }
+    // No window: asks the graphics drivers (afla_system::graphics).
+    if let Some(at) = all_args
+        .iter()
+        .position(|arg| arg == afla_system::graphics::ARG)
+    {
+        let saved = settings_store::colors().saved;
+        std::process::exit(afla_system::graphics::run(&all_args[at + 1..], &saved));
+    }
     // The icon by the clock: the launcher at sign-in, the resident, the
     // menu's own process (afla_core::tray::Role).
     if let Some(role) = afla_core::tray::role(&all_args) {
@@ -864,8 +874,19 @@ fn main() {
         let with_kit = all_args.iter().any(|arg| arg == protected::WITH_KIT_ARG);
         std::process::exit(protected::remove(with_kit));
     }
+    // The window of the step below, which asks what to install.
+    if let Some(vendor) = driver_window::vendor(&all_args) {
+        gpui_kit::application()
+            .with_assets(assets::AppAssets)
+            .run(move |cx| {
+                base_init(cx);
+                logs::init(cx);
+                driver_window::open(vendor, dev_display(cx), cx);
+            });
+        return;
+    }
     // After a restart, the clean installation of the graphics driver goes on
-    // without the window (afla_system::clean_driver).
+    // without the app (afla_system::clean_driver).
     if all_args
         .iter()
         .any(|arg| arg == afla_system::clean_driver::ARG)

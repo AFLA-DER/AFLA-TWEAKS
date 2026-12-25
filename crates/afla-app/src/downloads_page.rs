@@ -71,8 +71,13 @@ pub fn render(
                     ButtonKind::Secondary,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         downloads::remove(cx, &again.id);
-                        let program = (again.id.clone(), again.name.clone(), again.silent);
-                        crate::programs_page::queue(this, again.kind, vec![program], true, cx);
+                        let (id, name) = (again.id.clone(), again.name.clone());
+                        let program = Download {
+                            notify: true,
+                            folder: again.folder.clone(),
+                            ..Download::queued(id, name, again.kind, again.silent)
+                        };
+                        crate::programs_page::queue_downloads(this, vec![program], cx);
                     }),
                     ui,
                     cx,

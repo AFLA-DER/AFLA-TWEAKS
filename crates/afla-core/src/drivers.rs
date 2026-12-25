@@ -20,6 +20,11 @@ pub struct Device {
     pub ids: Vec<String>,
     /// The driver's file in Windows' store (`oem15.inf`).
     pub inf: String,
+    /// Where the driver's settings are, under the registry's device classes:
+    /// `{4d36e968-e325-11ce-bfc1-08002be10318}\0001`.
+    pub key: String,
+    /// An AMD graphics card inside the processor.
+    pub integrated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +58,11 @@ impl Device {
         .into_iter()
         .find(|(id, _)| has(id))
         .map(|(_, vendor)| vendor)
+    }
+
+    /// What tells this device from the others.
+    pub fn id(&self) -> &str {
+        self.ids.first().map_or("", String::as_str)
     }
 
     /// Windows' own driver, which only shows the desktop: the maker's one is
@@ -193,14 +203,28 @@ pub struct InstallReport {
     pub reboot: bool,
 }
 
-/// A maker's latest driver for a card.
+/// A maker's driver for a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Latest {
     pub version: String,
     pub page: String,
     pub download: String,
-    /// As NVIDIA writes it: "1.04 GB"; empty where the maker doesn't say.
+    /// As the maker writes it: "1.04 GB".
     pub size: String,
+    /// NVIDIA's driver for creative programs.
+    pub studio: bool,
+}
+
+/// The place of a PCI device, from its instance ID: the functions of one chip
+/// share it. `PCI\VEN_1002&DEV_1681&..\4&31F4EC98&0&0241` is function 2 of
+/// the chip at `41`.
+pub fn pci_place(instance: &str) -> Option<String> {
+    let (id, place) = instance.rsplit_once('\\')?;
+    let (parent, at) = place.rsplit_once('&')?;
+    let slot = at.get(at.len().checked_sub(2)?..)?;
+    id.to_uppercase()
+        .starts_with(r"PCI\")
+        .then(|| format!("{parent}&{slot}").to_uppercase())
 }
 
 /// NVIDIA's version inside Windows' one: `32.0.16.2147` is 621.47.
@@ -249,17 +273,32 @@ pub fn entries(xml: &str) -> Vec<Entry> {
 
 /// The card called `name`: its series and product numbers. A name in both a
 /// desktop and a notebook series is told apart by `laptop`; still more than
-/// one, `None`: better none than the wrong driver.
+/// one, `None`: better none than the wrong driver. Windows also writes what
+/// the lists leave out: "RTX 2060 with Max-Q Design", only in laptops, and
+/// "RTX 3050 6GB Laptop GPU".
 pub fn product(products: &[Entry], series: &[Entry], name: &str, laptop: bool) -> Option<Entry> {
     let plain = |name: &str| {
         let name = name.trim().to_lowercase();
         name.strip_prefix("nvidia ").unwrap_or(&name).to_string()
     };
-    let wanted = plain(name);
-    let mut found: Vec<&Entry> = products
-        .iter()
-        .filter(|entry| plain(&entry.name) == wanted)
-        .collect();
+    let called = |wanted: &str| -> Vec<&Entry> {
+        products
+            .iter()
+            .filter(|entry| plain(&entry.name) == wanted)
+            .collect()
+    };
+    let full = plain(name);
+    let wanted = full.strip_suffix(" with max-q design").unwrap_or(&full);
+    let laptop = laptop || wanted != full;
+    let mut found = called(wanted);
+    if found.is_empty() {
+        let memory = |word: &&str| {
+            word.strip_suffix("gb")
+                .is_some_and(|size| size.parse::<u32>().is_ok())
+        };
+        let words: Vec<&str> = wanted.split(' ').filter(|word| !memory(word)).collect();
+        found = called(&words.join(" "));
+    }
     if found.len() > 1 {
         found.retain(|entry| {
             let notebook = series
@@ -277,30 +316,180 @@ pub fn product(products: &[Entry], series: &[Entry], name: &str, laptop: bool) -
 /// The address of AMD's drivers, for the browser too.
 pub const AMD_PAGE: &str = "https://www.amd.com/en/support/download/drivers.html";
 
-/// AMD's latest, from its page: the small installer that recognizes the card
-/// and downloads the rest by itself. Its name carries the version:
-/// "amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe".
-pub fn amd_latest(page: &str) -> Option<Latest> {
-    const START: &str = "https://drivers.amd.com/drivers/installer/";
-    const NAME: &str = "amd-software-adrenalin-edition-";
-    page.match_indices(START).find_map(|(at, _)| {
-        let end = page[at..].find(['"', '\'', '<', ' ', '\\', '&'])? + at;
-        let url = &page[at..end];
-        let (version, rest) = url.split_once(NAME)?.1.split_once("-minimalsetup-")?;
-        let numeric = |c: char| c.is_ascii_digit() || c == '.';
-        let plain = |c: char| c.is_ascii_alphanumeric() || ":/.-_".contains(c);
-        (rest.ends_with("_web.exe")
-            && !url.contains("..")
-            && url.chars().all(plain)
-            && !version.is_empty()
-            && version.chars().all(numeric))
-        .then(|| Latest {
-            version: version.to_string(),
-            page: AMD_PAGE.to_string(),
-            download: url.to_string(),
-            size: String::new(),
+/// A line of AMD's list: a graphics card or a processor, and its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Product {
+    pub name: String,
+    pub page: String,
+}
+
+/// AMD's list, which its page carries as escaped JSON.
+pub fn amd_products(page: &str) -> Vec<Product> {
+    const START: &str = "https://www.amd.com/";
+    let page = page.replace("&#34;", "\"");
+    page.split("{\"url\":\"")
+        .skip(1)
+        .filter_map(|part| {
+            let (url, rest) = part.split_once('"')?;
+            let (name, _) = rest.strip_prefix(",\"title\":\"")?.split_once('"')?;
+            let good = url.starts_with(START) && plain_address(url);
+            good.then(|| Product {
+                name: name.to_string(),
+                page: url.to_string(),
+            })
         })
+        .collect()
+}
+
+/// An address without anything a program could read as something else.
+fn plain_address(url: &str) -> bool {
+    !url.contains("..")
+        && url
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ":/.-_".contains(c))
+}
+
+/// The words that tell a product from another: AMD writes "AMD Radeon™ RX
+/// 580", Windows "Radeon RX 580 Series".
+fn words(name: &str) -> Vec<String> {
+    name.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !["", "amd", "tm", "r", "series", "graphics"].contains(word))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The page of a graphics card in AMD's list; `None`: better none than the
+/// wrong one.
+pub fn amd_card<'a>(products: &'a [Product], card: &str) -> Option<&'a Product> {
+    let wanted = words(card);
+    if wanted.is_empty() {
+        return None;
+    }
+    let exact = products.iter().find(|one| words(&one.name) == wanted);
+    // "Radeon RX Vega" is the name of all the cards of one series.
+    let series = |one: &Product| one.page.rsplit_once('/').map(|(at, _)| at.to_string());
+    let mut starting = products
+        .iter()
+        .filter(|one| words(&one.name).starts_with(&wanted));
+    exact.or_else(|| {
+        let first = starting.next()?;
+        starting
+            .all(|one| series(one) == series(first))
+            .then_some(first)
     })
+}
+
+/// The page of a processor, for the graphics card inside it. "6800HS" may be
+/// listed only as "6800H": the letters after the number don't change the
+/// graphics.
+pub fn amd_processor<'a>(products: &'a [Product], name: &str) -> Option<&'a Product> {
+    let name = name.to_lowercase();
+    let name = name.split(" with ").next()?.split(" w/ ").next()?;
+    let mut wanted = words(name);
+    // "16-Core Processor", "Eight-Core Processor".
+    if let Some(core) = wanted.iter().position(|word| word == "core") {
+        wanted.truncate(core.saturating_sub(1));
+    }
+    let number = |words: &[String]| -> Vec<String> {
+        let plain = |word: &String| {
+            let digits = word.chars().take_while(char::is_ascii_digit).count();
+            word[..if digits >= 3 { digits } else { word.len() }].to_string()
+        };
+        words.iter().map(plain).collect()
+    };
+    if !wanted
+        .iter()
+        .any(|word| word.len() >= 3 && word.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut processors = products
+        .iter()
+        .filter(|one| one.page.contains("/processors/"));
+    let same = |one: &&Product| words(&one.name) == wanted;
+    let near = |one: &&Product| number(&words(&one.name)) == number(&wanted);
+    processors
+        .clone()
+        .find(same)
+        .or_else(|| processors.find(near))
+}
+
+/// The drivers for Windows 11 in a product's page, the suggested one first.
+/// Only the whole packages: not the small installer that downloads the rest
+/// by itself, nor the tools some products have.
+pub fn amd_drivers(page: &str, address: &str) -> Vec<Latest> {
+    const START: &str = "https://drivers.amd.com/drivers/";
+    let between = |text: &str, open: &str, close: &str| -> Option<String> {
+        let start = text.find(open)? + open.len();
+        let end = text[start..].find(close)? + start;
+        Some(text[start..end].trim().to_string())
+    };
+    let field = |part: &str, name: &str| {
+        let after = part.split_once(&format!("<strong>{name}</strong>"))?.1;
+        between(after, "<p>", "</p>")
+    };
+    let Some(section) = page
+        .split("class=\"accordion-header\"")
+        .skip(1)
+        .find(|part| {
+            between(part, ">", "</button>")
+                .is_some_and(|title| title.contains("Windows 11 - 64-Bit"))
+        })
+    else {
+        return Vec::new();
+    };
+    section
+        .split("<article")
+        .skip(1)
+        .filter_map(|part| {
+            let url = format!(
+                "{START}{}",
+                between(part, &format!("href=\"{START}"), "\"")?
+            );
+            let version = field(part, "Revision Number")?
+                .split_whitespace()
+                .find(|word| {
+                    word.contains('.') && word.chars().all(|c| c.is_ascii_digit() || c == '.')
+                })?
+                .to_string();
+            (url.contains("adrenalin-edition-")
+                && url.ends_with(".exe")
+                && !url.contains("minimalsetup")
+                && plain_address(&url))
+            .then(|| Latest {
+                version,
+                page: address.to_string(),
+                download: url,
+                size: field(part, "File Size").unwrap_or_default(),
+                studio: false,
+            })
+        })
+        .collect()
+}
+
+/// Whether a driver's file names one of a device's hardware IDs, as Windows
+/// itself will check. Lines without a value are the devices it refuses.
+pub fn inf_supports(inf: &str, ids: &[String]) -> bool {
+    inf.lines()
+        .filter_map(|line| line.split(';').next()?.split_once('='))
+        .flat_map(|(_, value)| value.split(',').skip(1))
+        .any(|id| ids.contains(&id.trim().to_lowercase()))
+}
+
+/// What a driver's file writes after a name, the first time.
+pub fn inf_value(inf: &str, name: &str) -> Option<String> {
+    inf.lines()
+        .filter_map(|line| line.split(';').next()?.split_once('='))
+        .find(|(found, _)| found.trim().eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.trim().to_string())
+}
+
+/// The version a driver's file gives itself: "32.0.16.2147".
+pub fn inf_version(inf: &str) -> Option<String> {
+    let value = inf_value(inf, "driverver")?;
+    let version = value.rsplit_once(',')?.1.trim();
+    (!version.is_empty()).then(|| version.to_string())
 }
 
 /// Only NVIDIA's own servers, only encrypted.
@@ -319,26 +508,192 @@ pub fn nvidia_address(url: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn products() -> Vec<Product> {
+        const ROOT: &str = "https://www.amd.com/en/support/downloads/drivers.html";
+        let item = |path: &str, name: &str| {
+            format!(
+                "{{&#34;url&#34;:&#34;{ROOT}/{path}.html&#34;,&#34;title&#34;:&#34;{name}&#34;,&#34;sortWeight&#34;:1}},"
+            )
+        };
+        let list = [
+            // A group, not a product.
+            format!("{{&#34;url&#34;:&#34;{ROOT}/graphics.html&#34;,&#34;items&#34;:["),
+            item("graphics/rx-500-series/radeon-rx-580", "Radeon™ RX 580"),
+            item("graphics/rx-500x-series/radeon-rx-580x", "Radeon™ RX 580X"),
+            item(
+                "graphics/vega-series/radeon-rx-vega-56",
+                "Radeon™ RX Vega 56",
+            ),
+            item(
+                "graphics/vega-series/radeon-rx-vega-64",
+                "Radeon™ RX Vega 64",
+            ),
+            item(
+                "graphics/rx-6000-series/amd-radeon-rx-6600",
+                "AMD Radeon™ RX 6600",
+            ),
+            item(
+                "graphics/rx-6000-series/amd-radeon-rx-6600-xt",
+                "AMD Radeon™ RX 6600 XT",
+            ),
+            item(
+                "processors/ryzen-6000-series/amd-ryzen-7-6800h",
+                "AMD Ryzen™ 7 6800H\u{200b}",
+            ),
+            item(
+                "processors/ryzen-7000-series/amd-ryzen-9-7950x",
+                "AMD Ryzen™ 9 7950X",
+            ),
+            item(
+                "processors/ryzen-ai/amd-ryzen-ai-9-hx-370",
+                "AMD Ryzen™ AI 9 HX 370",
+            ),
+        ];
+        amd_products(&list.concat())
+    }
+
     #[test]
-    fn amds_installer_is_found_in_its_page() {
-        let link = |rest: &str| format!(r#"<a href="https://drivers.amd.com/drivers/{rest}">"#);
-        let good = "installer/26.20/whql/amd-software-adrenalin-edition-26.12.1-minimalsetup-261214_web.exe";
-        let page = format!("{}{}", link("relnotes/a.pdf"), link(good));
-        let latest = amd_latest(&page).unwrap();
-        assert_eq!(latest.version, "26.12.1");
+    fn each_amd_card_has_its_own_page() {
+        let products = products();
+        assert_eq!(products.len(), 9);
+        let page = |card: &str| {
+            let found = amd_card(&products, card)?;
+            Some(found.page.rsplit_once('/')?.1.to_string())
+        };
+        assert_eq!(page("Radeon RX 580 Series").unwrap(), "radeon-rx-580.html");
         assert_eq!(
-            latest.download,
+            page("AMD Radeon RX 6600").unwrap(),
+            "amd-radeon-rx-6600.html"
+        );
+        assert_eq!(
+            page("AMD Radeon(TM) RX 6600 XT").unwrap(),
+            "amd-radeon-rx-6600-xt.html"
+        );
+        assert_eq!(page("Radeon RX Vega").unwrap(), "radeon-rx-vega-56.html");
+        // Cards of several series, or nothing to go by.
+        for unknown in [
+            "Radeon RX",
+            "AMD Radeon(TM) Graphics",
+            "Scheda video di base",
+            "",
+        ] {
+            assert_eq!(page(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn a_graphics_card_in_the_processor_goes_by_the_processor() {
+        let products = products();
+        let page = |name: &str| {
+            let found = amd_processor(&products, name)?;
+            Some(found.page.rsplit_once('/')?.1.to_string())
+        };
+        // Not listed: the same number with other letters.
+        assert_eq!(
+            page("AMD Ryzen 7 6800HS with Radeon Graphics").unwrap(),
+            "amd-ryzen-7-6800h.html"
+        );
+        assert_eq!(
+            page("AMD Ryzen 9 7950X 16-Core Processor").unwrap(),
+            "amd-ryzen-9-7950x.html"
+        );
+        assert_eq!(
+            page("AMD Ryzen AI 9 HX 370 w/ Radeon 890M").unwrap(),
+            "amd-ryzen-ai-9-hx-370.html"
+        );
+        assert_eq!(page("AMD Ryzen 5 6800HS with Radeon Graphics"), None);
+        assert_eq!(page("Intel(R) Core(TM) i7-9700K"), None);
+        assert_eq!(page(""), None);
+    }
+
+    #[test]
+    fn an_amd_page_gives_its_windows_11_package() {
+        let article = |revision: &str, file: &str| {
+            format!(
+                "<article class=\"x\"><strong>Revision Number</strong>\n<p>{revision}</p><strong>File Size</strong> <p>623 MB</p><a href=\"https://drivers.amd.com/drivers/{file}\">"
+            )
+        };
+        let section = |system: &str, articles: &str| {
+            format!(
+                "<h2 class=\"accordion-header\">\n<button id=\"a\">\n{system}\n</button></h2>{articles}"
+            )
+        };
+        let good = "whql-amd-software-adrenalin-edition-26.12.1-win11-dec-vega-polaris.exe";
+        let page = [
+            section(
+                "Windows 11 - 64-Bit Edition",
+                &[
+                    article(
+                        "Adrenalin 26.12.1",
+                        "installer/amd-software-adrenalin-edition-26.12.1-minimalsetup-1_web.exe",
+                    ),
+                    article("Adrenalin 26.12.1 (WHQL Recommended)", good),
+                    article("1.0.2", "installer/comp/rgb_led.exe"),
+                    article("Adrenalin 26.12.1", "../adrenalin-edition-1.exe"),
+                ]
+                .concat(),
+            ),
+            section(
+                "Windows 10 - 64-Bit Edition",
+                &article(
+                    "Adrenalin 22.6.1",
+                    "amd-software-adrenalin-edition-22.6.1-win10.exe",
+                ),
+            ),
+        ]
+        .concat();
+        let found = amd_drivers(&page, "https://www.amd.com/x.html");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].version, "26.12.1");
+        assert_eq!(found[0].size, "623 MB");
+        assert_eq!(
+            found[0].download,
             format!("https://drivers.amd.com/drivers/{good}")
         );
-        for wrong in [
-            "installer/../../x/amd-software-adrenalin-edition-1-minimalsetup-1_web.exe",
-            "installer/amd-software-adrenalin-edition-x-minimalsetup-1_web.exe",
-            "installer/amd-software-adrenalin-edition-1-minimalsetup-1_web.msi",
-            "installer/amd-software-adrenalin-edition-1-minimalsetup-1%20_web.exe",
+        // Old cards have nothing for Windows 11.
+        let old = section(
+            "Windows 10 - 64-Bit Edition",
+            &article("Adrenalin 22.6.1", good),
+        );
+        assert_eq!(amd_drivers(&old, ""), []);
+    }
+
+    #[test]
+    fn a_driver_is_for_the_cards_its_file_names() {
+        let inf = "[Version]\r\nDriverVer   = 11/28/2026, 32.0.16.2147\r\n[Models]\r\n\
+            %A% = Section1, PCI\\VEN_10DE&DEV_25A2&SUBSYS_1B5C1043 ; laptop\r\n\
+            ; %B% = Section1, PCI\\VEN_10DE&DEV_2204\r\n\
+            [ExcludeID]\r\nPCI\\VEN_10DE&DEV_1111\r\n";
+        let ids = |id: &str| vec![id.to_string(), "pci\\cc_0300".into()];
+        assert!(inf_supports(
+            inf,
+            &ids("pci\\ven_10de&dev_25a2&subsys_1b5c1043")
+        ));
+        for other in [
+            "pci\\ven_10de&dev_25a2",
+            "pci\\ven_10de&dev_2204",
+            "pci\\ven_10de&dev_1111",
         ] {
-            assert_eq!(amd_latest(&link(wrong)), None, "{wrong}");
+            assert!(!inf_supports(inf, &ids(other)), "{other}");
         }
-        assert_eq!(amd_latest(""), None);
+        assert_eq!(inf_version(inf).as_deref(), Some("32.0.16.2147"));
+        assert_eq!(inf_version("[Version]"), None);
+    }
+
+    #[test]
+    fn the_functions_of_one_chip_share_their_place() {
+        let graphics = pci_place(r"PCI\VEN_1002&DEV_1681&SUBSYS_1B5C1043&REV_C8\4&31F4EC98&0&0041");
+        assert_eq!(graphics.as_deref(), Some("4&31F4EC98&0&41"));
+        assert_eq!(
+            pci_place(r"PCI\VEN_1022&DEV_1649&REV_00\4&31f4ec98&0&0241"),
+            graphics
+        );
+        assert_ne!(
+            pci_place(r"PCI\VEN_10DE&DEV_25A2&REV_A1\4&36C6263C&0&0009"),
+            graphics
+        );
+        assert_eq!(pci_place(r"USB\VID_1&PID_2\5&1&0&0041"), None);
+        assert_eq!(pci_place("ROOT"), None);
     }
 
     fn device(id: &str, provider: &str, date: i64) -> Device {
@@ -439,6 +794,15 @@ mod tests {
         assert_eq!(value("NVIDIA GeForce GTX 1650", true), Some(898));
         assert_eq!(value("NVIDIA GeForce GTX 1650", false), Some(897));
         assert_eq!(value("NVIDIA GeForce GTX 9999", false), None);
+        // As Windows writes them, not as the lists do.
+        assert_eq!(
+            value("NVIDIA GeForce GTX 1650 with Max-Q Design", false),
+            Some(898)
+        );
+        assert_eq!(
+            value("NVIDIA GeForce RTX 3050 6GB Laptop GPU", true),
+            Some(963)
+        );
     }
 
     #[test]

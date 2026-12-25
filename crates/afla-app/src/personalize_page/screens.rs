@@ -171,14 +171,51 @@ fn drop_it(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 
 /// Tries the arrangement drawn.
 fn apply(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
-    let Some(now) = app.look.arranging.draft.clone() else {
+    if let Some(now) = app.look.arranging.draft.clone() {
+        try_out(app, in_use(spots(app)), now, cx);
+    }
+}
+
+/// Turns one screen from the Display page; the others make room for it.
+pub(crate) fn turn(app: &mut AflaApp, id: &str, turn: Turn, cx: &mut Context<AflaApp>) {
+    let before = in_use(&app.hardware.spots);
+    let mut now = before.clone();
+    let Some(one) = now.iter_mut().find(|one| one.id == id) else {
         return;
     };
+    turned(one, turn);
+    arrange(&mut now, 0);
+    if now != before {
+        try_out(app, before, now, cx);
+    }
+}
+
+fn turned(one: &mut Placed, turn: Turn) {
+    let panel = one.turn.size((one.width, one.height));
+    (one.width, one.height) = turn.size(panel);
+    one.turn = turn;
+}
+
+/// The ways a screen can be turned, for a choice.
+pub(crate) fn turns(at: usize) -> Vec<(Turn, SharedString)> {
+    Turn::ALL
+        .into_iter()
+        .zip(text::TURNS)
+        .map(|(turn, name)| (turn, name[at].into()))
+        .collect()
+}
+
+/// The question about an arrangement on trial, if there is one.
+pub(crate) fn pending(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<Div> {
+    let trial = app.look.arranging.trial.as_ref()?;
+    Some(question(trial, ui, at, cx))
+}
+
+fn try_out(app: &mut AflaApp, before: Vec<Placed>, now: Vec<Placed>, cx: &mut Context<AflaApp>) {
     // The Monitors page has a mode on trial: one at a time.
     if app.look.arranging.on_trial() || app.hardware.on_trial() {
         return;
     }
-    let before = in_use(spots(app));
     app.look.arranging.busy = true;
     cx.notify();
     cx.spawn(async move |this, cx| {
@@ -322,7 +359,7 @@ pub fn restore(before: &str) -> Result<(), String> {
 
 /// The screens in one drawing, and what can be done with the chosen one.
 /// `read`: what to draw, the choice under the mouse included.
-pub fn map(
+pub(super) fn map(
     app: &AflaApp,
     read: &Read,
     place: Spotted,
@@ -513,26 +550,12 @@ pub fn map(
     let me = cx.entity().downgrade();
     let turn = segmented(
         "look-screen-turn",
-        Turn::ALL
-            .into_iter()
-            .zip(text::TURNS)
-            .map(|(turn, name)| (turn, name[at].into()))
-            .collect(),
+        turns(at),
         one.turn,
         ui,
         cx,
         move |turn, cx| {
-            let _ = me.update(cx, |this, cx| {
-                reshape(
-                    this,
-                    |one, _| {
-                        let panel = one.turn.size((one.width, one.height));
-                        (one.width, one.height) = turn.size(panel);
-                        one.turn = turn;
-                    },
-                    cx,
-                )
-            });
+            let _ = me.update(cx, |this, cx| reshape(this, |one, _| turned(one, turn), cx));
         },
     );
     let field = |name: crate::i18n::Both, control: Div| {

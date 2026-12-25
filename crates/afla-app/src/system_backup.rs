@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
+use crate::hardware_page::colors;
 use crate::i18n::system_backup as text;
 use crate::power_page::in_background;
 use crate::resident_link::{Long, TaskAction, TweakError, driver_copy, restore_point};
@@ -114,6 +115,15 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
             title: crate::personalize_page::change_title(rest, at),
             what: What::Original(format!("look/{rest}")),
             place: text::IN_LOOK[at].to_string(),
+            at_unix: None,
+            admin: false,
+        });
+    }
+    for (rest, _) in originals.under(colors::PREFIX) {
+        changes.push(Change {
+            title: colors::change_title(rest, at),
+            what: What::Original(format!("{}{rest}", colors::PREFIX)),
+            place: crate::i18n::graphics::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
         });
@@ -318,6 +328,8 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
             let job = move || {
                 if key.starts_with("power/") {
                     crate::power_page::undo(&key)
+                } else if key.starts_with(colors::PREFIX) {
+                    colors::undo(&key)
                 } else {
                     crate::personalize_page::undo(&key)
                 }

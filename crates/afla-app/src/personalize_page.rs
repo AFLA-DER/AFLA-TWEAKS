@@ -27,7 +27,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 mod preview;
-mod screens;
+pub(crate) mod screens;
 mod window;
 
 pub use window::{large, open as open_window};

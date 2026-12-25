@@ -854,6 +854,7 @@ impl AflaApp {
                 }
             },
         );
+        settings_store::restore_colors();
         // The app can also end without the window closing first (a button
         // that quits, a relaunch, Windows signing out): the mode on trial goes
         // back then too. After a close it finds nothing left to put back.
@@ -1673,7 +1674,10 @@ impl AflaApp {
                 self.backups = list_backups();
                 self.system_backup.opened();
             }
-            Page::Hardware => self.hardware.refresh(),
+            Page::Hardware => {
+                self.hardware.refresh();
+                self.hardware.colors.asked = false;
+            }
             Page::Drivers => self.drivers.asked = false,
             Page::Optimize => {
                 self.refresh_tweaks();
@@ -1718,7 +1722,7 @@ impl AflaApp {
             Page::Diagnostics => crate::diagnostics_page::dialog(self, window, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             Page::Storage => crate::storage_page::dialog(self, window, ui, tr, cx),
-            Page::Drivers => crate::drivers_page::dialog(self, ui, tr, cx),
+            Page::Drivers => crate::drivers_page::dialog(self, window, ui, tr, &s, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             _ => None,
         }

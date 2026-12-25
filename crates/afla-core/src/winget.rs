@@ -247,6 +247,18 @@ pub fn install_args(kind: InstallKind, id: &str, silent: bool) -> Vec<String> {
     args.into_iter().map(str::to_string).collect()
 }
 
+/// The source a program comes from: the Microsoft Store's ids are 12 capitals
+/// and digits ("9NF8H0H7WMLT"), 14 for the programs from their makers'
+/// servers ("XP8CLZL93F5Z4P"); WinGet's own are "Maker.Program".
+pub fn source_of(id: &str) -> &'static str {
+    let store = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
+    if matches!(id.len(), 12 | 14) && id.chars().all(store) {
+        "msstore"
+    } else {
+        "winget"
+    }
+}
+
 /// WinGet's exit codes that still mean the program is where the user wanted:
 /// "no newer version to install" (APPINSTALLER_CLI_ERROR_UPDATE_NOT_APPLICABLE),
 /// "already installed" (..._PACKAGE_ALREADY_INSTALLED) and "installed, Windows
@@ -449,7 +461,8 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             "Google.Chrome",
             "Google Chrome",
             Browsers,
-            "https://www.google.com/chrome/",
+            // google.com would give Google's own icon.
+            "https://developer.chrome.com/",
         ),
         app("Brave.Brave", "Brave", Browsers, "https://brave.com/"),
         app(
@@ -502,7 +515,8 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             Media,
             "https://www.audacityteam.org/",
         ),
-        app("GIMP.GIMP.3", "GIMP", Media, "https://www.gimp.org/"),
+        // Google has no icon for www.gimp.org.
+        app("GIMP.GIMP.3", "GIMP", Media, "https://developer.gimp.org/"),
         app(
             "BlenderFoundation.Blender",
             "Blender",
@@ -513,7 +527,7 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
         app(
             "Notepad++.Notepad++",
             "Notepad++",
-            Utilities,
+            Development,
             "https://notepad-plus-plus.org/",
         ),
         app(
@@ -975,6 +989,13 @@ pub fn icons_to_remove(files: &[String], installed: &HashSet<String>) -> Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_store_app_comes_from_the_store() {
+        assert_eq!(source_of("XP8CLZL93F5Z4P"), "msstore");
+        assert_eq!(source_of("9NF8H0H7WMLT"), "msstore");
+        assert_eq!(source_of("Orbmu2k.nvidiaProfileInspector"), "winget");
+        assert_eq!(source_of("RARLAB.WinRAR"), "winget");
+    }
 
     #[test]
     fn install_and_update_ask_for_one_exact_program() {

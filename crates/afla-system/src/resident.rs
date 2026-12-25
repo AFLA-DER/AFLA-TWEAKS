@@ -17,7 +17,8 @@
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
 use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
-use afla_core::drivers::{UpdateRef, Vendor};
+use afla_core::driver_choices::{Picked, Wish};
+use afla_core::drivers::UpdateRef;
 use afla_core::events::LogChoice;
 use afla_core::network::DnsChoice;
 use afla_core::repairs::Repair;
@@ -62,10 +63,11 @@ pub fn write_report() -> i32 {
 }
 
 /// The makers whose driver the app installs.
-fn maker(request: &serde_json::Value) -> Option<Vendor> {
-    serde_json::from_value(request.get("maker")?.clone())
+/// The driver asked for, only for a graphics card this PC has.
+fn wish(request: &serde_json::Value) -> Option<Wish> {
+    serde_json::from_value(request.get("wish")?.clone())
         .ok()
-        .filter(|vendor| *vendor != Vendor::Intel)
+        .filter(|wish| crate::drivers::wished_card(wish).is_ok())
 }
 
 /// One answer to one request, as the line the resident writes.
@@ -437,24 +439,32 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
-        // Only which maker: the resident finds the card, the version and the
-        // address by itself.
+        // Only which card, which version and which parts: the resident looks
+        // for the card and the address by itself.
         Some("maker_install") => {
-            let result = match maker(&request) {
-                Some(vendor) => admin
+            let picked = request
+                .get("picked")
+                .and_then(|picked| serde_json::from_value::<Picked>(picked.clone()).ok());
+            let result = match wish(&request).zip(picked) {
+                Some((wish, picked)) => admin
                     .restore_point_if_on(&point("prima del driver video"))
                     .and_then(|_| {
-                        crate::drivers::maker_install(vendor, |step| working_on(Some(step)))
+                        crate::drivers::maker_install(&wish, picked, |step| working_on(Some(step)))
                             .map_err(AdminError::Failed)
                     }),
-                None => Err(AdminError::Failed("unknown maker".into())),
+                None => Err(AdminError::Failed("unknown wish".into())),
             };
             working_on(None);
             let body = match result {
-                Ok(()) => serde_json::json!({ "ok": true }),
+                Ok(missed) => serde_json::json!({ "ok": true, "missed": missed }),
                 Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
             };
             (body, false)
+        }
+        // The driver's settings the user picked, back as they were.
+        Some("driver_settings_undo") => {
+            crate::driver_setup::undo_settings();
+            (serde_json::json!({ "ok": true }), false)
         }
         // The clean installation, up to the restart (`clean_driver`).
         Some(kind @ ("driver_clean_prepare" | "driver_clean_restart")) => {
@@ -463,12 +473,15 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
                     .map(|()| false)
                     .map_err(AdminError::Failed)
             } else {
-                admin
-                    .restore_point_if_on(&point("prima del driver NVIDIA"))
-                    .and_then(|_| {
-                        crate::clean_driver::prepare(|step| working_on(Some(step)))
-                            .map_err(AdminError::Failed)
-                    })
+                match wish(&request) {
+                    Some(wish) => admin
+                        .restore_point_if_on(&point("prima del driver video"))
+                        .and_then(|_| {
+                            crate::clean_driver::prepare(&wish, |step| working_on(Some(step)))
+                                .map_err(AdminError::Failed)
+                        }),
+                    None => Err(AdminError::Failed("unknown wish".into())),
+                }
             };
             working_on(None);
             let body = match result {
@@ -588,8 +601,15 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
             .and_then(|updates| updates.as_array())
             .map_or(0, Vec::len)
             .into(),
-        "maker_install" => maker(&request)?.name().into(),
-        "driver_clean_restart" => "NVIDIA".into(),
+        "maker_install" => {
+            let version = wish(&request)?.version;
+            let plain = version.chars().all(|c| c.is_ascii_digit() || c == '.');
+            plain
+                .then(|| version.chars().take(20).collect::<String>())?
+                .into()
+        }
+        "driver_clean_restart" => "clean".into(),
+        "driver_settings_undo" => "settings".into(),
         "core_temps_prepare" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
@@ -3686,7 +3706,8 @@ mod audit_tests {
             r#"{"kind":"log_set","log":"Security","max_bytes":1048576}"#,
             r#"{"kind":"security_events","ids":"1 or 1=1"}"#,
             r#"{"kind":"maker_install"}"#,
-            r#"{"kind":"maker_install","maker":"intel"}"#,
+            r#"{"kind":"maker_install","wish":{"card":"none","version":"1","studio":false}}"#,
+            r#"{"kind":"driver_clean_prepare"}"#,
             // A list of kept folders it can't read never becomes an empty one.
             r#"{"kind":"cleanup_run","items":[],"rules":{"keep":7}}"#,
             r#"{"kind":"driver_copy"}"#,

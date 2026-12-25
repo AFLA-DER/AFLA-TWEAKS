@@ -164,10 +164,10 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::Cpu,
                 3,
-                t("Driver AMD", "AMD drivers"),
+                t("Driver NVIDIA e AMD", "NVIDIA and AMD drivers"),
                 t(
-                    "Come per NVIDIA: l'app trova l'ultima versione sul sito di AMD e, in Pro, la scarica, controlla la firma e apre l'installazione.",
-                    "As for NVIDIA: the app finds the latest version on AMD's site and, in Pro, downloads it, checks the signature and opens its installer.",
+                    "In Pro l'app installa il driver della tua scheda con le sole parti che scegli: la telemetria resta fuori. L'installazione pulita ora vale anche per AMD.",
+                    "In Pro the app installs your card's driver with only the parts you pick: telemetry stays out. The clean installation now works for AMD too.",
                 ),
             ),
             new(
@@ -218,6 +218,18 @@ pub const HISTORY: &[Release] = &[
                         "Scegli quali notifiche ricevere, con o senza suono, e per quanto tenere il registro delle attività.",
                         "Pick which notifications to get, with or without sound, and how long to keep the activity log.",
                     ),
+                    t(
+                        "Dalla pagina Driver apri l'app di NVIDIA, il suo vecchio pannello e AMD Software. Con una scheda NVIDIA scarichi anche NVIDIA Profile Inspector.",
+                        "From the Drivers page you open NVIDIA's app, its old panel and AMD Software. With an NVIDIA card you also download NVIDIA Profile Inspector.",
+                    ),
+                    t(
+                        "In Schermo giri i monitor, ne regoli i colori con NVIDIA e AMD e scegli il livello di RTX Video Super Resolution.",
+                        "In Display you turn the monitors, set their colors with NVIDIA and AMD and pick the level of RTX Video Super Resolution.",
+                    ),
+                    t(
+                        "Nel catalogo di Programmi un segno verde dice cosa hai già, i riquadri restano allineati e tornano le icone che mancavano.",
+                        "In the Programs catalog a green mark says what you already have, the tiles stay aligned and the missing icons are back.",
+                    ),
                 ],
             },
             Change {
@@ -226,10 +238,16 @@ pub const HISTORY: &[Release] = &[
                 color: 0,
                 title: t("Correzioni", "Fixes"),
                 text: t("", ""),
-                points: &[t(
-                    "La Pulizia non chiude più l'app all'improvviso mentre cerca quale programma tiene aperto un file.",
-                    "Cleanup no longer closes the app suddenly while it looks for the program that keeps a file open.",
-                )],
+                points: &[
+                    t(
+                        "La Pulizia non chiude più l'app all'improvviso mentre cerca quale programma tiene aperto un file.",
+                        "Cleanup no longer closes the app suddenly while it looks for the program that keeps a file open.",
+                    ),
+                    t(
+                        "La ricerca del driver trova anche le schede NVIDIA con \"Max-Q Design\" nel nome.",
+                        "The driver search also finds NVIDIA cards with \"Max-Q Design\" in their name.",
+                    ),
+                ],
             },
         ],
     },
