@@ -207,7 +207,9 @@ impl AflaApp {
                     .h_full()
                     .flex_shrink_0()
                     .child(Self::menu_panel(menu, width, compact, &p))
-                    .child(self.resize_handle(width, right, &p, cx));
+                    .when(!self.is_slim(), |side| {
+                        side.child(self.resize_handle(width, right, &p, cx))
+                    });
                 let row = h_flex()
                     .flex_1()
                     .min_w_0()
@@ -491,6 +493,7 @@ impl AflaApp {
     /// Width the side menu is drawn at, and whether it shows icons only.
     fn menu_layout(&self, s: Settings) -> (f32, bool) {
         match self.drag_width {
+            _ if self.is_slim() => (COMPACT_WIDTH, true),
             Some(width) if width <= COMPACT_WIDTH + 0.5 => (COMPACT_WIDTH, true),
             Some(width) => (width, false),
             None if s.sidebar == SidebarMode::Compact => (COMPACT_WIDTH, true),

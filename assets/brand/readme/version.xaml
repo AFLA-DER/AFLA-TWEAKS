@@ -1,0 +1,26 @@
+<!--
+  Strip at the top of the release notes on GitHub: the version and nothing else, in a card drawn like the
+  cards of the app. Rendered to assets/readme/version-<version>.png by render-version.ps1.
+  Tokens: see banner.xaml.
+-->
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Width="1280" Height="150"
+      UseLayoutRounding="True" TextOptions.TextRenderingMode="Grayscale">
+  <Border Background="#19191B" CornerRadius="20"/>
+  <Border CornerRadius="20">
+    <Border.Background>
+      <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.3" RadiusY="1.1">
+        <GradientStop Color="#2EFF0033" Offset="0"/>
+        <GradientStop Color="#00FF0033" Offset="1"/>
+      </RadialGradientBrush>
+    </Border.Background>
+  </Border>
+  <Border BorderBrush="#353538" BorderThickness="2" CornerRadius="20"/>
+  <TextBlock Text="@VERSION@" HorizontalAlignment="Center" VerticalAlignment="Center"
+             FontFamily="@FONTS@#Archivo Expanded" FontWeight="Black" FontSize="76" Foreground="#FF0033">
+    <TextBlock.Effect>
+      <DropShadowEffect ShadowDepth="0" BlurRadius="40" Color="#FF0033" Opacity="0.45"/>
+    </TextBlock.Effect>
+  </TextBlock>
+</Grid>

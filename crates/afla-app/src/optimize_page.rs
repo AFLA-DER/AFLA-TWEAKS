@@ -1396,7 +1396,7 @@ fn apply_panel(
         );
     let choose = v_flex()
         .flex_1()
-        .min_w(size_px(280.))
+        .min_w(size_px(330.))
         .gap(size_px(10.))
         .child(
             div()

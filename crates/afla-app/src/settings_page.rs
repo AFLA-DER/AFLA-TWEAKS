@@ -286,7 +286,11 @@ fn tab_header(tab: SettingsTab, tr: &'static Tr, p: &Palette) -> Div {
         .gap_4()
         .items_center()
         .child(icon_badge(tab.icon(), p.accent, 48., p))
-        .child(page_header(tab.title(tr), tab.description(tr), p).flex_1())
+        .child(
+            page_header(tab.title(tr), tab.description(tr), p)
+                .flex_1()
+                .min_w_0(),
+        )
 }
 
 fn appearance_tab(

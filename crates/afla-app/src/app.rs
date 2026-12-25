@@ -162,6 +162,9 @@ const SNAP_WIDTH: f32 = (COMPACT_WIDTH + SIDEBAR_WIDTH_MIN as f32) / 2.;
 const EDGE_WIDTH: f32 = 12.;
 /// How far right of the floating menu the mouse may go before it closes.
 const FLOATING_SLACK: f32 = 32.;
+/// Below this width, as on a screen turned upright, the window makes room: the
+/// side menu shows icons only and the long tables leave out their last column.
+const SLIM_WIDTH: f32 = 1000.;
 /// Width of the search box in the title bar.
 const SEARCH_WIDTH: f32 = 440.;
 /// Width of the search panel in the middle of the window.
@@ -1500,6 +1503,11 @@ impl AflaApp {
         cx.notify();
     }
 
+    /// The window is narrower than `SLIM_WIDTH`.
+    pub(crate) fn is_slim(&self) -> bool {
+        self.window_width < SLIM_WIDTH
+    }
+
     /// The hidden design catalog is drawn in place of the current page, which
     /// is then not on screen.
     pub(crate) fn page_covered(&self) -> bool {
@@ -2256,7 +2264,10 @@ impl AflaApp {
                     .text_color(p.dim)
                     .child(tr.search_placeholder),
             )
-            .child(key_hint(settings(cx).shortcuts.search.label(), &p));
+            // In a slim window the words need its place.
+            .when(!self.is_slim(), |field| {
+                field.child(key_hint(settings(cx).shortcuts.search.label(), &p))
+            });
         let rest = Rest {
             bg: p.surface,
             border: p.border,
@@ -2445,11 +2456,15 @@ impl AflaApp {
     fn render_search_bar(&self, ui: &Ui, tr: &'static Tr, cx: &mut Context<Self>) -> AnyElement {
         let p = ui.p;
         let m = ui.m;
-        let wrapper = div()
-            .relative()
-            .w(size_px(SEARCH_WIDTH))
-            .min_w(px(200.))
-            .flex_shrink(1.);
+        let wrapper =
+            div()
+                .relative()
+                .w(size_px(SEARCH_WIDTH))
+                .map(|wrapper| match self.is_slim() {
+                    // It gives way before the buttons beside it.
+                    true => wrapper.min_w(px(120.)).flex_shrink(1000.),
+                    false => wrapper.min_w(px(200.)).flex_shrink(1.),
+                });
         if !(self.search_open && self.search_place == SearchPlace::Bar) {
             return Self::fade_in_search(wrapper.child(self.search_trigger(ui, tr, cx)), m);
         }
@@ -2476,6 +2491,7 @@ impl AflaApp {
             .top(size_px(36.))
             .left_0()
             .w_full()
+            .min_w(size_px(300.))
             .child(self.search_list(ui, tr, cx));
         let drop = if m.full() {
             crate::motion::DROPDOWN_DROP

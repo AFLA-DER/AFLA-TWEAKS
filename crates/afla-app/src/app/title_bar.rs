@@ -179,6 +179,10 @@ impl AflaApp {
                     .h_full()
                     .pl(size_px(7.))
                     .items_center()
+                    // The window's own buttons never go off a slim window.
+                    .when(self.is_slim(), |side| {
+                        side.flex_auto().min_w_0().overflow_hidden()
+                    })
                     .child(h_flex().gap_1().items_center().children(left))
                     .child(drag("title-drag")),
             )

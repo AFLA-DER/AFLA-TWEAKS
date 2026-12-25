@@ -145,6 +145,13 @@ Add-Case 'base floating menu' $base @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_MENU
 Add-Case 'base top menu' $baseTop @{ AFLA_DEV_PAGE = 'optimize' }
 Add-Case 'base top menu, a section open' $baseTop @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_TOP_OPEN = 'problems' }
 Add-Case 'base top icons' $baseRail @{ AFLA_DEV_PAGE = 'optimize' }
+# The smallest window, as on a screen turned upright, with the menu at the top
+# and at the side, and with the button of a new version in the title bar.
+foreach ($page in 'dashboard', 'optimize', 'services', 'tasks', 'hardware', 'settings') {
+    Add-Case "slim window, $page" $pro @{ AFLA_DEV_PAGE = $page; AFLA_DEV_WINDOW_SIZE = '720x800' }
+    Add-Case "slim window, side menu, $page" $base @{ AFLA_DEV_PAGE = $page; AFLA_DEV_WINDOW_SIZE = '720x800' }
+}
+Add-Case 'slim window, new version' $bigText @{ AFLA_DEV_PAGE = 'optimize'; AFLA_DEV_WINDOW_SIZE = '720x800'; AFLA_DEV_UPDATE = '0.5.0'; AFLA_DEV_UPDATE_STAGE = 'found' }
 # New in 0.4.0: the color and compact rows, the questions of Settings (nothing
 # is clicked), the core temperatures (made up) and the legal notice.
 foreach ($page in 'dashboard', 'processes', 'services', 'optimize', 'programs', 'backup') {

@@ -3,8 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Smallest window the app allows, in logical pixels.
-pub const MIN_WIDTH: f32 = 1040.;
+/// Smallest window the app allows, in logical pixels. As wide as a Full HD
+/// screen turned upright at 150%: a wider minimum would leave the buttons on
+/// the right off that screen.
+pub const MIN_WIDTH: f32 = 720.;
 pub const MIN_HEIGHT: f32 = 680.;
 
 /// Window position and size in logical pixels (desktop coordinates). When
@@ -130,6 +132,15 @@ mod tests {
     fn grows_to_the_minimum_size() {
         let fixed = state(0., 0., 300., 200.).sanitized().unwrap();
         assert_eq!((fixed.width, fixed.height), (MIN_WIDTH, MIN_HEIGHT));
+    }
+
+    #[test]
+    fn the_smallest_window_fits_a_full_hd_screen_turned_upright() {
+        for scale in [1., 1.25, 1.5] {
+            let screen = (0., 0., 1080. / scale, 1872. / scale);
+            let fitted = state(0., 0., 1400., 860.).fit_into(screen);
+            assert!(fitted.width <= screen.2 && fitted.width >= MIN_WIDTH);
+        }
     }
 
     #[test]

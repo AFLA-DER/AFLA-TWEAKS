@@ -260,6 +260,9 @@ pub fn render(
         ("services-by-start", ServiceSort::Start, Some(START_COLUMN)),
         ("services-by-owner", ServiceSort::Owner, Some(OWNER_COLUMN)),
     ] {
+        if by == ServiceSort::Owner && app.is_slim() {
+            continue;
+        }
         let title = sort_button(
             key,
             texts.columns[by as usize],
@@ -380,7 +383,9 @@ fn service_row(app: &AflaApp, at: usize, ui: &Ui, cx: &mut Context<AflaApp>) -> 
             )
             .child(cell(state, STATE_COLUMN).text_color(color))
             .child(cell(start_name(texts, service.start), START_COLUMN).text_color(p.text))
-            .child(cell(owner, OWNER_COLUMN).text_color(p.muted))
+            .when(!app.is_slim(), |row| {
+                row.child(cell(owner, OWNER_COLUMN).text_color(p.muted))
+            })
             .into_any_element(),
     )
 }

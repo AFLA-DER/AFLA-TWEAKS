@@ -234,6 +234,9 @@ pub fn render(
         ("tasks-by-last", TaskSort::LastRun, Some(TIME_COLUMN)),
         ("tasks-by-next", TaskSort::NextRun, Some(TIME_COLUMN)),
     ] {
+        if by == TaskSort::NextRun && app.is_slim() {
+            continue;
+        }
         let title = sort_button(
             key,
             text::COLUMNS[by as usize][at],
@@ -372,14 +375,16 @@ fn task_row(
                     p.muted
                 }),
             )
-            .child(
-                cell(
-                    task.next_run
-                        .map_or("–".into(), |next| time(Some(next), at).into()),
-                    TIME_COLUMN,
+            .when(!app.is_slim(), |row| {
+                row.child(
+                    cell(
+                        task.next_run
+                            .map_or("–".into(), |next| time(Some(next), at).into()),
+                        TIME_COLUMN,
+                    )
+                    .text_color(p.muted),
                 )
-                .text_color(p.muted),
-            )
+            })
             .into_any_element(),
     )
 }
