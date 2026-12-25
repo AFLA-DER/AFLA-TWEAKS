@@ -2,15 +2,15 @@
 //! be dragged beside another, made bigger or smaller by its corner, and
 //! turned. Windows changes only with "Apply": the arrangement is tried and
 //! goes back by itself unless it is kept in time (the user's request,
-//! 24/12/2026).
+//! 24/12/2026). The Display page has the same drawing, with its own insides.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use afla_core::look::{Screen, Wallpaper};
 use afla_core::originals::Original;
-use afla_core::screens::{Placed, Turn, around, arrange, settle};
+use afla_core::screens::{Placed, Turn, around, arrange, panel, resized, settle};
 use afla_system::display::layout::{self, Spot};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,9 +20,12 @@ use gpui_kit::*;
 use super::{BACKGROUND, Read, laid, note, reload};
 use crate::app::AflaApp;
 use crate::i18n::personalize as text;
+use crate::motion::{Motion, SCREENS_GLIDE_MS, ease_out_strong, pop_in};
+use crate::pages::Page;
 use crate::settings_store::{self, change_with_original};
 use crate::widgets::{
-    ButtonKind, R_CONTROL, R_TILE, Ui, button, eyebrow, segmented, size_px, small_button,
+    ButtonKind, R_CONTROL, R_TILE, Ui, button, eyebrow, icon_button, segmented, size_px,
+    small_button,
 };
 
 /// An arrangement tried and not kept goes back after this long.
@@ -38,6 +41,8 @@ pub enum Spotted {
     Page,
     Large,
     Window,
+    /// The Display page.
+    Display,
 }
 
 /// A screen held with the mouse.
@@ -47,7 +52,10 @@ struct Drag {
     corner: bool,
     from: Point<Pixels>,
     start: Vec<Placed>,
-    /// Pixels of the drawing for a pixel of the desktop.
+    now: Vec<Placed>,
+    /// In real sizes, not in pixels of the desktop.
+    real: bool,
+    /// Pixels of the drawing for one of `start`.
     scale: f32,
 }
 
@@ -56,6 +64,17 @@ struct Trial {
     /// The arrangement before, and the one tried.
     before: Vec<Placed>,
     now: Vec<Placed>,
+}
+
+/// Where a box is in its drawing: left, top, width, height.
+type Place = [f32; 4];
+
+/// The boxes going to their new places, after a screen is let go or turned.
+struct Glide {
+    since: Instant,
+    seq: usize,
+    /// Where they were, in each drawing.
+    from: [Vec<Place>; 4],
 }
 
 #[derive(Default)]
@@ -67,7 +86,10 @@ pub struct Arranging {
     busy: bool,
     trial: Option<Trial>,
     /// The size of each drawing, once drawn.
-    sizes: [Rc<Cell<Size<Pixels>>>; 3],
+    sizes: [Rc<Cell<Size<Pixels>>>; 4],
+    /// Where each box of each drawing is now.
+    boxes: [Rc<RefCell<Vec<Place>>>; 4],
+    glide: Option<Glide>,
 }
 
 impl Arranging {
@@ -75,9 +97,27 @@ impl Arranging {
     pub fn on_trial(&self) -> bool {
         self.trial.is_some() || self.busy
     }
+
+    /// The drawing starts again from what Windows has.
+    pub fn forget(&mut self) {
+        self.draft = None;
+        self.drag = None;
+    }
+
+    /// Before the boxes change place: they go there from where they are.
+    pub fn glide(&mut self) {
+        self.glide = Some(Glide {
+            since: Instant::now(),
+            seq: self.glide.as_ref().map_or(0, |glide| glide.seq) + 1,
+            from: std::array::from_fn(|place| self.boxes[place].borrow().clone()),
+        });
+    }
 }
 
 fn spots(app: &AflaApp) -> &[Spot] {
+    if app.page == Page::Hardware {
+        return &app.hardware.spots;
+    }
     app.look.read.as_ref().map_or(&[], |read| &read.spots)
 }
 
@@ -103,6 +143,35 @@ fn drawn(app: &AflaApp) -> Vec<Placed> {
     }
 }
 
+/// The real sides of the screens, when the drawing shows them and all are
+/// known. Personalization's own is in pixels: there they change size.
+fn real(app: &AflaApp, place: Spotted) -> Option<Vec<(i32, i32)>> {
+    if place != Spotted::Display {
+        return None;
+    }
+    (app.hardware.spots.iter().zip(drawn(app)))
+        .map(|(spot, one)| {
+            let sides = panel(app.hardware.inches(spot)?, *spot.sizes.first()?);
+            Some(one.turn.size(sides))
+        })
+        .collect()
+}
+
+/// The boxes of a drawing.
+fn shown(app: &AflaApp, place: Spotted) -> Vec<Placed> {
+    let screens = drawn(app);
+    match real(app, place) {
+        Some(sizes) => resized(&screens, &sizes),
+        None => screens,
+    }
+}
+
+/// A change of the screens waits for its answer, here or on the Display page:
+/// one at a time.
+fn on_trial(app: &AflaApp) -> bool {
+    app.look.arranging.on_trial() || app.hardware.on_trial()
+}
+
 /// Puts a changed drawing in order; none left to apply when it is as Windows
 /// has it.
 fn draw(app: &mut AflaApp, mut screens: Vec<Placed>, cx: &mut Context<AflaApp>) {
@@ -111,12 +180,12 @@ fn draw(app: &mut AflaApp, mut screens: Vec<Placed>, cx: &mut Context<AflaApp>) 
     cx.notify();
 }
 
-/// Changes the size or the turn of the chosen screen; its middle stays where
-/// it was.
+/// Changes the size or the turn of the chosen screen.
 fn reshape(app: &mut AflaApp, change: impl Fn(&mut Placed, &Spot), cx: &mut Context<AflaApp>) {
-    if app.look.arranging.on_trial() {
+    if on_trial(app) {
         return;
     }
+    app.look.arranging.glide();
     let mut screens = drawn(app);
     let index = app.look.arranging.chosen;
     let Some((one, spot)) = screens.get_mut(index).zip(spots(app).get(index)) else {
@@ -138,6 +207,7 @@ fn drag_to(app: &mut AflaApp, to: Point<Pixels>, cx: &mut Context<AflaApp>) {
     let Some(drag) = &app.look.arranging.drag else {
         return;
     };
+    let real = drag.real;
     let mut screens = drag.start.clone();
     let across = f32::from(to.x - drag.from.x) / drag.scale;
     let down = f32::from(to.y - drag.from.y) / drag.scale;
@@ -150,7 +220,12 @@ fn drag_to(app: &mut AflaApp, to: Point<Pixels>, cx: &mut Context<AflaApp>) {
         one.x += across as i32;
         one.y += down as i32;
     }
-    app.look.arranging.draft = Some(screens);
+    if let Some(drag) = &mut app.look.arranging.drag {
+        drag.now.clone_from(&screens);
+    }
+    if !real {
+        app.look.arranging.draft = Some(screens);
+    }
     cx.notify();
 }
 
@@ -158,13 +233,26 @@ fn drop_it(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let Some(drag) = app.look.arranging.drag.take() else {
         return;
     };
-    let mut screens = drawn(app);
+    let pixels = drawn(app);
+    if drag.now == drag.start {
+        // A click: it chose the screen, no more.
+        app.look.arranging.draft = (pixels != in_use(spots(app))).then_some(pixels);
+        cx.notify();
+        return;
+    }
+    app.look.arranging.glide();
+    let mut screens = drag.now;
     if !drag.corner && screens.len() > 1 && drag.index < screens.len() {
         // The one let go finds its place first, the others then follow.
         let held = screens.remove(drag.index);
         let place = settle(&held, &screens);
         screens.insert(drag.index, held);
         (screens[drag.index].x, screens[drag.index].y) = place;
+    }
+    if drag.real {
+        arrange(&mut screens, 0);
+        let sizes: Vec<_> = (pixels.iter()).map(|one| (one.width, one.height)).collect();
+        screens = resized(&screens, &sizes);
     }
     draw(app, screens, cx);
 }
@@ -176,24 +264,25 @@ fn apply(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
 }
 
-/// Turns one screen from the Display page; the others make room for it.
-pub(crate) fn turn(app: &mut AflaApp, id: &str, turn: Turn, cx: &mut Context<AflaApp>) {
-    let before = in_use(&app.hardware.spots);
-    let mut now = before.clone();
-    let Some(one) = now.iter_mut().find(|one| one.id == id) else {
-        return;
-    };
-    turned(one, turn);
-    arrange(&mut now, 0);
-    if now != before {
-        try_out(app, before, now, cx);
-    }
+/// Draws a screen turned; the others make room for it.
+pub(crate) fn turn(app: &mut AflaApp, index: usize, turn: Turn, cx: &mut Context<AflaApp>) {
+    choose(app, index);
+    reshape(app, |one, _| one.turned(turn), cx);
 }
 
-fn turned(one: &mut Placed, turn: Turn) {
-    let panel = one.turn.size((one.width, one.height));
-    (one.width, one.height) = turn.size(panel);
-    one.turn = turn;
+/// How a screen is turned in the drawing.
+pub(crate) fn turn_of(app: &AflaApp, index: usize) -> Option<Turn> {
+    drawn(app).get(index).map(|one| one.turn)
+}
+
+/// The screen what is under the drawing is about.
+pub(crate) fn choose(app: &mut AflaApp, index: usize) {
+    app.look.arranging.chosen = index;
+    if let Some(spot) = app.hardware.spots.get(index)
+        && app.page == Page::Hardware
+    {
+        app.hardware.chosen = Some(spot.device.clone());
+    }
 }
 
 /// The ways a screen can be turned, for a choice.
@@ -213,7 +302,7 @@ pub(crate) fn pending(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaAp
 
 fn try_out(app: &mut AflaApp, before: Vec<Placed>, now: Vec<Placed>, cx: &mut Context<AflaApp>) {
     // The Monitors page has a mode on trial: one at a time.
-    if app.look.arranging.on_trial() || app.hardware.on_trial() {
+    if on_trial(app) {
         return;
     }
     app.look.arranging.busy = true;
@@ -242,7 +331,9 @@ fn try_out(app: &mut AflaApp, before: Vec<Placed>, now: Vec<Placed>, cx: &mut Co
                 }
                 Err(code) => failed(code, cx),
             }
+            app.look.arranging.glide();
             app.hardware.refresh();
+            crate::hardware_page::colors::after_switch(cx);
             reload(app, cx);
         });
     })
@@ -342,7 +433,9 @@ fn finish(
                     failed(code, cx)
                 }
             }
+            app.look.arranging.glide();
             app.hardware.refresh();
+            crate::hardware_page::colors::after_switch(cx);
             reload(app, cx);
         });
     })
@@ -355,6 +448,243 @@ pub fn restore(before: &str) -> Result<(), String> {
     layout::place(&screens)
         .and_then(|()| layout::keep())
         .map_err(|code| format!("Windows: {code}"))
+}
+
+/// The drawing alone: a box for each screen, to drag, to turn by its arrow and,
+/// with `corner`, to make bigger or smaller. `inside`: what a box shows, from
+/// its number (0 the first), its screen and its width in the drawing.
+pub(crate) fn board(
+    app: &AflaApp,
+    place: Spotted,
+    (height, corner): (f32, bool),
+    inside: impl Fn(usize, &Placed, f32) -> Vec<AnyElement>,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Stateful<Div> {
+    let p = ui.p;
+    let arranging = &app.look.arranging;
+    let screens = drawn(app);
+    // Where each goes: the one held follows the mouse.
+    let sides = match &arranging.drag {
+        Some(drag) if drag.now.len() == screens.len() => drag.now.clone(),
+        _ => shown(app, place),
+    };
+    let chosen = arranging.chosen.min(screens.len().saturating_sub(1));
+    let free = !on_trial(app);
+    let measured = arranging.sizes[place as usize].clone();
+    let area = measured.get();
+    // While one is held the drawing keeps its scale.
+    let start = arranging.drag.as_ref().map(|drag| &drag.start);
+    let held = arranging.drag.as_ref().map(|drag| drag.index);
+    let (left, top, wide, high) = around(start.unwrap_or(&sides));
+    let (room_x, room_y) = (f32::from(area.width), f32::from(area.height));
+    let scale = (room_x / wide as f32).min(room_y / high as f32) * FILLED;
+    let origin = (
+        (room_x - wide as f32 * scale) / 2.,
+        (room_y - high as f32 * scale) / 2.,
+    );
+    let places = arranging.boxes[place as usize].clone();
+    let glide = (arranging.glide.as_ref())
+        .filter(|glide| held.is_none() && glide.since.elapsed() < Duration::from_secs(1))
+        .map(|glide| (glide.seq, &glide.from[place as usize]))
+        .filter(|(_, from)| from.len() == screens.len() && ui.m.full());
+    let mut boxes = Vec::new();
+    if scale > 0. {
+        places.borrow_mut().resize(screens.len(), Place::default());
+        for (index, screen) in screens.iter().enumerate() {
+            let here = index == chosen;
+            let me = cx.entity();
+            let hold = move |corner: bool| {
+                let me = me.clone();
+                move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                    cx.stop_propagation();
+                    me.update(cx, |this, cx| {
+                        choose(this, index);
+                        if !on_trial(this) {
+                            let start = shown(this, place);
+                            this.look.arranging.drag = Some(Drag {
+                                index,
+                                corner,
+                                from: event.position,
+                                now: start.clone(),
+                                start,
+                                real: real(this, place).is_some(),
+                                scale,
+                            });
+                        }
+                        cx.notify();
+                    });
+                }
+            };
+            let label = format!("{} {}", text::SCREEN[at], index + 1);
+            let size = format!("{} × {}", screen.width, screen.height);
+            let handle = (corner && here && free).then(|| {
+                div()
+                    .id(("look-corner", index))
+                    .absolute()
+                    .right(px(3.))
+                    .bottom(px(3.))
+                    .size(size_px(16.))
+                    .rounded(px(4.))
+                    .bg(p.accent)
+                    .border_2()
+                    .border_color(white())
+                    .cursor(CursorStyle::ResizeUpLeftDownRight)
+                    .on_mouse_down(MouseButton::Left, hold(true))
+            });
+            let next = Turn::ALL[(screen.turn as usize + 1) % 4];
+            let arrow = free.then(|| {
+                div()
+                    .absolute()
+                    .right(size_px(5.))
+                    .top(size_px(5.))
+                    // The arrow is not a place to drag by.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(icon_button(
+                        format!("look-turn-{}-{index}", place as usize),
+                        IconName::RotateCw,
+                        text::TURN_IT[at],
+                        26.,
+                        p.surface,
+                        Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            turn(this, index, next, cx)
+                        }))),
+                        ui,
+                        cx,
+                    ))
+            });
+            // A thread of desk between one and the other.
+            let side = &sides[index];
+            let to = [
+                origin.0 + (side.x - left) as f32 * scale + 2.,
+                origin.1 + (side.y - top) as f32 * scale + 2.,
+                side.width as f32 * scale - 4.,
+                side.height as f32 * scale - 4.,
+            ];
+            let one = div()
+                .id(("look-screen", index))
+                .role(Role::Button)
+                .aria_label(format!("{label}, {size}"))
+                .absolute()
+                .overflow_hidden()
+                .rounded(px(R_CONTROL))
+                .border_2()
+                .border_color(if here { p.accent } else { p.border_strong })
+                .bg(p.surface)
+                .when(!here, |one| {
+                    one.hover(|one| one.border_color(p.accent_wash(0.6)))
+                })
+                .when(free, |one| one.cursor_grab())
+                // Picked up from the desk.
+                .when(held == Some(index), |one| one.shadow(p.selected_shadow()))
+                .on_mouse_down(MouseButton::Left, hold(false))
+                .children(inside(index, screen, to[2]))
+                .children(arrow)
+                .children(handle);
+            let laid = |one: Stateful<Div>, [x, y, w, h]: Place| {
+                one.left(px(x)).top(px(y)).w(px(w)).h(px(h))
+            };
+            let one = match glide {
+                Some((seq, from)) => {
+                    let (from, places) = (from[index], places.clone());
+                    let id = format!("look-glide-{}-{seq}-{index}", place as usize);
+                    one.with_animation(
+                        ElementId::Name(id.into()),
+                        Animation::new(ui.m.ms(SCREENS_GLIDE_MS)).with_easing(ease_out_strong),
+                        move |one, t| {
+                            let now = std::array::from_fn(|side| {
+                                from[side] + (to[side] - from[side]) * t
+                            });
+                            places.borrow_mut()[index] = now;
+                            laid(one, now)
+                        },
+                    )
+                    .into_any_element()
+                }
+                None => {
+                    places.borrow_mut()[index] = to;
+                    laid(one, to).into_any_element()
+                }
+            };
+            boxes.push(one);
+        }
+        // The one held goes over the others.
+        if let Some(held) = held.filter(|held| *held < boxes.len()) {
+            let one = boxes.remove(held);
+            boxes.push(one);
+        }
+    }
+    let measure = canvas(
+        move |bounds, window, _| {
+            if measured.replace(bounds.size) != bounds.size {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    div()
+        .id("look-map")
+        .role(Role::Group)
+        .aria_label(text::SCREENS[at])
+        .relative()
+        .w_full()
+        .h(size_px(height))
+        .overflow_hidden()
+        .rounded(px(R_TILE))
+        .bg(p.background)
+        .border_1()
+        .border_color(p.border)
+        .child(measure)
+        .children(boxes)
+        .children(arranging.drag.is_some().then(|| follow(cx)))
+}
+
+/// "Apply" and "Cancel", while the drawing is not as Windows has it.
+pub(crate) fn apply_bar(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let arranging = &app.look.arranging;
+    if arranging.draft.is_none() || arranging.drag.is_some() || on_trial(app) {
+        return None;
+    }
+    let bar = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(
+            note(text::SCREENS_APPLY_TEXT[at], &ui.p)
+                .flex_1()
+                .min_w(size_px(200.)),
+        )
+        .child(small_button(
+            "look-screens-cancel",
+            crate::i18n::tr(cx).cancel,
+            None,
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.look.arranging.glide();
+                this.look.arranging.draft = None;
+                cx.notify();
+            }),
+            ui,
+            cx,
+        ))
+        .child(small_button(
+            "look-screens-apply",
+            crate::i18n::tr(cx).opt_bulk_apply,
+            Some(IconName::Check),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, _, cx| apply(this, cx)),
+            ui,
+            cx,
+        ));
+    Some(pop_in(bar, "look-screens-bar", 0., Motion::of(cx)))
 }
 
 /// The screens in one drawing, and what can be done with the chosen one.
@@ -371,18 +701,6 @@ pub(super) fn map(
     let arranging = &app.look.arranging;
     let screens = drawn(app);
     let chosen = arranging.chosen.min(screens.len().saturating_sub(1));
-    let free = !arranging.on_trial();
-    let measured = arranging.sizes[place as usize].clone();
-    let area = measured.get();
-    // While one is held the drawing keeps its scale.
-    let start = arranging.drag.as_ref().map(|drag| &drag.start);
-    let (left, top, wide, high) = around(start.unwrap_or(&screens));
-    let (room_x, room_y) = (f32::from(area.width), f32::from(area.height));
-    let scale = (room_x / wide as f32).min(room_y / high as f32) * FILLED;
-    let corner = (
-        (room_x - wide as f32 * scale) / 2.,
-        (room_y - high as f32 * scale) / 2.,
-    );
     let found = read.wallpaper.as_ref().ok();
     let desktop = Wallpaper {
         screens: screens
@@ -407,113 +725,39 @@ pub(super) fn map(
         }),
         slideshow: false,
     };
-    let mut boxes = Vec::new();
-    if scale > 0. {
-        for (index, screen) in desktop.screens.iter().enumerate() {
-            let here = index == chosen;
-            let picture = read
-                .previews
-                .get(&screen.picture)
-                .map(|image| laid(image.clone(), screen, &desktop));
-            let me = cx.entity();
-            let hold = move |corner: bool| {
-                let me = me.clone();
-                move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                    cx.stop_propagation();
-                    me.update(cx, |this, cx| {
-                        this.look.arranging.chosen = index;
-                        if !this.look.arranging.on_trial() {
-                            this.look.arranging.drag = Some(Drag {
-                                index,
-                                corner,
-                                from: event.position,
-                                start: drawn(this),
-                                scale,
-                            });
-                        }
-                        cx.notify();
-                    });
-                }
-            };
-            let label = format!("{}", index + 1);
-            let size = format!("{} × {}", screen.width, screen.height);
-            let handle = (here && free).then(|| {
+    let inside = |index: usize, _: &Placed, _: f32| {
+        let screen = &desktop.screens[index];
+        let color = div()
+            .absolute()
+            .size_full()
+            .bg(rgb(desktop.color.number()))
+            .into_any_element();
+        let picture = (read.previews.get(&screen.picture))
+            .map(|image| laid(image.clone(), screen, &desktop).into_any_element());
+        let label = v_flex()
+            .absolute()
+            .left(size_px(6.))
+            .top(size_px(6.))
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .bg(black().opacity(0.65))
+            .text_color(white())
+            .child(
                 div()
-                    .id(("look-corner", index))
-                    .absolute()
-                    .right(px(3.))
-                    .bottom(px(3.))
-                    .size(size_px(16.))
-                    .rounded(px(4.))
-                    .bg(p.accent)
-                    .border_2()
-                    .border_color(white())
-                    .cursor(CursorStyle::ResizeUpLeftDownRight)
-                    .on_mouse_down(MouseButton::Left, hold(true))
-            });
-            boxes.push(
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("{}", index + 1)),
+            )
+            .child(
                 div()
-                    .id(("look-screen", index))
-                    .role(Role::Button)
-                    .aria_label(format!("{} {label}, {size}", text::SCREEN[at]))
-                    .absolute()
-                    .left(px(corner.0 + (screen.x - left) as f32 * scale))
-                    .top(px(corner.1 + (screen.y - top) as f32 * scale))
-                    .w(px(screen.width as f32 * scale))
-                    .h(px(screen.height as f32 * scale))
-                    .overflow_hidden()
-                    .rounded(px(R_CONTROL))
-                    .border_2()
-                    .border_color(if here { p.accent } else { p.border_strong })
-                    .bg(rgb(desktop.color.number()))
-                    .when(free, |one| one.cursor_grab())
-                    .on_mouse_down(MouseButton::Left, hold(false))
-                    .children(picture)
-                    .child(
-                        v_flex()
-                            .absolute()
-                            .left(size_px(6.))
-                            .top(size_px(6.))
-                            .px_2()
-                            .py_1()
-                            .rounded(px(6.))
-                            .bg(black().opacity(0.65))
-                            .text_color(white())
-                            .child(div().text_sm().font_weight(FontWeight::BOLD).child(label))
-                            .child(div().text_xs().child(size)),
-                    )
-                    .children(handle),
-            );
-        }
-    }
-    let measure = {
-        let measured = measured.clone();
-        canvas(
-            move |bounds, window, _| {
-                if measured.replace(bounds.size) != bounds.size {
-                    window.refresh();
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
+                    .text_xs()
+                    .child(format!("{} × {}", screen.width, screen.height)),
+            )
+            .into_any_element();
+        [color].into_iter().chain(picture).chain([label]).collect()
     };
-    let drawing = div()
-        .id("look-map")
-        .role(Role::Group)
-        .aria_label(text::SCREENS[at])
-        .relative()
-        .w_full()
-        .h(size_px(290.))
-        .overflow_hidden()
-        .rounded(px(R_TILE))
-        .bg(p.background)
-        .border_1()
-        .border_color(p.border)
-        .child(measure)
-        .children(boxes)
-        .children(arranging.drag.is_some().then(|| follow(cx)));
+    let drawing = board(app, place, (290., true), inside, ui, at, cx);
     let mut panel = v_flex()
         .gap_4()
         .child(drawing)
@@ -555,7 +799,7 @@ pub(super) fn map(
         ui,
         cx,
         move |turn, cx| {
-            let _ = me.update(cx, |this, cx| reshape(this, |one, _| turned(one, turn), cx));
+            let _ = me.update(cx, |this, cx| reshape(this, |one, _| one.turned(turn), cx));
         },
     );
     let field = |name: crate::i18n::Both, control: Div| {
@@ -573,40 +817,7 @@ pub(super) fn map(
         )))
         .child(field(text::SCREEN_SIZE, resize))
         .child(field(text::SCREEN_TURN, turn));
-    if arranging.draft.is_some() && arranging.drag.is_none() {
-        panel = panel.child(
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .items_center()
-                .child(
-                    note(text::SCREENS_APPLY_TEXT[at], &p)
-                        .flex_1()
-                        .min_w(size_px(200.)),
-                )
-                .child(small_button(
-                    "look-screens-cancel",
-                    crate::i18n::tr(cx).cancel,
-                    None,
-                    ButtonKind::Secondary,
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.look.arranging.draft = None;
-                        cx.notify();
-                    }),
-                    ui,
-                    cx,
-                ))
-                .child(small_button(
-                    "look-screens-apply",
-                    crate::i18n::tr(cx).opt_bulk_apply,
-                    Some(IconName::Check),
-                    ButtonKind::Primary,
-                    cx.listener(|this, _: &ClickEvent, _, cx| apply(this, cx)),
-                    ui,
-                    cx,
-                )),
-        );
-    }
+    panel = panel.children(apply_bar(app, ui, at, cx));
     panel.into_any_element()
 }
 
@@ -695,8 +906,7 @@ pub fn dev_draft(app: &mut AflaApp) {
     let before = in_use(spots(app));
     let mut now = before.clone();
     if let Some(last) = now.last_mut() {
-        last.turn = Turn::Portrait;
-        (last.width, last.height) = (last.height, last.width);
+        last.turned(Turn::Portrait);
     }
     arrange(&mut now, 0);
     app.look.arranging.chosen = now.len().saturating_sub(1);

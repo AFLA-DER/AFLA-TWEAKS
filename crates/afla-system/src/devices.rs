@@ -78,18 +78,35 @@ pub fn with_drivers() -> Vec<afla_core::drivers::Device> {
     imp::with_drivers()
 }
 
+/// A connected device that Windows can't use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trouble {
+    pub name: String,
+    pub class: String,
+    /// Device Manager's number for it: 28 when the driver is missing.
+    pub code: u32,
+}
+
+/// The connected devices marked in Device Manager, but for those someone
+/// turned off there.
+pub fn troubles() -> Vec<Trouble> {
+    let mut found = imp::troubles();
+    found.sort_by(|a, b| (&a.class, &a.name).cmp(&(&b.class, &b.name)));
+    found
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::Phantom;
+    use super::{Phantom, Trouble};
     use afla_core::drivers::{Device, pci_place};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_DEVNODE_STATUS_FLAGS, CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_PROB,
-        CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT, DiUninstallDevice,
-        GUID_DEVCLASS_DISPLAY, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_CLASS,
-        SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SetupDiCreateDeviceInfoList,
-        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDescriptionW,
-        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
-        SetupDiOpenDeviceInfoW,
+        CM_PROB_DISABLED, CR_NO_SUCH_DEVINST, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_PRESENT,
+        DN_HAS_PROBLEM, DiUninstallDevice, GUID_DEVCLASS_DISPLAY, HDEVINFO,
+        SETUP_DI_REGISTRY_PROPERTY, SP_DEVINFO_DATA, SPDRP_CLASS, SPDRP_DEVICEDESC,
+        SPDRP_FRIENDLYNAME, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInfo, SetupDiGetClassDescriptionW, SetupDiGetClassDevsW,
+        SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInfoW,
     };
     use windows::Win32::Devices::Properties::{
         DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath,
@@ -191,6 +208,15 @@ mod imp {
         found
     }
 
+    /// What Device Manager marks a device with.
+    fn problem(device: u32) -> Option<CM_PROB> {
+        let mut status = CM_DEVNODE_STATUS_FLAGS::default();
+        let mut problem = CM_PROB::default();
+        // SAFETY: both outputs live until the call returns.
+        let answer = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device, 0) };
+        (answer == CR_SUCCESS && status.0 & DN_HAS_PROBLEM.0 != 0).then_some(problem)
+    }
+
     /// The raw bytes of a device's property.
     fn raw(device: u32, key: &DEVPROPKEY) -> Option<Vec<u8>> {
         let mut kind = DEVPROPTYPE::default();
@@ -287,6 +313,7 @@ mod imp {
                 inf: first(&DEVPKEY_Device_DriverInfPath).unwrap_or_default(),
                 key: first(&DEVPKEY_Device_Driver).unwrap_or_default(),
                 integrated: false,
+                off: problem(data.DevInst) == Some(CM_PROB_DISABLED),
             };
             found.push((device, place));
         }
@@ -297,6 +324,38 @@ mod imp {
                 ..device
             })
             .collect()
+    }
+
+    pub fn troubles() -> Vec<Trouble> {
+        // SAFETY: no pointers are passed.
+        let Ok(handle) = (unsafe {
+            SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES | DIGCF_PRESENT)
+        }) else {
+            return Vec::new();
+        };
+        let list = List(handle);
+        let mut found = Vec::new();
+        for index in 0.. {
+            let mut data = SP_DEVINFO_DATA {
+                cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the data lives until the call returns.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, index, &mut data) }.is_err() {
+                break;
+            }
+            let Some(problem) = problem(data.DevInst).filter(|one| *one != CM_PROB_DISABLED) else {
+                continue;
+            };
+            found.push(Trouble {
+                name: property(&list, &data, SPDRP_FRIENDLYNAME)
+                    .or_else(|| property(&list, &data, SPDRP_DEVICEDESC))
+                    .unwrap_or_else(|| "?".into()),
+                class: class_name(&data.ClassGuid, &list, &data),
+                code: problem.0,
+            });
+        }
+        found
     }
 
     pub fn uninstall(id: &str) -> Result<(), String> {
@@ -335,6 +394,10 @@ mod imp {
     }
 
     pub fn phantoms() -> Vec<super::Phantom> {
+        Vec::new()
+    }
+
+    pub fn troubles() -> Vec<super::Trouble> {
         Vec::new()
     }
 

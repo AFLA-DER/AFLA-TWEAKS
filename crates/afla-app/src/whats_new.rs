@@ -219,12 +219,16 @@ pub const HISTORY: &[Release] = &[
                         "Pick which notifications to get, with or without sound, and how long to keep the activity log.",
                     ),
                     t(
-                        "Dalla pagina Driver apri l'app di NVIDIA, il suo vecchio pannello e AMD Software. Con una scheda NVIDIA scarichi anche NVIDIA Profile Inspector.",
-                        "From the Drivers page you open NVIDIA's app, its old panel and AMD Software. With an NVIDIA card you also download NVIDIA Profile Inspector.",
+                        "La pagina Driver è nuova: versione installata e ultima uscita una accanto all'altra, e i dispositivi che Windows segnala con un problema.",
+                        "The Drivers page is new: the installed version next to the latest one, and the devices Windows reports with a problem.",
                     ),
                     t(
-                        "In Schermo giri i monitor, ne regoli i colori con NVIDIA e AMD e scegli il livello di RTX Video Super Resolution.",
-                        "In Display you turn the monitors, set their colors with NVIDIA and AMD and pick the level of RTX Video Super Resolution.",
+                        "Dalla pagina Driver apri o scarichi l'app di NVIDIA, il suo vecchio pannello e AMD Software. Con una scheda NVIDIA scarichi anche NVIDIA Profile Inspector.",
+                        "From the Drivers page you open or download NVIDIA's app, its old panel and AMD Software. With an NVIDIA card you also download NVIDIA Profile Inspector.",
+                    ),
+                    t(
+                        "La pagina Schermo è nuova: trascini e giri gli schermi in un disegno, di ognuno regoli colori, luminosità, contrasto e gamma con un'immagine di prova, e accendi l'HDR se c'è. Con NVIDIA e AMD migliori anche i video a bassa risoluzione.",
+                        "The Display page is new: you drag and turn the screens in a drawing, set the colors, brightness, contrast and gamma of each one with a test picture, and turn on HDR if there is any. With NVIDIA and AMD you also improve low resolution videos.",
                     ),
                     t(
                         "Nel catalogo di Programmi un segno verde dice cosa hai già, i riquadri restano allineati e tornano le icone che mancavano.",
@@ -246,6 +250,10 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "La ricerca del driver trova anche le schede NVIDIA con \"Max-Q Design\" nel nome.",
                         "The driver search also finds NVIDIA cards with \"Max-Q Design\" in their name.",
+                    ),
+                    t(
+                        "Nelle notifiche di Windows l'icona dell'app ora ha il rosso del logo.",
+                        "In Windows notifications the app's icon now has the red of the logo.",
                     ),
                 ],
             },

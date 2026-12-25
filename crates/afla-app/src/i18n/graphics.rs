@@ -1,51 +1,126 @@
-//! Texts of the Display page's colors and super resolution, and of the makers'
+//! Texts of the Display page's colors, HDR and videos, and of the makers'
 //! programs in Drivers.
 
-use afla_core::graphics::Part;
+use afla_core::graphics::{Part, Video};
 use afla_system::maker_apps::MakerApp;
 
 use super::Both;
+use super::tools::Levels;
 
 pub const COLORS: Both = ["Colori dello schermo", "Screen colors"];
-/// "{name}": the monitor.
+/// "{name}": the monitor, with its number.
 pub const COLORS_TEXT: Both = [
-    "Valgono solo per {name}, in Windows e nei giochi. Il cambio si applica quando lasci la barra.",
-    "They apply to {name} only, in Windows and in games. The change applies when you let go of the bar.",
+    "Solo per lo schermo {name}. Tieni d'occhio l'immagine mentre muovi le barre.",
+    "For the screen {name} only. Keep an eye on the picture while you move the bars.",
 ];
-pub const READING: Both = [
-    "Leggo i colori dal driver…",
-    "Reading the colors from the driver…",
-];
-/// "{adapter}": the graphics card the monitor is connected to.
+pub const READING: Both = ["Leggo i colori…", "Reading the colors…"];
 pub const COLORS_NONE: Both = [
-    "Questo schermo usa {adapter}, che qui non offre i colori. Servono una scheda NVIDIA o AMD e il driver del produttore.",
-    "This screen uses {adapter}, which offers no colors here. It takes an NVIDIA or AMD card and its maker's driver.",
+    "Né Windows né il driver lasciano cambiare i colori di questo schermo.",
+    "Neither Windows nor the driver lets this screen's colors be changed.",
 ];
 pub const COLORS_FAILED: Both = [
-    "Il driver non ha risposto sui colori",
-    "The driver gave no answer about the colors",
+    "Il driver non ha risposto: qui sotto c'è solo quello che offre Windows",
+    "The driver gave no answer: below is only what Windows offers",
 ];
-pub const DEFAULTS: Both = ["Valori del driver", "Driver defaults"];
+pub const DEFAULTS: Both = ["Valori iniziali", "Defaults"];
 pub const SET_FAILED: Both = [
-    "Il driver non ha accettato il cambio",
-    "The driver did not take the change",
+    "Il cambio non è stato accettato",
+    "The change was not accepted",
 ];
+pub const BRIGHTNESS_NOTE: Both = [
+    "La luminosità qui schiarisce o scurisce l'immagine. Quella della retroilluminazione si cambia dai tasti del monitor o del portatile.",
+    "Brightness here lightens or darkens the picture. The backlight's changes from the buttons of the monitor or of the laptop.",
+];
+/// "{parts}": those that go through Windows and not through the driver.
+pub const LIGHT_NOTE: Both = [
+    "Un gioco o la sospensione possono azzerare: {parts}. L'app rimette tutto quando si avvia dopo il prossimo accesso a Windows.",
+    "A game or sleep can reset: {parts}. The app puts everything back when it starts after your next sign-in to Windows.",
+];
+/// "{parts}": as above.
+pub const LIGHT_IN_HDR: Both = [
+    "Con l'HDR acceso si calibra in Windows: {parts}. Il pulsante è qui sotto, in HDR.",
+    "With HDR on, calibrate in Windows: {parts}. The button is below, in HDR.",
+];
+
+pub const PICTURE: Both = ["Immagine di prova", "Test picture"];
+pub const PICTURE_TEXT: Both = [
+    "Sotto il tramonto: colori puri, quattro toni di pelle, sfumature e grigi. Nell'ultima riga ogni gradino si deve distinguere dal vicino.",
+    "Under the sunset: pure colors, four skin tones, gradients and grays. In the last row you should tell each step from the next.",
+];
+pub const PICTURE_OPEN: Both = ["Apri su questo schermo", "Open on this screen"];
 
 pub fn part(part: Part) -> Both {
     match part {
-        Part::Vibrance => ["Vivacità", "Vibrance"],
+        Part::Vibrance => ["Brillantezza digitale", "Digital vibrance"],
         Part::Hue => ["Tonalità", "Hue"],
         Part::Saturation => ["Saturazione", "Saturation"],
         Part::Brightness => ["Luminosità", "Brightness"],
         Part::Contrast => ["Contrasto", "Contrast"],
+        Part::Gamma => ["Gamma", "Gamma"],
     }
 }
 
-pub const VIDEO: Both = ["RTX Video Super Resolution", "RTX Video Super Resolution"];
-pub const VIDEO_TEXT: Both = [
-    "Rende più nitidi i video a bassa risoluzione nel browser e nei lettori che la usano. Non cambia i giochi. Più alto è il livello, più lavora la scheda video.",
-    "Makes low resolution videos sharper in the browser and in the players that use it. Games don't change. The higher the level, the harder the graphics card works.",
+pub const HDR_TEXT: Both = [
+    "Luci più forti e più colori, nei giochi e nei film fatti in HDR. Lo accende Windows, con schede NVIDIA, AMD e Intel.",
+    "Brighter lights and more colors, in games and films made in HDR. Windows turns it on, with NVIDIA, AMD and Intel cards.",
 ];
+/// "{name}": the monitor, with its number.
+pub const HDR_NONE: Both = [
+    "Secondo Windows lo schermo {name} non può usarlo. Se il monitor ha l'HDR, controlla che sia acceso nel suo menu e prova un altro cavo o un'altra presa.",
+    "According to Windows, the screen {name} can't use it. If the monitor has HDR, check that it is on in its menu and try another cable or socket.",
+];
+pub const HDR_FAILED: Both = ["L'HDR non è cambiato", "HDR did not change"];
+pub const HDR_SCREEN: Both = ["HDR su questo schermo", "HDR on this screen"];
+pub const HDR_SCREEN_NOTE: Both = [
+    "Lo schermo può restare nero per qualche secondo.",
+    "The screen may stay black for a few seconds.",
+];
+pub const HDR_VIDEO: Both = ["Video in streaming in HDR", "HDR video streaming"];
+pub const HDR_VIDEO_NOTE: Both = [
+    "I video HDR del browser e delle app. Vale per tutti gli schermi.",
+    "HDR videos in the browser and in apps. For all the screens.",
+];
+pub const HDR_WINDOWS: Both = ["Calibra in Windows", "Calibrate in Windows"];
+
+pub const VIDEOS: Both = ["Video più nitidi", "Sharper videos"];
+pub const VIDEOS_TEXT: Both = [
+    "La scheda video migliora i video a bassa risoluzione, nel browser e nei lettori che la usano. I giochi non cambiano.",
+    "The graphics card improves low resolution videos, in the browser and in the players that use it. Games don't change.",
+];
+
+/// Its name, and what it does.
+pub fn video(video: Video) -> [Both; 2] {
+    match video {
+        Video::RtxSuper => [
+            ["RTX Video Super Resolution", "RTX Video Super Resolution"],
+            [
+                "Più alto è il livello, più lavora la scheda.",
+                "The higher the level, the harder the card works.",
+            ],
+        ],
+        Video::RtxHdr => [
+            ["RTX Video HDR", "RTX Video HDR"],
+            [
+                "Dà l'HDR ai video che non ce l'hanno. Serve l'HDR acceso.",
+                "Gives HDR to videos without it. HDR has to be on.",
+            ],
+        ],
+        Video::AmdSuper => [
+            ["AMD Video Super Resolution", "AMD Video Super Resolution"],
+            [
+                "Ingrandisce i video senza farli sgranare.",
+                "Makes videos bigger without making them blurry.",
+            ],
+        ],
+        Video::AmdUpscale => [
+            ["AMD Video Upscale", "AMD Video Upscale"],
+            [
+                "Rende più nitidi i video ingranditi.",
+                "Makes enlarged videos sharper.",
+            ],
+        ],
+    }
+}
 
 /// A level of `VIDEO_LEVELS`.
 pub fn video_level(level: u32) -> Both {
@@ -59,13 +134,64 @@ pub fn video_level(level: u32) -> Both {
     }
 }
 
+// The Display page: under the name of each setting.
+pub const SIZE_NOTE: [Levels; 2] = [
+    [
+        "Più è alta, più l'immagine è nitida.",
+        "Quanti punti formano l'immagine: la più alta del monitor è la più nitida.",
+        "Le modalità del driver (EnumDisplaySettingsEx). Quella nativa evita il ridimensionamento.",
+    ],
+    [
+        "The higher, the sharper the picture.",
+        "How many dots make up the picture: the monitor's highest is the sharpest.",
+        "The driver's modes (EnumDisplaySettingsEx). The native one avoids scaling.",
+    ],
+];
+pub const RATE_NOTE: [Levels; 2] = [
+    [
+        "Più è alta, più i movimenti sono fluidi.",
+        "Quante volte al secondo il monitor ridisegna l'immagine: più è alta, più il movimento è fluido.",
+        "L'intervallo fra due immagini scende con la frequenza (16,7 ms a 60 Hz, 6,9 ms a 144 Hz), e con lui la latenza.",
+    ],
+    [
+        "The higher, the smoother the movement.",
+        "How many times a second the monitor redraws the picture: the higher, the smoother the motion.",
+        "The time between two pictures shrinks as the rate grows (16.7 ms at 60 Hz, 6.9 ms at 144 Hz), and so does the latency.",
+    ],
+];
+pub const TURN_NOTE: Both = [
+    "Per un monitor in verticale o montato capovolto.",
+    "For a monitor in portrait, or mounted upside down.",
+];
+pub const INCHES: Both = ["Grandezza", "Size"];
+pub const INCHES_NOTE: Both = [
+    "In pollici, letta dal monitor: serve a disegnarlo in proporzione agli altri. Se è sbagliata, correggila qui.",
+    "In inches, as the monitor says it: it is drawn in proportion to the others. If it is wrong, correct it here.",
+];
+pub const INCHES_LESS: Both = ["Più piccolo", "Smaller"];
+pub const INCHES_MORE: Both = ["Più grande", "Bigger"];
+pub const INCHES_READ: Both = ["Torna alla misura letta", "Back to the size read"];
+pub const PICK: Both = [
+    "Trascina gli schermi per metterli come sulla scrivania e girali con la freccia. Un clic sceglie quello da regolare.",
+    "Drag the screens to place them as on your desk, and turn them with the arrow. A click picks the one to set.",
+];
+/// With one screen alone.
+pub const PICK_ONE: Both = ["La freccia gira lo schermo.", "The arrow turns the screen."];
+pub const HELP: Both = ["Se qualcosa non torna", "If something looks off"];
+
 /// Where the changes are, in Backup.
 pub const PLACE: Both = ["Schermo", "Display"];
 
 pub const APPS: Both = ["Programmi della scheda video", "Graphics card programs"];
 pub const APPS_TEXT: Both = [
-    "I programmi ufficiali di chi ha fatto la tua scheda. Quelli di NVIDIA arrivano dal Microsoft Store con WinGet.",
-    "The official programs of your card's maker. NVIDIA's come from the Microsoft Store through WinGet.",
+    "I programmi per gestire la tua scheda: aprili da qui o scaricali.",
+    "The programs to manage your card: open them from here, or download them.",
+];
+pub const HERE: Both = ["Su questo PC", "On this PC"];
+pub const NOT_HERE: Both = ["Non installato", "Not installed"];
+pub const FROM_STORE: Both = [
+    "Arriva dal Microsoft Store, con WinGet.",
+    "It comes from the Microsoft Store, through WinGet.",
 ];
 
 pub fn app(app: MakerApp) -> Both {
@@ -86,8 +212,102 @@ pub fn app(app: MakerApp) -> Both {
 }
 
 pub const AMD_WITH_DRIVER: Both = [
-    "Non è su questo PC. Arriva con il driver AMD: installalo da questa pagina o dal sito.",
-    "Not on this PC. It comes with the AMD driver: install it from this page or from the site.",
+    "Sta nel pacchetto del driver AMD: l'app li scarica insieme dal sito di AMD.",
+    "It is in the AMD driver's package: the app downloads both from AMD's site.",
 ];
+/// Asking a card's maker alone. "{maker}": its name.
+pub const ASKING: Both = [
+    "Chiedo al sito di {maker} il driver giusto…",
+    "Asking {maker}'s site for the right driver…",
+];
+
+// The Drivers page: one panel for each graphics card.
+pub const INSTALLED: Both = ["Installato", "Installed"];
+pub const LATEST: Both = ["Ultima versione", "Latest version"];
+pub const NOT_CHECKED: Both = ["Da controllare", "Not checked yet"];
+pub const BASIC: Both = ["Quello di base", "The basic one"];
+pub const BASIC_NOTE: Both = ["di Windows", "from Windows"];
+pub const UP_TO_DATE: Both = ["Aggiornato", "Up to date"];
+pub const UPDATE: Both = ["C'è una versione nuova", "New version available"];
+pub const MISSING: Both = ["Driver mancante", "Driver missing"];
+pub const OFF: Both = ["Disattivata", "Turned off"];
+pub const OFF_TEXT: Both = [
+    "Questa scheda è disattivata in Gestione dispositivi, quindi Windows non la usa. Per usarla riattivala lì, poi installa il suo driver.",
+    "This card is turned off in Device Manager, so Windows doesn't use it. To use it, turn it on there, then install its driver.",
+];
+pub const STUDIO: Both = [
+    "Studio, per i programmi creativi",
+    "Studio, for creative programs",
+];
+pub const TODAY: Both = ["oggi", "today"];
+pub const YESTERDAY: Both = ["ieri", "yesterday"];
+pub const DAYS_AGO: Both = ["{n} giorni fa", "{n} days ago"];
+pub const CHECKED_AT: Both = ["Controllato alle {time}", "Checked at {time}"];
+pub const NO_CARDS: Both = [
+    "Windows non indica schede video NVIDIA, AMD o Intel.",
+    "Windows reports no NVIDIA, AMD or Intel graphics card.",
+];
+pub const READING_DEVICES: Both = ["Leggo i dispositivi…", "Reading the devices…"];
+pub const IN_PRO: Both = [
+    "L'app installa i driver in modalità Pro.",
+    "The app installs drivers in Pro mode.",
+];
+pub const ASK_PRO: Both = ["Passare alla modalità Pro?", "Switch to Pro mode?"];
+pub const ASK_PRO_TEXT: Both = [
+    "Installare un driver cambia Windows per tutti gli account: l'app lo fa solo in modalità Pro, con il permesso dell'amministratore, che Windows ti chiede subito dopo. Poi scegli la versione e le parti: niente si scarica finché non lo confermi.\n\nSe preferisci restare in Base, scarica il driver dalla pagina ufficiale. In Base torni quando vuoi, dal menu del profilo.",
+    "Installing a driver changes Windows for every account: the app only does it in Pro mode, with the administrator's permission, which Windows asks for right after. Then you pick the version and the parts: nothing is downloaded until you confirm.\n\nIf you would rather stay in Base, download the driver from the official page. You can go back to Base at any time, from the profile menu.",
+];
+pub const SWITCH_TO_PRO: Both = ["Passa a Pro", "Switch to Pro"];
+
+pub const TROUBLE: Both = ["Dispositivi con problemi", "Devices with problems"];
+pub const TROUBLE_TEXT: Both = [
+    "Windows li segna con un avviso in Gestione dispositivi. Quelli che hai disattivato tu non sono in elenco.",
+    "Windows marks them with a warning in Device Manager. Those you turned off are not listed.",
+];
+pub const DEVICE_MANAGER: Both = ["Apri Gestione dispositivi", "Open Device Manager"];
+
+/// What Device Manager's number means, in short.
+pub fn trouble(code: u32) -> Both {
+    match code {
+        28 => ["Manca il driver", "The driver is missing"],
+        10 => ["Non si avvia", "It doesn't start"],
+        14 => [
+            "Aspetta il riavvio del PC",
+            "It waits for the PC to restart",
+        ],
+        31 | 39 => [
+            "Windows non carica il suo driver",
+            "Windows can't load its driver",
+        ],
+        43 => [
+            "Windows l'ha fermato perché segnala errori",
+            "Windows stopped it because it reports errors",
+        ],
+        52 => [
+            "Windows non riconosce la firma del suo driver",
+            "Windows can't verify its driver's signature",
+        ],
+        _ => ["Non funziona bene", "It doesn't work properly"],
+    }
+}
+pub const CODE: Both = ["codice", "code"];
+
+pub const OFFERS_LATER: Both = [
+    "Premi \"Controlla i driver\" per vedere che cosa propone Microsoft per questo PC.",
+    "Press \"Check the drivers\" to see what Microsoft offers for this PC.",
+];
+pub const OFFERS_WAIT: Both = [
+    "Aspetto Windows Update: può durare un minuto…",
+    "Waiting for Windows Update: it can take a minute…",
+];
+pub const OTHERS: Both = ["Driver installati", "Installed drivers"];
+/// "{n}": how many.
+pub const OTHERS_TEXT: Both = [
+    "{n} driver di altri produttori, oltre alle schede video. Quelli di Microsoft non sono in elenco.",
+    "{n} drivers by other makers, besides the graphics cards. Microsoft's are not listed.",
+];
+pub const SHOW: Both = ["Mostra", "Show"];
+pub const HIDE: Both = ["Nascondi", "Hide"];
+
 /// "{name}": the program.
 pub const APP_FAILED: Both = ["{name} non si è aperto", "{name} didn't open"];

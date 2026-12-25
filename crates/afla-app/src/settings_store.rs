@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
-use afla_core::graphics::{Saved, SavedColors};
+use afla_core::graphics::SavedColors;
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{AnimationLevel, Settings, TemperatureUnit, UiMode};
@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 17] = [
+    const FILES: [&str; 19] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -184,6 +184,8 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "export-folder.txt",
         "last-page.txt",
         "colori.json",
+        "picture-window.json",
+        "screen-sizes.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -813,6 +815,25 @@ pub fn edit_originals(edit: impl FnOnce(&mut Originals)) -> Result<(), String> {
     write(&path, &all.to_json()).map_err(|error| error.to_string())
 }
 
+fn screen_sizes_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("screen-sizes.json"))
+}
+
+/// The diagonals the user corrected, in tenths of an inch, by Windows' path of
+/// the monitor.
+pub fn screen_sizes() -> std::collections::BTreeMap<String, u16> {
+    read(screen_sizes_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_screen_sizes(sizes: &std::collections::BTreeMap<String, u16>) {
+    if let Some((path, text)) = screen_sizes_path().zip(serde_json::to_string(sizes).ok()) {
+        // Only how the drawing looks: not worth a message.
+        let _ = write(&path, &text);
+    }
+}
+
 /// The screen colors the user chose (`colori.json`), given back to a driver
 /// that forgets them at a restart.
 fn colors_path() -> Option<PathBuf> {
@@ -826,10 +847,10 @@ pub fn colors() -> SavedColors {
 }
 
 /// Notes them as in use in this sign-in.
-pub fn edit_colors(edit: impl FnOnce(&mut Vec<Saved>)) -> Result<(), String> {
+pub fn edit_colors(edit: impl FnOnce(&mut SavedColors)) -> Result<(), String> {
     let path = colors_path().ok_or("no data folder")?;
     let mut all = colors();
-    edit(&mut all.saved);
+    edit(&mut all);
     all.signin = afla_system::session::signin_unix().unwrap_or_default();
     let text = serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
@@ -841,6 +862,28 @@ pub fn restore_colors() {
     // Noted first: a window opened meanwhile must not do it again.
     if colors().due(signin) && edit_colors(|_| ()).is_ok() {
         afla_system::graphics::start_restore();
+    }
+}
+
+/// Gives the screens back the light Windows forgot: at sign-in, and after the
+/// app changed how they are set. Off the window's thread.
+pub fn restore_lights() {
+    use afla_core::light::{Light, forgotten};
+    use afla_system::display::{curve, hdr, layout};
+    let colors = colors();
+    let screens = hdr::read();
+    for (id, device) in layout::names() {
+        let chosen = Light::saved(&colors.saved, &id);
+        // With HDR on Windows has its own.
+        if chosen == Light::default() || screens.iter().any(|one| one.id == id && one.on) {
+            continue;
+        }
+        if let Some(now) = curve::read(&device)
+            && forgotten(&now, colors.found(&id), chosen)
+            && curve::write(&device, &chosen.over(&now)).is_ok()
+        {
+            let _ = edit_colors(|all| all.set_found(&id, &now));
+        }
     }
 }
 

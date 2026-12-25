@@ -426,7 +426,7 @@ fn page_keywords(page: Page) -> &'static str {
             "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel profile inspector nvidiaprofileinspector pannello di controllo control panel nvidia app adrenalin amd software profili profiles firmware componenti components dispositivi devices"
         }
         Page::Hardware => {
-            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast rtx video super resolution vsr"
+            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast gamma brillantezza hdr streaming calibra calibrate calibrazione calibration immagine di prova test picture trascina drag disposizione arrangement rtx video super resolution vsr amd upscale"
         }
         Page::Backup => {
             "backup ripristina restore esporta export importa import salva save punto di ripristino restore point system restore copia dei driver copy drivers torna indietro undo annulla modifiche changes"

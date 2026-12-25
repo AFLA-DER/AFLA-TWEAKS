@@ -1134,6 +1134,27 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// Something to know before going on, inside a panel: a sign and a sentence.
+pub fn attention(text: impl Into<SharedString>, p: &Palette) -> Div {
+    h_flex()
+        .gap_3()
+        .items_start()
+        .px_3()
+        .py_2()
+        .rounded(px(R_CONTROL))
+        .bg(p.danger.opacity(0.08))
+        .border_1()
+        .border_color(p.danger.opacity(0.30))
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .size(size_px(16.))
+                .mt(size_px(2.))
+                .flex_shrink_0()
+                .text_color(p.danger_text),
+        )
+        .child(div().flex_1().min_w_0().text_sm().child(text.into()))
+}
+
 /// Plain explanatory text inside a panel.
 pub fn body_text(text: impl Into<SharedString>, p: &Palette) -> Div {
     div().text_sm().text_color(p.muted).child(text.into())

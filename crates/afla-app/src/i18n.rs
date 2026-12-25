@@ -1210,10 +1210,7 @@ pub struct Tr {
 
     // The Hardware page: monitors' refresh rate
     pub hw_subtitle: &'static str,
-    pub hw_refresh_title: &'static str,
-    pub hw_refresh_text: &'static str,
     pub hw_reload: &'static str,
-    pub hw_monitor: &'static str,
     pub hw_primary: &'static str,
     pub hw_rate: &'static str,
     pub hw_at_max: &'static str,
@@ -2681,11 +2678,8 @@ pub static IT: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS è ancora attivo",
     tray_hint_text: "Lo trovi nell'area di notifica, vicino all'orologio. Per chiuderlo del tutto: clic destro sull'icona, poi Esci.",
 
-    hw_subtitle: "Risoluzione, frequenza, orientamento e colori di ogni monitor.",
-    hw_refresh_title: "Risoluzione, frequenza e orientamento",
-    hw_refresh_text: "La risoluzione è quanti punti formano l'immagine: quella più alta del monitor è la più nitida. La frequenza è quante volte al secondo il monitor ridisegna l'immagine: più è alta, più il movimento è fluido, nei giochi e anche col mouse.",
+    hw_subtitle: "Disposizione, risoluzione, frequenza, colori e HDR di ogni monitor.",
     hw_reload: "Rileggi",
-    hw_monitor: "Monitor",
     hw_primary: "principale",
     hw_rate: "Frequenza",
     hw_at_max: "Al massimo: {hz} Hz",
@@ -4118,11 +4112,8 @@ pub static EN: Tr = Tr {
     tray_hint_title: "AFLA TWEAKS is still running",
     tray_hint_text: "You'll find it in the notification area, next to the clock. To close it completely, right-click its icon and choose Exit.",
 
-    hw_subtitle: "The resolution, refresh rate, orientation and colors of every monitor.",
-    hw_refresh_title: "Resolution, refresh rate and orientation",
-    hw_refresh_text: "The resolution is how many dots make up the picture: the monitor's highest is the sharpest. The rate is how many times per second the monitor redraws the picture: the higher, the smoother the motion, in games and with the mouse too.",
+    hw_subtitle: "The layout, resolution, refresh rate, colors and HDR of every monitor.",
     hw_reload: "Read again",
-    hw_monitor: "Monitor",
     hw_primary: "main",
     hw_rate: "Rate",
     hw_at_max: "At its highest: {hz} Hz",

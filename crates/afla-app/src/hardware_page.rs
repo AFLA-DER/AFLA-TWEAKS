@@ -1,12 +1,13 @@
-//! The Display page: the monitors (the user's requests), their
-//! refresh rate (10/12/2026) and resolution (11/12/2026), whether each
-//! monitor uses its highest, a way to pick another, and what to check when
-//! the highest one is missing.
+//! The Display page: the monitors (the user's requests), where they are and how
+//! they are turned, their refresh rate (10/12/2026) and resolution (11/12/2026),
+//! their colors and HDR (25/12/2026), and what to check when the highest
+//! resolution or rate is missing.
 
 use std::time::{Duration, Instant};
 
 use afla_core::log::LogTag;
-use afla_system::display::layout::{self, Spot};
+use afla_core::screens::Placed;
+use afla_system::display::layout::{self, INCHES, Spot};
 use afla_system::display::{self, Monitor, RateError, Switched};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -15,16 +16,20 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
+use crate::i18n::graphics as text;
+use crate::motion::reveal;
 use crate::pages::Page;
-use crate::personalize_page::screens;
+use crate::personalize_page::screens::{self, Spotted};
 use crate::settings_store::{self, notice};
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, PAGE_MAX_WIDTH, Tone, Ui, badge, body_text, button, card, icon_badge,
-    notice_banner, page, page_header, section_title, segmented, size_px,
+    ButtonKind, MONO, PAGE_MAX_WIDTH, R_TILE, Tone, Ui, attention, badge, body_text, button, card,
+    fitting_grid, icon_badge, icon_button, notice_banner, page, page_header, section_title,
+    segmented, size_px, small_button,
 };
 
 pub mod colors;
+pub mod picture;
 
 /// How long a new rate or resolution waits to be kept before the one before
 /// it comes back, as in Windows' own display settings: a monitor that goes
@@ -38,7 +43,11 @@ pub struct HardwareState {
     pub adapters: Vec<String>,
     /// Where each screen is and how it is turned.
     pub spots: Vec<Spot>,
+    /// The diagonals corrected by hand (`settings_store::screen_sizes`).
+    sizes: std::collections::BTreeMap<String, u16>,
     pub colors: colors::Colors,
+    /// The window with the picture to set the colors by.
+    picture: Option<AnyWindowHandle>,
     /// The monitor shown, by its Windows name.
     pub chosen: Option<String>,
     /// A change is being made.
@@ -131,6 +140,7 @@ impl HardwareState {
         self.monitors = display::monitors();
         self.adapters = display::adapters();
         self.spots = layout::spots().unwrap_or_default();
+        self.sizes = settings_store::screen_sizes();
         if !self
             .monitors
             .iter()
@@ -138,6 +148,14 @@ impl HardwareState {
         {
             self.chosen = self.monitors.first().map(|monitor| monitor.device.clone());
         }
+    }
+
+    /// How big a screen is, in tenths of an inch: as corrected, or as it says.
+    pub fn inches(&self, spot: &Spot) -> Option<u16> {
+        let corrected = self.sizes.get(&spot.now.id).copied();
+        corrected
+            .filter(|inches| INCHES.contains(inches))
+            .or(spot.inches)
     }
 
     fn chosen(&self) -> Option<&Monitor> {
@@ -166,6 +184,8 @@ impl AflaApp {
         {
             return;
         }
+        // An arrangement drawn and not applied has the old size.
+        self.look.arranging.forget();
         self.apply_change(
             monitor.device.clone(),
             monitor.name.clone(),
@@ -295,7 +315,9 @@ impl AflaApp {
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.hardware.busy = false;
+                app.look.arranging.glide();
                 app.hardware.refresh();
+                colors::after_switch(cx);
                 let tr = crate::i18n::tr(cx);
                 let what = match target {
                     Target::Rate(_) => What::Rate,
@@ -448,188 +470,375 @@ pub fn render(
 ) -> AnyElement {
     if !app.hardware.colors.asked {
         app.hardware.colors.asked = true;
+        screens::dev_draft(app);
         colors::read(cx);
     }
     let p = ui.p;
+    // Its place in the drawing; none when Windows gives no place to it.
+    let number = {
+        let state = &app.hardware;
+        (state.spots.iter()).position(|spot| Some(&spot.device) == state.chosen.as_ref())
+    };
+    if let Some(number) = number {
+        screens::choose(app, number);
+    }
     let state = &app.hardware;
     let info = Page::Hardware.info(s.language, s.mode);
-
-    let mut refresh = card(&p).gap_4().child(
-        h_flex()
-            .gap_3()
-            .items_center()
-            .child(icon_badge(IconName::Monitor, p.accent, 40., &p))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(section_title(tr.hw_refresh_title))
-                    .child(body_text(tr.hw_refresh_text, &p)),
-            )
-            .child(button(
-                "hw-reload",
-                tr.hw_reload,
-                Some(IconName::RefreshCw),
-                ButtonKind::Secondary,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.hardware.refresh();
-                    colors::read(cx);
-                    cx.notify();
-                }),
-                ui,
-                cx,
-            )),
-    );
-
-    // More than one monitor: which one the rest of the card is about.
-    if state.monitors.len() > 1 {
-        let options = state
-            .monitors
-            .iter()
-            .map(|monitor| {
-                let label = if monitor.primary {
-                    format!("{} ({})", monitor.name, tr.hw_primary)
-                } else {
-                    monitor.name.clone()
-                };
-                (index_of(&state.monitors, &monitor.device), label.into())
-            })
-            .collect();
-        let chosen = state
-            .chosen
-            .as_ref()
-            .map(|device| index_of(&state.monitors, device))
-            .unwrap_or(0);
-        let this = cx.entity().downgrade();
-        let devices: Vec<String> = state.monitors.iter().map(|m| m.device.clone()).collect();
-        refresh = refresh.child(v_flex().gap_2().child(label(tr.hw_monitor, &p)).child(
-            h_flex().child(segmented(
-                "hw-monitor",
-                options,
-                chosen,
-                ui,
-                cx,
-                move |index: usize, cx| {
-                    let device = devices.get(index).cloned();
-                    let _ = this.update(cx, |app, cx| {
-                        app.hardware.chosen = device;
-                        cx.notify();
-                    });
-                },
-            )),
+    let header = h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_center()
+        .child(
+            page_header(info.title, tr.hw_subtitle, &p)
+                .flex_1()
+                .min_w(size_px(320.)),
+        )
+        .child(button(
+            "hw-reload",
+            tr.hw_reload,
+            Some(IconName::RefreshCw),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.hardware.refresh();
+                colors::read(cx);
+                cx.notify();
+            }),
+            ui,
+            cx,
         ));
-    }
-
+    let mut blocks = vec![header.into_any_element()];
     match state.chosen() {
-        None => refresh = refresh.child(body_text(tr.hw_no_monitors, &p)),
+        None => {
+            let none = card(&p).child(body_text(tr.hw_no_monitors, &p));
+            blocks.push(none.into_any_element());
+        }
         Some(monitor) => {
-            refresh = refresh.child(monitor_block(monitor, state, ui, tr, cx));
-            refresh = refresh.children(turn_block(app, monitor, ui, tr.at(), cx));
+            let at = tr.at();
+            blocks.push(screens_card(app, monitor, number, ui, tr, cx).into_any_element());
+            let colors = colors::colors_card(app, monitor, number, ui, at, cx);
+            blocks.push(colors.into_any_element());
+            let hdr = colors::hdr_card(app, monitor, number, ui, at, cx);
+            blocks.extend(hdr.map(|hdr| reveal(hdr, "hw-hdr", ui.m)));
         }
     }
-    refresh = refresh.child(notice_banner(notice(cx), &p));
-
-    // The two things to check when the highest rate is missing.
-    let missing = hint(
-        IconName::MonitorCog,
-        tr.hw_missing_title,
-        tr.hw_missing_text.to_string(),
-        &p,
-    );
-    let mut cable_text = tr.hw_cable_text.to_string();
-    if let Some(monitor) = state.chosen()
-        && display::maybe_on_motherboard(monitor, &state.adapters)
-    {
-        let other = state
-            .adapters
-            .iter()
-            .find(|adapter| **adapter != monitor.adapter)
-            .cloned()
-            .unwrap_or_default();
-        cable_text = format!(
-            "{}\n{cable_text}",
-            tr.hw_cable_warning
-                .replace("{name}", &monitor.name)
-                .replace("{adapter}", &monitor.adapter)
-                .replace("{other}", &other)
-        );
-    }
-    let cable = hint(IconName::Cable, tr.hw_cable_title, cable_text, &p);
-
-    let colors = state
-        .chosen()
-        .map(|monitor| colors::colors_card(app, monitor, ui, tr.at(), cx).into_any_element());
-    let video = colors::video_card(app, ui, tr.at(), cx).map(IntoElement::into_any_element);
-    let blocks = [
-        page_header(info.title, tr.hw_subtitle, &p).into_any_element(),
-        refresh.into_any_element(),
-    ]
-    .into_iter()
-    .chain(colors)
-    .chain(video)
-    .chain([missing.into_any_element(), cable.into_any_element()])
-    .collect();
+    let video = colors::video_card(app, ui, tr.at(), cx);
+    blocks.extend(video.map(|video| reveal(video, "hw-videos", ui.m)));
+    blocks.push(help(ui, tr, s, cx).into_any_element());
     page("hardware", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
-fn index_of(monitors: &[Monitor], device: &str) -> usize {
-    monitors
-        .iter()
-        .position(|monitor| monitor.device == device)
-        .unwrap_or(0)
+/// How tall the drawing of the screens is.
+const MAP_HEIGHT: f32 = 290.;
+/// The room for the names of the settings: their controls start in line.
+const NAMES: f32 = 250.;
+
+/// "1 · LG ULTRAGEAR": the number a monitor has in the drawing, and its name.
+fn named(monitor: &Monitor, number: Option<usize>) -> String {
+    match number {
+        Some(number) => format!("{} · {}", number + 1, monitor.name),
+        None => monitor.name.clone(),
+    }
 }
 
-fn label(text: &'static str, p: &Palette) -> Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text)
-        .child(text)
+/// The monitors as they stand on the desk, to drag and to turn; a click picks
+/// the one the page is about.
+fn map(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let at = tr.at();
+    let state = &app.hardware;
+    let line = |said: String, color: Hsla| {
+        div()
+            .max_w_full()
+            .truncate()
+            .font_family(MONO)
+            .text_xs()
+            .text_color(color)
+            .child(said)
+    };
+    let text_size = f32::from(crate::settings_store::settings(cx).text_scale) / 100.;
+    let inside = |index: usize, screen: &Placed, wide: f32| {
+        let Some(spot) = state.spots.get(index) else {
+            return Vec::new();
+        };
+        let here = Some(&spot.device) == state.chosen.as_ref();
+        let dim = if here { p.muted } else { p.dim };
+        // The chosen one is lit from its corner, like a screen turned on.
+        let light = here.then(|| {
+            div()
+                .absolute()
+                .size_full()
+                .bg(linear_gradient(
+                    160.,
+                    linear_color_stop(p.accent.opacity(0.24), 0.),
+                    linear_color_stop(p.accent.opacity(0.), 0.75),
+                ))
+                .into_any_element()
+        });
+        let hz = (state.monitors.iter())
+            .find(|monitor| monitor.device == spot.device)
+            .map(|monitor| format!("{} Hz", monitor.current_hz));
+        let name = div()
+            .max_w_full()
+            .truncate()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if here { p.text } else { p.muted })
+            .child(spot.name.clone());
+        let measure = size_label((screen.width as u32, screen.height as u32));
+        let mut lines = vec![name, line(measure, dim)];
+        let inches = state.inches(spot).map(|inches| inches_label(inches, at));
+        let last: Vec<String> = hz.into_iter().chain(inches).collect();
+        if !last.is_empty() {
+            lines.push(line(last.join(" · "), dim));
+        }
+        // Whole lines or none: a small box has room for the number alone.
+        let wide = wide / text_size;
+        let tall = wide * screen.height as f32 / screen.width.max(1) as f32;
+        let room = match tall {
+            _ if wide < 84. => 0,
+            ..68. => 0,
+            ..90. => 1,
+            ..112. => 2,
+            _ => 3,
+        };
+        let said = v_flex()
+            .size_full()
+            .relative()
+            .items_center()
+            .justify_center()
+            .px_2()
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(size_px(34.))
+                    .line_height(size_px(40.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(if here { p.text } else { p.muted })
+                    .child(format!("{}", index + 1)),
+            )
+            .children(lines.into_iter().take(room))
+            .into_any_element();
+        light.into_iter().chain([said]).collect()
+    };
+    let drawing = screens::board(
+        app,
+        Spotted::Display,
+        (MAP_HEIGHT, false),
+        inside,
+        ui,
+        at,
+        cx,
+    );
+    // Those that show the same as another have no place of their own.
+    let hidden = state.monitors.len() != state.spots.len();
+    let picker = hidden.then(|| {
+        let this = cx.entity().downgrade();
+        let names = (state.monitors.iter().enumerate())
+            .map(|(index, monitor)| (index, monitor.name.clone().into()));
+        let chosen = (state.monitors.iter())
+            .position(|monitor| Some(&monitor.device) == state.chosen.as_ref());
+        h_flex().flex_wrap().child(segmented(
+            "hw-monitors",
+            names.collect(),
+            chosen.unwrap_or_default(),
+            ui,
+            cx,
+            move |index: usize, cx| {
+                let _ = this.update(cx, |app, cx| {
+                    let monitor = app.hardware.monitors.get(index);
+                    app.hardware.chosen = monitor.map(|monitor| monitor.device.clone());
+                    cx.notify();
+                });
+            },
+        ))
+    });
+    let said = if state.spots.len() > 1 {
+        text::PICK[at]
+    } else {
+        text::PICK_ONE[at]
+    };
+    v_flex()
+        .gap_3()
+        .child(drawing)
+        .child(div().text_xs().text_color(p.dim).child(said))
+        .children(picker)
+        .children(screens::apply_bar(app, ui, at, cx))
 }
 
-/// How many resolutions the picker offers at most (the largest ones).
-const RESOLUTION_CHOICES: usize = 5;
+/// `15,5"`: a diagonal, from tenths of an inch.
+fn inches_label(tenths: u16, at: usize) -> String {
+    let whole = tenths / 10;
+    match tenths % 10 {
+        0 => format!("{whole}\""),
+        part if at == 0 => format!("{whole},{part}\""),
+        part => format!("{whole}.{part}\""),
+    }
+}
 
-/// The chosen monitor: its card, whether it uses its largest resolution and
-/// highest rate, and the ones to pick from. While a change waits for "Keep",
-/// that is the one main action; otherwise the largest resolution comes first.
-fn monitor_block(
+/// The top of a card: its icon, its name, what it says.
+fn head(icon: IconName, title: &'static str, said: String, ui: &Ui) -> Div {
+    let p = ui.p;
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(icon_badge(icon, p.accent, 40., &p))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(size_px(240.))
+                .gap_1()
+                .child(section_title(title))
+                .child(body_text(said, &p)),
+        )
+}
+
+/// A setting: its name and what it is on the left, its control on the right,
+/// under it in a narrow window.
+fn setting(name: &'static str, note: &'static str, control: Div, p: &Palette) -> Div {
+    h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_start()
+        .pt_4()
+        .border_t_1()
+        .border_color(p.border)
+        .child(
+            v_flex()
+                .w(size_px(NAMES))
+                .gap_1()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                .child(div().text_xs().text_color(p.muted).child(note)),
+        )
+        .child(control.flex_1().min_w(size_px(300.)))
+}
+
+/// The drawing of the screens and, under it, the chosen one's settings.
+fn screens_card(
+    app: &AflaApp,
     monitor: &Monitor,
-    state: &HardwareState,
+    number: Option<usize>,
     ui: &Ui,
     tr: &'static Tr,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let waiting = state.pending.is_some();
-    let this = cx.entity().downgrade();
+    let state = &app.hardware;
+    let badge_or_number = match number {
+        Some(number) => h_flex()
+            .size(size_px(44.))
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(px(R_TILE))
+            .bg(p.accent_wash(0.14))
+            .font_family(MONO)
+            .text_size(size_px(20.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(p.accent_text)
+            .child(format!("{}", number + 1))
+            .into_any_element(),
+        None => icon_badge(IconName::Monitor, p.accent, 44., &p).into_any_element(),
+    };
+    let name = h_flex()
+        .gap_4()
+        .items_center()
+        .child(badge_or_number)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(section_title(monitor.name.clone()))
+                .child(body_text(monitor.adapter.clone(), &p)),
+        )
+        .when(monitor.primary, |name| {
+            name.child(badge(tr.hw_primary, Tone::Neutral, &p))
+        });
+    let motherboard = display::maybe_on_motherboard(monitor, &state.adapters).then(|| {
+        let other = (state.adapters.iter()).find(|adapter| **adapter != monitor.adapter);
+        attention(
+            tr.hw_cable_warning
+                .replace("{name}", &monitor.name)
+                .replace("{adapter}", &monitor.adapter)
+                .replace("{other}", other.map_or("", String::as_str)),
+            &p,
+        )
+    });
+    let waiting = state.pending.is_some() || app.look.arranging.on_trial();
+    let about = v_flex()
+        .gap_4()
+        .child(name)
+        .children(motherboard)
+        .children(mode_rows(monitor, waiting, ui, tr, cx))
+        .children(number.and_then(|number| turn_row(app, number, ui, tr.at(), cx)))
+        .children(number.and_then(|number| size_row(app, number, ui, tr.at(), cx)));
+    // Another screen's settings come in as a page does.
+    let id = ElementId::Name(format!("hw-about-{}", monitor.device).into());
+    card(&p)
+        .gap_4()
+        .child(map(app, ui, tr, cx))
+        .children(screens::pending(app, ui, tr.at(), cx))
+        .child(reveal(about, id, ui.m))
+        .when(state.busy, |card| card.child(body_text(tr.hw_setting, &p)))
+        .children(notice(cx).map(|notice| notice_banner(Some(notice), &p)))
+}
 
-    // Resolution.
+/// How many resolutions the picker offers at most (the largest ones).
+const RESOLUTION_CHOICES: usize = 5;
+
+/// The chosen monitor's resolution and rate: the ones to pick from and
+/// whether it uses the highest. While a change waits for "Keep", that is the
+/// one main action; otherwise the largest resolution comes first.
+fn mode_rows(
+    monitor: &Monitor,
+    waiting: bool,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> [Div; 2] {
+    let p = ui.p;
+    let at = tr.at();
+    let explain = settings_store::settings(cx).explain;
+    let this = cx.entity().downgrade();
+    // The choices, then "at its highest" or the way there.
+    let control = |picker: Div, highest: bool, said: String, action: Option<AnyElement>| {
+        v_flex()
+            .gap_2()
+            .child(h_flex().flex_wrap().child(picker))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .text_sm()
+                            .when(highest, |said| {
+                                said.child(
+                                    Icon::new(IconName::CircleCheck)
+                                        .size(size_px(15.))
+                                        .text_color(p.green_text),
+                                )
+                            })
+                            .text_color(if highest { p.muted } else { p.text })
+                            .child(said),
+                    )
+                    .children(action),
+            )
+    };
+
     let current = (monitor.width, monitor.height);
     let biggest = monitor.max_resolution();
-    let res_status = if monitor.at_max_resolution() {
-        badge(
-            tr.hw_res_at_max.replace("{value}", &size_label(current)),
-            Tone::Success,
-            &p,
-        )
-    } else {
-        badge(
-            tr.hw_res_below_max
-                .replace("{current}", &size_label(current))
-                .replace("{max}", &size_label(biggest)),
-            Tone::Accent,
-            &p,
-        )
-    };
+    let sharpest = monitor.at_max_resolution();
     let options = monitor
         .resolution_choices(RESOLUTION_CHOICES)
         .into_iter()
         .map(|size| (size, size_label(size).into()))
         .collect();
     let target = monitor.clone();
-    let res_picker = segmented("hw-resolution", options, current, ui, cx, {
+    let picker = segmented("hw-resolution", options, current, ui, cx, {
         let this = this.clone();
         move |(width, height): (u32, u32), cx| {
             let monitor = target.clone();
@@ -638,10 +847,16 @@ fn monitor_block(
             });
         }
     });
-    let res_below = !monitor.at_max_resolution();
+    let said = if sharpest {
+        tr.hw_res_at_max.replace("{value}", &size_label(current))
+    } else {
+        tr.hw_res_below_max
+            .replace("{current}", &size_label(current))
+            .replace("{max}", &size_label(biggest))
+    };
     let target = monitor.clone();
-    let res_button = (res_below && !waiting).then(|| {
-        button(
+    let action = (!sharpest && !waiting).then(|| {
+        small_button(
             "hw-use-max-resolution",
             tr.hw_use_value.replace("{value}", &size_label(biggest)),
             Some(IconName::Maximize),
@@ -653,31 +868,20 @@ fn monitor_block(
             cx,
         )
     });
+    let resolution = setting(
+        tr.hw_resolution,
+        explain.pick(text::SIZE_NOTE[at]),
+        control(picker, sharpest, said, action),
+        &p,
+    );
 
-    // Rate.
-    let rate_status = if monitor.at_max() {
-        badge(
-            tr.hw_at_max
-                .replace("{hz}", &monitor.current_hz.to_string()),
-            Tone::Success,
-            &p,
-        )
-    } else {
-        badge(
-            tr.hw_below_max
-                .replace("{current}", &monitor.current_hz.to_string())
-                .replace("{max}", &monitor.max_hz().to_string()),
-            Tone::Accent,
-            &p,
-        )
-    };
     let options = monitor
         .rates
         .iter()
         .map(|hz| (*hz, format!("{hz} Hz").into()))
         .collect();
     let target = monitor.clone();
-    let rate_picker = segmented(
+    let picker = segmented(
         "hw-rate",
         options,
         monitor.current_hz,
@@ -691,17 +895,25 @@ fn monitor_block(
         },
     );
     let max = monitor.max_hz();
+    let said = if monitor.at_max() {
+        tr.hw_at_max
+            .replace("{hz}", &monitor.current_hz.to_string())
+    } else {
+        tr.hw_below_max
+            .replace("{current}", &monitor.current_hz.to_string())
+            .replace("{max}", &max.to_string())
+    };
     let target = monitor.clone();
-    let rate_button = (!monitor.at_max() && !waiting).then(|| {
-        button(
+    let action = (!monitor.at_max() && !waiting).then(|| {
+        small_button(
             "hw-use-max",
             tr.hw_use_max.replace("{hz}", &max.to_string()),
             Some(IconName::Gauge),
             // One main action: the resolution first, it changes the rates.
-            if res_below {
-                ButtonKind::Secondary
-            } else {
+            if sharpest {
                 ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
             },
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.change_monitor(&target, Target::Rate(max), cx);
@@ -710,89 +922,121 @@ fn monitor_block(
             cx,
         )
     });
-
-    let section = |title: &'static str, status: Div, picker: Div, action: Option<AnyElement>| {
-        v_flex()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .flex_wrap()
-                    .child(label(title, &p))
-                    .child(status),
-            )
-            .child(h_flex().flex_wrap().child(picker))
-            .when_some(action, |section, action| {
-                section.child(h_flex().child(action))
-            })
-    };
-    v_flex()
-        .gap_4()
-        .child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(monitor.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(p.muted)
-                        .child(monitor.adapter.clone()),
-                ),
-        )
-        .child(section(
-            tr.hw_resolution,
-            res_status,
-            res_picker,
-            res_button.map(IntoElement::into_any_element),
-        ))
-        .child(section(
-            tr.hw_rate,
-            rate_status,
-            rate_picker,
-            rate_button.map(IntoElement::into_any_element),
-        ))
-        .when(state.busy, |block| {
-            block.child(body_text(tr.hw_setting, &p))
-        })
+    let rate = setting(
+        tr.hw_rate,
+        explain.pick(text::RATE_NOTE[at]),
+        control(picker, monitor.at_max(), said, action),
+        &p,
+    );
+    [resolution, rate]
 }
 
-/// How the chosen monitor is turned; the question after a turn takes its place.
-/// Nothing for a screen that shows the same as another.
-fn turn_block(
+/// How the chosen monitor is turned in the drawing, as its arrow does. Nothing
+/// while a change waits for its answer.
+fn turn_row(
     app: &AflaApp,
-    monitor: &Monitor,
+    number: usize,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
-    if let Some(question) = screens::pending(app, ui, at, cx) {
-        return Some(question);
+    if app.look.arranging.on_trial() || app.hardware.on_trial() {
+        return None;
     }
-    let spots = &app.hardware.spots;
-    let spot = spots.iter().find(|spot| spot.device == monitor.device)?;
-    let id = spot.now.id.clone();
     let this = cx.entity().downgrade();
     let picker = segmented(
         "hw-turn",
         screens::turns(at),
-        spot.now.turn,
+        screens::turn_of(app, number)?,
         ui,
         cx,
         move |turn, cx| {
-            let _ = this.update(cx, |app, cx| screens::turn(app, &id, turn, cx));
+            let _ = this.update(cx, |app, cx| screens::turn(app, number, turn, cx));
         },
     );
-    Some(
-        v_flex()
-            .gap_2()
-            .child(label(crate::i18n::personalize::SCREEN_TURN[at], &ui.p))
-            .child(h_flex().flex_wrap().child(picker)),
-    )
+    Some(setting(
+        crate::i18n::personalize::SCREEN_TURN[at],
+        text::TURN_NOTE[at],
+        h_flex().flex_wrap().child(picker),
+        &ui.p,
+    ))
+}
+
+/// How big the chosen screen is, for the drawing alone: to correct when the
+/// monitor says it wrong. Of no use with one screen.
+fn size_row(
+    app: &AflaApp,
+    number: usize,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
+    let p = ui.p;
+    let state = &app.hardware;
+    let spot = (state.spots.get(number)).filter(|_| state.spots.len() > 1)?;
+    let now = state.inches(spot);
+    let mut set = |key, icon, name, to: Option<u16>| {
+        let id = spot.now.id.clone();
+        icon_button(
+            key,
+            icon,
+            name,
+            30.,
+            p.surface,
+            Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.look.arranging.glide();
+                let sizes = &mut this.hardware.sizes;
+                match to {
+                    Some(to) => sizes.insert(id.clone(), to),
+                    None => sizes.remove(&id),
+                };
+                settings_store::save_screen_sizes(sizes);
+                cx.notify();
+            }))),
+            ui,
+            cx,
+        )
+    };
+    // By half an inch, from one that is common when there is none.
+    let from = now.unwrap_or(235);
+    let less = (from.div_ceil(5) * 5 - 5).max(*INCHES.start());
+    let more = (from / 5 * 5 + 5).min(*INCHES.end());
+    let control = h_flex()
+        .gap_2()
+        .items_center()
+        .child(set(
+            "hw-size-less",
+            IconName::Minus,
+            text::INCHES_LESS[at],
+            Some(less),
+        ))
+        .child(
+            h_flex()
+                .min_w(size_px(64.))
+                .justify_center()
+                .font_family(MONO)
+                .child(now.map_or("?".to_string(), |now| inches_label(now, at))),
+        )
+        .child(set(
+            "hw-size-more",
+            IconName::Plus,
+            text::INCHES_MORE[at],
+            Some(more),
+        ))
+        .children(state.sizes.contains_key(&spot.now.id).then(|| {
+            set(
+                "hw-size-read",
+                IconName::RotateCcw,
+                text::INCHES_READ[at],
+                None,
+            )
+        }));
+    Some(setting(
+        text::INCHES[at],
+        text::INCHES_NOTE[at],
+        control,
+        &p,
+    ))
 }
 
 impl AflaApp {
@@ -910,24 +1154,43 @@ fn keep_box(
         })
 }
 
-/// A card with advice: an icon, a title and its text, one paragraph a line.
-fn hint(icon: IconName, title: &'static str, text: String, p: &Palette) -> Div {
-    let mut lines = v_flex().gap_1();
-    for line in text.lines() {
-        lines = lines.child(body_text(line.to_string(), p));
-    }
-    card(p).child(
+/// What to check when the highest resolution or rate is missing, and where
+/// the cable goes.
+fn help(
+    ui: &Ui,
+    tr: &'static Tr,
+    s: afla_core::settings::Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let hint = |icon: IconName, title: &'static str, text: &'static str| {
         h_flex()
             .gap_3()
             .items_start()
-            .child(icon_badge(icon, p.accent, 36., p))
+            .child(
+                Icon::new(icon)
+                    .size(size_px(18.))
+                    .mt(size_px(2.))
+                    .flex_shrink_0()
+                    .text_color(p.accent),
+            )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
-                    .child(section_title(title))
-                    .child(lines),
-            ),
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .children(text.lines().map(|line| body_text(line, &p))),
+            )
+    };
+    card(&p).child(section_title(text::HELP[tr.at()])).child(
+        fitting_grid("hw-help", 2, 340. * s.text_factor(), cx)
+            .gap_6()
+            .child(hint(
+                IconName::MonitorCog,
+                tr.hw_missing_title,
+                tr.hw_missing_text,
+            ))
+            .child(hint(IconName::Cable, tr.hw_cable_title, tr.hw_cable_text)),
     )
 }

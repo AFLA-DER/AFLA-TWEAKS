@@ -28,7 +28,7 @@ use gpui_kit::*;
 
 mod preview;
 pub(crate) mod screens;
-mod window;
+pub(crate) mod window;
 
 pub use window::{large, open as open_window};
 

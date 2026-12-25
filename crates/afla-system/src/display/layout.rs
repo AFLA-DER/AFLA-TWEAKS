@@ -4,6 +4,9 @@
 
 use afla_core::screens::Placed;
 
+/// The diagonals that make sense, in tenths of an inch.
+pub const INCHES: std::ops::RangeInclusive<u16> = 50..=1500;
+
 /// A screen as it is now, and what it can be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -15,6 +18,9 @@ pub struct Spot {
     pub main: bool,
     /// The sizes it offers, not turned, the largest first.
     pub sizes: Vec<(i32, i32)>,
+    /// Its diagonal in tenths of an inch, as the monitor says it. Some say it
+    /// wrong, and projectors say none.
+    pub inches: Option<u16>,
 }
 
 #[cfg(not(windows))]
@@ -43,6 +49,8 @@ pub fn put_back() -> Result<(), i32> {
 }
 
 #[cfg(windows)]
+pub(super) use imp::{Target, targets};
+#[cfg(windows)]
 pub use imp::{keep, names, place, put_back, spots};
 
 #[cfg(windows)]
@@ -52,9 +60,13 @@ mod imp {
 
     use afla_core::screens::{Placed, Turn};
     use windows::Win32::Devices::Display::*;
-    use windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+    use windows::Win32::Foundation::LUID;
+    use windows::Win32::Graphics::Gdi::{
+        CreateDCW, DISPLAYCONFIG_PATH_MODE_IDX_INVALID, DeleteDC, GetDeviceCaps, HORZSIZE, VERTSIZE,
+    };
+    use windows::core::{HSTRING, PCWSTR};
 
-    use super::Spot;
+    use super::{INCHES, Spot};
     use crate::display::{CLOSING, SWITCHING};
 
     /// Windows' whole arrangement: which screen shows what, and the modes.
@@ -241,9 +253,50 @@ mod imp {
         }
     }
 
+    /// A monitor in use, as Windows' other functions want it named.
+    pub struct Target {
+        pub id: String,
+        pub device: String,
+        pub adapter: LUID,
+        pub number: u32,
+    }
+
+    pub fn targets() -> Vec<Target> {
+        let config = Config::now();
+        let paths = config.iter().flat_map(|config| &config.paths);
+        paths
+            .filter_map(|path| {
+                Some(Target {
+                    id: target(path)?.0,
+                    device: device(path)?,
+                    adapter: path.targetInfo.adapterId,
+                    number: path.targetInfo.id,
+                })
+            })
+            .collect()
+    }
+
     /// Every monitor in use: Windows' path of it, and the short name.
     pub fn names() -> Vec<(String, String)> {
         Config::now().map_or(Vec::new(), |config| config.names())
+    }
+
+    fn inches(device: &str) -> Option<u16> {
+        let name = HSTRING::from(device);
+        // SAFETY: the name lives through the call, and what is opened is closed.
+        let (wide, high) = unsafe {
+            let screen = CreateDCW(PCWSTR(name.as_ptr()), PCWSTR(name.as_ptr()), None, None);
+            if screen.is_invalid() {
+                return None;
+            }
+            let side = |which| GetDeviceCaps(Some(screen), which);
+            let sides = (side(HORZSIZE), side(VERTSIZE));
+            let _ = DeleteDC(screen);
+            sides
+        };
+        // In millimeters.
+        let tenths = ((wide as f32).hypot(high as f32) / 2.54).round() as u16;
+        INCHES.contains(&tenths).then_some(tenths)
     }
 
     /// Every screen in use, the main one first.
@@ -279,6 +332,7 @@ mod imp {
                     sizes.push((wide, high));
                 }
                 Spot {
+                    inches: inches(&device),
                     device,
                     name: monitor.map_or(name, |monitor| monitor.name.clone()),
                     main: (now.x, now.y) == (0, 0),

@@ -271,13 +271,14 @@ pub fn windows_notice_now(cx: &mut App, title: String, text: String) {
     show_notice(icon.as_deref(), &title, &text, sound);
 }
 
-/// Writes the app's icon for Windows when it is missing, then shows the
-/// notification.
+/// Writes the app's icon for Windows when it is missing or from an older
+/// version, then shows the notification.
 pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str, sound: bool) {
+    const ICON: &[u8] = include_bytes!("../../../assets/notification-icon.png");
     if let Some(icon) = icon
-        && !icon.exists()
+        && std::fs::read(icon).ok().as_deref() != Some(ICON)
     {
-        let _ = std::fs::write(icon, include_bytes!("../../../assets/icon-256.png"));
+        let _ = std::fs::write(icon, ICON);
     }
     if let Err(error) = afla_system::toast::show(title, text, icon, sound) {
         eprintln!("Windows notification not shown: {error}");

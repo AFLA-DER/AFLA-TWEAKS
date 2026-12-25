@@ -31,12 +31,12 @@ use crate::settings_store::{Notice, animation_level, settings};
 use crate::theme::{Palette, contrast, scrollbar_thumb};
 use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
-    Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, badge, body_text, button, card, choice_card,
-    eyebrow, feature_line, flag, flash_card, floating_panel, glow, icon_badge, icon_button, id2,
-    layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with, notice_banner,
-    page, page_header, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
-    segmented_with_counts, segmented_with_flags, segmented_with_fonts, size_px, small_button,
-    star_button, text_field, text_px, usage_bar,
+    Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
+    choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, icon_badge,
+    icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with,
+    notice_banner, page, page_header, row_text, scroll_frame, scroll_strip, search_box,
+    section_title, segmented, segmented_with_counts, segmented_with_flags, segmented_with_fonts,
+    size_px, small_button, star_button, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1790,6 +1790,7 @@ fn components(
             }),
             p,
         ));
+    let careful = attention(tr.catalog_sample, p).w(size_px(520.));
     let bars = v_flex()
         .gap_3()
         .w(size_px(320.))
@@ -2114,6 +2115,7 @@ fn components(
         .child(group("layout_choice", layout))
         .child(group("badge", badges.into_any_element()))
         .child(group("notice_banner", notices.into_any_element()))
+        .child(group("attention", careful.into_any_element()))
         .child(group("usage_bar", bars.into_any_element()))
         .child(group("list_row · row_text", rows.into_any_element()))
         .child(group(

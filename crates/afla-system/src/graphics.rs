@@ -1,6 +1,6 @@
-//! The colors of each screen and NVIDIA's super resolution for videos,
-//! through the drivers' own libraries: `nvapi64.dll`, `atiadlxx.dll` and
-//! `nvcpl.dll`. No administrator.
+//! The colors of each screen and what the drivers do to videos, through their
+//! own libraries: `nvapi64.dll` and `nvcpl.dll` of NVIDIA, `atiadlxx.dll` and
+//! `amdadlx64.dll` of AMD. No administrator.
 //!
 //! NVIDIA documents neither its color functions nor `nvcpl.dll`: a driver
 //! that changes them could end the program that calls them. So the app calls
@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use afla_core::graphics::{Part, Saved, ScreenColors, forgotten};
+use afla_core::graphics::{Part, Saved, ScreenColors, Video, forgotten};
 
 use crate::cleanup::run_quietly;
 
@@ -37,14 +37,13 @@ pub fn set_color(device: &str, part: Part, value: i32) -> Result<(), String> {
     ask(&["color", device, part.name(), &value.to_string()]).map(|_| ())
 }
 
-/// NVIDIA's super resolution for videos (`VIDEO_LEVELS`); `None` without a
-/// card that has it.
-pub fn video() -> Result<Option<u32>, String> {
-    serde_json::from_str(ask(&["video"])?.trim()).map_err(|error| error.to_string())
+/// What the cards of this PC can do to videos, and how it is set.
+pub fn videos() -> Result<Vec<(Video, u32)>, String> {
+    serde_json::from_str(ask(&["videos"])?.trim()).map_err(|error| error.to_string())
 }
 
-pub fn set_video(level: u32) -> Result<(), String> {
-    ask(&["video", &level.to_string()]).map(|_| ())
+pub fn set_video(video: Video, level: u32) -> Result<(), String> {
+    ask(&["video", video.name(), &level.to_string()]).map(|_| ())
 }
 
 /// Starts the copy that gives the drivers back the colors they forgot, and
@@ -78,9 +77,11 @@ pub fn run(args: &[String], saved: &[Saved]) -> i32 {
             (Some(part), Ok(value)) => imp::set_color(device, part, value).map(|()| String::new()),
             _ => Err("unknown color".into()),
         },
-        ["video"] => Ok(serde_json::json!(imp::video()).to_string()),
-        ["video", level] => match level.parse() {
-            Ok(level) if level <= 5 => imp::set_video(level).map(|()| String::new()),
+        ["videos"] => Ok(serde_json::json!(imp::videos()).to_string()),
+        ["video", video, level] => match (Video::of(video), level.parse()) {
+            (Some(video), Ok(level)) if level <= video.highest() => {
+                imp::set_video(video, level).map(|()| String::new())
+            }
             _ => Err("unknown level".into()),
         },
         ["restore"] => forgotten(saved, &imp::colors())
@@ -113,11 +114,11 @@ mod imp {
         Err("Windows only".into())
     }
 
-    pub fn video() -> Option<u32> {
-        None
+    pub fn videos() -> Vec<(Video, u32)> {
+        Vec::new()
     }
 
-    pub fn set_video(_: u32) -> Result<(), String> {
+    pub fn set_video(_: Video, _: u32) -> Result<(), String> {
         Err("Windows only".into())
     }
 }
@@ -128,7 +129,7 @@ mod imp {
     use std::path::PathBuf;
     use std::ptr::null_mut;
 
-    use afla_core::graphics::{Level, Part, ScreenColors};
+    use afla_core::graphics::{Level, Part, ScreenColors, Video};
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -180,17 +181,43 @@ mod imp {
         Err("not offered by the driver".into())
     }
 
-    pub fn video() -> Option<u32> {
-        Panel::open()?.level()
+    pub fn videos() -> Vec<(Video, u32)> {
+        let mut found = Vec::new();
+        if let Some(panel) = Panel::open() {
+            for video in [Video::RtxSuper, Video::RtxHdr] {
+                found.extend(panel.level(video).map(|level| (video, level)));
+            }
+        }
+        if let Some(adlx) = Adlx::start() {
+            // The second is that of the cards without the first.
+            let all = [Video::AmdSuper, Video::AmdUpscale];
+            let one = |video| adlx.level(video).map(|level| (video, level));
+            found.extend(all.into_iter().find_map(one));
+        }
+        found
     }
 
-    pub fn set_video(level: u32) -> Result<(), String> {
-        let panel = Panel::open().ok_or("not offered by the driver")?;
-        panel.level().ok_or("not offered by the driver")?;
-        panel.set(level)?;
-        match panel.level() {
-            Some(now) if now == level => Ok(()),
-            now => Err(format!("{now:?}")),
+    /// Sets it and reads it again, as `set_color`.
+    pub fn set_video(video: Video, level: u32) -> Result<(), String> {
+        let none = "not offered by the driver";
+        let now = match video {
+            Video::RtxSuper | Video::RtxHdr => {
+                let panel = Panel::open().ok_or(none)?;
+                panel.level(video).ok_or(none)?;
+                panel.set(video, level)?;
+                panel.level(video)
+            }
+            Video::AmdSuper | Video::AmdUpscale => {
+                let adlx = Adlx::start().ok_or(none)?;
+                adlx.level(video).ok_or(none)?;
+                adlx.set(video, level)?;
+                adlx.level(video)
+            }
+        };
+        if now == Some(level) {
+            Ok(())
+        } else {
+            Err(format!("{now:?}"))
         }
     }
 
@@ -324,6 +351,7 @@ mod imp {
                 max: found.max,
                 default: found.default,
                 step: 1,
+                light: false,
             });
             let mut hue = Hue {
                 version: version::<Hue>(),
@@ -337,6 +365,7 @@ mod imp {
                 max: 359,
                 default: hue.default,
                 step: 1,
+                light: false,
             });
             vibrance.into_iter().chain(hue).collect()
         }
@@ -529,7 +558,7 @@ mod imp {
                 Part::Contrast => Some(2),
                 Part::Saturation => Some(4),
                 Part::Hue => Some(8),
-                Part::Vibrance => None,
+                Part::Vibrance | Part::Gamma => None,
             }
         }
 
@@ -560,6 +589,7 @@ mod imp {
                     max,
                     default,
                     step: step.max(1),
+                    light: false,
                 })
             };
             Part::ALL.into_iter().filter_map(read).collect()
@@ -589,12 +619,15 @@ mod imp {
 
     type Setting = unsafe extern "system" fn(u32, *mut u64, u32, *mut u32, u64) -> i32;
 
-    /// Of the driver's library: the level, and whether the card can.
-    const DRIVER_LEVEL: u32 = 0x308;
-    const DRIVER_CAN: u32 = 0x30C;
-    /// Of the app's: both together (20 bytes), and the level to set.
-    const APP_STATE: u32 = 0x315;
-    const APP_LEVEL: u32 = 0x317;
+    /// Of the driver's library, super resolution then HDR: the level, and
+    /// whether the card can.
+    const DRIVER_LEVEL: [u32; 2] = [0x308, 0x309];
+    const DRIVER_CAN: [u32; 2] = [0x30C, 0x30D];
+    /// HDR on, as NVIDIA's own panel writes it there.
+    const DRIVER_HDR_ON: u32 = 5;
+    /// Of the app's: both together with their size, and the level to set.
+    const APP_STATE: [(u32, u64); 2] = [(0x315, 20), (0x318, 48)];
+    const APP_LEVEL: [u32; 2] = [0x317, 0x31A];
     /// Makes the driver use what was set.
     const APPLY: u32 = 0x10000;
     /// More than any setting asked here takes.
@@ -621,7 +654,7 @@ mod imp {
                 .filter(|path| path.is_file())
                 .and_then(|path| Self::load(&path.to_string_lossy(), true))
                 // Left behind by an app uninstalled: it says it can't.
-                .filter(|panel| panel.level().is_some());
+                .filter(|panel| panel.level(Video::RtxSuper).is_some());
             // By its full path: the name alone would give the app's library again,
             // already loaded, which takes other numbers.
             let driver = crate::drivers::system32("nvcpl.dll");
@@ -669,14 +702,16 @@ mod imp {
             (code == 0).then_some(found)
         }
 
-        /// The level in use; `None` when the card has no super resolution.
-        fn level(&self) -> Option<u32> {
+        /// The level in use; `None` when the card can't.
+        fn level(&self, video: Video) -> Option<u32> {
+            let at = usize::from(video == Video::RtxHdr);
             let (can, level) = if self.app {
-                let state = self.read(APP_STATE, 20)?;
+                let (setting, bytes) = APP_STATE[at];
+                let state = self.read(setting, bytes)?;
                 (state[0] != 0, state[1])
             } else {
-                let level = self.read(DRIVER_LEVEL, 4)?[0];
-                let can = self.read(DRIVER_CAN, 4).is_some_and(|can| can[0] != 0);
+                let level = self.read(DRIVER_LEVEL[at], 4)?[0];
+                let can = (self.read(DRIVER_CAN[at], 4)).is_some_and(|can| can[0] != 0);
                 // Some drivers say no while it is off.
                 let rtx = || {
                     crate::display::adapters()
@@ -685,14 +720,24 @@ mod imp {
                 };
                 (can || level != 0 || rtx(), level)
             };
+            let level = match video {
+                Video::RtxHdr => u32::from(level != 0),
+                _ => level,
+            };
             (can && level <= 5).then_some(level)
         }
 
-        fn set(&self, level: u32) -> Result<(), String> {
-            let setting = if self.app { APP_LEVEL } else { DRIVER_LEVEL };
+        fn set(&self, video: Video, level: u32) -> Result<(), String> {
+            let hdr = video == Video::RtxHdr;
+            let settings = if self.app { APP_LEVEL } else { DRIVER_LEVEL };
+            let setting = settings[usize::from(hdr)];
             let mut target = 0;
             let mut asked = [0; ROOM];
-            asked[0] = level;
+            asked[0] = if hdr && !self.app {
+                level * DRIVER_HDR_ON
+            } else {
+                level
+            };
             // SAFETY: as in `read`.
             unsafe {
                 done(
@@ -701,6 +746,155 @@ mod imp {
                 )?;
                 done("NvCpl", (self.execute)(APPLY, std::ptr::null(), -1))
             }
+        }
+    }
+
+    /// ADLX, documented by AMD (GPUOpen, ADLX): objects whose first field is
+    /// the table of their functions, in the order of its C headers.
+    struct Adlx {
+        end: unsafe extern "C" fn() -> i32,
+        /// `IADLXMultimediaServices`.
+        services: Handle,
+        /// `IADLXGPU` of each card.
+        cards: Vec<Handle>,
+    }
+
+    type Give = unsafe extern "system" fn(Handle, *mut Handle) -> i32;
+    type Name = unsafe extern "system" fn(Handle, *const u16, *mut Handle) -> i32;
+    type Length = unsafe extern "system" fn(Handle) -> u32;
+    type At = unsafe extern "system" fn(Handle, u32, *mut Handle) -> i32;
+    type For = unsafe extern "system" fn(Handle, Handle, *mut Handle) -> i32;
+    type Tell = unsafe extern "system" fn(Handle, *mut u8) -> i32;
+    type Turn = unsafe extern "system" fn(Handle, u8) -> i32;
+
+    /// The place of a function in the table of its object.
+    mod slot {
+        pub const SYSTEM_CARDS: usize = 1;
+        /// `IADLXSystem` has no `Acquire` and `Release` before it.
+        pub const SYSTEM_QUERY: usize = 2;
+        pub const SYSTEM2_MULTIMEDIA: usize = 4;
+        pub const LIST_SIZE: usize = 3;
+        pub const LIST_AT: usize = 11;
+        pub const SERVICES_UPSCALE: usize = 4;
+        pub const SERVICES_SUPER: usize = 5;
+        pub const VIDEO_CAN: usize = 3;
+        pub const VIDEO_ON: usize = 4;
+        pub const SUPER_SET: usize = 5;
+        pub const UPSCALE_SET: usize = 7;
+    }
+
+    /// A function of an object, for `transmute`.
+    ///
+    /// # Safety
+    /// `object` is one ADLX gave, with at least `slot` + 1 functions.
+    unsafe fn of(object: Handle, slot: usize) -> *const c_void {
+        unsafe { *(*object.cast::<*const *const c_void>()).add(slot) }
+    }
+
+    /// The object a call gave, when it did.
+    fn given(call: impl FnOnce(*mut Handle) -> i32) -> Option<Handle> {
+        let mut object = null_mut();
+        (call(&mut object) == 0 && !object.is_null()).then_some(object)
+    }
+
+    impl Drop for Adlx {
+        fn drop(&mut self) {
+            // SAFETY: started in `start`; its objects are not used after.
+            unsafe { (self.end)() };
+        }
+    }
+
+    impl Adlx {
+        /// Without AMD's driver there is no such library.
+        fn start() -> Option<Self> {
+            let module = library("amdadlx64.dll")?;
+            // SAFETY: the signatures and the order of the functions are those
+            // of AMD's headers (ISystem.h, ISystem2.h, IMultiMedia.h).
+            unsafe {
+                type Plain = unsafe extern "system" fn() -> isize;
+                let version = std::mem::transmute::<Plain, unsafe extern "C" fn(*mut u64) -> i32>(
+                    function(module, "ADLXQueryFullVersion")?,
+                );
+                let start = std::mem::transmute::<
+                    Plain,
+                    unsafe extern "C" fn(u64, *mut Handle) -> i32,
+                >(function(module, "ADLXInitialize")?);
+                let end = std::mem::transmute::<Plain, unsafe extern "C" fn() -> i32>(function(
+                    module,
+                    "ADLXTerminate",
+                )?);
+                // The driver's own version, so that it never says ours is newer.
+                let mut own = 0;
+                if version(&mut own) != 0 {
+                    return None;
+                }
+                let system = given(|to| start(own, to))?;
+                let mut adlx = Self {
+                    end,
+                    services: null_mut(),
+                    cards: Vec::new(),
+                };
+                let name = HSTRING::from("IADLXSystem2");
+                let query: Name = std::mem::transmute(of(system, slot::SYSTEM_QUERY));
+                let newer = given(|to| query(system, name.as_ptr(), to))?;
+                let services: Give = std::mem::transmute(of(newer, slot::SYSTEM2_MULTIMEDIA));
+                adlx.services = given(|to| services(newer, to))?;
+                let cards: Give = std::mem::transmute(of(system, slot::SYSTEM_CARDS));
+                let list = given(|to| cards(system, to))?;
+                let size: Length = std::mem::transmute(of(list, slot::LIST_SIZE));
+                let at: At = std::mem::transmute(of(list, slot::LIST_AT));
+                adlx.cards = (0..size(list))
+                    .filter_map(|one| given(|to| at(list, one, to)))
+                    .collect();
+                Some(adlx)
+            }
+        }
+
+        /// The setting on each card that has it.
+        fn settings(&self, video: Video) -> Vec<Handle> {
+            let slot = match video {
+                Video::AmdSuper => slot::SERVICES_SUPER,
+                _ => slot::SERVICES_UPSCALE,
+            };
+            // SAFETY: as in `start`.
+            unsafe {
+                let find: For = std::mem::transmute(of(self.services, slot));
+                (self.cards.iter())
+                    .filter_map(|&card| given(|to| find(self.services, card, to)))
+                    .filter(|&setting| Self::tell(setting, slot::VIDEO_CAN) == Some(true))
+                    .collect()
+            }
+        }
+
+        fn tell(setting: Handle, slot: usize) -> Option<bool> {
+            let mut said = 0u8;
+            // SAFETY: both answers are one byte.
+            let code = unsafe {
+                let tell: Tell = std::mem::transmute(of(setting, slot));
+                tell(setting, &mut said)
+            };
+            (code == 0).then_some(said != 0)
+        }
+
+        /// 1 when it is on; `None` without a card that can.
+        fn level(&self, video: Video) -> Option<u32> {
+            let settings = self.settings(video);
+            let on = (settings.iter()).filter_map(|&one| Self::tell(one, slot::VIDEO_ON));
+            on.reduce(|one, other| one && other).map(u32::from)
+        }
+
+        fn set(&self, video: Video, level: u32) -> Result<(), String> {
+            let slot = match video {
+                Video::AmdSuper => slot::SUPER_SET,
+                _ => slot::UPSCALE_SET,
+            };
+            self.settings(video).into_iter().try_for_each(|setting| {
+                // SAFETY: as in `start`; the answer asked is one byte.
+                done("ADLX", unsafe {
+                    let turn: Turn = std::mem::transmute(of(setting, slot));
+                    turn(setting, level as u8)
+                })
+            })
         }
     }
 
@@ -713,7 +907,7 @@ mod imp {
         #[ignore = "asks the drivers of this PC"]
         fn what_the_drivers_offer() {
             println!("{:#?}", colors());
-            println!("video: {:?}", video());
+            println!("videos: {:?}", videos());
         }
     }
 }

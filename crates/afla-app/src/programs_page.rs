@@ -879,9 +879,15 @@ pub(crate) fn ask_once(
     }
 }
 
+/// Opens the permission box for a click that needs it.
+pub(crate) fn ask_consent(app: &mut AflaApp, what: InternetUse, cx: &mut Context<AflaApp>) {
+    app.programs.consent_for = Some(what);
+    cx.notify();
+}
+
 /// Saves the answer. Allowed: the page loads what it needs.
 fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Context<AflaApp>) {
-    app.programs.consent_for = None;
+    let asked = app.programs.consent_for.take().is_some();
     let consent = if allow {
         Consent::Allowed
     } else {
@@ -896,7 +902,62 @@ fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Co
         want_recommended_icons(app, cx);
         want_result_icons(app, cx);
     }
+    if what == InternetUse::Drivers {
+        // Only the click that opened the box goes on.
+        crate::drivers_page::consent_answered(app, asked && allow, cx);
+    }
     cx.notify();
+}
+
+/// The same as a notice at the top of a page that does something without it.
+pub(crate) fn consent_notice(
+    what: InternetUse,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let (title, text) = consent_texts(what, tr, s, cx);
+    h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_center()
+        .p_4()
+        .rounded(px(R_TILE))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.accent.opacity(0.45))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w(size_px(300.))
+                .gap_3()
+                .items_start()
+                .child(crate::widgets::icon_badge(
+                    IconName::Globe,
+                    p.accent,
+                    36.,
+                    &p,
+                ))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_xs().text_color(p.muted).child(text)),
+                ),
+        )
+        .child(crate::widgets::button(
+            "net-allow-notice",
+            tr.net_allow,
+            Some(IconName::Check),
+            ButtonKind::Primary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| answer_consent(this, what, true, cx)),
+            ui,
+            cx,
+        ))
 }
 
 /// After "Not now": the explanation and the Allow button, in the page.

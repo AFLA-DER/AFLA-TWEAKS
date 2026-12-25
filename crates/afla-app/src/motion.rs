@@ -89,6 +89,9 @@ pub const OPT_LEVEL_MS: f32 = 200.;
 pub const OPT_LEVEL_STAGGER_MS: f32 = 70.;
 pub const OPT_SWEEP_MS: f32 = 520.;
 pub const OPT_SWEEP_STEP_MS: f32 = 110.;
+/// The drawing of the screens (25/12/2026): after one is let go or turned, each
+/// goes to its new place. Full only: with the others they are there at once.
+pub const SCREENS_GLIDE_MS: f32 = 240.;
 
 impl Motion {
     /// A (Full, Minimal) duration pair at the current level and speed.

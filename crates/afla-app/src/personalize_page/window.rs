@@ -37,12 +37,15 @@ fn factor(tab: LookTab, (wide, high): (f32, f32)) -> f32 {
 }
 
 /// Its place and size, kept for the next time.
-fn saved_path() -> Option<std::path::PathBuf> {
-    crate::settings_store::data_dir().map(|dir| dir.join("preview-window.json"))
+const PLACE: &str = "preview-window.json";
+
+fn saved_path(name: &str) -> Option<std::path::PathBuf> {
+    crate::settings_store::data_dir().map(|dir| dir.join(name))
 }
 
-fn saved(cx: &App) -> Option<Bounds<Pixels>> {
-    let text = crate::settings_store::read(saved_path())?;
+/// Where a window with a file of its own was, if that is still on a screen.
+pub(crate) fn saved(name: &str, cx: &App) -> Option<Bounds<Pixels>> {
+    let text = crate::settings_store::read(saved_path(name))?;
     let state = WindowState::from_json_any_size(&text)?;
     let screens: Vec<_> = cx
         .displays()
@@ -66,7 +69,7 @@ fn saved(cx: &App) -> Option<Bounds<Pixels>> {
     })
 }
 
-fn save(window: &Window) {
+pub(crate) fn save(name: &str, window: &Window) {
     let bounds = window.window_bounds().get_bounds();
     let state = WindowState {
         x: f32::from(bounds.origin.x),
@@ -75,7 +78,7 @@ fn save(window: &Window) {
         height: f32::from(bounds.size.height),
         maximized: false,
     };
-    if let Some(path) = saved_path() {
+    if let Some(path) = saved_path(name) {
         // Only where it opens next time: not worth a message.
         let _ = crate::settings_store::write(&path, &state.to_json());
     }
@@ -98,7 +101,7 @@ pub fn open(app: &mut AflaApp, window: &Window, cx: &mut Context<AflaApp>) {
         return;
     }
     let at = crate::i18n::at(cx);
-    let saved = saved(cx);
+    let saved = saved(PLACE, cx);
     // Its own screen when it had one, else the app's.
     let screen = match saved {
         Some(bounds) => cx
@@ -126,7 +129,7 @@ pub fn open(app: &mut AflaApp, window: &Window, cx: &mut Context<AflaApp>) {
         let shown = me.clone();
         let opened = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_window_should_close(cx, |window, _| {
-                save(window);
+                save(PLACE, window);
                 true
             });
             cx.new(|cx| PreviewWindow {
@@ -155,7 +158,7 @@ fn put_back(app: &AflaApp, cx: &mut Context<AflaApp>) {
     // After this turn: the click can come from that very window.
     cx.defer(move |cx| {
         let _ = open.update(cx, |_, window, _| {
-            save(window);
+            save(PLACE, window);
             window.remove_window();
         });
     });

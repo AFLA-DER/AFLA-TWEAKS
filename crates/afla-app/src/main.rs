@@ -839,6 +839,9 @@ fn main() {
         .iter()
         .position(|arg| arg == afla_system::graphics::ARG)
     {
+        if all_args.get(at + 1).is_some_and(|what| what == "restore") {
+            settings_store::restore_lights();
+        }
         let saved = settings_store::colors().saved;
         std::process::exit(afla_system::graphics::run(&all_args[at + 1..], &saved));
     }

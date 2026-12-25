@@ -61,6 +61,7 @@ pub const SCREENS_TEXT: Both = [
     "Drag a screen to move it beside another. The red corner changes the resolution. Windows changes only when you press Apply.",
 ];
 pub const SCREEN_SIZE: Both = ["Risoluzione", "Resolution"];
+pub const TURN_IT: Both = ["Gira lo schermo", "Turn the screen"];
 pub const SCREEN_TURN: Both = ["Orientamento", "Orientation"];
 /// In the order of `Turn::ALL`.
 pub const TURNS: [Both; 4] = [

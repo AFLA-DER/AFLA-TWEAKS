@@ -61,6 +61,11 @@ pub(crate) fn system32(program: &str) -> PathBuf {
         .join(program)
 }
 
+/// Windows' own list of the devices.
+pub fn device_manager() -> PathBuf {
+    system32("devmgmt.msc")
+}
+
 /// Who signed the driver of a graphics card, from Windows' driver store.
 pub fn signer(inf: &str) -> Option<String> {
     let args = ["/enum-drivers", "/class", "Display", "/format", "xml"];
@@ -570,6 +575,7 @@ mod tests {
             println!("integrated {} key {}", card.integrated, card.key);
             println!("{:#?}", latest(card));
         }
+        println!("in trouble: {:#?}", crate::devices::troubles());
     }
 
     /// Only searches, but asks Microsoft's servers: up to a minute.

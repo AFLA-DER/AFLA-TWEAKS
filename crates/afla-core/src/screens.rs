@@ -53,6 +53,16 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// Turned as asked. Its foot stays where it was, as on a desk: upright it
+    /// gets taller, and the others stay low.
+    pub fn turned(&mut self, turn: Turn) {
+        let foot = self.bottom();
+        let panel = self.turn.size((self.width, self.height));
+        (self.width, self.height) = turn.size(panel);
+        self.turn = turn;
+        self.y = foot - self.height;
+    }
+
     fn right(&self) -> i32 {
         self.x + self.width
     }
@@ -176,6 +186,96 @@ pub fn arrange(screens: &mut [Placed], main: usize) {
     }
 }
 
+/// A panel's real sides, in tenths of a millimeter, from its diagonal in tenths
+/// of an inch and from its pixels.
+pub fn panel(inches: u16, (wide, high): (i32, i32)) -> (i32, i32) {
+    let (wide, high) = (wide.max(1) as f32, high.max(1) as f32);
+    let unit = f32::from(inches) * 25.4 / wide.hypot(high);
+    ((wide * unit).round() as i32, (high * unit).round() as i32)
+}
+
+/// Where a screen starts along the edge of another, from the start of that one,
+/// once both have other lengths. `from` and `to`: its length and the other's.
+/// What was in line stays in line: at the `pivot` before all.
+fn along(at: i32, from: (i32, i32), to: (i32, i32), pivot: fn((i32, i32)) -> i32) -> i32 {
+    let lines: [fn((i32, i32)) -> i32; 3] = [pivot, |_| 0, |(own, other)| other - own];
+    if let Some(line) = lines.into_iter().find(|line| line(from) == at) {
+        return line(to);
+    }
+    // Between the pivot and where they would stop touching.
+    let end = |(own, other): (i32, i32)| if at < pivot(from) { -own } else { other };
+    let part = (at - pivot(from)) as f32 / (end(from) - pivot(from)) as f32;
+    pivot(to) + (part * (end(to) - pivot(to)) as f32).round() as i32
+}
+
+/// The same arrangement with screens of other sizes: from the pixels Windows
+/// counts to the real sides (`panel`), and back. `sizes`: as turned. The first
+/// one ends at 0, 0.
+pub fn resized(screens: &[Placed], sizes: &[(i32, i32)]) -> Vec<Placed> {
+    let mut all: Vec<Placed> = (screens.iter().zip(sizes))
+        .map(|(screen, &(width, height))| Placed {
+            x: 0,
+            y: 0,
+            width,
+            height,
+            ..screen.clone()
+        })
+        .collect();
+    let mut done = vec![0];
+    while done.len() < all.len() {
+        let left = || (0..all.len()).filter(|one| !done.contains(one));
+        let beside = (done.iter())
+            .flat_map(|&other| left().map(move |one| (one, other)))
+            .find(|&(one, other)| screens[one].touches(&screens[other]));
+        // Windows leaves none apart; it would go on the right.
+        let Some((one, other)) = beside.or_else(|| left().next().map(|one| (one, done[0]))) else {
+            break;
+        };
+        let (was, by) = (&screens[one], &screens[other]);
+        let (now, near) = (&all[one], &all[other]);
+        let place = if was.right() == by.x || was.x == by.right() || beside.is_none() {
+            // Side by side: on the same desk.
+            let foot = |(own, other): (i32, i32)| other - own;
+            let (from, to) = ((was.height, by.height), (now.height, near.height));
+            let y = near.y + along(was.y - by.y, from, to, foot);
+            let left = was.right() == by.x;
+            (
+                if left {
+                    near.x - now.width
+                } else {
+                    near.right()
+                },
+                y,
+            )
+        } else {
+            // One over the other: around the same middle.
+            let middle = |(own, other): (i32, i32)| (other - own) / 2;
+            let (from, to) = ((was.width, by.width), (now.width, near.width));
+            let x = near.x + along(was.x - by.x, from, to, middle);
+            let over = was.bottom() == by.y;
+            (
+                x,
+                if over {
+                    near.y - now.height
+                } else {
+                    near.bottom()
+                },
+            )
+        };
+        let placed = now.at(place);
+        let others: Vec<Placed> = done.iter().map(|&one| all[one].clone()).collect();
+        let covers = others.iter().any(|other| placed.overlaps(other));
+        let place = if covers {
+            settle(&placed, &others)
+        } else {
+            place
+        };
+        all[one] = placed.at(place);
+        done.push(one);
+    }
+    all
+}
+
 /// The box that holds them all: left, top, width and height.
 pub fn around(screens: &[Placed]) -> (i32, i32, i32, i32) {
     let left = screens.iter().map(|one| one.x).min().unwrap_or(0);
@@ -282,6 +382,65 @@ mod tests {
         assert!(valid(&two), "{two:?}");
         assert_eq!(around(&two).2, 3840);
         arrange(&mut [], 0);
+    }
+
+    #[test]
+    fn a_screen_turned_upright_goes_up_and_leaves_the_others_low() {
+        for turned in [0, 1] {
+            let mut two = [screen(0, 0, 1920, 1080), screen(1920, 0, 1920, 1080)];
+            two[turned].turned(Turn::Portrait);
+            arrange(&mut two, 0);
+            assert!(valid(&two), "{two:?}");
+            assert_eq!(two[0].bottom(), two[1].bottom());
+            // And back as it was.
+            two[turned].turned(Turn::Landscape);
+            arrange(&mut two, 0);
+            assert_eq!(places(&two), [(0, 0), (1920, 0)]);
+        }
+    }
+
+    #[test]
+    fn real_sizes_keep_the_arrangement_and_go_back_to_the_same_pixels() {
+        // A laptop of 15.5" and a monitor of 24": as many pixels, other sides.
+        let (laptop, monitor) = (panel(155, (1920, 1080)), panel(240, (1920, 1080)));
+        assert!((laptop.0 - 3431).abs() <= 2 && (monitor.1 - 2989).abs() <= 2);
+        let pixels = [(1920, 1080), (1920, 1080), (2560, 1440)];
+        let real = [laptop, monitor, panel(270, (2560, 1440))];
+        let first = screen(0, 0, 1920, 1080);
+        let third = screen(-2560, -360, 2560, 1440);
+        for second in [
+            (1920, 0),
+            (1920, 7),
+            (1920, -500),
+            (0, -1080),
+            (300, 1080),
+            (-900, -1440 - 1080),
+        ] {
+            let mut screens = vec![
+                first.clone(),
+                screen(second.0, second.1, 1920, 1080),
+                third.clone(),
+            ];
+            arrange(&mut screens, 0);
+            let drawn = resized(&screens, &real);
+            assert!(valid(&drawn), "{drawn:?}");
+            let back = resized(&drawn, &pixels);
+            assert!(valid(&back), "{back:?}");
+            // Real sizes that would cover one another push one aside.
+            if second.1 == -1080 {
+                continue;
+            }
+            for (one, other) in back.iter().zip(&screens) {
+                let near = (one.x - other.x).abs() <= 2 && (one.y - other.y).abs() <= 2;
+                assert!(near, "{second:?} {screens:?} {drawn:?} {back:?}");
+            }
+        }
+        // On the same desk: feet in line.
+        let two = [first, screen(1920, 0, 1920, 1080)];
+        let drawn = resized(&two, &real[..2]);
+        assert_eq!(drawn[0].bottom(), drawn[1].bottom());
+        assert!(drawn[1].y < 0);
+        assert!(resized(&[], &[]).is_empty());
     }
 
     #[test]

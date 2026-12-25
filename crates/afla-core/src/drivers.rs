@@ -25,6 +25,8 @@ pub struct Device {
     pub key: String,
     /// An AMD graphics card inside the processor.
     pub integrated: bool,
+    /// Someone turned it off in Device Manager.
+    pub off: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +215,18 @@ pub struct Latest {
     pub size: String,
     /// NVIDIA's driver for creative programs.
     pub studio: bool,
+}
+
+/// How many bytes a size written by a maker is ("1.04 GB"), more or less.
+pub fn size_in_bytes(size: &str) -> Option<u64> {
+    let (number, unit) = size.trim().split_once(' ')?;
+    let unit = match unit.trim().to_uppercase().as_str() {
+        "GB" => 1u64 << 30,
+        "MB" => 1 << 20,
+        _ => return None,
+    };
+    let number: f64 = number.parse().ok()?;
+    (number > 0.).then_some((number * unit as f64) as u64)
 }
 
 /// The place of a PCI device, from its instance ID: the functions of one chip
@@ -646,6 +660,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].version, "26.12.1");
         assert_eq!(found[0].size, "623 MB");
+        assert_eq!(size_in_bytes(&found[0].size), Some(623 << 20));
+        assert_eq!(size_in_bytes("1.5 GB"), Some(3 << 29));
+        assert_eq!(size_in_bytes("unknown"), None);
+        assert_eq!(size_in_bytes(""), None);
         assert_eq!(
             found[0].download,
             format!("https://drivers.amd.com/drivers/{good}")

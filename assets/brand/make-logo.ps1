@@ -3,6 +3,8 @@
 #   assets/home-logo.png  wings + "A" + name + glow (1200x720), used inside the app (intro, home, welcome, settings)
 #   assets/icon-256.png   wings + "A" only, square, used by the README banner
 #   assets/icon.ico       16-256 px, the window, taskbar and file icon
+#   assets/notification-icon.png  64 px on a dark plate, for Windows' notifications: Windows turns
+#                         the colours of a transparent icon over when it finds it hard to read there
 # Needs ffmpeg on the PATH. Usage: powershell -File assets\brand\make-logo.ps1
 
 $ErrorActionPreference = "Stop"
@@ -44,4 +46,18 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 }
 foreach ($png in $pngs) { $writer.Write($png) }
 [IO.File]::WriteAllBytes((Join-Path $assetsDir "icon.ico"), $stream.ToArray())
-Write-Host "Wrote home-logo.png, icon-256.png and icon.ico"
+
+Add-Type -AssemblyName System.Drawing
+$plate = [Drawing.Bitmap]::new(64, 64)
+$canvas = [Drawing.Graphics]::FromImage($plate)
+$canvas.SmoothingMode = "AntiAlias"; $canvas.InterpolationMode = "HighQualityBicubic"; $canvas.PixelOffsetMode = "HighQuality"
+$corner = 28
+$shape = [Drawing.Drawing2D.GraphicsPath]::new()
+$shape.AddArc(0, 0, $corner, $corner, 180, 90); $shape.AddArc(64 - $corner, 0, $corner, $corner, 270, 90)
+$shape.AddArc(64 - $corner, 64 - $corner, $corner, $corner, 0, 90); $shape.AddArc(0, 64 - $corner, $corner, $corner, 90, 90)
+$shape.CloseFigure()
+$canvas.FillPath([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(17, 17, 17)), $shape)
+$emblem64 = [Drawing.Bitmap]::new([IO.MemoryStream]::new([byte[]]$pngs[$sizes.IndexOf(64)]))
+$canvas.DrawImage($emblem64, -3, -3, 70, 70)
+$plate.Save((Join-Path $assetsDir "notification-icon.png"))
+Write-Host "Wrote home-logo.png, icon-256.png, icon.ico and notification-icon.png"

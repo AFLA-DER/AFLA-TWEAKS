@@ -47,7 +47,6 @@ pub static IT_SIMPLE: Tr = Tr {
     uninstall_find_desc: "Cerca le cose lasciate dal programma e te le mostra prima di toglierle.",
     sched_limit_note: "Il limite rallenta anche gli aggiornamenti di Windows. Quando lo spegni torna tutto come prima.",
     welcome_mode_text: "Base è facile e va bene per quasi tutti. Pro mostra di più, per chi se ne intende. Puoi cambiare quando vuoi in Impostazioni › Aspetto.",
-    hw_refresh_text: "Risoluzione alta: immagini più nitide. Frequenza alta: movimenti più fluidi.",
     hw_cable_text: "Il cavo del monitor va nella scheda video: sono le prese in basso, sul retro del PC. Nelle altre prese lo schermo va più piano.",
     recovery_intro: "Se Windows non si accende, fai queste prove una alla volta, in quest'ordine:",
     ..IT
@@ -94,7 +93,6 @@ pub static IT_TECHNICAL: Tr = Tr {
     uninstall_find_desc: "Cartelle, chiavi del registro, voci Run, attività pianificate e servizi: li vedi uno per uno, con il percorso, prima che vengano tolti.",
     sched_limit_note: "Usa il cmdlet Set-DOMaxForegroundBandwidth di Ottimizzazione recapito, quindi vale anche per Windows Update e Microsoft Store. Serve l'amministratore; spegnendo l'interruttore si annulla con -Reset.",
     welcome_mode_text: "Base nasconde le voci con amministratore e quelle a rischio Medio o Alto. Pro le mostra, con PID, percorsi e codici d'errore, e tiene attivo un processo residente elevato. Si cambia quando vuoi in Impostazioni › Aspetto.",
-    hw_refresh_text: "Le modalità esposte dal driver con EnumDisplaySettingsEx. La risoluzione nativa evita il ridimensionamento; una frequenza più alta riduce l'intervallo fra due immagini (16,7 ms a 60 Hz, 6,9 ms a 144 Hz) e la latenza.",
     hw_cable_text: "Su un PC fisso l'uscita della scheda madre è pilotata dalla grafica integrata: i fotogrammi della scheda dedicata vanno copiati, con più latenza e frequenze più basse. Collega il cavo alla scheda video, in basso sul retro.",
     recovery_intro: "In ordine dal meno al più invasivo. I primi passi usano WinRE e non toccano i file; il kit d'emergenza contiene ripristina.cmd, che riscrive i valori originali.",
     ..IT
@@ -142,7 +140,6 @@ pub static EN_SIMPLE: Tr = Tr {
     uninstall_find_desc: "Looks for things the program left and shows them to you before removing them.",
     sched_limit_note: "The limit slows down Windows updates too. When you turn it off, everything goes back as before.",
     welcome_mode_text: "Base is easy and right for almost everyone. Pro shows more, for people who know PCs. You can change it any time in Settings › Appearance.",
-    hw_refresh_text: "High resolution: sharper pictures. High refresh rate: smoother movement.",
     hw_cable_text: "The monitor's cable goes into the graphics card: the sockets low on the back of the PC. In the other sockets the screen is slower.",
     recovery_intro: "If Windows won't start, try these things one at a time, in this order:",
     ..EN
@@ -189,7 +186,6 @@ pub static EN_TECHNICAL: Tr = Tr {
     uninstall_find_desc: "Folders, registry keys, Run entries, scheduled tasks and services: you see each one, with its path, before it is removed.",
     sched_limit_note: "Uses Delivery Optimization's Set-DOMaxForegroundBandwidth cmdlet, so it also applies to Windows Update and the Microsoft Store. It needs the administrator; turning the switch off undoes it with -Reset.",
     welcome_mode_text: "Base hides administrator items and Medium or High risk ones. Pro shows them, with PIDs, paths and error codes, and keeps an elevated resident process running. You can change it any time in Settings › Appearance.",
-    hw_refresh_text: "The modes the driver exposes through EnumDisplaySettingsEx. The native resolution avoids scaling; a higher refresh rate shortens the time between two pictures (16.7 ms at 60 Hz, 6.9 ms at 144 Hz) and the latency.",
     hw_cable_text: "On a desktop PC the motherboard's output is driven by the integrated graphics: the dedicated card's frames must be copied, with more latency and lower refresh rates. Plug the cable into the graphics card, low on the back.",
     recovery_intro: "From the least to the most invasive. The first steps use WinRE and don't touch your files; the emergency kit holds ripristina.cmd, which writes the original values back.",
     ..EN
@@ -222,7 +218,7 @@ mod tests {
             cleanup_shaders_desc cleanup_update_desc cleanup_delivery_desc cleanup_dns_desc
             update_daily_desc update_launch_desc update_manual_desc update_search_desc
             close_action_desc programs_system_tip leftovers_text uninstall_find_desc
-            sched_limit_note welcome_mode_text hw_refresh_text hw_cable_text recovery_intro
+            sched_limit_note welcome_mode_text hw_cable_text recovery_intro
         );
         for (name, simple, normal, technical) in languages.into_iter().flatten() {
             assert!(

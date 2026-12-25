@@ -1,10 +1,10 @@
-//! What the graphics card's driver lets the app set for each screen (Display
-//! page): its colors, and NVIDIA's super resolution for videos.
+//! What the graphics card's driver lets the app set (Display page): the colors
+//! of each screen, and what it does to videos.
 
 use serde::{Deserialize, Serialize};
 
-/// A color setting of a driver. NVIDIA has the first two; AMD all but the
-/// vibrance.
+/// A color setting. NVIDIA's driver has the first two; AMD's all but the
+/// vibrance and the gamma. The others go through Windows (`crate::light`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
@@ -13,15 +13,17 @@ pub enum Part {
     Saturation,
     Brightness,
     Contrast,
+    Gamma,
 }
 
 impl Part {
-    pub const ALL: [Part; 5] = [
+    pub const ALL: [Part; 6] = [
         Part::Vibrance,
         Part::Hue,
         Part::Saturation,
         Part::Brightness,
         Part::Contrast,
+        Part::Gamma,
     ];
 
     pub fn name(self) -> &'static str {
@@ -31,6 +33,7 @@ impl Part {
             Part::Saturation => "saturation",
             Part::Brightness => "brightness",
             Part::Contrast => "contrast",
+            Part::Gamma => "gamma",
         }
     }
 
@@ -39,7 +42,7 @@ impl Part {
     }
 }
 
-/// A color setting as the driver has it now.
+/// A color setting as it is now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Level {
     pub part: Part,
@@ -48,9 +51,12 @@ pub struct Level {
     pub max: i32,
     pub default: i32,
     pub step: i32,
+    /// Through Windows' curve (`crate::light`), not the driver.
+    #[serde(default)]
+    pub light: bool,
 }
 
-/// What the driver offers for one screen; no levels: its driver has none.
+/// What there is to set for one screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenColors {
     /// Windows' own path of the monitor.
@@ -66,6 +72,17 @@ pub struct Saved {
     pub id: String,
     pub part: Part,
     pub value: i32,
+    /// As in `Level`.
+    #[serde(default)]
+    pub light: bool,
+}
+
+/// The curve a screen had before the light the user chose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub id: String,
+    /// As `crate::light::to_text` writes it.
+    pub curve: String,
 }
 
 /// `colori.json`.
@@ -73,6 +90,7 @@ pub struct Saved {
 #[serde(default)]
 pub struct SavedColors {
     pub saved: Vec<Saved>,
+    pub found: Vec<Found>,
     /// The sign-in (Unix seconds) they were last given back in, or chosen in.
     pub signin: u64,
 }
@@ -82,6 +100,20 @@ impl SavedColors {
     /// a color put back to the driver's own elsewhere stays there.
     pub fn due(&self, signin: u64) -> bool {
         !self.saved.is_empty() && self.signin != signin
+    }
+
+    /// The curve a screen had before the light the user chose.
+    pub fn found(&self, id: &str) -> Option<Vec<u16>> {
+        let found = self.found.iter().find(|one| one.id == id)?;
+        crate::light::from_text(&found.curve)
+    }
+
+    pub fn set_found(&mut self, id: &str, curve: &[u16]) {
+        self.found.retain(|one| one.id != id);
+        self.found.push(Found {
+            id: id.to_string(),
+            curve: crate::light::to_text(curve),
+        });
     }
 }
 
@@ -93,6 +125,7 @@ pub fn note(saved: &mut Vec<Saved>, id: &str, level: &Level, value: i32) {
             id: id.to_string(),
             part: level.part,
             value,
+            light: level.light,
         });
     }
 }
@@ -102,6 +135,7 @@ pub fn note(saved: &mut Vec<Saved>, id: &str, level: &Level, value: i32) {
 pub fn forgotten(saved: &[Saved], screens: &[ScreenColors]) -> Vec<(String, Part, i32)> {
     saved
         .iter()
+        .filter(|one| !one.light)
         .filter_map(|one| {
             let screen = screens.iter().find(|screen| screen.id == one.id)?;
             let level = screen.levels.iter().find(|level| level.part == one.part)?;
@@ -109,6 +143,46 @@ pub fn forgotten(saved: &[Saved], screens: &[ScreenColors]) -> Vec<(String, Part
                 .then(|| (screen.device.clone(), one.part, one.value))
         })
         .collect()
+}
+
+/// What a driver does to the videos of the browser and of the players.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Video {
+    /// NVIDIA's super resolution: `VIDEO_LEVELS`. The others are on or off.
+    RtxSuper,
+    /// NVIDIA's HDR out of videos without it.
+    RtxHdr,
+    /// AMD's super resolution.
+    AmdSuper,
+    /// AMD's upscaling, on the cards without the one above.
+    AmdUpscale,
+}
+
+impl Video {
+    pub const ALL: [Video; 4] = [
+        Video::RtxSuper,
+        Video::RtxHdr,
+        Video::AmdSuper,
+        Video::AmdUpscale,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Video::RtxSuper => "video",
+            Video::RtxHdr => "rtx-hdr",
+            Video::AmdSuper => "amd-super",
+            Video::AmdUpscale => "amd-upscale",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|video| video.name() == name)
+    }
+
+    pub fn highest(self) -> u32 {
+        if self == Video::RtxSuper { 5 } else { 1 }
+    }
 }
 
 /// NVIDIA's super resolution for videos: 0 off, 1 to 4 its quality, 5 chosen
@@ -127,6 +201,7 @@ mod tests {
             max: 100,
             default: 50,
             step: 1,
+            light: false,
         }
     }
 
@@ -176,6 +251,9 @@ mod tests {
     fn every_part_is_found_by_its_name() {
         for part in Part::ALL {
             assert_eq!(Part::of(part.name()), Some(part));
+        }
+        for video in Video::ALL {
+            assert_eq!(Video::of(video.name()), Some(video));
         }
     }
 }

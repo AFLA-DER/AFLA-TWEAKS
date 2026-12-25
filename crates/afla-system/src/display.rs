@@ -3,6 +3,8 @@
 //! it uses, and a way to switch. No administrator rights: Windows keeps the
 //! choice for this user, as the Settings app does.
 
+pub mod curve;
+pub mod hdr;
 pub mod layout;
 
 use std::collections::BTreeSet;
