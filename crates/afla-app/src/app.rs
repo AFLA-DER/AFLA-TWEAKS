@@ -41,7 +41,7 @@ use crate::widgets::{
     size_px,
 };
 use crate::{backup_page, home, optimize_page, settings_page};
-pub(crate) use autoscroll::scroll_list;
+pub(crate) use autoscroll::{scroll_area, scroll_list, wheel_scrolls};
 pub(crate) use title_bar::{Question, ask, modal};
 pub(crate) use title_bar::{TitlePanel, window_buttons};
 use welcome::WelcomeStep;
@@ -578,6 +578,7 @@ mod ask_tests {
 impl AflaApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.set_global(crate::switch::Switches::from_dev());
+        autoscroll::host(window, cx);
         let handle = crate::tray_menu::hwnd(window);
         let monitor = cx.new(|cx| Monitor::new(handle, cx));
         let processes = cx.new(|cx| ProcessesPage::new(window, cx));

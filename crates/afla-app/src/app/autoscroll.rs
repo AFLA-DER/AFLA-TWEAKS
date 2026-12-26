@@ -6,7 +6,7 @@
 //! (the user's choice: one scroll sign only, the app's).
 //!
 //! Lists with their own scrolling (notifications, downloads, release notes…)
-//! scroll the same way when the wheel is clicked over them: see [`scroll_list`].
+//! scroll the same way when the wheel is clicked over them: see [`wheel_scrolls`].
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -179,6 +179,65 @@ pub(super) fn scroll_mark(up: bool, down: bool, p: &Palette) -> Div {
         .child(arrow(IconName::ChevronDown, down))
 }
 
+/// The app's window, for the areas that don't know the app (fast_list…).
+struct Host {
+    window: WindowId,
+    app: WeakEntity<AflaApp>,
+}
+
+impl Global for Host {}
+
+/// Once, when the app's window opens.
+pub(super) fn host(window: &Window, cx: &mut Context<AflaApp>) {
+    let (window, app) = (window.window_handle().window_id(), cx.weak_entity());
+    cx.set_global(Host { window, app });
+}
+
+/// The wheel button pressed over `area` scrolls what `handle` moves; with
+/// nothing to scroll there, the page under it does.
+pub(crate) fn wheel_scrolls<E: InteractiveElement>(area: E, handle: &ScrollHandle) -> E {
+    let handle = handle.clone();
+    area.on_mouse_down(MouseButton::Middle, move |event, window, cx| {
+        if handle.max_offset().y <= px(0.) {
+            return;
+        }
+        let app = cx.try_global::<Host>().and_then(|host| {
+            (host.window == window.window_handle().window_id()).then(|| host.app.clone())
+        });
+        if let Some(app) = app.and_then(|app| app.upgrade()) {
+            let (at, handle) = (event.position, handle.clone());
+            app.update(cx, |app, cx| app.toggle_autoscroll(at, handle, cx));
+            cx.stop_propagation();
+        }
+    })
+}
+
+/// A box that scrolls when its content is taller than it, also with the wheel
+/// button. Its position lasts as long as it is on screen.
+#[derive(IntoElement)]
+pub(crate) struct ScrollArea {
+    id: &'static str,
+    area: Stateful<Div>,
+}
+
+pub(crate) fn scroll_area(id: &'static str, area: Stateful<Div>) -> ScrollArea {
+    ScrollArea { id, area }
+}
+
+impl RenderOnce for ScrollArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window.use_keyed_state(
+            SharedString::from(format!("{}-scroll", self.id)),
+            cx,
+            |_, _| ScrollHandle::new(),
+        );
+        let handle = handle.read(cx).clone();
+        wheel_scrolls(self.area, &handle)
+            .overflow_y_scroll()
+            .track_scroll(&handle)
+    }
+}
+
 /// Scroll positions of the lists that scroll by themselves, by id.
 #[derive(Default)]
 struct ListScrolls(HashMap<&'static str, ScrollHandle>);
@@ -202,21 +261,10 @@ pub(crate) fn scroll_list(
         .entry(id)
         .or_default()
         .clone();
-    let wheel = handle.clone();
-    let area = area
-        .id(id)
+    let area = wheel_scrolls(area.id(id), &handle)
         .when(shift > 0., |area| area.pr(size_px(shift)))
         .overflow_y_scroll()
-        .track_scroll(&handle)
-        .on_mouse_down(
-            MouseButton::Middle,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                if wheel.max_offset().y > px(0.) {
-                    this.toggle_autoscroll(event.position, wheel.clone(), cx);
-                    cx.stop_propagation();
-                }
-            }),
-        );
+        .track_scroll(&handle);
     div()
         .relative()
         .when(shift > 0., |frame| frame.mr(size_px(-shift)))
@@ -237,5 +285,33 @@ mod tests {
         assert!(speed(60.) > speed(30.));
         assert!(speed(-60.) < 0.);
         assert_eq!(speed(100_000.), MAX_SPEED);
+    }
+
+    /// An area that scrolls without a handle would ignore the wheel button:
+    /// `scroll_area` gives it one.
+    #[test]
+    fn every_area_that_scrolls_has_its_handle() {
+        fn look(folder: &std::path::Path, wrong: &mut Vec<String>) {
+            for file in std::fs::read_dir(folder).unwrap() {
+                let path = file.unwrap().path();
+                if path.is_dir() {
+                    look(&path, wrong);
+                } else if let Ok(text) = std::fs::read_to_string(&path) {
+                    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+                    for (at, line) in lines.iter().enumerate() {
+                        let next = lines.get(at + 1).unwrap_or(&"");
+                        if line.ends_with(".overflow_y_scroll()")
+                            && !next.starts_with(".track_scroll(")
+                        {
+                            wrong.push(format!("{}:{}", path.display(), at + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let mut wrong = Vec::new();
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        look(std::path::Path::new(source), &mut wrong);
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

@@ -570,17 +570,19 @@ pub(super) fn side(app: &AflaApp, s: Settings, ui: &Ui) -> Div {
             .justify_center()
             .child(fitted(image.clone(), SIDE_WIDTH - 28., 300.))
             .into_any_element(),
-        Inside::Text(words) => div()
-            .id("storage-words")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_y_scroll()
-            .font_family(MONO)
-            .text_xs()
-            .text_color(p.muted)
-            .child(words.clone())
-            .into_any_element(),
+        Inside::Text(words) => crate::app::scroll_area(
+            "storage-words",
+            div()
+                .id("storage-words")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(p.muted)
+                .child(words.clone()),
+        )
+        .into_any_element(),
     };
     panel
         .child(

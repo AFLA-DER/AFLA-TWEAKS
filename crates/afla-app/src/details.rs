@@ -193,7 +193,6 @@ pub fn panel(
         .w(size_px(width))
         .max_w(relative(0.92))
         .max_h(relative(0.9))
-        .overflow_y_scroll()
         .occlude()
         .p(size_px(26.))
         .gap(size_px(20.))

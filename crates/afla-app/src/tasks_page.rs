@@ -593,7 +593,6 @@ pub fn dialog(
         .id("task-body")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
         .gap_4()
         .child(body_text(description, &p))
         .children(line(text::WHEN, when))
@@ -630,7 +629,7 @@ pub fn dialog(
                 )
                 .child(close_button),
         )
-        .child(body)
+        .child(crate::app::scroll_area("task-body", body))
         .children(warning)
         .child(actions);
     Some(crate::app::modal(

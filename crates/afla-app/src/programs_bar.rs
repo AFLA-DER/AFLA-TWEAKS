@@ -285,8 +285,14 @@ pub fn popup(
 ) -> Option<AnyElement> {
     let panel = match app.programs.popup? {
         ProgramsPopup::Uninstall => return Some(uninstall_question(app, ui, tr, cx)),
-        ProgramsPopup::Later(kind) => later_panel(app, kind, ui, tr, cx).into_any_element(),
-        ProgramsPopup::Order(kind) => order_panel(app, kind, ui, tr, s, cx).into_any_element(),
+        ProgramsPopup::Later(kind) => {
+            crate::app::scroll_area("programs-later", later_panel(app, kind, ui, tr, cx))
+                .into_any_element()
+        }
+        ProgramsPopup::Order(kind) => {
+            crate::app::scroll_area("programs-order", order_panel(app, kind, ui, tr, s, cx))
+                .into_any_element()
+        }
     };
     Some(
         div()
@@ -593,7 +599,6 @@ fn later_panel(
     let mut panel = card(&p)
         .id("programs-later")
         .max_h_full()
-        .overflow_y_scroll()
         .w(size_px(380.))
         .max_w(relative(0.92))
         .gap_3()

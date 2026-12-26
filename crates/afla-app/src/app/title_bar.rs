@@ -2743,12 +2743,10 @@ fn modal_layout(backdrop_id: &'static str, panel: Stateful<Div>, on_close: Click
                 // Never taller or wider than the window: at a big text size in a
                 // small window the panel scrolls as a whole, so its buttons stay
                 // reachable. These come after the caller's own caps and replace them.
-                .child(
-                    panel
-                        .max_w(relative(0.92))
-                        .max_h(relative(0.9))
-                        .overflow_y_scroll(),
-                ),
+                .child(super::scroll_area(
+                    backdrop_id,
+                    panel.max_w(relative(0.92)).max_h(relative(0.9)),
+                )),
         )
 }
 

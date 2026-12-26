@@ -345,7 +345,6 @@ impl AflaApp {
                 linear_color_stop(p.surface.opacity(0.), 1. - bottom_fade_px / bottom_height),
                 linear_color_stop(p.surface, 1.),
             ));
-        let nav_scroll = self.nav_scroll.clone();
         v_flex().size_full().child(pinned).child(
             div()
                 .relative()
@@ -355,19 +354,11 @@ impl AflaApp {
                 // The wheel glides the list, as the pages (smooth_scroll.rs).
                 .child(crate::smooth_scroll::layer("nav", &self.nav_scroll))
                 .child(
-                    div()
-                        .id("nav")
+                    // The wheel button scrolls the list by itself (see autoscroll.rs).
+                    super::wheel_scrolls(div().id("nav"), &self.nav_scroll)
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&self.nav_scroll)
-                        // The wheel button scrolls the list by itself (see autoscroll.rs).
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                this.toggle_autoscroll(event.position, nav_scroll.clone(), cx);
-                                cx.stop_propagation();
-                            }),
-                        )
                         .child(nav),
                 )
                 .child(top_fade)

@@ -532,8 +532,8 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             "https://telegram.org/",
         ),
         app(
-            "TeamSpeakSystems.TeamSpeakClient.Beta.6",
-            "TeamSpeak 6",
+            "TeamSpeakSystems.TeamSpeakClient",
+            "TeamSpeak 3",
             Communication,
             "https://www.teamspeak.com/",
         ),

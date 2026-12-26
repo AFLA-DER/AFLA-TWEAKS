@@ -2050,7 +2050,6 @@ fn menu(app: &AflaApp, window: &Window, ui: &Ui, cx: &mut Context<AflaApp>) -> O
         .top(y)
         .w(width)
         .max_h(view.height - edge * 2.)
-        .overflow_y_scroll()
         .occlude()
         .children(rows);
     let close = |this: &mut AflaApp, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<_>| {
@@ -2075,7 +2074,7 @@ fn menu(app: &AflaApp, window: &Window, ui: &Ui, cx: &mut Context<AflaApp>) -> O
                     .on_mouse_down(MouseButton::Left, cx.listener(close))
                     .on_mouse_down(MouseButton::Right, cx.listener(close)),
             )
-            .child(panel)
+            .child(crate::app::scroll_area("storage-menu", panel))
             .into_any_element(),
     )
 }

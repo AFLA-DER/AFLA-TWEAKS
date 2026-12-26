@@ -425,8 +425,7 @@ impl AflaApp {
                     .child(
                         // The margin around the choices leaves room for their glow:
                         // the scrolling area would otherwise cut it into straight edges.
-                        div()
-                            .id("welcome-body")
+                        super::wheel_scrolls(div().id("welcome-body"), &self.welcome_scroll)
                             .flex_1()
                             .min_h_0()
                             .mx(size_px(-20.))

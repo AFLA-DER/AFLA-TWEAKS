@@ -2054,8 +2054,7 @@ pub fn dialog(
     // The buttons stay on screen however small the window is.
     let room = f32::from(window.viewport_size().height) / s.text_factor() - 270.;
     let scroll = &app.drivers.parts_scroll;
-    let area = div()
-        .id("drivers-ask-scroll")
+    let area = crate::app::wheel_scrolls(div().id("drivers-ask-scroll"), scroll)
         .overflow_y_scroll()
         .track_scroll(scroll);
     let body = if license.is_some() {

@@ -893,7 +893,7 @@ pub fn scroll_frame(
     area: impl IntoElement,
     scroll: &ScrollHandle,
 ) -> AnyElement {
-    div()
+    crate::app::wheel_scrolls(div(), scroll)
         .relative()
         .size_full()
         .child(crate::smooth_scroll::layer(key, scroll))
@@ -940,11 +940,12 @@ pub fn fast_list(
     scroll: &UniformListScrollHandle,
 ) -> AnyElement {
     let base = scroll.0.borrow().base_handle.clone();
-    div()
+    crate::app::wheel_scrolls(div(), &base)
         .relative()
         .flex_1()
         .min_h_0()
         .w_full()
+        .child(crate::smooth_scroll::layer(key, &base))
         .child(rows.track_scroll(scroll).size_full().pr(px(SCROLL_ARROW)))
         .child(ScrollRail::new(key, &base))
         .into_any_element()

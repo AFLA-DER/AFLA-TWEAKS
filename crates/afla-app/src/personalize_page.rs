@@ -851,17 +851,17 @@ pub fn render(
                         blocks,
                         &ui.scroll,
                     )))
-                    .child(
+                    .child(crate::app::scroll_area(
+                        "look-preview-column",
                         div()
                             .id("look-preview-column")
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .overflow_y_scroll()
                             .py_7()
                             .pr_7()
                             .child(preview),
-                    ),
+                    )),
             )
             .into_any_element(),
         preview => {

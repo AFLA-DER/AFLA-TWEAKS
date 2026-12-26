@@ -695,7 +695,6 @@ pub fn dialog(
         .id("service-body")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
         .gap_4()
         .child(
             v_flex()
@@ -734,7 +733,7 @@ pub fn dialog(
                 )
                 .child(close_button),
         )
-        .child(body)
+        .child(crate::app::scroll_area("service-body", body))
         .children(warning)
         .child(actions);
     Some(crate::app::modal(

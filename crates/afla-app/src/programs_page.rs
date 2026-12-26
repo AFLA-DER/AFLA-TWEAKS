@@ -1957,7 +1957,6 @@ pub(crate) fn order_panel(
     let mut bar = card(&p)
         .id("programs-order")
         .max_h_full()
-        .overflow_y_scroll()
         .w(size_px(600.))
         .max_w(relative(0.92))
         .border_color(p.border_strong)

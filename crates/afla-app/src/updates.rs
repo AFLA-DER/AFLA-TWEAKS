@@ -868,14 +868,10 @@ pub fn dialog(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr.update_notes),
                 )
-                .child(
-                    div()
-                        .id("update-notes")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(notes),
-                ),
+                .child(crate::app::scroll_area(
+                    "update-notes",
+                    div().id("update-notes").flex_1().min_h_0().child(notes),
+                )),
         )
         .when_some(getting, |panel, percent| {
             panel.child(usage_bar(percent as f32, p.accent, 6., &p))

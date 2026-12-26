@@ -1055,7 +1055,6 @@ pub fn dialog(
             .id("power-body")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
             .gap_4()
             .child(body_text(description, &p));
         for supply in read.supplies().iter().copied() {
@@ -1134,7 +1133,7 @@ pub fn dialog(
         });
         panel
             .child(head(setting.name.clone().into(), Page::Power.icon(), cx))
-            .child(body)
+            .child(crate::app::scroll_area("power-body", body))
             .children(back)
     };
     Some(crate::app::modal(

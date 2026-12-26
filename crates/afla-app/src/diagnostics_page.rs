@@ -1613,13 +1613,12 @@ fn copy_button(text: String, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> A
 }
 
 fn scrolled(content: Div) -> AnyElement {
-    div()
+    let area = div()
         .id("diagnostics-body")
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .child(content.gap_4())
-        .into_any_element()
+        .child(content.gap_4());
+    crate::app::scroll_area("diagnostics-body", area).into_any_element()
 }
 
 fn field_line(label: Both, value: String, at: usize, p: &Palette) -> Option<Div> {
