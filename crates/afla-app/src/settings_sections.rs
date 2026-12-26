@@ -629,5 +629,5 @@ pub fn data(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) ->
         .child(row(text::LOG_KEEP[at], text::LOG_KEEP_TEXT[at], days, &p))
         .child(row(tr.reset, text::RESET_TEXT[at], reset, &p))
         .child(row(text::DELETE[at], text::DELETE_TEXT[at], delete, &p))
-        .child(notice_banner(notice(cx), &p))
+        .children(notice_banner(notice(cx), &p))
 }

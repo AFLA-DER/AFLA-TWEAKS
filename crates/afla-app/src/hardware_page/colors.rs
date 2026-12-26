@@ -25,7 +25,8 @@ use crate::motion::reveal;
 use crate::settings_store::{self, change_with_original};
 use crate::switch::switch;
 use crate::widgets::{
-    ButtonKind, MONO, Ui, at_base_size, attention, card, segmented, size_px, small_button,
+    ButtonKind, ClickHandler, MONO, Ui, at_base_size, attention, card, icon_button, segmented,
+    size_px, small_button,
 };
 
 /// Before the changes of this page in the originals.
@@ -499,6 +500,19 @@ fn hdr_of<'a>(app: &'a AflaApp, monitor: &Monitor) -> Option<&'a Hdr> {
     (app.hardware.colors.hdr.iter()).find(|one| one.device == monitor.device)
 }
 
+/// Some colors of a screen go to their first values, and their bars too.
+fn to_defaults(
+    app: &mut AflaApp,
+    device: &str,
+    parts: Vec<(Part, i32)>,
+    cx: &mut Context<AflaApp>,
+) {
+    change(app, device, parts, cx);
+    if let Some(read) = app.hardware.colors.read.clone() {
+        shown(app, read, cx);
+    }
+}
+
 /// The colors of the chosen monitor, beside a picture that shows them.
 /// `number`: the one it has in the drawing.
 pub fn colors_card(
@@ -539,11 +553,7 @@ pub fn colors_card(
             Some(IconName::RotateCcw),
             ButtonKind::Secondary,
             cx.listener(move |this, _: &ClickEvent, _, cx| {
-                change(this, &device, changed.clone(), cx);
-                // The bars go to the new values.
-                if let Some(read) = this.hardware.colors.read.clone() {
-                    shown(this, read, cx);
-                }
+                to_defaults(this, &device, changed.clone(), cx)
             }),
             ui,
             cx,
@@ -564,8 +574,9 @@ pub fn colors_card(
         });
     let bars: Vec<Div> = (state.bars.iter())
         .filter(|bar| bar.device == monitor.device)
-        .filter_map(|bar| Some((bar, offered(bar.part)?.light)))
-        .map(|(bar, light)| {
+        .filter_map(|bar| Some((bar, offered(bar.part)?)))
+        .map(|(bar, level)| {
+            let light = level.light;
             let value = bar.slider.read(cx).value().end().round();
             let value = match bar.part {
                 Part::Gamma => {
@@ -583,23 +594,45 @@ pub fn colors_card(
                 Part::Brightness | Part::Contrast | Part::Saturation => format!("{value}"),
             };
             let name = text::part(bar.part)[at];
-            v_flex()
-                .gap_2()
+            let back = (level.now != level.default).then(|| -> ClickHandler {
+                let (device, first) = (bar.device.clone(), vec![(level.part, level.default)]);
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    to_defaults(this, &device, first.clone(), cx)
+                }))
+            });
+            // One short row each, like the values of the mouse.
+            h_flex()
+                .gap_3()
+                .items_center()
                 .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(name))
-                        .child(
-                            div()
-                                .font_family(MONO)
-                                .text_sm()
-                                .text_color(p.muted)
-                                .child(value),
-                        ),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
                 )
-                .child(at_base_size(
+                .child(div().w(size_px(170.)).flex_shrink_0().child(at_base_size(
                     Slider::new(&bar.slider).accessibility_label(name),
+                )))
+                .child(
+                    div()
+                        .w(size_px(52.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .font_family(MONO)
+                        .text_sm()
+                        .text_color(p.muted)
+                        .child(value),
+                )
+                .child(icon_button(
+                    format!("hw-color-back-{name}"),
+                    IconName::Undo2,
+                    text::DEFAULT_ONE[at],
+                    30.,
+                    p.surface,
+                    back,
+                    ui,
+                    cx,
                 ))
         })
         .collect();
@@ -629,8 +662,8 @@ pub fn colors_card(
         .child(
             v_flex()
                 .flex_1()
-                .min_w(size_px(300.))
-                .gap_5()
+                .min_w(size_px(400.))
+                .gap_3()
                 .children(bars)
                 .children(notes),
         )
@@ -638,7 +671,7 @@ pub fn colors_card(
     card(&p)
         .gap_5()
         .child(
-            super::head(IconName::Palette, text::COLORS[at], said, ui)
+            crate::widgets::headline(IconName::Palette, text::COLORS[at], said, &ui.p)
                 .children(before)
                 .children(defaults),
         )
@@ -717,7 +750,7 @@ pub fn hdr_card(
     Some(
         card(&p)
             .gap_4()
-            .child(super::head(IconName::Sun, "HDR", said, ui).child(windows))
+            .child(crate::widgets::headline(IconName::Sun, "HDR", said, &ui.p).child(windows))
             .children(screen)
             .children(video)
             .children(rtx),
@@ -743,7 +776,7 @@ pub fn filter_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>)
         cx,
     );
     let about = format!("{} {said}", text::FILTERS_TEXT[at]);
-    let head = super::head(IconName::Eye, text::FILTERS[at], about, ui);
+    let head = crate::widgets::headline(IconName::Eye, text::FILTERS[at], about, &ui.p);
     Some(card(&p).child(head.child(windows)))
 }
 
@@ -758,7 +791,12 @@ pub fn video_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
         let said = text::VIDEOS_TEXT[at].to_string();
         card(&ui.p)
             .gap_4()
-            .child(super::head(IconName::Sparkles, text::VIDEOS[at], said, ui))
+            .child(crate::widgets::headline(
+                IconName::Sparkles,
+                text::VIDEOS[at],
+                said,
+                &ui.p,
+            ))
             .children(rows)
     })
 }

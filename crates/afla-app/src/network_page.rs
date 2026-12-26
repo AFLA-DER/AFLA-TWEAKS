@@ -275,7 +275,7 @@ pub fn render(
     }
     if !allowed {
         ask_once(app, InternetUse::Network, s, cx);
-        blocks.push(consent_card(InternetUse::Network, ui, tr, s, cx).into_any_element());
+        blocks.extend(consent_card(app, InternetUse::Network, ui, tr, s, cx));
     }
     blocks.push(connection(app, allowed, ui, cx).into_any_element());
     if let Some(report) = &app.network.report {
@@ -507,7 +507,7 @@ fn tips(report: &Report, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div
         tip(icon, color, title, s.explain.pick(text), &p)
     });
     card(&p)
-        .child(section_title(texts.advice))
+        .child(headline(IconName::Lightbulb, texts.advice, "", &p))
         .children(rows)
         .child(
             h_flex()
@@ -641,28 +641,17 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         Some(_) => (texts.dns_title, s.explain.pick(texts.dns_text)),
         None => (texts.dns_card, texts.dns_hint),
     };
-    let mut list = card(&p).gap_3().child(
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .items_center()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(size_px(240.))
-                    .child(section_title(title))
-                    .child(body_text(text, &p)),
-            )
-            .child(button(
-                "network-settings",
-                texts.windows_settings,
-                Some(IconName::ExternalLink),
-                ButtonKind::Secondary,
-                |_, _, cx| cx.open_url("ms-settings:network-status"),
-                ui,
-                cx,
-            )),
-    );
+    let mut list = card(&p)
+        .gap_3()
+        .child(headline(IconName::Router, title, text, &p).child(button(
+            "network-settings",
+            texts.windows_settings,
+            Some(IconName::ExternalLink),
+            ButtonKind::Secondary,
+            |_, _, cx| cx.open_url("ms-settings:network-status"),
+            ui,
+            cx,
+        )));
     for (at, dns) in rows.iter().enumerate() {
         let address = dns.address.to_string();
         let known = PUBLIC_DNS
@@ -749,21 +738,17 @@ fn dns(state: &NetworkState, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                 )
                 .child(
                     h_flex()
-                        .w(size_px(170.))
-                        .flex_shrink_0()
-                        .gap_2()
-                        .when(at == 0 && dns.ms.is_some(), |tags| {
-                            tags.child(badge(texts.fastest, Tone::Success, &p))
-                        })
-                        .when(dns.in_use, |tags| {
-                            tags.child(badge(texts.in_use, Tone::Neutral, &p))
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .min_w(size_px(80.))
+                        .min_w(size_px(250.))
                         .flex_shrink_0()
                         .justify_end()
+                        .items_center()
+                        .gap_2()
+                        .when(at == 0 && dns.ms.is_some(), |tags| {
+                            tags.child(badge(texts.fastest, Tone::Accent, &p))
+                        })
+                        .when(dns.in_use, |tags| {
+                            tags.child(badge(texts.in_use, Tone::Success, &p))
+                        })
                         .children(action),
                 ),
         );

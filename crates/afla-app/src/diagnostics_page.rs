@@ -37,8 +37,6 @@ const TIME_COLUMN: f32 = 170.;
 const FIRST_COUNT: usize = 500;
 const LAST_COUNT: usize = 8_000;
 const CHART_HEIGHT: f32 = 120.;
-/// The list's card is never shorter: its head and a few rows.
-const LIST_MIN_HEIGHT: f32 = 340.;
 /// How big a log can be, in MB.
 const SIZES: [u64; 5] = [1, 20, 64, 256, 1024];
 
@@ -648,39 +646,36 @@ pub fn render(
     let at = s.language as usize;
     let info = Page::Diagnostics.info(s.language, s.mode);
     let tab = s.diagnostics.tab;
-    let head = h_flex()
-        .flex_wrap()
+    let head = v_flex()
         .gap_4()
-        .items_center()
-        .justify_between()
         .child(page_header(info.title, text::SUBTITLE[at], &p))
-        .child(segmented(
-            "diagnostics-tab",
-            [DiagnosticsTab::Reliability, DiagnosticsTab::Events]
+        .child(
+            h_flex().child(segmented_with_icons(
+                "diagnostics-tab",
+                [
+                    (DiagnosticsTab::Reliability, IconName::Activity),
+                    (DiagnosticsTab::Events, IconName::ScrollText),
+                ]
                 .into_iter()
                 .zip(text::TABS)
-                .map(|(tab, name)| (tab, name[at].into()))
+                .map(|((tab, icon), name)| (tab, name[at].into(), icon))
                 .collect(),
-            tab,
-            ui,
-            cx,
-            |tab, cx| settings_store::save_view(cx, |s| s.diagnostics.tab = tab),
-        ));
+                tab,
+                ui,
+                cx,
+                |tab, cx| settings_store::save_view(cx, |s| s.diagnostics.tab = tab),
+            )),
+        );
     let body = match tab {
         DiagnosticsTab::Reliability => reliability(app, window, ui, tr, s, cx),
         DiagnosticsTab::Events => events(app, window, ui, tr, s, cx),
     };
-    // In a short window the page scrolls, so the list keeps room for its rows.
-    let column = v_flex()
-        .id("diagnostics")
-        .size_full()
+    let page = v_flex()
         .p_7()
         .gap_4()
-        .overflow_y_scroll()
-        .track_scroll(&ui.scroll)
         .child(head.flex_shrink_0())
         .children(body);
-    scroll_frame("diagnostics", column, &ui.scroll)
+    list_page("diagnostics", page, &ui.scroll)
 }
 
 fn reliability(
@@ -704,7 +699,11 @@ fn reliability(
                 Some(Ok(_)) => text::NO_HISTORY[at].to_string(),
                 Some(Err(error)) => error.clone(),
             };
-            return vec![card(&p).child(body_text(text, &p)).into_any_element()];
+            return vec![
+                card(&p)
+                    .child(status_line(IconName::ScrollText, text, &p))
+                    .into_any_element(),
+            ];
         }
     };
     let span = s.diagnostics.days;
@@ -748,11 +747,7 @@ fn reliability(
             format!("history-kind-{index}"),
             format!("{} {}", text::KINDS[index][at], totals[index]),
             Some(kind_look(kind, &p).0),
-            if kinds[index] {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
+            ButtonKind::Choice(kinds[index]),
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 settings_store::save_view(cx, |s| {
                     s.diagnostics.kinds[index] = !s.diagnostics.kinds[index];
@@ -999,7 +994,9 @@ fn record_row(
                 one_line(&record.message),
                 &p,
             ))
-            .child(cell(text::KINDS[record.kind as usize][at], 170., &p))
+            .when(app.columns_that_fit(cx) > 2, |row| {
+                row.child(cell(text::KINDS[record.kind as usize][at], 170., &p))
+            })
             .child(cell(time(record.time * 1000), TIME_COLUMN, &p))
             .into_any_element(),
     )
@@ -1068,10 +1065,19 @@ fn events(
     let (count, loaded) = (state.shown.len(), state.events().len());
     let asked = state.asked.as_ref();
     // The five of the page, and the one chosen elsewhere.
-    let mut logs: Vec<(Option<LogChoice>, SharedString)> = LogChoice::ALL
+    let mut logs: Vec<(Option<LogChoice>, SharedString, IconName)> = LogChoice::ALL
         .into_iter()
         .zip(text::LOGS)
-        .map(|(log, name)| (Some(log), name[at].into()))
+        .map(|(log, name)| {
+            let icon = match log {
+                LogChoice::Main => IconName::Star,
+                LogChoice::System => IconName::Cog,
+                LogChoice::Application => IconName::Package,
+                LogChoice::Setup => IconName::Download,
+                LogChoice::Security => IconName::Shield,
+            };
+            (Some(log), name[at].into(), icon)
+        })
         .collect();
     if let Some(Source::Log(name) | Source::File(name)) = &state.other {
         let short = name.rsplit(['\\']).next().unwrap_or(name);
@@ -1081,10 +1087,11 @@ fn events(
                 .trim_start_matches("Microsoft-Windows-")
                 .to_string()
                 .into(),
+            IconName::FileText,
         ));
     }
     let app_handle = cx.entity().downgrade();
-    let sources = segmented(
+    let sources = segmented_with_icons(
         "diagnostics-log",
         logs,
         state.other.is_none().then_some(view.log),
@@ -1171,11 +1178,7 @@ fn events(
             format!("events-level-{}", LEVELS[index]),
             name[at],
             Some(level_look(index, &p).0),
-            if view.levels[index] {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
+            ButtonKind::Choice(view.levels[index]),
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 settings_store::save_view(cx, |s| {
                     s.diagnostics.levels[index] = !s.diagnostics.levels[index];
@@ -1336,7 +1339,7 @@ fn events(
             row.child(text::NEWEST[at]).child(small_button(
                 "events-more",
                 text::MORE[at],
-                None,
+                Some(IconName::ChevronDown),
                 ButtonKind::Link,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     let now = this.diagnostics.count.unwrap_or(FIRST_COUNT);
@@ -1354,18 +1357,24 @@ fn events(
             Some(Ok(_)) if secret => text::EMPTY_SECURITY[at].to_string(),
             Some(Ok(_)) => text::EMPTY[at].to_string(),
         };
-        body_text(text, &p)
+        status_line(IconName::ScrollText, text, &p)
     });
     let title = |name: Both| div().child(name[at].to_uppercase());
+    // Without room, the level is its icon alone.
+    let columns = app.columns_that_fit(cx);
     let titles = h_flex()
         .px_4()
         .mr(px(SCROLL_ARROW))
         .gap_4()
         .text_xs()
         .text_color(p.dim)
-        .child(title(text::COLUMNS[0]).w(size_px(LEVEL_COLUMN)))
+        .when(columns > 2, |row| {
+            row.child(title(text::COLUMNS[0]).w(size_px(LEVEL_COLUMN)))
+        })
         .child(title(text::COLUMNS[1]).flex_1())
-        .child(title(text::COLUMNS[2]).w(size_px(NUMBER_COLUMN)))
+        .when(columns > 3, |row| {
+            row.child(title(text::COLUMNS[2]).w(size_px(NUMBER_COLUMN)))
+        })
         .child(title(text::COLUMNS[3]).w(size_px(TIME_COLUMN)));
     let row_ui = ui.clone();
     let rows = uniform_list(
@@ -1400,6 +1409,7 @@ fn event_row(
     let event = app.diagnostics.events().get(index)?;
     let level = level_index(event.level);
     let (icon, color) = level_look(level, &p);
+    let columns = app.columns_that_fit(cx);
     Some(
         line(("event", row), &event.source, &p)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1408,13 +1418,13 @@ fn event_row(
             }))
             .child(
                 h_flex()
-                    .w(size_px(LEVEL_COLUMN))
+                    .when(columns > 2, |cell| cell.w(size_px(LEVEL_COLUMN)))
                     .flex_shrink_0()
                     .gap_2()
                     .items_center()
                     .text_sm()
                     .child(Icon::new(icon).size(size_px(18.)).text_color(color))
-                    .child(text::LEVELS[level][at]),
+                    .when(columns > 2, |cell| cell.child(text::LEVELS[level][at])),
             )
             .child(row_text(
                 event
@@ -1427,7 +1437,9 @@ fn event_row(
             .when(count > 1, |row| {
                 row.child(badge(format!("× {count}"), Tone::Accent, &p))
             })
-            .child(cell(event.id.to_string(), NUMBER_COLUMN, &p))
+            .when(columns > 3, |row| {
+                row.child(cell(event.id.to_string(), NUMBER_COLUMN, &p))
+            })
             .child(cell(time(event.time), TIME_COLUMN, &p))
             .into_any_element(),
     )
@@ -1457,7 +1469,7 @@ pub fn dialog(
                 yes: text::CLEAR[at].into(),
                 kind: ButtonKind::Danger,
             },
-            body_text(text, &p),
+            status_line(IconName::ScrollText, text, &p),
             |this| this.diagnostics.clearing = false,
             |this, cx| change_log(this, LogAction::Clear, cx),
             ui,

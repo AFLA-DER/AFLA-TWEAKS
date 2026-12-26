@@ -14,7 +14,6 @@ use afla_core::settings::{Settings, UiMode};
 use afla_system::processes::{self as system, ProcessError};
 use afla_system::shortcuts::Place;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,8 +26,9 @@ use crate::processes::{ProcessesEvent, priority_label};
 use crate::settings_page::refresh_label;
 use crate::settings_store::{self, notice, settings};
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Ui, button, eyebrow,
-    floating_panel, glow, notice_banner, page_header, segmented, size_px, small_button,
+    ButtonKind, GlowKind, LIST_MIN_HEIGHT, MONO, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Ui,
+    button, eyebrow, floating_panel, glow, list_page, notice_banner, segmented_with_icons, size_px,
+    small_button,
 };
 
 /// How long a "click again" stays ready.
@@ -114,6 +114,7 @@ impl AflaApp {
     /// The page: header, filter and buttons, then the list (Base) or the table (Pro).
     pub(super) fn processes_view(
         &mut self,
+        window: &Window,
         ui: &Ui,
         tr: &'static Tr,
         s: Settings,
@@ -136,13 +137,15 @@ impl AflaApp {
                 .replace("{n}", &count.to_string())
                 .replace("{s}", &refresh_label(s.refresh_ms)),
         };
-        let filter = segmented(
+        let owners = [
+            ProcessFilter::All,
+            ProcessFilter::Windows,
+            ProcessFilter::NotWindows,
+        ];
+        let filter = crate::services_page::owner_filter(
             "process-filter",
-            vec![
-                (ProcessFilter::All, tr.filter_all.into()),
-                (ProcessFilter::NotWindows, tr.filter_not_windows.into()),
-                (ProcessFilter::Windows, tr.filter_windows.into()),
-            ],
+            tr.filter_all,
+            owners.map(|filter| (filter, self.processes.read(cx).how_many(filter, s.mode))),
             s.processes.filter,
             ui,
             cx,
@@ -175,11 +178,11 @@ impl AflaApp {
             ));
         // Pro: every process, or one row per app opening into its processes.
         let view = (s.mode == UiMode::Pro).then(|| {
-            segmented(
+            segmented_with_icons(
                 "process-view",
                 vec![
-                    (true, tr.process_view_by_app.into()),
-                    (false, tr.process_view_list.into()),
+                    (true, tr.process_view_by_app.into(), IconName::Layers),
+                    (false, tr.process_view_list.into(), IconName::List),
                 ],
                 s.processes.grouped,
                 ui,
@@ -212,87 +215,50 @@ impl AflaApp {
         let top = v_flex()
             .w_full()
             .gap_4()
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_end()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(page_header(title, subtitle, &p).flex_1().min_w_0())
-                    .child(restart),
-            )
+            .child(crate::widgets::page_header_with(
+                title, subtitle, restart, &p,
+            ))
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .flex_wrap()
                     .gap_3()
-                    .child(self.process_search_box(ui, cx))
+                    .child(
+                        crate::widgets::search_box(
+                            "process-search",
+                            &self.process_query,
+                            false,
+                            tr.programs_clear_search,
+                            window,
+                            ui,
+                            cx,
+                        )
+                        .flex_1()
+                        .min_w(size_px(220.)),
+                    )
                     .child(filter)
                     .children(view)
                     .children(actions),
             )
-            .child(notice_banner(notice(cx), &p))
+            .children(notice_banner(notice(cx), &p))
             .children(self.admin_callout(ui, tr, cx));
         // Base: as wide as the list under it.
         let top = match s.mode {
             UiMode::Base => top.max_w(size_px(PAGE_MAX_WIDTH)).mx_auto(),
             UiMode::Pro => top,
         };
-        v_flex()
-            .size_full()
+        // The list has its own margins.
+        let page = v_flex()
             .min_w_0()
             .child(div().w_full().flex_shrink_0().px_7().pt_7().child(top))
-            .child(div().flex_1().min_h_0().child(self.processes.clone()))
-            .into_any_element()
-    }
-
-    /// The page's search box: the list keeps only the processes whose name,
-    /// path or PID holds the text. The X empties it.
-    fn process_search_box(&self, ui: &Ui, cx: &mut Context<Self>) -> Div {
-        let p = ui.p;
-        let typed = !self.process_query.read(cx).value().is_empty();
-        h_flex()
-            .w(size_px(320.))
-            .h(size_px(36.))
-            .pl_3()
-            .pr_1()
-            .gap_2()
-            .items_center()
-            .rounded(px(R_CONTROL))
-            .bg(p.background)
-            .border_1()
-            .border_color(if typed { p.accent } else { p.border_strong })
-            .child(
-                Icon::new(IconName::Search)
-                    .size(size_px(15.))
-                    .text_color(if typed { p.accent } else { p.dim }),
-            )
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.process_query).appearance(false)),
-            )
-            .when(typed, |field| {
-                // Grey, red with the glow under the mouse, as every search's X.
-                field.child(crate::widgets::icon_button(
-                    "process-search-clear",
-                    IconName::Close,
-                    crate::i18n::tr(cx).programs_clear_search,
-                    28.,
-                    p.background,
-                    Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.process_query
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        this.processes.update(cx, |page, cx| page.set_query("", cx));
-                        cx.notify();
-                    }))),
-                    ui,
-                    cx,
-                ))
-            })
+                    .min_h(size_px(LIST_MIN_HEIGHT))
+                    .child(self.processes.clone()),
+            );
+        list_page("processes-page", page, &ui.scroll)
     }
 
     /// First click: asks for a second one (for 4 s). Second click: restarts.

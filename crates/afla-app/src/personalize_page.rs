@@ -733,40 +733,42 @@ pub fn render(
     let shows_pictures = !s.look.no_preview;
     // In their own window the page doesn't show them twice.
     let apart = app.look.window.is_some();
-    let head = h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_center()
-        .child(
-            page_header(info.title, text::SUBTITLE[at], &p)
-                .flex_1()
-                .min_w(size_px(240.)),
-        )
-        .children(apart.then(|| window::put_back_button(ui, at, cx)))
-        .when(!apart, |head| {
-            head.child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(div().text_sm().child(text::PREVIEW[at]))
-                    .child(switch(
-                        "look-preview",
-                        shows_pictures,
-                        move |_, _, cx| {
-                            settings_store::save_view(cx, |s| s.look.no_preview = shows_pictures)
-                        },
-                        ui,
-                        cx,
-                    )),
-            )
-        });
+    let side = if apart {
+        window::put_back_button(ui, at, cx).into_any_element()
+    } else {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(div().text_sm().child(text::PREVIEW[at]))
+            .child(switch(
+                "look-preview",
+                shows_pictures,
+                move |_, _, cx| {
+                    settings_store::save_view(cx, |s| s.look.no_preview = shows_pictures)
+                },
+                ui,
+                cx,
+            ))
+            .into_any_element()
+    };
+    let head = page_header_with(info.title, text::SUBTITLE[at], side, &p);
     let this = cx.entity().downgrade();
-    let tabs = segmented(
+    let tabs = segmented_with_icons(
         "look-tabs",
         LookTab::ALL
             .into_iter()
             .zip(text::TABS)
-            .map(|(tab, name)| (tab, name[at].into()))
+            .map(|(tab, name)| {
+                let icon = match tab {
+                    LookTab::Background => IconName::Image,
+                    LookTab::Selection => IconName::MousePointer2,
+                    LookTab::Windows => IconName::AppWindow,
+                    LookTab::Taskbar => IconName::PanelTop,
+                    LookTab::Files => IconName::FolderOpen,
+                    LookTab::Performance => IconName::Gauge,
+                };
+                (tab, name[at].into(), icon)
+            })
             .collect(),
         tab,
         ui,
@@ -782,7 +784,7 @@ pub fn render(
         h_flex().child(tabs).into_any_element(),
     ];
     let Some(read) = &app.look.read else {
-        let reading = card(&p).child(body_text(text::READING[at], &p));
+        let reading = card(&p).child(status_line(IconName::Palette, text::READING[at], &p));
         let blocks = vec![reading.into_any_element()];
         let width = Some(PAGE_MAX_WIDTH);
         return page_with_head("personalize", width, head, blocks, &ui.scroll, &p, cx);

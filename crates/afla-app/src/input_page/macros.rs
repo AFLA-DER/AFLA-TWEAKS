@@ -887,11 +887,7 @@ fn steps(
                 format!("input-stroke-{place}"),
                 format!("{}. {words}", place + 1),
                 Some(icon),
-                if chosen {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
+                ButtonKind::Choice(chosen),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if let Some(draft) = &mut this.input.draft {
                         draft.chosen = (!chosen).then_some(place);
@@ -1254,7 +1250,7 @@ fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
     let p = ui.p;
     let all = &state.macros.list;
     if all.is_empty() {
-        return card(&p).child(body_text(text::NONE[at], &p));
+        return card(&p).child(status_line(IconName::ListChecks, text::NONE[at], &p));
     }
     let icons = (all.iter()).filter_map(|one| one.target.as_ref());
     let icons: Vec<_> = icons
@@ -1357,7 +1353,11 @@ fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         .collect();
     card(&p)
         .gap_4()
-        .child(section_title(text::LIST[at]))
+        .child(headline(
+            IconName::ListChecks,
+            text::LIST[at],
+            text::HOW_TO_STOP[at],
+            &p,
+        ))
         .children(rows)
-        .child(body_text(text::HOW_TO_STOP[at], &p))
 }

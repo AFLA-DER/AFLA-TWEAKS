@@ -305,11 +305,7 @@ pub fn render(
                 format!("switch-at-{row}-{column}"),
                 name,
                 None,
-                if state.chosen.contains(&one.place) {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
+                ButtonKind::Choice(state.chosen.contains(&one.place)),
                 cx.listener(toggle(one.place)),
                 ui,
                 cx,

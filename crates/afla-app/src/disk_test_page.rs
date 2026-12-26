@@ -530,7 +530,7 @@ fn history(
                 small_button(
                     format!("disk-test-against-{when}"),
                     text::COMPARE[at],
-                    None,
+                    Some(IconName::ArrowUpDown),
                     ButtonKind::Ghost,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.disk_test.against = Some(when);
@@ -559,11 +559,11 @@ fn history(
     });
     let rows: Vec<Div> = rows.collect();
     card(&p)
-        .child(
-            v_flex()
-                .gap_1()
-                .child(section_title(text::HISTORY[at]))
-                .child(body_text(text::HISTORY_TEXT[at], &p)),
-        )
+        .child(headline(
+            IconName::ListClock,
+            text::HISTORY[at],
+            text::HISTORY_TEXT[at],
+            &p,
+        ))
         .children(rows)
 }

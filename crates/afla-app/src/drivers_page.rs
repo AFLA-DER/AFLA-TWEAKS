@@ -32,7 +32,7 @@ use crate::i18n::graphics as text;
 use crate::i18n::tools::tools;
 use crate::optimize_page::rise_into_place;
 use crate::pages::Page;
-use crate::programs_page::{ask_consent, consent_notice, install_one};
+use crate::programs_page::{ask_consent, consent_card, install_one};
 use crate::resident_link::TweakError;
 use crate::sched_fields::date_text;
 use crate::settings_store;
@@ -821,36 +821,27 @@ pub fn render(
             .text_color(p.dim)
             .child(text::CHECKED_AT[at].replace("{time}", time))
     });
-    let folder = small_button(
+    let folder = button(
         "drivers-folder",
         text::FOLDER[at],
         Some(IconName::FolderOpen),
-        ButtonKind::Ghost,
+        ButtonKind::Secondary,
         cx.listener(|_, _: &ClickEvent, _, cx| open_downloads(cx)),
         ui,
         cx,
     );
     let info = Page::Drivers.info(s.language, s.mode);
-    let header = h_flex()
+    let commands = h_flex()
         .flex_wrap()
-        .gap_4()
+        .gap_2()
         .items_center()
-        .child(
-            page_header(info.title, s.explain.pick(texts.text), &p)
-                .flex_1()
-                .min_w(size_px(320.)),
-        )
-        .child(
-            v_flex()
-                .items_end()
-                .gap_1()
-                .children(check_button)
-                .children(checked)
-                .child(folder),
-        );
+        .children(checked)
+        .child(folder)
+        .children(check_button);
+    let header = page_header_with(info.title, s.explain.pick(texts.text), commands, &p);
     let mut blocks = vec![header.into_any_element()];
     if !allowed {
-        blocks.push(consent_notice(InternetUse::Drivers, ui, tr, s, cx).into_any_element());
+        blocks.extend(consent_card(app, InternetUse::Drivers, ui, tr, s, cx));
     }
     blocks.extend(activity(app, ui, s, cx).map(IntoElement::into_any_element));
     if !busy {
@@ -1306,7 +1297,7 @@ fn graphics_card(
         button(
             format!("drivers-clean-{id}"),
             texts.clean_button,
-            None,
+            Some(IconName::Eraser),
             ButtonKind::Ghost,
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let ready = (this.drivers.prepared.as_ref()).is_some_and(|(card, _)| *card == id);
@@ -1419,7 +1410,7 @@ fn trouble_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
     Some(
         card(&p)
             .child(
-                head(
+                headline(
                     IconName::TriangleAlert,
                     text::TROUBLE[at],
                     text::TROUBLE_TEXT[at].to_string(),
@@ -1429,23 +1420,6 @@ fn trouble_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             )
             .child(v_flex().children(rows)),
     )
-}
-
-/// The icon, title and explanation of a panel; its buttons go after them.
-fn head(icon: IconName, title: &'static str, said: String, p: &Palette) -> Div {
-    h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_center()
-        .child(icon_badge(icon, p.accent, 40., p))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(size_px(240.))
-                .gap_1()
-                .child(section_title(title))
-                .child(body_text(said, p)),
-        )
 }
 
 /// One program of the list: its name, whether it is here, what it is for, and
@@ -1609,13 +1583,7 @@ fn programs(
     Some(
         card(&p)
             .gap_0()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .pb_4()
-                    .child(section_title(text::APPS[at]))
-                    .child(body_text(text::APPS_TEXT[at], &p)),
-            )
+            .child(headline(IconName::Package, text::APPS[at], text::APPS_TEXT[at], &p).pb_4())
             // One after the other, as the optimizations.
             .children(rows.map(|(turn, row)| {
                 let rise = Some(("drivers".into(), Some(turn)));
@@ -1855,7 +1823,7 @@ fn updates(app: &AflaApp, busy: bool, ui: &Ui, s: Settings, cx: &mut Context<Afl
     }
     card(&p)
         .child(
-            head(IconName::Package, texts.offers, said, &p)
+            headline(IconName::Package, texts.offers, said, &p)
                 .children(install_all)
                 .child(windows_update),
         )
@@ -1915,7 +1883,7 @@ fn everything(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
             )
     });
     card(&p)
-        .child(head(IconName::Layers, text::OTHERS[at], said, &p).children(show))
+        .child(headline(IconName::Layers, text::OTHERS[at], said, &p).children(show))
         .when(state.show_all, |list| list.child(v_flex().children(rows)))
 }
 
@@ -1955,11 +1923,7 @@ fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Op
                     one.version.clone()
                 },
                 None,
-                if at == app.drivers.version {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
+                ButtonKind::Choice(at == app.drivers.version),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.drivers.version = at;
                     cx.notify();

@@ -12,7 +12,7 @@ use crate::i18n::{Tr, settings as settings_text, transfer as text};
 use crate::pages::Page;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, Ui, body_text, button, flash_card, icon_badge, icon_button, page_header,
+    ButtonKind, Ui, body_text, button, flash_card, icon_badge, icon_button, page_header_with,
     scroll_frame, section_title, size_px,
 };
 
@@ -64,7 +64,7 @@ impl PageOptions {
         match self {
             PageOptions::Home => (text::OPTIONS[at], text::HOME_OPTIONS[at]),
             PageOptions::Monitor => (text::OPTIONS[at], settings_text::TAB_MONITOR[at]),
-            PageOptions::Cleanup => (settings_text::CLEAN_ON[at], settings_text::CLEAN_AUTO[at]),
+            PageOptions::Cleanup => (settings_text::CLEAN_ON[at], text::CLEANUP_OPTIONS[at]),
             PageOptions::Downloads => (text::OPTIONS[at], tr.tab_downloads),
             PageOptions::Backup => (text::OPTIONS[at], tr.tab_backup),
         }
@@ -108,16 +108,7 @@ pub fn header(
     tr: &'static Tr,
     cx: &mut Context<AflaApp>,
 ) -> Div {
-    h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_end()
-        .child(
-            page_header(title, subtitle, &ui.p)
-                .flex_1()
-                .min_w(size_px(260.)),
-        )
-        .child(opener(options, ui, tr, cx))
+    page_header_with(title, subtitle, opener(options, ui, tr, cx), &ui.p)
 }
 
 pub fn dialog(

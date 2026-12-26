@@ -187,7 +187,7 @@ pub fn render(
     if measured.stats.is_empty() {
         blocks.push(
             card(&p)
-                .child(body_text(text::READING[at], &p))
+                .child(status_line(IconName::Gauge, text::READING[at], &p))
                 .into_any_element(),
         );
         return page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
@@ -290,11 +290,11 @@ fn controls(
 ) -> Div {
     let p = ui.p;
     let at = s.language as usize;
-    let view = segmented(
+    let view = segmented_with_icons(
         "monitor-view",
         vec![
-            (false, text::GRAPHS[at].into()),
-            (true, text::COMPLETE[at].into()),
+            (false, text::GRAPHS[at].into(), IconName::Activity),
+            (true, text::COMPLETE[at].into(), IconName::List),
         ],
         s.monitor.complete,
         ui,

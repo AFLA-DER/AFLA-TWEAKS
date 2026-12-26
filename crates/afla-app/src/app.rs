@@ -1525,6 +1525,17 @@ impl AflaApp {
         self.window_width < SLIM_WIDTH
     }
 
+    /// How many of a wide list's four columns fit, the most important first:
+    /// the window's width counts together with the size of the text.
+    pub(crate) fn columns_that_fit(&self, cx: &App) -> usize {
+        let room = self.window_width / settings(cx).text_factor();
+        match room {
+            _ if room >= SLIM_WIDTH => 4,
+            _ if room >= 760. => 3,
+            _ => 2,
+        }
+    }
+
     /// The hidden design catalog is drawn in place of the current page, which
     /// is then not on screen.
     pub(crate) fn page_covered(&self) -> bool {
@@ -3095,9 +3106,9 @@ impl Render for AflaApp {
                     };
                     home::render(data, &ui, tr, s, cx)
                 }
-                Page::Processes => self.processes_view(&ui, tr, s, cx),
+                Page::Processes => self.processes_view(window, &ui, tr, s, cx),
                 Page::Optimize => optimize_page::render(self, &ui, tr, s, cx),
-                Page::Programs => crate::programs_page::render(self, &ui, tr, s, cx),
+                Page::Programs => crate::programs_page::render(self, window, &ui, tr, s, cx),
                 Page::Settings => settings_page::render(self, &ui, tr, s, cx),
                 Page::Backup => backup_page::render(self, &ui, tr, s, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),

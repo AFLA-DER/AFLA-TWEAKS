@@ -164,32 +164,30 @@ pub fn render(
             Some(Err(error)) => error.clone(),
             Some(Ok(_)) => text::EMPTY[at].to_string(),
         };
-        body_text(text, &p)
+        status_line(IconName::CalendarClock, text, &p)
     });
-    let owners = [OwnerFilter::All, OwnerFilter::Windows, OwnerFilter::Others];
     // How many of all the tasks, whatever else is chosen.
     let tasks = app.tasks.tasks();
     let originals = &app.tasks.originals;
+    let owners = [OwnerFilter::All, OwnerFilter::Windows, OwnerFilter::Others].map(|owner| {
+        let count = tasks.iter().filter(|task| owner.takes(task.windows()));
+        (owner, count.count())
+    });
     let filters = [
-        TaskFilter::All,
-        TaskFilter::On,
-        TaskFilter::Off,
-        TaskFilter::Running,
-        TaskFilter::Failed,
-        TaskFilter::Changed,
+        (TaskFilter::All, IconName::List),
+        (TaskFilter::On, IconName::CircleCheck),
+        (TaskFilter::Off, IconName::Ban),
+        (TaskFilter::Running, IconName::Play),
+        (TaskFilter::Failed, IconName::CircleAlert),
+        (TaskFilter::Changed, IconName::Pencil),
     ]
     .into_iter()
     .zip(text::FILTERS)
-    .map(|(filter, name)| {
+    .map(|((filter, icon), name)| {
         let count = tasks.iter().filter(|task| filter.takes(task, originals));
-        (filter, name[at].into(), None, count.count())
+        (filter, name[at].into(), Some(icon), count.count())
     })
     .collect();
-    let on = tasks.iter().filter(|task| task.enabled).count();
-    let how_many = text::HOW_MANY[at]
-        .replace("{on}", &on.to_string())
-        .replace("{all}", &tasks.len().to_string());
-    let any = !tasks.is_empty();
     let filters = h_flex()
         .flex_wrap()
         .gap_3()
@@ -207,12 +205,10 @@ pub fn render(
             .flex_1()
             .min_w(size_px(220.)),
         )
-        .child(segmented(
+        .child(crate::services_page::owner_filter(
             "tasks-owner",
-            owners
-                .into_iter()
-                .zip(text::OWNERS.map(|name| name[at].into()))
-                .collect(),
+            text::FILTERS[0][at],
+            owners,
             view.owner,
             ui,
             cx,
@@ -226,6 +222,7 @@ pub fn render(
             cx,
             |filter, cx| settings_store::save_view(cx, |s| s.tasks.filter = filter),
         ));
+    let columns = app.columns_that_fit(cx);
     // As wide as the rows, which leave the scrollbar its place.
     let mut titles = h_flex().px_4().mr(px(SCROLL_ARROW)).gap_4().text_xs();
     for (key, by, width) in [
@@ -234,7 +231,7 @@ pub fn render(
         ("tasks-by-last", TaskSort::LastRun, Some(TIME_COLUMN)),
         ("tasks-by-next", TaskSort::NextRun, Some(TIME_COLUMN)),
     ] {
-        if by == TaskSort::NextRun && app.is_slim() {
+        if by as usize >= columns {
             continue;
         }
         let title = sort_button(
@@ -266,29 +263,23 @@ pub fn render(
         }),
     );
     let info = Page::Tasks.info(s.language, s.mode);
-    v_flex()
-        .size_full()
+    let head = v_flex()
+        .gap_4()
+        .child(page_header(info.title, text::SUBTITLE[at], &p))
+        .child(filters);
+    let list = card(&p)
+        .flex_1()
+        .min_h(size_px(LIST_MIN_HEIGHT))
+        .gap_2()
+        .child(titles)
+        .children(empty)
+        .child(fast_list("tasks", rows, &app.tasks.scroll));
+    let page = v_flex()
         .p_7()
         .gap_4()
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(page_header(info.title, text::SUBTITLE[at], &p).flex_1())
-                .when(any, |row| row.child(badge(how_many, Tone::Success, &p))),
-        )
-        .child(filters)
-        .child(
-            card(&p)
-                .flex_1()
-                .min_h_0()
-                .gap_2()
-                .child(titles)
-                .children(empty)
-                .child(fast_list("tasks", rows, &app.tasks.scroll)),
-        )
-        .into_any_element()
+        .child(head.flex_shrink_0())
+        .child(list);
+    list_page("tasks-page", page, &ui.scroll)
 }
 
 fn state_text(task: &Task, at: usize, p: &crate::theme::Palette) -> (&'static str, Hsla) {
@@ -309,6 +300,7 @@ fn task_row(
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let p = ui.p;
+    let columns = app.columns_that_fit(cx);
     let task = app.tasks.tasks().get(*app.tasks.shown.get(row)?)?;
     let path = task.path.clone();
     let (state, color) = state_text(task, at, &p);
@@ -368,14 +360,16 @@ fn task_row(
                     .child(div().text_xs().text_color(p.dim).truncate().child(detail)),
             )
             .child(cell(state.into(), STATE_COLUMN).text_color(color))
-            .child(
-                cell(time(task.last_run, at).into(), TIME_COLUMN).text_color(if failed {
-                    p.danger_text
-                } else {
-                    p.muted
-                }),
-            )
-            .when(!app.is_slim(), |row| {
+            .when(columns > 2, |row| {
+                row.child(
+                    cell(time(task.last_run, at).into(), TIME_COLUMN).text_color(if failed {
+                        p.danger_text
+                    } else {
+                        p.muted
+                    }),
+                )
+            })
+            .when(columns > 3, |row| {
                 row.child(
                     cell(
                         task.next_run
@@ -487,7 +481,7 @@ pub fn dialog(
             .child(button(
                 "task-yes",
                 text::WARNING_YES[at],
-                None,
+                Some(IconName::Ban),
                 ButtonKind::Danger,
                 yes,
                 ui,
@@ -546,7 +540,7 @@ pub fn dialog(
         actions = actions.child(button(
             "task-set",
             if on { text::TURN_ON } else { text::TURN_OFF }[at],
-            None,
+            Some(if on { IconName::Check } else { IconName::Ban }),
             ButtonKind::Primary,
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if windows && !on {

@@ -42,7 +42,7 @@ use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, GlowKind, MONO, R_CONTROL, R_PANEL, R_TILE, Rest, Ui, body_text, button, card,
     eyebrow, flash_card, floating_panel, glow, glow_shadow, icon_badge, icon_button, id2,
-    notice_banner, page_header, page_with_sticky, scroll_frame, section_title,
+    notice_banner, page_header_with, page_with_sticky, scroll_frame, section_title,
     segmented_with_counts, size_px, small_button, text_px, tint, usage_bar,
 };
 
@@ -975,23 +975,18 @@ pub fn render(
     };
     let top = v_flex()
         .gap_5()
-        .child(
+        .child(page_header_with(
+            title,
+            subtitle,
             h_flex()
                 .flex_wrap()
-                .justify_between()
-                .items_end()
-                .gap_4()
-                .child(page_header(title, subtitle, &p))
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(export_button(ui, tr.at(), cx))
-                        .child(import_button(ui, tr.at(), cx))
-                        .children(restore_all),
-                ),
-        )
-        .child(notice_banner(notice(cx), &p))
+                .gap_2()
+                .child(export_button(ui, tr.at(), cx))
+                .child(import_button(ui, tr.at(), cx))
+                .children(restore_all),
+            &p,
+        ))
+        .children(notice_banner(notice(cx), &p))
         .child(apply_panel(app, &every, &journal, s, tr, ui, cx));
 
     let bar = sticky_bar(app, &rows, &every, filter, layout, s, tr, ui, cx);

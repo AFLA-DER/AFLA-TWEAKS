@@ -1682,7 +1682,7 @@ impl Installer {
                     .child(button(
                         "inst-folder",
                         tr.inst_change,
-                        None,
+                        Some(IconName::FolderOpen),
                         ButtonKind::Secondary,
                         cx.listener(|this, _: &ClickEvent, _, cx| this.pick_folder(cx)),
                         ui,

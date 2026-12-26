@@ -393,7 +393,7 @@ pub fn render(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         small_button(
             "advice-show-ignored",
             text::SHOW_IGNORED[at].replace("{count}", &said.ignored.to_string()),
-            None,
+            Some(IconName::Eye),
             ButtonKind::Ghost,
             cx.listener(|this, _: &ClickEvent, _, cx| ignore(this, None, cx)),
             ui,
@@ -498,7 +498,7 @@ fn row(
                 .child(small_button(
                     format!("advice-open-{index}"),
                     text::OPEN[at].replace("{page}", page),
-                    None,
+                    Some(IconName::ArrowRight),
                     if urgent {
                         ButtonKind::Primary
                     } else {
@@ -516,7 +516,7 @@ fn row(
                 .child(small_button(
                     format!("advice-ignore-{index}"),
                     text::IGNORE[at],
-                    None,
+                    Some(IconName::EyeOff),
                     ButtonKind::Ghost,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         ignore(this, Some(key.clone()), cx)

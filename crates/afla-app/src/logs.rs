@@ -14,8 +14,8 @@ use crate::app::AflaApp;
 use crate::i18n::Tr;
 use crate::settings_store::{data_dir, read, write};
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, PAGE_MAX_WIDTH, R_CONTROL, Rest, Tone, Ui, badge, body_text, card,
-    glow, icon_button, page_header, page_with_head, search_box, size_px, small_button,
+    ButtonKind, MONO, PAGE_MAX_WIDTH, Tone, Ui, badge, card, icon_button, page_header,
+    page_with_head, search_box, segmented_with_counts, size_px, small_button, status_line,
 };
 
 /// Every entry, oldest first.
@@ -199,10 +199,6 @@ pub fn render(
 ) -> AnyElement {
     let p = ui.p;
     let entries = cx.global::<AppLog>().0.clone();
-    let errors = entries
-        .iter()
-        .filter(|entry| entry.level == LogLevel::Error)
-        .count();
     let confirming = app.confirm.as_deref() == Some(CLEAR_KEY);
     let clear_button = small_button(
         CLEAR_KEY,
@@ -230,7 +226,7 @@ pub fn render(
     let filter = s.logs;
     let query = app.log_query.read(cx).value().to_string();
     let searching = filter.is_on() || !query.trim().is_empty();
-    let (tag_counts, succeeded, _) = log::counts(&entries);
+    let (tag_counts, succeeded, errors) = log::counts(&entries);
     // Newest first; each with its place in the file, which the undo works with.
     let visible: Vec<(usize, &LogEntry)> = entries
         .iter()
@@ -238,84 +234,100 @@ pub fn render(
         .rev()
         .filter(|(_, entry)| filter.keeps(entry, &query))
         .collect();
-    let total = if searching {
-        tr.logs_shown_of
+    let found = searching.then(|| {
+        let total = tr
+            .logs_shown_of
             .replace("{shown}", &visible.len().to_string())
-            .replace("{total}", &entries.len().to_string())
-    } else {
-        format!("{} {}", entries.len(), tr.logs_entries)
-    };
+            .replace("{total}", &entries.len().to_string());
+        badge(total, Tone::Neutral, &p)
+    });
     let header = h_flex()
         .gap_3()
         .items_center()
         .flex_wrap()
         // Keeps the entries whose text or error code holds what is typed.
-        .child(div().w(size_px(300.)).child(search_box(
-            "logs-search",
-            &app.log_query,
-            false,
-            tr.programs_clear_search,
-            window,
-            ui,
-            cx,
-        )))
-        .child(badge(total, Tone::Neutral, &p))
-        .child(div().flex_1())
+        .child(
+            search_box(
+                "logs-search",
+                &app.log_query,
+                false,
+                tr.programs_clear_search,
+                window,
+                ui,
+                cx,
+            )
+            .flex_1()
+            .min_w(size_px(220.)),
+        )
+        .children(found)
         .when(!entries.is_empty(), |row| row.child(clear_button));
-    // One chip per tag and per outcome, with how many entries have it; a
-    // second click on a chosen chip turns it off.
-    let mut tags = h_flex().flex_wrap().gap_2().child(chip(
-        "log-tag-all",
+    // A filter is a choice about how the page looks: kept, quietly.
+    let mut tags = vec![(
+        None,
         tr.logs_all.into(),
+        Some(IconName::List),
         entries.len(),
-        filter.tag.is_none(),
-        |s| s.logs.tag = None,
-        ui,
-        cx,
-    ));
-    for tag in LogTag::ALL {
-        tags = tags.child(chip(
-            format!("log-tag-{}", tag.index()),
-            tr.log_tags[tag.index()].into(),
-            tag_counts[tag.index()],
-            filter.tag == Some(tag),
-            move |s| s.logs.tag = (s.logs.tag != Some(tag)).then_some(tag),
-            ui,
-            cx,
-        ));
-    }
-    let outcomes = h_flex()
-        .flex_wrap()
-        .gap_2()
-        .child(chip(
-            "log-outcome-success",
+    )];
+    tags.extend(LogTag::ALL.map(|tag| {
+        let index = tag.index();
+        let icon = match tag {
+            LogTag::App => IconName::Layers,
+            LogTag::Windows => IconName::Zap,
+            LogTag::Processes => IconName::AppWindow,
+            LogTag::Backup => IconName::DatabaseBackup,
+            LogTag::Install => IconName::Package,
+            LogTag::Notifications => IconName::Bell,
+        };
+        (
+            Some(tag),
+            tr.log_tags[index].into(),
+            Some(icon),
+            tag_counts[index],
+        )
+    }));
+    let outcomes = vec![
+        (
+            None,
+            tr.logs_all.into(),
+            Some(IconName::List),
+            entries.len(),
+        ),
+        (
+            Some(LogOutcome::Success),
             tr.logs_success.into(),
+            Some(IconName::CircleCheck),
             succeeded,
-            filter.outcome == Some(LogOutcome::Success),
-            |s| {
-                s.logs.outcome =
-                    (s.logs.outcome != Some(LogOutcome::Success)).then_some(LogOutcome::Success)
-            },
-            ui,
-            cx,
-        ))
-        .child(chip(
-            "log-outcome-error",
+        ),
+        (
+            Some(LogOutcome::Error),
             tr.logs_errors_tag.into(),
+            Some(IconName::CircleAlert),
             errors,
-            filter.outcome == Some(LogOutcome::Error),
-            |s| {
-                s.logs.outcome =
-                    (s.logs.outcome != Some(LogOutcome::Error)).then_some(LogOutcome::Error)
-            },
+        ),
+    ];
+    let filters = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .child(segmented_with_counts(
+            "log-tag",
+            tags,
+            filter.tag,
             ui,
             cx,
+            |tag, cx| crate::settings_store::save_view(cx, |s| s.logs.tag = tag),
+        ))
+        .child(segmented_with_counts(
+            "log-outcome",
+            outcomes,
+            filter.outcome,
+            ui,
+            cx,
+            |outcome, cx| crate::settings_store::save_view(cx, |s| s.logs.outcome = outcome),
         ));
-    let filters = v_flex().gap_2().child(tags).child(outcomes);
     let list = if entries.is_empty() {
-        body_text(tr.logs_empty, &p).into_any_element()
+        status_line(IconName::Terminal, tr.logs_empty, &p).into_any_element()
     } else if visible.is_empty() {
-        body_text(tr.logs_nothing_found, &p).into_any_element()
+        status_line(IconName::Terminal, tr.logs_nothing_found, &p).into_any_element()
     } else {
         let mut rows = v_flex();
         for (shown, (index, entry)) in visible.iter().enumerate() {
@@ -466,50 +478,4 @@ pub fn render(
         &p,
         cx,
     )
-}
-
-/// A filter chip: name and how many entries it has; the chosen one is lifted
-/// (never red, like every chosen item). `edit` changes the saved filters.
-fn chip(
-    key: impl Into<SharedString>,
-    label: SharedString,
-    count: usize,
-    chosen: bool,
-    edit: impl Fn(&mut afla_core::settings::Settings) + 'static,
-    ui: &Ui,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
-    let p = ui.p;
-    let key: SharedString = key.into();
-    let element = h_flex()
-        .id(ElementId::Name(key.clone()))
-        .h(size_px(30.))
-        .px_3()
-        .gap_2()
-        .items_center()
-        .rounded(px(R_CONTROL))
-        .border_1()
-        .text_sm()
-        .cursor_pointer()
-        .text_color(if chosen { p.text } else { p.muted })
-        .when(chosen, |chip| chip.font_weight(FontWeight::SEMIBOLD))
-        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-            // A filter is a choice about how the page looks: kept, quietly.
-            crate::settings_store::save_view(cx, |s| edit(s));
-            cx.notify();
-        }))
-        .child(label)
-        .child(
-            div()
-                .font_family(MONO)
-                .text_xs()
-                .text_color(p.dim)
-                .child(count.to_string()),
-        );
-    let rest = if chosen {
-        Rest::selected(&p)
-    } else {
-        Rest::on(p.surface)
-    };
-    glow(element, key, GlowKind::Control, rest, ui, cx)
 }

@@ -27,7 +27,6 @@ use afla_system::maker_apps::MakerApp;
 use afla_system::profile_inspector;
 use afla_system::winget::WingetError;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -44,12 +43,10 @@ use crate::settings_store::{self, data_dir, settings};
 use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, GlowKind, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Tone, Ui, badge, body_text,
-    card, choice_card, eyebrow, glow, page_header, section_title, size_px, small_button,
-    sort_button,
-};
-use crate::widgets::{
-    ClickHandler, MONO, button, check_mark, icon_button, layout_choice, segmented,
+    ButtonKind, ClickHandler, GlowKind, MONO, PAGE_MAX_WIDTH, R_CONTROL, R_TILE, Rest, Tone, Ui,
+    badge, body_text, button, card, check_mark, choice_card, eyebrow, glow, headline, icon_button,
+    layout_choice, page_header, page_header_with, search_box, section_title, segmented,
+    segmented_with_icons, size_px, small_button, sort_button, status_line,
 };
 
 /// Wait after the last key before searching (Enter searches at once).
@@ -98,7 +95,7 @@ pub struct Programs {
     /// Whether Task Manager leaves our own startup entry on (read with `startup`).
     pub(crate) own_approved: bool,
     /// The startup entries were asked for, with or without icons.
-    pub(crate) startup_asked: Option<bool>,
+    pub(crate) startup_asked: bool,
     /// The startup programs' own icons, by command, while "Show icons" is on.
     pub(crate) startup_icons: HashMap<String, Arc<Image>>,
     /// Ids (lowercase) of the installed programs, once WinGet answered.
@@ -913,96 +910,39 @@ fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Co
     cx.notify();
 }
 
-/// The same as a notice at the top of a page that does something without it.
-pub(crate) fn consent_notice(
-    what: InternetUse,
-    ui: &Ui,
-    tr: &'static Tr,
-    s: Settings,
-    cx: &mut Context<AflaApp>,
-) -> Div {
-    let p = ui.p;
-    let (title, text) = consent_texts(what, tr, s, cx);
-    h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_center()
-        .p_4()
-        .rounded(px(R_TILE))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.accent.opacity(0.45))
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w(size_px(300.))
-                .gap_3()
-                .items_start()
-                .child(crate::widgets::icon_badge(
-                    IconName::Globe,
-                    p.accent,
-                    36.,
-                    &p,
-                ))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                        .child(div().text_xs().text_color(p.muted).child(text)),
-                ),
-        )
-        .child(crate::widgets::button(
-            "net-allow-notice",
-            tr.net_allow,
-            Some(IconName::Check),
-            ButtonKind::Primary,
-            cx.listener(move |this, _: &ClickEvent, _, cx| answer_consent(this, what, true, cx)),
-            ui,
-            cx,
-        ))
-}
-
 /// After "Not now": the explanation and the Allow button, in the page.
 pub(crate) fn consent_card(
+    app: &AflaApp,
     what: InternetUse,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
-) -> Div {
+) -> Option<AnyElement> {
+    // The box in front of the page is saying the same.
+    if app.programs.consent_for == Some(what) {
+        return None;
+    }
     let p = ui.p;
     let (title, text) = consent_texts(what, tr, s, cx);
-    card(&p)
-        .gap_3()
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(crate::widgets::icon_badge(
-                    IconName::Globe,
-                    p.accent,
-                    40.,
-                    &p,
-                ))
-                .child(section_title(title)),
-        )
-        .child(body_text(text, &p))
-        .child(h_flex().justify_end().child(crate::widgets::button(
-            match what {
-                InternetUse::Programs => "net-allow-programs",
-                InternetUse::Icons => "net-allow-icons",
-                InternetUse::Network => "net-allow-network",
-                InternetUse::Drivers => "net-allow-drivers",
-            },
-            tr.net_allow,
-            Some(IconName::Check),
-            ButtonKind::Primary,
-            cx.listener(move |this, _: &ClickEvent, _, cx| answer_consent(this, what, true, cx)),
-            ui,
-            cx,
-        )))
+    let allow = crate::widgets::button(
+        match what {
+            InternetUse::Programs => "net-allow-programs",
+            InternetUse::Icons => "net-allow-icons",
+            InternetUse::Network => "net-allow-network",
+            InternetUse::Drivers => "net-allow-drivers",
+        },
+        tr.net_allow,
+        Some(IconName::Check),
+        ButtonKind::Primary,
+        cx.listener(move |this, _: &ClickEvent, _, cx| answer_consent(this, what, true, cx)),
+        ui,
+        cx,
+    );
+    let card = card(&p)
+        .child(headline(IconName::Globe, title, text, &p))
+        .child(h_flex().justify_end().child(allow));
+    Some(card.into_any_element())
 }
 
 /// The first time a feature would use the Internet: who it connects to, why
@@ -1321,6 +1261,7 @@ pub fn choose(app: &mut AflaApp, id: &'static str, cx: &mut Context<AflaApp>) {
 
 pub fn render(
     app: &mut AflaApp,
+    window: &Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -1329,7 +1270,7 @@ pub fn render(
     let p = ui.p;
     // Startup needs no Internet (PRD §6.4).
     if s.programs.startup_view {
-        return crate::startup_page::render(app, ui, tr, s, cx);
+        return crate::startup_page::render(app, window, ui, tr, s, cx);
     }
     // Without the "Programs" permission the page only explains and offers
     // Allow; the first visit also opens the box (PRD §6.8).
@@ -1340,8 +1281,8 @@ pub fn render(
             "programs",
             Some(PAGE_MAX_WIDTH),
             page_header(info.title, tr.programs_subtitle_base, &p).into_any_element(),
-            tabs(app, ui, tr, s, cx).into_any_element(),
-            vec![consent_card(InternetUse::Programs, ui, tr, s, cx).into_any_element()],
+            h_flex().child(tabs(ui, tr, s, cx)).into_any_element(),
+            Vec::from_iter(consent_card(app, InternetUse::Programs, ui, tr, s, cx)),
             &ui.scroll,
             &p,
             cx,
@@ -1363,47 +1304,40 @@ pub fn render(
     // the bar under it stays at the top (proposal 7, the user's choice of
     // 28/11/2026: half the page used to stay still).
     let auto = crate::schedule::file(cx).auto;
-    let top = h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_end()
-        .child(
-            div()
-                .flex_1()
-                .min_w(size_px(260.))
-                .child(page_header(info.title, subtitle, &p)),
-        )
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(div().size(size_px(7.)).rounded_full().bg(if auto.enabled {
-                            p.green
-                        } else {
-                            p.track
-                        }))
-                        .child(crate::schedule::summary(&auto, tr)),
-                )
-                .child(button(
-                    "programs-auto",
-                    tr.sched_title,
-                    Some(IconName::CalendarClock),
-                    ButtonKind::Secondary,
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedule(cx)),
-                    ui,
-                    cx,
-                )),
-        );
+    let top = page_header_with(
+        info.title,
+        subtitle,
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(div().size(size_px(7.)).rounded_full().bg(if auto.enabled {
+                        p.green
+                    } else {
+                        p.track
+                    }))
+                    .child(crate::schedule::summary(&auto, tr)),
+            )
+            .child(button(
+                "programs-auto",
+                tr.sched_title,
+                Some(IconName::CalendarClock),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.open_schedule(cx)),
+                ui,
+                cx,
+            )),
+        &p,
+    );
     let bar = if s.programs.installed_view {
-        installed_bar(app, ui, tr, s, cx)
+        installed_bar(app, window, ui, tr, s, cx)
     } else {
-        toolbar(app, ui, tr, s, cx)
+        toolbar(app, window, ui, tr, s, cx)
     };
     let mut blocks = Vec::new();
     let missing = matches!(app.programs.installed_error, Some(WingetError::Missing))
@@ -1415,7 +1349,7 @@ pub fn render(
         blocks.push(installed_card(app, ui, tr, s, cx).into_any_element());
     } else {
         if s.programs.icons && !s.internet.icons.allowed() {
-            blocks.push(consent_card(InternetUse::Icons, ui, tr, s, cx).into_any_element());
+            blocks.extend(consent_card(app, InternetUse::Icons, ui, tr, s, cx));
         } else if s.programs.icons {
             blocks.push(
                 div()
@@ -1482,28 +1416,19 @@ pub fn render(
 }
 
 /// Catalog or Installed; the choice is kept.
-fn tabs(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    let installed_label: SharedString = match &app.programs.installed {
-        Some(_) => format!(
-            "{} ({})",
-            tr.programs_installed_tab,
-            app.programs.installed_list.len()
-        )
-        .into(),
-        None => tr.programs_installed_tab.into(),
-    };
+pub(crate) fn tabs(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     // 0 Catalog, 1 Installed, 2 Startup.
     let current = if s.programs.startup_view {
         2
     } else {
         s.programs.installed_view as u8
     };
-    segmented(
+    segmented_with_icons(
         "programs-view",
         vec![
-            (0u8, tr.programs_catalog_tab.into()),
-            (1, installed_label),
-            (2, tr.startup_tab.into()),
+            (0u8, tr.programs_catalog_tab.into(), IconName::LayoutGrid),
+            (1, tr.programs_installed_tab.into(), IconName::Package),
+            (2, tr.startup_tab.into(), IconName::Rocket),
         ],
         current,
         ui,
@@ -1519,67 +1444,27 @@ fn tabs(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<A
     )
 }
 
-/// The tabs alone, for the pages that have no other bar.
-pub(crate) fn tabs_bar(
-    app: &AflaApp,
-    ui: &Ui,
-    tr: &'static Tr,
-    s: Settings,
-    cx: &mut Context<AflaApp>,
-) -> Div {
-    tabs(app, ui, tr, s, cx)
-}
-
 /// The bar of the installed programs, the one part that stays at the top:
 /// tabs, search, the filter list and the layout (with icons).
 fn installed_bar(
     app: &AflaApp,
+    window: &Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> Div {
-    let p = ui.p;
-    let typed = !app.installed_query.read(cx).value().is_empty();
-    let field = h_flex()
-        .flex_1()
-        .min_w(size_px(160.))
-        .h(size_px(38.))
-        .pl_3()
-        .pr_1()
-        .gap_2()
-        .items_center()
-        .rounded(px(R_CONTROL))
-        .bg(p.surface)
-        .border_1()
-        .border_color(if typed { p.accent } else { p.border_strong })
-        .child(
-            Icon::new(IconName::Search)
-                .size(size_px(15.))
-                .text_color(if typed { p.accent } else { p.dim }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&app.installed_query).appearance(false)),
-        )
-        .when(typed, |field| {
-            field.child(crate::widgets::icon_button(
-                "installed-search-clear",
-                IconName::Close,
-                tr.programs_clear_search,
-                28.,
-                p.surface,
-                Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.installed_query
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    cx.notify();
-                }))),
-                ui,
-                cx,
-            ))
-        });
+    let field = search_box(
+        "installed-search",
+        &app.installed_query,
+        false,
+        tr.programs_clear_search,
+        window,
+        ui,
+        cx,
+    )
+    .flex_1()
+    .min_w(size_px(160.));
     let layout = layout_choice(
         "programs-layout",
         s.programs.installed_layout,
@@ -1592,7 +1477,7 @@ fn installed_bar(
         .flex_wrap()
         .gap_3()
         .items_center()
-        .child(tabs(app, ui, tr, s, cx))
+        .child(tabs(ui, tr, s, cx))
         .child(field)
         .when(app.programs.installed.is_some(), |bar| {
             bar.child(filter_menu(app, ui, tr, s, cx)).child(layout)
@@ -1718,7 +1603,7 @@ fn filter_menu(
     let menu = open.then(|| {
         let mut rows = v_flex()
             .id("programs-filter-list")
-            .w(size_px(300.))
+            .w(size_px(336.))
             .p_1p5()
             .gap_0p5()
             .rounded(px(R_TILE))
@@ -1758,6 +1643,15 @@ fn filter_menu(
                     settings_store::save_view(cx, |s| s.programs.installed_filter = filter);
                     cx.notify();
                 }))
+                .child(
+                    Icon::new(match filter {
+                        InstalledFilter::All => IconName::List,
+                        InstalledFilter::Updates => IconName::Download,
+                        InstalledFilter::UpToDate => IconName::CircleCheck,
+                    })
+                    .size(size_px(15.))
+                    .text_color(if on { p.accent } else { p.muted }),
+                )
                 .child(div().flex_1().text_sm().child(filter_name(filter, tr)))
                 .child(
                     div()
@@ -1831,50 +1725,26 @@ fn filter_menu(
 }
 
 /// The catalog's bar: tabs, search box and the "Show icons" switch.
-fn toolbar(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let typed = !app.program_query.read(cx).value().is_empty();
-    let field = h_flex()
-        .flex_1()
-        // Narrow windows or big text: the switch goes under it instead of pushing it out.
-        .min_w(size_px(140.))
-        .h(size_px(38.))
-        .pl_3()
-        .pr_1()
-        .gap_2()
-        .items_center()
-        .rounded(px(R_CONTROL))
-        .bg(p.surface)
-        .border_1()
-        .border_color(if typed { p.accent } else { p.border_strong })
-        .child(
-            Icon::new(IconName::Search)
-                .size(size_px(15.))
-                .text_color(if typed { p.accent } else { p.dim }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&app.program_query).appearance(false)),
-        )
-        .when(typed, |field| {
-            // Grey, red with the glow under the mouse, as every search's X.
-            field.child(crate::widgets::icon_button(
-                "program-search-clear",
-                IconName::Close,
-                tr.programs_clear_search,
-                28.,
-                p.surface,
-                Some(Box::new(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.program_query
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    search(this, String::new(), true, cx);
-                }))),
-                ui,
-                cx,
-            ))
-        });
+fn toolbar(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let field = search_box(
+        "program-search",
+        &app.program_query,
+        false,
+        tr.programs_clear_search,
+        window,
+        ui,
+        cx,
+    )
+    .flex_1()
+    // Narrow windows or big text: the switch goes under it instead of pushing it out.
+    .min_w(size_px(140.));
     let icons = h_flex()
         .gap_3()
         .items_center()
@@ -1896,7 +1766,7 @@ fn toolbar(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Contex
         .flex_wrap()
         .gap_3()
         .items_center()
-        .child(tabs(app, ui, tr, s, cx))
+        .child(tabs(ui, tr, s, cx))
         .child(field)
         .child(icons)
 }
@@ -2221,15 +2091,18 @@ fn results(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Contex
     let programs = &app.programs;
     let query = programs.searched.clone();
     let mut panel = card(&p);
+    let head = headline(IconName::Search, tr.programs_results, "", &p);
     let found = match (&programs.results, programs.searching) {
         (_, true) => {
-            return panel
-                .child(section_title(tr.programs_results))
-                .child(status_line(IconName::Search, tr.programs_searching, &p));
+            return panel.child(head).child(status_line(
+                IconName::Search,
+                tr.programs_searching,
+                &p,
+            ));
         }
         (Some(Ok(found)), false) => found,
         (Some(Err(WingetError::Missing)), false) | (None, false) => {
-            return panel.child(section_title(tr.programs_results));
+            return panel.child(head);
         }
         (Some(Err(WingetError::Failed(detail))), false) => {
             let text = match s.mode {
@@ -2237,17 +2110,12 @@ fn results(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Contex
                 UiMode::Pro => format!("{} {detail}", tr.programs_winget_failed),
             };
             return panel
-                .child(section_title(tr.programs_results))
+                .child(head)
                 .child(status_line(IconName::CircleAlert, text, &p));
         }
     };
     panel = panel.child(
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(section_title(tr.programs_results))
-            .child(badge(found.len().to_string(), Tone::Neutral, &p))
-            .child(div().flex_1())
+        head.child(badge(found.len().to_string(), Tone::Neutral, &p))
             .when_some(select_all_button(app, found, ui, tr, cx), |row, button| {
                 row.child(button)
             }),
@@ -2290,14 +2158,6 @@ fn results(app: &AflaApp, ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Contex
         );
     }
     panel
-}
-
-fn status_line(icon: IconName, text: impl Into<SharedString>, p: &Palette) -> Div {
-    h_flex()
-        .gap_3()
-        .items_center()
-        .child(Icon::new(icon).size(size_px(16.)).text_color(p.dim))
-        .child(div().text_sm().text_color(p.muted).child(text.into()))
 }
 
 /// One program found: icon, name, (Pro) id, version; a click picks it.
@@ -2628,7 +2488,12 @@ fn installed_card(
             tr.programs_reading_installed
         };
         return panel
-            .child(section_title(tr.programs_installed_title))
+            .child(headline(
+                IconName::Package,
+                tr.programs_installed_title,
+                "",
+                &p,
+            ))
             .child(status_line(IconName::Package, text, &p));
     }
     let list = &programs.installed_list;
@@ -2691,18 +2556,12 @@ fn installed_card(
         );
     }
     panel = panel.child(
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .child(section_title(tr.programs_installed_title))
+        headline(IconName::Package, tr.programs_installed_title, summary, &p)
             .child(badge(
                 list.iter().filter(visible).count().to_string(),
                 Tone::Neutral,
                 &p,
             ))
-            .child(div().text_sm().text_color(p.muted).child(summary))
-            .child(div().flex_1())
             .when(!choosable.is_empty(), |row| {
                 row.child(small_button(
                     "programs-update-all",
@@ -2883,7 +2742,6 @@ fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
         .gap_3()
         .items_center()
         .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
         .when(list, |row| row.child(div().w(size_px(32.))));
     for (key, text, by, width) in [
         (
@@ -3136,9 +2994,12 @@ fn recommended_card(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let mut panel = card(&p)
-        .child(section_title(tr.programs_recommended))
-        .child(body_text(tr.programs_recommended_desc, &p));
+    let mut panel = card(&p).child(headline(
+        IconName::Star,
+        tr.programs_recommended,
+        tr.programs_recommended_desc,
+        &p,
+    ));
     for category in AppCategory::ALL {
         let mut tiles = div().grid().grid_cols(TILE_COLUMNS).gap_3();
         for (index, recommended) in RECOMMENDED.iter().enumerate() {

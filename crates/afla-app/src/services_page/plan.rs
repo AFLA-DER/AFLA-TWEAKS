@@ -416,7 +416,7 @@ fn changes(
                     line.child(small_button(
                         format!("service-plan-back-{}", service.name),
                         text::RESTORE[at],
-                        None,
+                        Some(IconName::RotateCcw),
                         ButtonKind::Ghost,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                             change(this, vec![one.clone()], true, cx)
@@ -585,7 +585,11 @@ fn change_group(
                 .child(small_button(
                     format!("service-plan-all-{place}"),
                     if full { text::NONE[at] } else { text::ALL[at] },
-                    None,
+                    Some(if full {
+                        IconName::Close
+                    } else {
+                        IconName::CheckCheck
+                    }),
                     ButtonKind::Ghost,
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         edit(this, cx, |saved| {

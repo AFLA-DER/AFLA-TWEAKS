@@ -268,7 +268,7 @@ pub fn sections(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>
                 &p,
             )
         }))
-        .child(notice_banner(notice(cx), &p));
+        .children(notice_banner(notice(cx), &p));
     [auto, kept(ui, at, cx)]
 }
 
@@ -286,7 +286,7 @@ fn every_buttons(plan: CleanupPlan, ui: &Ui, at: usize, cx: &mut Context<AflaApp
                     },
                     name[at],
                     None,
-                    picked(plan.every == every),
+                    ButtonKind::Choice(plan.every == every),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         change(this, |plan| plan.every = every, cx)
                     }),
@@ -295,14 +295,6 @@ fn every_buttons(plan: CleanupPlan, ui: &Ui, at: usize, cx: &mut Context<AflaApp
                 )
             }),
     )
-}
-
-fn picked(on: bool) -> ButtonKind {
-    if on {
-        ButtonKind::Primary
-    } else {
-        ButtonKind::Secondary
-    }
 }
 
 fn day_row(
@@ -318,7 +310,7 @@ fn day_row(
                 format!("cleanup-day-{day}"),
                 tr.weekdays[usize::from(day)],
                 None,
-                picked(plan.weekday == day),
+                ButtonKind::Choice(plan.weekday == day),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     change(this, |plan| plan.weekday = day, cx)
                 }),

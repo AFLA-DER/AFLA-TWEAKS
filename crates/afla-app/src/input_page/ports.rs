@@ -51,7 +51,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
     );
     let Some(list) = &app.input.ports.list else {
         return head
-            .child(body_text(text::PORTS_READING[at], &p))
+            .child(status_line(IconName::Usb, text::PORTS_READING[at], &p))
             .into_any_element();
     };
     let mut advices = v_flex().gap_4();

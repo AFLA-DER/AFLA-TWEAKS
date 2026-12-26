@@ -45,20 +45,21 @@ pub fn render(
     ];
     if !finished.is_empty() {
         let mut done = card(&p).child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(title(text::FINISHED[at], text::FINISHED_TEXT[at], &p))
-                .child(button(
-                    "downloads-clear",
-                    text::CLEAR[at],
-                    Some(IconName::Eraser),
-                    ButtonKind::Secondary,
-                    |_, _, cx| downloads::clear_finished(cx),
-                    ui,
-                    cx,
-                )),
+            headline(
+                IconName::CheckCheck,
+                text::FINISHED[at],
+                text::FINISHED_TEXT[at],
+                &p,
+            )
+            .child(button(
+                "downloads-clear",
+                text::CLEAR[at],
+                Some(IconName::Eraser),
+                ButtonKind::Secondary,
+                |_, _, cx| downloads::clear_finished(cx),
+                ui,
+                cx,
+            )),
         );
         // The last one first.
         for (_, download) in finished.iter().rev() {
@@ -89,14 +90,6 @@ pub fn render(
         blocks.push(done.into_any_element());
     }
     page("downloads", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
-}
-
-fn title(title: &'static str, text: &'static str, p: &crate::theme::Palette) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w(size_px(240.))
-        .child(section_title(title))
-        .child(body_text(text, p))
 }
 
 /// Those under way and waiting, in the order they start.
@@ -137,11 +130,7 @@ fn queue(
         )
     });
     let mut panel = card(&p).child(
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .items_center()
-            .child(title(text::QUEUE[at], hint[at], &p))
+        headline(IconName::Download, text::QUEUE[at], hint[at], &p)
             .when(paused, |head| {
                 head.child(badge(text::PAUSED[at], Tone::Neutral, &p))
             })

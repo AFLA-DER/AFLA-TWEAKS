@@ -372,28 +372,20 @@ fn remove_devices(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let busy = app.cleanup.busy;
-    let mut card = card(&p)
-        .gap_3()
-        .child(
-            // Like the other groups: the title, and how many were found.
-            h_flex()
-                .gap_3()
-                .items_center()
-                .justify_between()
-                .child(section_title(tr.devices_title))
-                .children(
-                    app.cleanup
-                        .devices
-                        .as_ref()
-                        .map(|devices| badge(devices.len().to_string(), Tone::Neutral, &p)),
-                ),
-        )
-        .child(body_text(tr.devices_desc, &p));
+    let mut card = card(&p).gap_3().child(
+        // Like the other groups: the title, and how many were found.
+        headline(IconName::Usb, tr.devices_title, tr.devices_desc, &p).children(
+            app.cleanup
+                .devices
+                .as_ref()
+                .map(|devices| badge(devices.len().to_string(), Tone::Neutral, &p)),
+        ),
+    );
     let Some(devices) = &app.cleanup.devices else {
-        return card.child(div().text_sm().text_color(p.dim).child(tr.cleanup_counting));
+        return card.child(status_line(IconName::Usb, tr.cleanup_counting, &p));
     };
     if devices.is_empty() {
-        return card.child(div().text_sm().text_color(p.dim).child(tr.devices_none));
+        return card.child(status_line(IconName::Usb, tr.devices_none, &p));
     }
     let picked = &app.cleanup.picked;
     // At most `AT_ONCE` per removal: once full, only ticks can be taken off.
@@ -746,27 +738,22 @@ pub fn render(
     let [own, windows] = groups;
     // A group's title and what its ticked items free. In Base the page has
     // one group: the bar above already says its total.
-    let header = |title: &'static str, subtotal: u64| {
-        h_flex()
-            .gap_3()
-            .items_center()
-            .justify_between()
-            .child(section_title(title))
-            .child(badge(
-                bytes(subtotal),
-                if subtotal > 0 {
-                    Tone::Accent
-                } else {
-                    Tone::Neutral
-                },
-                &p,
-            ))
+    let header = |icon: IconName, title: &'static str, subtotal: u64| {
+        headline(icon, title, "", &p).child(badge(
+            bytes(subtotal),
+            if subtotal > 0 {
+                Tone::Accent
+            } else {
+                Tone::Neutral
+            },
+            &p,
+        ))
     };
     blocks.push(
         card(&p)
             .gap_3()
             .when(pro, |card| {
-                card.child(header(tr.cleanup_group_user, subtotals[0]))
+                card.child(header(IconName::User, tr.cleanup_group_user, subtotals[0]))
             })
             .child(v_flex().gap_3().children(own))
             .into_any_element(),
@@ -775,7 +762,11 @@ pub fn render(
         blocks.push(
             card(&p)
                 .gap_3()
-                .child(header(tr.cleanup_group_windows, subtotals[1]))
+                .child(header(
+                    IconName::AppWindow,
+                    tr.cleanup_group_windows,
+                    subtotals[1],
+                ))
                 .child(v_flex().gap_3().children(windows))
                 .into_any_element(),
         );
@@ -1072,8 +1063,9 @@ fn report_card(report: &CleanupReport, tr: &'static Tr, p: &Palette) -> Div {
     let left = report.skipped_tally();
     card(p)
         .gap_3()
-        .child(section_title(tr.cleanup_report_title))
-        .child(body_text(
+        .child(headline(
+            IconName::CircleCheck,
+            tr.cleanup_report_title,
             format!(
                 "{} {} ({} {})",
                 tr.cleanup_freed,

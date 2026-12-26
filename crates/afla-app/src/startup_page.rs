@@ -8,30 +8,31 @@ use afla_core::startup::{
     StartupEntry, StartupFacts, StartupFilter, StartupSort, StartupSource, visible,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::app::AflaApp;
+use crate::details::Detail;
 use crate::i18n::{Tr, startup as text};
 use crate::pages::Page;
 use crate::settings_store;
-use crate::theme::Palette;
 use crate::widgets::*;
+
+/// The width of a row's icon, weight and switch, which their titles follow.
+const ICON: f32 = 32.;
+const WEIGHT_COLUMN: f32 = 90.;
+const SWITCH_COLUMN: f32 = 68.;
 
 /// Reads the entries again (after a change or the first showing), off the
 /// window's thread: checking who signed each program takes a moment. Their
-/// icons come from the PC, only while "Show icons" is on.
+/// icons come from the PC too.
 fn reload(cx: &mut Context<AflaApp>) {
-    let icons = settings_store::settings(cx).programs.icons;
     let task = cx.background_executor().spawn(async move {
         let list = afla_system::startup::list();
         let icons: Vec<(String, Vec<u8>)> = list
             .iter()
-            .filter(|_| icons)
             .filter_map(|entry| Some((entry.command.clone(), afla_system::startup::icon(entry)?)))
             .collect();
         let facts: HashMap<String, StartupFacts> = list
@@ -155,63 +156,154 @@ fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaA
     cx.notify();
 }
 
-/// What the program is for, whether it is worth leaving on, and what it weighs.
-fn explained(facts: &StartupFacts, at: usize, p: &Palette) -> Div {
-    let known = text::known(facts);
-    let purpose = match (known, &facts.description) {
+/// What the program is for.
+fn purpose(facts: &StartupFacts, at: usize) -> String {
+    match (text::known(facts), &facts.description) {
         _ if facts.is_script() => text::SCRIPT[at].replace("{program}", &facts.program),
         (Some((purpose, _)), _) => purpose[at].to_string(),
         (None, Some(description)) => text::FILE_SAYS[at].replace("{text}", description),
         (None, None) => text::UNKNOWN[at].to_string(),
-    };
-    let signed = match &facts.signer {
-        Some(name) => text::SIGNED[at].replace("{name}", name),
-        None => text::NOT_SIGNED[at].to_string(),
-    };
-    let time = if facts.cpu_seconds < 60 {
-        text::SHORT[at].to_string()
-    } else {
-        duration(facts.cpu_seconds)
-    };
-    let weight = if facts.is_script() {
-        text::SCRIPT_WEIGHT[at].to_string()
-    } else if facts.memory == 0 {
-        text::NOT_RUNNING[at].to_string()
-    } else {
-        format!(
-            "{} · {}",
-            text::MEMORY[at].replace("{size}", &bytes(facts.memory)),
-            text::CPU[at].replace("{time}", &time)
-        )
-    };
-    let line = |said: String, color: Hsla| div().text_xs().text_color(color).child(said);
-    v_flex()
-        .child(line(purpose, p.muted))
-        // Advice only on a file somebody answers for.
-        .children(known.map(|(_, advice)| {
-            if facts.signer.is_some() {
-                line(text::ADVICE[advice as usize][at].to_string(), p.text)
-            } else {
-                line(text::NAME_ONLY[at].to_string(), p.danger_text)
+    }
+}
+
+/// Everything about an entry: opened with a click on its row.
+fn detail(
+    entry: &StartupEntry,
+    facts: Option<&StartupFacts>,
+    source: &'static str,
+    pro: bool,
+    at: usize,
+) -> Detail {
+    let mut about = Vec::new();
+    let (mut short, mut more) = (String::new(), String::new());
+    if let Some(facts) = facts {
+        short = purpose(facts, at);
+        if let Some((_, advice)) = text::known(facts) {
+            more = match facts.signer {
+                Some(_) => text::ADVICE[advice as usize][at],
+                None => text::NAME_ONLY[at],
             }
-        }))
-        .child(line(format!("{weight} · {signed}"), p.dim))
+            .to_string();
+        }
+        let weight = if facts.is_script() {
+            text::SCRIPT_WEIGHT[at].to_string()
+        } else if facts.memory == 0 {
+            text::NOT_RUNNING[at].to_string()
+        } else {
+            let time = if facts.cpu_seconds < 60 {
+                text::SHORT[at].to_string()
+            } else {
+                duration(facts.cpu_seconds)
+            };
+            format!(
+                "{} · {}",
+                text::MEMORY[at].replace("{size}", &bytes(facts.memory)),
+                text::CPU[at].replace("{time}", &time)
+            )
+        };
+        about.push((IconName::Gauge, text::WEIGHT_NOW[at], weight.into()));
+        about.push(match &facts.signer {
+            Some(name) => (
+                IconName::ShieldCheck,
+                text::FILE[at],
+                text::SIGNED[at].replace("{name}", name).into(),
+            ),
+            None => (
+                IconName::ShieldAlert,
+                text::FILE[at],
+                text::NOT_SIGNED[at].into(),
+            ),
+        });
+    }
+    about.push((IconName::User, text::WHOSE[at], source.into()));
+    if pro {
+        about.push((
+            IconName::Terminal,
+            text::COMMAND[at],
+            entry.command.clone().into(),
+        ));
+    }
+    Detail {
+        title: entry.name.clone().into(),
+        short: short.into(),
+        more: more.into(),
+        facts: about,
+        writes: None,
+    }
+}
+
+/// The titles of the columns: a click sorts, a second one turns the order round.
+fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
+    let p = ui.p;
+    let mut row = h_flex()
+        .gap_4()
+        .items_center()
+        .text_xs()
+        .child(div().w(size_px(ICON)).flex_shrink_0());
+    for (key, name, by, width) in [
+        (
+            "startup-by-name",
+            tr.programs_col_program,
+            StartupSort::Name,
+            None,
+        ),
+        (
+            "startup-by-weight",
+            tr.programs_col_size,
+            StartupSort::Weight,
+            Some(WEIGHT_COLUMN),
+        ),
+        (
+            "startup-by-state",
+            tr.programs_col_state,
+            StartupSort::State,
+            Some(SWITCH_COLUMN),
+        ),
+    ] {
+        // The heaviest and the ones that are on come first, names from A.
+        let descending = (by != StartupSort::Name) != s.programs.startup_reversed;
+        let title = sort_button(
+            key,
+            name,
+            (s.programs.startup_sort == by).then_some(descending),
+            width.is_some(),
+            move |_, _, cx| {
+                settings_store::save_view(cx, |s| {
+                    let same = s.programs.startup_sort == by;
+                    s.programs.startup_reversed = same && !s.programs.startup_reversed;
+                    s.programs.startup_sort = by;
+                });
+            },
+            &p,
+        );
+        row = row.child(match width {
+            None => h_flex().flex_1().min_w_0().child(title),
+            Some(width) => h_flex()
+                .w(size_px(width))
+                .flex_shrink_0()
+                .justify_end()
+                .child(title),
+        });
+    }
+    row
 }
 
 pub fn render(
     app: &mut AflaApp,
+    window: &Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
-    let icons = s.programs.icons;
-    // Read at the first showing, and when "Show icons" changes.
-    if app.programs.startup_asked.replace(icons) != Some(icons) {
+    // Read at the first showing.
+    if !std::mem::replace(&mut app.programs.startup_asked, true) {
         reload(cx);
     }
     let p = ui.p;
+    let at = tr.at();
     let pro = s.mode == UiMode::Pro;
+    let view = s.programs;
     let query = app.startup_query.read(cx).value().to_string();
     let mut entries = app.programs.startup.clone().unwrap_or_default();
     let reading = app.programs.startup.is_none();
@@ -221,147 +313,150 @@ pub fn render(
     let mut list = visible(
         &entries,
         pro,
-        s.programs.startup_filter,
+        view.startup_filter,
         &query,
-        s.programs.startup_sort,
+        view.startup_sort,
     );
-    if s.programs.startup_sort == StartupSort::Weight {
+    if view.startup_sort == StartupSort::Weight {
         let facts = &app.programs.startup_facts;
         // A stable sort: the same weight stays in order of name.
         list.sort_by_key(|entry| {
             std::cmp::Reverse(facts.get(&entry.command).map_or(0, |facts| facts.memory))
         });
     }
+    if view.startup_reversed {
+        list.reverse();
+    }
     let info = Page::Programs.info(s.language, s.mode);
-    let field = h_flex()
-        .flex_1()
-        .min_w(size_px(160.))
-        .h(size_px(38.))
-        .px_3()
-        .gap_2()
-        .items_center()
-        .rounded(px(R_CONTROL))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border_strong)
-        .child(
-            Icon::new(IconName::Search)
-                .size(size_px(15.))
-                .text_color(p.dim),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&app.startup_query).appearance(false)),
-        );
+    let field = search_box(
+        "startup-search",
+        &app.startup_query,
+        false,
+        tr.programs_clear_search,
+        window,
+        ui,
+        cx,
+    )
+    .flex_1()
+    .min_w(size_px(160.));
     let mut bar = h_flex()
         .flex_wrap()
         .gap_3()
         .items_center()
-        .child(crate::programs_page::tabs_bar(app, ui, tr, s, cx))
+        .child(crate::programs_page::tabs(ui, tr, s, cx))
         .child(field);
     // Base shows only the user's own programs, so the filter is Pro only.
     if pro {
-        bar = bar.child(segmented(
+        let [all, windows, others] = crate::i18n::tools::tools(cx).services.owners;
+        let options = [
+            (StartupFilter::All, all, IconName::List),
+            (StartupFilter::Windows, windows, IconName::AppWindow),
+            (StartupFilter::Programs, others, IconName::Package),
+        ]
+        .map(|(filter, name, icon)| {
+            let count = visible(&entries, pro, filter, "", StartupSort::Name).len();
+            (filter, name.into(), Some(icon), count)
+        });
+        bar = bar.child(segmented_with_counts(
             "startup-filter",
-            vec![
-                (StartupFilter::All, tr.startup_all.into()),
-                (StartupFilter::Programs, tr.startup_programs.into()),
-                (StartupFilter::Windows, tr.startup_windows.into()),
-            ],
-            s.programs.startup_filter,
+            options.into(),
+            view.startup_filter,
             ui,
             cx,
             |filter, cx| settings_store::save_view(cx, |s| s.programs.startup_filter = filter),
         ));
     }
-    bar = bar.child(segmented(
-        "startup-sort",
-        vec![
-            (StartupSort::Name, tr.startup_by_name.into()),
-            (StartupSort::State, tr.startup_by_state.into()),
-            (StartupSort::Weight, text::BY_WEIGHT[tr.at()].into()),
-        ],
-        s.programs.startup_sort,
-        ui,
-        cx,
-        |sort, cx| settings_store::save_view(cx, |s| s.programs.startup_sort = sort),
-    ));
-    let mut rows = v_flex().gap_3();
+    let mut rows = v_flex().child(columns(s, ui, tr).pb_2());
     if list.is_empty() {
         let text = if reading {
             tr.programs_reading_installed
         } else {
             tr.startup_empty
         };
-        rows = rows.child(body_text(text, &p));
+        rows = v_flex().child(status_line(IconName::Rocket, text, &p));
     }
     for (index, entry) in list.into_iter().enumerate() {
         let source = match entry.source {
             StartupSource::UserRun | StartupSource::UserFolder => tr.startup_mine,
             _ => tr.startup_all_users,
         };
-        let detail = if pro {
-            format!("{source} · {}", entry.command)
-        } else {
-            source.to_string()
-        };
         let on = entry.enabled;
         // `list` never holds our own name, so only our entry has it.
         let own = is_own(&entry);
+        let facts = app.programs.startup_facts.get(&entry.command);
+        let icon = if own {
+            img(crate::app::home_logo())
+                .size(size_px(ICON))
+                .flex_shrink_0()
+                .into_any_element()
+        } else {
+            crate::programs_page::icon_or_initial(
+                app.programs.startup_icons.get(&entry.command),
+                &entry.name,
+                ICON,
+                &p,
+            )
+        };
+        // Advice only on a file somebody answers for.
+        let advice = facts.and_then(|facts| {
+            let (_, advice) = text::known(facts)?;
+            Some(match (&facts.signer, advice) {
+                (None, _) => badge(text::CHECK_IT[at], Tone::Accent, &p),
+                (_, text::Advice::Free) => {
+                    badge(text::ADVICE[advice as usize][at], Tone::Success, &p)
+                }
+                _ => badge(text::ADVICE[advice as usize][at], Tone::Neutral, &p),
+            })
+        });
+        let weight = facts
+            .filter(|facts| facts.memory > 0 && !facts.is_script())
+            .map_or("–".to_string(), |facts| bytes(facts.memory));
+        let about = facts.map_or(source.to_string(), |facts| purpose(facts, at));
+        let opened = detail(&entry, facts, source, pro, at);
         let key = format!("startup-{index}-{}", entry.name);
         rows = rows.child(
-            h_flex()
+            list_row(&p)
+                .id(("startup-row", index))
+                .role(Role::Button)
+                .aria_label(entry.name.clone())
                 .gap_4()
-                .items_center()
-                .when(index > 0, |row| {
-                    row.pt_3().border_t_1().border_color(p.border)
-                })
-                .when(icons, |row| {
-                    row.child(if own {
-                        img(crate::app::home_logo())
-                            .size(size_px(32.))
-                            .flex_shrink_0()
-                            .into_any_element()
-                    } else {
-                        crate::programs_page::icon_or_initial(
-                            app.programs.startup_icons.get(&entry.command),
-                            &entry.name,
-                            32.,
-                            &p,
-                        )
-                    })
-                })
+                .cursor_pointer()
+                .hover(|row| row.bg(p.raised))
+                .on_click(move |_, _, cx| crate::details::open(opened.clone(), cx))
+                .child(icon)
+                .child(row_text(entry.name.clone(), about, &p))
+                .children(entry.windows.then(|| badge("Windows", Tone::Neutral, &p)))
+                .children(advice)
                 .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().text_sm().text_color(p.text).child(entry.name.clone()))
-                        .children(
-                            app.programs
-                                .startup_facts
-                                .get(&entry.command)
-                                .map(|facts| explained(facts, tr.at(), &p)),
-                        )
-                        .child(div().text_xs().text_color(p.dim).truncate().child(detail)),
+                    div()
+                        .w(size_px(WEIGHT_COLUMN))
+                        .flex_shrink_0()
+                        .text_right()
+                        .font_family(MONO)
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(weight),
                 )
-                .when(entry.windows, |row| {
-                    row.child(badge(tr.startup_windows, Tone::Neutral, &p))
-                })
-                .child(crate::switch::switch(
-                    key,
-                    on,
-                    move |this, _, cx| {
-                        if own {
-                            set_own(this, !on, cx)
-                        } else {
-                            set(this, &entry, !on, cx)
-                        }
-                    },
-                    ui,
-                    cx,
-                )),
+                .child(
+                    h_flex()
+                        .w(size_px(SWITCH_COLUMN))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .child(crate::switch::switch(
+                            key,
+                            on,
+                            move |this, _, cx| {
+                                cx.stop_propagation();
+                                if own {
+                                    set_own(this, !on, cx)
+                                } else {
+                                    set(this, &entry, !on, cx)
+                                }
+                            },
+                            ui,
+                            cx,
+                        )),
+                ),
         );
     }
     crate::widgets::page_with_sticky(

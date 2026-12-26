@@ -234,24 +234,23 @@ pub(super) fn tool_bar(s: Settings, full: bool, ui: &Ui, cx: &mut Context<AflaAp
         StorageStyle::Large,
         StorageStyle::Map,
     ];
-    let styles = segmented(
+    let styles = segmented_with_icons(
         "storage-style",
         styles
             .into_iter()
-            .map(|style| (style, text::STYLES[style as usize][at].into()))
+            .zip([
+                IconName::List,
+                IconName::Grid3x3,
+                IconName::LayoutGrid,
+                IconName::Map,
+            ])
+            .map(|(style, icon)| (style, text::STYLES[style as usize][at].into(), icon))
             .collect(),
         view.style,
         ui,
         cx,
         |style, cx| settings_store::save_view(cx, |s| s.storage.style = style),
     );
-    let kind = |on: bool| {
-        if on {
-            ButtonKind::Primary
-        } else {
-            ButtonKind::Secondary
-        }
-    };
     h_flex()
         .flex_wrap()
         .gap_2()
@@ -278,7 +277,7 @@ pub(super) fn tool_bar(s: Settings, full: bool, ui: &Ui, cx: &mut Context<AflaAp
                     "storage-preview",
                     text::PREVIEW[at],
                     Some(IconName::PanelRight),
-                    kind(view.preview),
+                    ButtonKind::Choice(view.preview),
                     |_, _, cx| {
                         settings_store::save_view(cx, |s| s.storage.preview = !s.storage.preview)
                     },

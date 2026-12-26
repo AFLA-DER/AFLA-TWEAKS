@@ -218,7 +218,7 @@ pub fn floating_bar(
             tr.programs_later,
             Some(IconName::Clock),
             if popup == Some(ProgramsPopup::Later(kind)) {
-                ButtonKind::Primary
+                ButtonKind::Choice(true)
             } else {
                 ButtonKind::Secondary
             },
@@ -232,7 +232,7 @@ pub fn floating_bar(
                 tr.programs_order_mode,
                 Some(IconName::ListOrdered),
                 if popup == Some(ProgramsPopup::Order(kind)) {
-                    ButtonKind::Primary
+                    ButtonKind::Choice(true)
                 } else {
                     ButtonKind::Secondary
                 },
@@ -743,11 +743,7 @@ fn later_panel(
             },
             text,
             None,
-            if draft.notice_hours == hours {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
+            ButtonKind::Choice(draft.notice_hours == hours),
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let later = &mut this.programs.later;
                 later.notice_hours = hours;

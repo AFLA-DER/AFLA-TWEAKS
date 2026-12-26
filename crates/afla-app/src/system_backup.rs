@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::hardware_page::colors;
 use crate::i18n::system_backup as text;
+use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::resident_link::{Long, TaskAction, TweakError, driver_copy, restore_point};
 use crate::settings_store::{self, format_time};
@@ -42,7 +43,8 @@ enum What {
 struct Change {
     what: What,
     title: String,
-    /// The page it was made on.
+    /// The page it was made on: its icon, and its name.
+    page: Page,
     place: String,
     /// Known for the tweaks, the services and the DNS.
     at_unix: Option<u64>,
@@ -104,6 +106,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         .map(|(id, when)| Change {
             what: What::Tweak(id),
             title: crate::optimize_page::tweak_text(id, language).0.to_string(),
+            page: Page::Optimize,
             place: text::IN_TWEAKS[at].to_string(),
             at_unix: Some(when),
             admin: settings_store::needs_admin(id),
@@ -114,6 +117,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: crate::personalize_page::change_title(rest, at),
             what: What::Original(format!("look/{rest}")),
+            page: Page::Personalize,
             place: text::IN_LOOK[at].to_string(),
             at_unix: None,
             admin: false,
@@ -123,6 +127,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: colors::change_title(rest, at),
             what: What::Original(format!("{}{rest}", colors::PREFIX)),
+            page: Page::Hardware,
             place: crate::i18n::graphics::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
@@ -132,6 +137,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: crate::input_page::change_title(rest, at),
             what: What::Original(format!("{}{rest}", crate::input_page::PREFIX)),
+            page: Page::Input,
             place: crate::i18n::input::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
@@ -141,6 +147,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: crate::input_page::device::change_title(rest, at),
             what: What::Original(format!("{}{rest}", crate::input_page::device::PREFIX)),
+            page: Page::Input,
             place: crate::i18n::input::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
@@ -150,6 +157,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: crate::input_page::lights::change_title(rest, at),
             what: What::Original(format!("{}{rest}", crate::input_page::lights::PREFIX)),
+            page: Page::Input,
             place: crate::i18n::input::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
@@ -159,6 +167,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: crate::input_page::magnetic::change_title(rest, at),
             what: What::Original(format!("{}{rest}", crate::input_page::magnetic::PREFIX)),
+            page: Page::Input,
             place: crate::i18n::input::PLACE[at].to_string(),
             at_unix: None,
             admin: false,
@@ -170,6 +179,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title,
             what: What::Original(format!("power/{rest}")),
+            page: Page::Power,
             place: format!("{} · {plan}", text::IN_POWER[at]),
             at_unix: None,
             admin: false,
@@ -184,6 +194,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
                     .map_or_else(|| name.clone(), |service| service.title.clone()),
                 at_unix: changed(&afla_system::admin_tweaks::service_key(&name)),
                 what: What::Service(name),
+                page: Page::Services,
                 place: text::IN_SERVICES[at].to_string(),
                 admin: true,
             });
@@ -193,6 +204,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             what: What::Dns,
             title: text::DNS[at].to_string(),
+            page: Page::Network,
             place: text::IN_NETWORK[at].to_string(),
             at_unix: changed(afla_system::admin_tweaks::DNS_KEY),
             admin: true,
@@ -202,6 +214,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: path.rsplit('\\').next().unwrap_or(&path).to_string(),
             what: What::Task(path),
+            page: Page::Tasks,
             place: text::IN_TASKS[at].to_string(),
             at_unix: None,
             admin: true,
@@ -211,6 +224,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
         changes.push(Change {
             title: name.clone(),
             what: What::Log(name),
+            page: Page::Diagnostics,
             place: text::IN_LOGS[at].to_string(),
             at_unix: None,
             admin: true,
@@ -462,8 +476,12 @@ fn point_card(app: &AflaApp, ready: bool, ui: &Ui, s: Settings, cx: &mut Context
         cx,
     );
     card(&p)
-        .child(section_title(text::POINT[at]))
-        .child(body_text(text::POINT_TEXT[at], &p))
+        .child(headline(
+            IconName::RotateCcw,
+            text::POINT[at],
+            text::POINT_TEXT[at],
+            &p,
+        ))
         .children(last.map(|last| div().text_sm().child(last)))
         .child(
             h_flex()
@@ -595,8 +613,12 @@ fn drivers_card(app: &AflaApp, ready: bool, ui: &Ui, at: usize, cx: &mut Context
         }
     }
     card(&p)
-        .child(section_title(text::DRIVERS[at]))
-        .child(body_text(text::DRIVERS_TEXT[at], &p))
+        .child(headline(
+            IconName::Cpu,
+            text::DRIVERS[at],
+            text::DRIVERS_TEXT[at],
+            &p,
+        ))
         .child(div().text_sm().child(there))
         .children((!ready).then(|| body_text(text::NEEDS_PRO[at], &p)))
         .children(state.busy.then(|| body_text(text::WORKING[at], &p)))
@@ -614,11 +636,14 @@ fn detail(change: &Change, at: usize) -> String {
 fn back_card(app: &AflaApp, ready: bool, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let state = &app.system_backup;
-    let panel = card(&p)
-        .child(section_title(text::BACK[at]))
-        .child(body_text(text::BACK_TEXT[at], &p));
+    let panel = card(&p).child(headline(
+        IconName::Undo2,
+        text::BACK[at],
+        text::BACK_TEXT[at],
+        &p,
+    ));
     let Some(changes) = &state.changes else {
-        return panel.child(body_text(text::BACK_READING[at], &p));
+        return panel.child(status_line(IconName::Undo2, text::BACK_READING[at], &p));
     };
     if let Some(guide) = &state.guide {
         return panel.child(guide_box(guide, changes, ready, state.busy, ui, at, cx));
@@ -637,6 +662,7 @@ fn back_card(app: &AflaApp, ready: bool, ui: &Ui, at: usize, cx: &mut Context<Af
         let undone = change.clone();
         list = list.child(
             list_row(&p)
+                .child(icon_badge(change.page.icon(), p.accent, 36., &p))
                 .child(row_text(change.title.clone(), detail(change, at), &p))
                 .when(can, |row| {
                     row.child(small_button(
@@ -678,7 +704,7 @@ fn back_card(app: &AflaApp, ready: bool, ui: &Ui, at: usize, cx: &mut Context<Af
                     row.child(button(
                         "undo-all-shown",
                         label,
-                        None,
+                        Some(IconName::ChevronDown),
                         ButtonKind::Secondary,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.system_backup.show_all = true;
@@ -805,13 +831,14 @@ fn guide_box(
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, What, local_time, newest_first};
+    use super::{Change, Page, What, local_time, newest_first};
 
     #[test]
     fn changes_come_newest_first_and_the_undated_after() {
         let change = |title: &str, at_unix| Change {
             what: What::Original(title.into()),
             title: title.into(),
+            page: Page::Optimize,
             place: "p".into(),
             at_unix,
             admin: false,

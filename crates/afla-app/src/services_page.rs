@@ -179,8 +179,48 @@ fn run(app: &mut AflaApp, name: &str, title: String, on: bool, cx: &mut Context<
     send(app, job, done, title, cx);
 }
 
+fn start_icon(kind: StartKind) -> IconName {
+    match kind {
+        StartKind::Automatic => IconName::Zap,
+        StartKind::Delayed => IconName::Clock,
+        StartKind::Manual => IconName::MousePointer2,
+        StartKind::Disabled => IconName::Ban,
+    }
+}
+
 fn start_name(texts: &Texts, kind: StartKind) -> &'static str {
     texts.starts[kind as usize]
+}
+
+/// Of Windows or of other programs, with how many: the same filter, in the
+/// same order, on Processes, Services, Tasks and Startup. `all` is the first
+/// name, which follows what the page lists.
+pub(crate) fn owner_filter<T: HoverHost, V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    all: &'static str,
+    values: [(V, usize); 3],
+    selected: V,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    on_select: impl Fn(V, &mut App) + 'static,
+) -> Div {
+    let [_, windows, others] = tools(cx).services.owners;
+    let looks = [
+        (all, IconName::List),
+        (windows, IconName::AppWindow),
+        (others, IconName::Package),
+    ];
+    let options = values.into_iter().zip(looks);
+    segmented_with_counts(
+        id,
+        options
+            .map(|((value, count), (name, icon))| (value, name.into(), Some(icon), count))
+            .collect(),
+        selected,
+        ui,
+        cx,
+        on_select,
+    )
 }
 
 pub fn render(
@@ -205,7 +245,8 @@ pub fn render(
     });
     let count = state.shown.len();
     let empty = (count == 0).then(|| {
-        body_text(
+        status_line(
+            IconName::Cog,
             if state.list.is_none() {
                 texts.reading
             } else {
@@ -215,28 +256,37 @@ pub fn render(
         )
     });
     let [all, running, stopped, changed] = texts.states;
-    let [every, windows, others] = texts.owners;
     // How many of all the services, whatever else is chosen.
     let services = app.services.list.as_deref().unwrap_or_default();
     let counted = |is: &dyn Fn(&Service) -> bool| services.iter().filter(|one| is(one)).count();
-    let mut starts: Vec<(Option<StartKind>, SharedString, Option<IconName>, usize)> =
-        vec![(None, texts.any_start.into(), None, services.len())];
+    let mut starts: Vec<(Option<StartKind>, SharedString, Option<IconName>, usize)> = vec![(
+        None,
+        texts.any_start.into(),
+        Some(IconName::List),
+        services.len(),
+    )];
     starts.extend(StartKind::ALL.map(|kind| {
         let count = counted(&|one| one.start == kind);
-        (Some(kind), start_name(texts, kind).into(), None, count)
+        (
+            Some(kind),
+            start_name(texts, kind).into(),
+            Some(start_icon(kind)),
+            count,
+        )
     }));
     let originals = &app.services.originals;
     let states = [
-        (StateFilter::All, all, services.len()),
-        (StateFilter::Running, running, counted(&|one| one.running)),
-        (StateFilter::Stopped, stopped, counted(&|one| !one.running)),
-        (
-            StateFilter::Changed,
-            changed,
-            counted(&|one| originals.contains_key(&one.name)),
-        ),
+        (StateFilter::All, all, IconName::List),
+        (StateFilter::Running, running, IconName::Play),
+        (StateFilter::Stopped, stopped, IconName::Square),
+        (StateFilter::Changed, changed, IconName::Pencil),
     ]
-    .map(|(state, name, count)| (state, name.into(), None, count));
+    .map(|(state, name, icon)| {
+        let count = counted(&|one| state.takes(one, originals.contains_key(&one.name)));
+        (state, name.into(), Some(icon), count)
+    });
+    let owners = [OwnerFilter::All, OwnerFilter::Windows, OwnerFilter::Others]
+        .map(|owner| (owner, counted(&|one| owner.takes(one.windows))));
     let filters = h_flex()
         .flex_wrap()
         .gap_3()
@@ -254,13 +304,10 @@ pub fn render(
             .flex_1()
             .min_w(size_px(220.)),
         )
-        .child(segmented(
+        .child(owner_filter(
             "services-owner",
-            vec![
-                (OwnerFilter::All, every.into()),
-                (OwnerFilter::Windows, windows.into()),
-                (OwnerFilter::Others, others.into()),
-            ],
+            all,
+            owners,
             view.owner,
             ui,
             cx,
@@ -282,6 +329,7 @@ pub fn render(
             cx,
             |start, cx| settings_store::save_view(cx, |s| s.services.start = start),
         ));
+    let columns = app.columns_that_fit(cx);
     // As wide as the rows, which leave the scrollbar its place.
     let mut titles = h_flex().px_4().mr(px(SCROLL_ARROW)).gap_4().text_xs();
     for (key, by, width) in [
@@ -290,7 +338,7 @@ pub fn render(
         ("services-by-start", ServiceSort::Start, Some(START_COLUMN)),
         ("services-by-owner", ServiceSort::Owner, Some(OWNER_COLUMN)),
     ] {
-        if by == ServiceSort::Owner && app.is_slim() {
+        if by as usize >= columns {
             continue;
         }
         let title = sort_button(
@@ -322,41 +370,36 @@ pub fn render(
         }),
     );
     let info = Page::Services.info(s.language, s.mode);
-    v_flex()
-        .size_full()
+    let head = v_flex()
+        .gap_4()
+        .child(page_header_with(
+            info.title,
+            s.explain.pick(texts.subtitle),
+            button(
+                "services-plan",
+                crate::i18n::service_plan::TITLE[s.language as usize],
+                Some(IconName::SlidersHorizontal),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| plan::open(this, false, cx)),
+                ui,
+                cx,
+            ),
+            &p,
+        ))
+        .child(filters);
+    let list = card(&p)
+        .flex_1()
+        .min_h(size_px(LIST_MIN_HEIGHT))
+        .gap_2()
+        .child(titles)
+        .children(empty)
+        .child(fast_list("services", rows, &app.services.scroll));
+    let page = v_flex()
         .p_7()
         .gap_4()
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_end()
-                .child(
-                    page_header(info.title, s.explain.pick(texts.subtitle), &p)
-                        .flex_1()
-                        .min_w(size_px(320.)),
-                )
-                .child(button(
-                    "services-plan",
-                    crate::i18n::service_plan::TITLE[s.language as usize],
-                    Some(IconName::SlidersHorizontal),
-                    ButtonKind::Secondary,
-                    cx.listener(|this, _: &ClickEvent, _, cx| plan::open(this, false, cx)),
-                    ui,
-                    cx,
-                )),
-        )
-        .child(filters)
-        .child(
-            card(&p)
-                .flex_1()
-                .min_h_0()
-                .gap_2()
-                .child(titles)
-                .children(empty)
-                .child(fast_list("services", rows, &app.services.scroll)),
-        )
-        .into_any_element()
+        .child(head.flex_shrink_0())
+        .child(list);
+    list_page("services-page", page, &ui.scroll)
 }
 
 fn service_row(app: &AflaApp, at: usize, ui: &Ui, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
@@ -367,6 +410,7 @@ fn service_row(app: &AflaApp, at: usize, ui: &Ui, cx: &mut Context<AflaApp>) -> 
         .list
         .as_ref()?
         .get(*app.services.shown.get(at)?)?;
+    let columns = app.columns_that_fit(cx);
     let name = service.name.clone();
     let detail = if service.description.is_empty() {
         service.name.clone()
@@ -431,8 +475,10 @@ fn service_row(app: &AflaApp, at: usize, ui: &Ui, cx: &mut Context<AflaApp>) -> 
                     .child(div().text_xs().text_color(p.dim).truncate().child(detail)),
             )
             .child(cell(state, STATE_COLUMN).text_color(color))
-            .child(cell(start_name(texts, service.start), START_COLUMN).text_color(p.text))
-            .when(!app.is_slim(), |row| {
+            .when(columns > 2, |row| {
+                row.child(cell(start_name(texts, service.start), START_COLUMN).text_color(p.text))
+            })
+            .when(columns > 3, |row| {
                 row.child(cell(owner, OWNER_COLUMN).text_color(p.muted))
             })
             .into_any_element(),
@@ -518,21 +564,28 @@ pub fn dialog(
     let needed: Vec<String> = needing.iter().map(|other| other.title.clone()).collect();
     let picked = app.services.picked.unwrap_or(service.start);
     let choices = StartKind::ALL
-        .map(|kind| (kind, start_name(texts, kind).into()))
+        .map(|kind| (kind, start_name(texts, kind).into(), start_icon(kind)))
         .to_vec();
     let host = cx.entity();
     let start = v_flex()
         .gap_2()
         .child(eyebrow(texts.start_title, &p))
-        .child(segmented("service-start", choices, picked, ui, cx, {
-            move |kind, cx| {
-                host.update(cx, |this, cx| {
-                    this.services.picked = Some(kind);
-                    this.services.ask = None;
-                    cx.notify();
-                });
-            }
-        }))
+        .child(h_flex().child(segmented_with_icons(
+            "service-start",
+            choices,
+            picked,
+            ui,
+            cx,
+            {
+                move |kind, cx| {
+                    host.update(cx, |this, cx| {
+                        this.services.picked = Some(kind);
+                        this.services.ask = None;
+                        cx.notify();
+                    });
+                }
+            },
+        )))
         .child(body_text(s.explain.pick(texts.start_text), &p));
     let original = app.services.originals.get(&service.name).map(|kind| {
         div().text_sm().text_color(p.muted).child(format!(
@@ -594,7 +647,7 @@ pub fn dialog(
             .child(button(
                 "service-yes",
                 yes,
-                None,
+                Some(IconName::Check),
                 ButtonKind::Danger,
                 cx.listener(move |this, _: &ClickEvent, _, cx| match ask {
                     Ask::Start(kind) => set_start(this, &name, title.clone(), Some(kind), cx),

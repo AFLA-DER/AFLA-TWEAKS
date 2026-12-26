@@ -388,9 +388,12 @@ pub fn render(
             .children((state.battery).map(|_| battery(device, state, days, ui, at, cx)))
             .into_any_element();
     }
-    let mut dials = card(&p)
-        .gap_5()
-        .child(section_title(text::MOUSE_SETTINGS[at]));
+    let mut dials = card(&p).gap_5().child(headline(
+        IconName::SlidersHorizontal,
+        text::MOUSE_SETTINGS[at],
+        "",
+        &p,
+    ));
     for dial in Dial::ALL {
         if dial == Dial::Stage {
             continue;

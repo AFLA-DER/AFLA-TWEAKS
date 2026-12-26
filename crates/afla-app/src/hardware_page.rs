@@ -24,8 +24,8 @@ use crate::settings_store::{self, notice};
 use crate::theme::Palette;
 use crate::widgets::{
     ButtonKind, MONO, PAGE_MAX_WIDTH, R_TILE, Tone, Ui, attention, badge, body_text, button, card,
-    fitting_grid, icon_badge, icon_button, notice_banner, page, page_header, section_title,
-    segmented, size_px, small_button,
+    fitting_grid, headline, icon_badge, icon_button, notice_banner, page, page_header_with,
+    section_title, segmented, size_px, small_button,
 };
 
 pub mod colors;
@@ -484,16 +484,10 @@ pub fn render(
     }
     let state = &app.hardware;
     let info = Page::Hardware.info(s.language, s.mode);
-    let header = h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_center()
-        .child(
-            page_header(info.title, tr.hw_subtitle, &p)
-                .flex_1()
-                .min_w(size_px(320.)),
-        )
-        .child(button(
+    let header = page_header_with(
+        info.title,
+        tr.hw_subtitle,
+        button(
             "hw-reload",
             tr.hw_reload,
             Some(IconName::RefreshCw),
@@ -505,7 +499,9 @@ pub fn render(
             }),
             ui,
             cx,
-        ));
+        ),
+        &p,
+    );
     let mut blocks = vec![header.into_any_element()];
     match state.chosen() {
         None => {
@@ -677,24 +673,6 @@ fn inches_label(tenths: u16, at: usize) -> String {
     }
 }
 
-/// The top of a card: its icon, its name, what it says.
-fn head(icon: IconName, title: &'static str, said: String, ui: &Ui) -> Div {
-    let p = ui.p;
-    h_flex()
-        .flex_wrap()
-        .gap_3()
-        .items_center()
-        .child(icon_badge(icon, p.accent, 40., &p))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(size_px(240.))
-                .gap_1()
-                .child(section_title(title))
-                .child(body_text(said, &p)),
-        )
-}
-
 /// A setting: its name and what it is on the left, its control on the right,
 /// under it in a narrow window.
 fn setting(name: &'static str, note: &'static str, control: Div, p: &Palette) -> Div {
@@ -782,7 +760,7 @@ fn screens_card(
         .children(screens::pending(app, ui, tr.at(), cx))
         .child(reveal(about, id, ui.m))
         .when(state.busy, |card| card.child(body_text(tr.hw_setting, &p)))
-        .children(notice(cx).map(|notice| notice_banner(Some(notice), &p)))
+        .children(notice_banner(notice(cx), &p))
 }
 
 /// How many resolutions the picker offers at most (the largest ones).
@@ -1185,14 +1163,16 @@ fn help(
                     .children(text.lines().map(|line| body_text(line, &p))),
             )
     };
-    card(&p).child(section_title(text::HELP[tr.at()])).child(
-        fitting_grid("hw-help", 2, 340. * s.text_factor(), cx)
-            .gap_6()
-            .child(hint(
-                IconName::MonitorCog,
-                tr.hw_missing_title,
-                tr.hw_missing_text,
-            ))
-            .child(hint(IconName::Cable, tr.hw_cable_title, tr.hw_cable_text)),
-    )
+    card(&p)
+        .child(headline(IconName::LifeBuoy, text::HELP[tr.at()], "", &p))
+        .child(
+            fitting_grid("hw-help", 2, 340. * s.text_factor(), cx)
+                .gap_6()
+                .child(hint(
+                    IconName::MonitorCog,
+                    tr.hw_missing_title,
+                    tr.hw_missing_text,
+                ))
+                .child(hint(IconName::Cable, tr.hw_cable_title, tr.hw_cable_text)),
+        )
 }

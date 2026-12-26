@@ -732,7 +732,7 @@ pub(crate) fn downloads_section(
         crate::widgets::small_button(
             "downloads-terms",
             text::TERMS_RESET[at],
-            None,
+            Some(IconName::RotateCcw),
             ButtonKind::Ghost,
             |_, _, cx| settings_store::save_view(cx, |s| s.programs.terms_accepted = false),
             ui,
@@ -948,7 +948,7 @@ fn permissions_section(
                 false,
             ))
             // How turning it on or off went ("No" to Windows included).
-            .child(notice_banner(notice(cx), &p))
+            .children(notice_banner(notice(cx), &p))
         })
         .child(line(
             IconName::SlidersHorizontal,
@@ -1081,7 +1081,7 @@ fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
         .child(confirm)
         .child(row(tr.tray_click_title, tr.tray_click_desc, click, &p))
         .child(desktop)
-        .child(notice_banner(notice(cx), &p))
+        .children(notice_banner(notice(cx), &p))
 }
 
 fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {

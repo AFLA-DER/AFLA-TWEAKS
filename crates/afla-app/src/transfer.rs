@@ -457,7 +457,7 @@ pub fn export_section(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<Afla
         .child(button(
             "export-folder",
             text::CHANGE[at],
-            None,
+            Some(IconName::FolderOpen),
             ButtonKind::Secondary,
             cx.listener(|_, _: &ClickEvent, _, cx| pick_folder(cx)),
             ui,
@@ -505,7 +505,7 @@ pub fn export_section(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<Afla
                 )
                 .child(create),
         )
-        .child(notice_banner(notice(cx), &p))
+        .children(notice_banner(notice(cx), &p))
 }
 
 /// Opens a file or a copy saved in the app; once open, what to take of it.

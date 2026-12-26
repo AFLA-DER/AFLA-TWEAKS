@@ -320,11 +320,11 @@ pub fn render(
         state_card(&app.linux, allowed, ui, at, cx).into_any_element(),
         mine(&app.linux, ui, at, cx).into_any_element(),
     ];
-    blocks.push(if allowed {
-        list(&app.linux, ui, at, cx).into_any_element()
+    if allowed {
+        blocks.push(list(&app.linux, ui, at, cx).into_any_element());
     } else {
-        consent_card(InternetUse::Programs, ui, tr, s, cx).into_any_element()
-    });
+        blocks.extend(consent_card(app, InternetUse::Programs, ui, tr, s, cx));
+    }
     page("linux", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
@@ -337,21 +337,21 @@ fn state_card(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let head = h_flex()
-        .items_center()
-        .justify_between()
-        .child(section_title(text::STATE[at]))
-        .child(small_button(
-            "linux-again",
-            text::AGAIN[at],
-            Some(IconName::RefreshCw),
-            ButtonKind::Ghost,
-            cx.listener(|this, _: &ClickEvent, _, cx| open(this, cx)),
-            ui,
-            cx,
-        ));
+    let head = headline(IconName::HeartPulse, text::STATE[at], "", &p).child(small_button(
+        "linux-again",
+        text::AGAIN[at],
+        Some(IconName::RefreshCw),
+        ButtonKind::Ghost,
+        cx.listener(|this, _: &ClickEvent, _, cx| open(this, cx)),
+        ui,
+        cx,
+    ));
     let Some((facts, stage)) = state.facts.as_ref().zip(state.stage()) else {
-        return card(&p).child(head).child(body_text(text::READING[at], &p));
+        return card(&p).child(head).child(status_line(
+            IconName::HeartPulse,
+            text::READING[at],
+            &p,
+        ));
     };
     let on = |on: bool| match on {
         true => (text::ON[at].to_string(), Tone::Success),
@@ -453,12 +453,15 @@ fn state_card(
 /// The distributions on this PC.
 fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let mut panel = card(&p).gap_3().child(section_title(text::MINE[at]));
+    let mut panel =
+        card(&p)
+            .gap_3()
+            .child(headline(IconName::SquareTerminal, text::MINE[at], "", &p));
     let Some(facts) = &state.facts else {
         return panel;
     };
     if facts.distributions.is_empty() {
-        return panel.child(body_text(text::NONE[at], &p));
+        return panel.child(status_line(IconName::SquareTerminal, text::NONE[at], &p));
     }
     for one in &facts.distributions {
         let mut about = vec![format!("WSL {}", one.version)];
@@ -545,12 +548,14 @@ fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
 /// Microsoft's list.
 fn list(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let panel = card(&p)
-        .gap_3()
-        .child(section_title(text::LIST[at]))
-        .child(body_text(text::LIST_TEXT[at], &p));
+    let panel = card(&p).gap_3().child(headline(
+        IconName::Download,
+        text::LIST[at],
+        text::LIST_TEXT[at],
+        &p,
+    ));
     let list = match &state.list {
-        None => return panel.child(body_text(text::LIST_READING[at], &p)),
+        None => return panel.child(status_line(IconName::Download, text::LIST_READING[at], &p)),
         Some(Err(_)) => {
             return panel.child(
                 h_flex()

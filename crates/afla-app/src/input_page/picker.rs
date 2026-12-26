@@ -172,6 +172,7 @@ pub fn render(
         .filter(|one| one.name.to_lowercase().contains(&wanted))
         .cloned()
         .collect();
+    let nothing = shown.is_empty();
     let row_ui = ui.clone();
     let rows = uniform_list(
         "games-found",
@@ -210,7 +211,10 @@ pub fn render(
         cx,
     );
     let list = if picker.found.is_empty() {
-        body_text(text::READING_PROGRAMS[at], &ui.p)
+        status_line(IconName::Search, text::READING_PROGRAMS[at], &ui.p)
+    } else if nothing {
+        let said = crate::i18n::tr(cx).programs_no_results;
+        status_line(IconName::SearchX, said.replace("{query}", &wanted), &ui.p)
     } else {
         v_flex()
             .h(size_px(280.))

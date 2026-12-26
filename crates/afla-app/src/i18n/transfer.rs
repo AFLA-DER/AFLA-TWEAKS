@@ -107,6 +107,7 @@ pub const NOT_OURS: Both = [
 
 /// The button of a page that opens its own options, and their titles.
 pub const OPTIONS: Both = ["Opzioni", "Options"];
+pub const CLEANUP_OPTIONS: Both = ["Opzioni della Pulizia", "Cleanup options"];
 pub const HOME_OPTIONS: Both = ["Cosa mostra la Home", "What Home shows"];
 pub const CLOSE: Both = ["Chiudi", "Close"];
 

@@ -32,12 +32,12 @@ use crate::theme::{Palette, contrast, scrollbar_thumb};
 use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
-    choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, icon_badge,
-    icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row,
-    menu_row_pictured, menu_row_with, notice_banner, page, page_header, row_text, scroll_frame,
-    scroll_strip, search_box, section_title, segmented, segmented_with_counts,
+    choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, headline,
+    icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row,
+    menu_row_pictured, menu_row_with, notice_banner, page, page_header, page_header_with, row_text,
+    scroll_frame, scroll_strip, search_box, section_title, segmented, segmented_with_counts,
     segmented_with_flags, segmented_with_fonts, segmented_with_icons, size_px, small_button,
-    star_button, text_field, text_px, usage_bar,
+    star_button, status_line, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1555,6 +1555,8 @@ fn components(
         (ButtonKind::Danger, "Danger", IconName::Trash),
         (ButtonKind::Ghost, "Ghost", IconName::CheckCheck),
         (ButtonKind::Link, "Link", IconName::ArrowRight),
+        (ButtonKind::Choice(true), "Choice, chosen", IconName::Eye),
+        (ButtonKind::Choice(false), "Choice", IconName::Eye),
     ];
     let mut buttons = v_flex().gap_3().child(head(&[
         tr.catalog_rest,
@@ -1798,14 +1800,14 @@ fn components(
     let notices = v_flex()
         .gap_2()
         .w(size_px(520.))
-        .child(notice_banner(
+        .children(notice_banner(
             Some(Notice {
                 text: tr.catalog_sample.into(),
                 ok: true,
             }),
             p,
         ))
-        .child(notice_banner(
+        .children(notice_banner(
             Some(Notice {
                 text: tr.catalog_sample.into(),
                 ok: false,
@@ -1813,6 +1815,23 @@ fn components(
             p,
         ));
     let careful = attention(tr.catalog_sample, p).w(size_px(520.));
+    // How a card starts, why a list is empty, a page's title with its command.
+    let starts = v_flex()
+        .gap_4()
+        .w(size_px(520.))
+        .child(headline(
+            IconName::Package,
+            tr.catalog_title,
+            tr.catalog_sample,
+            p,
+        ))
+        .child(status_line(IconName::Search, tr.catalog_sample, p))
+        .child(page_header_with(
+            tr.catalog_title,
+            tr.catalog_sample,
+            badge("0.1.0", Tone::Neutral, p),
+            p,
+        ));
     let bars = v_flex()
         .gap_3()
         .w(size_px(320.))
@@ -2148,6 +2167,10 @@ fn components(
         .child(group("badge", badges.into_any_element()))
         .child(group("notice_banner", notices.into_any_element()))
         .child(group("attention", careful.into_any_element()))
+        .child(group(
+            "headline, status line, page header",
+            starts.into_any_element(),
+        ))
         .child(group("usage_bar", bars.into_any_element()))
         .child(group("list_row · row_text", rows.into_any_element()))
         .child(group(
@@ -3832,7 +3855,9 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 16] = [
+        const NOT_COMPONENTS: [&str; 17] = [
+            // The frame of a page whose list fills the window.
+            "list_page",
             // The clickable `sort_title`, which the catalog shows, and the frame
             // of a long list.
             "sort_button",

@@ -218,11 +218,8 @@ pub fn visible(
     let mut shown: Vec<usize> = (0..list.len())
         .filter(|at| {
             let task = &list[*at];
-            (match view.owner {
-                OwnerFilter::All => true,
-                OwnerFilter::Windows => task.windows(),
-                OwnerFilter::Others => !task.windows(),
-            }) && view.filter.takes(task, originals)
+            view.owner.takes(task.windows())
+                && view.filter.takes(task, originals)
                 && (search.is_empty()
                     || [&task.path, &task.description, &task.author]
                         .into_iter()

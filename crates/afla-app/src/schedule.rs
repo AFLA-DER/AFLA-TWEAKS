@@ -824,13 +824,8 @@ pub fn panel(
                     Every::AppStart => "sched-every-start",
                 },
                 text,
-                // Off: the choice in grey with a tick (red at half strength read as pink).
-                (auto.every == value && !auto.enabled).then_some(IconName::Check),
-                if auto.every == value && auto.enabled {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
+                None,
+                ButtonKind::Choice(auto.every == value),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     edit(this, |draft| draft.auto.every = value, cx)
                 }),
@@ -896,11 +891,7 @@ pub fn panel(
                 format!("sched-day-{day}"),
                 name,
                 None,
-                if auto.weekday == day {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
+                ButtonKind::Choice(auto.weekday == day),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     edit(this, |draft| draft.auto.weekday = day, cx)
                 }),
@@ -1016,11 +1007,7 @@ pub fn panel(
                         },
                         text,
                         None,
-                        if draft.notice_hours == hours {
-                            ButtonKind::Primary
-                        } else {
-                            ButtonKind::Secondary
-                        },
+                        ButtonKind::Choice(draft.notice_hours == hours),
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
                             edit(
                                 this,
@@ -1236,7 +1223,13 @@ pub fn panel(
             .child(never_block),
     );
     if s.mode == UiMode::Pro {
-        body = body.child(speed_block(app, ui, tr, cx));
+        let speed = v_flex()
+            .p_3()
+            .rounded(px(R_CONTROL))
+            .bg(p.background)
+            .border_1()
+            .border_color(p.border);
+        body = body.child(speed_block(speed, app, ui, tr, cx));
     }
     let next = if !auto.enabled {
         tr.sched_off.to_string()
@@ -1313,47 +1306,52 @@ pub fn panel(
 /// Pro: the download speed limit, its value and what Windows does with it.
 /// Shown in "Automatic updates", in Downloads and in Settings; the last two
 /// add their own "Apply" (`speed_card`).
-fn speed_block(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+fn speed_block(
+    block: Div,
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let speed = app.speed_draft;
-    let mut block = v_flex()
-        .gap_3()
-        .p_3()
-        .rounded(px(R_CONTROL))
-        .bg(p.background)
-        .border_1()
-        .border_color(p.border)
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(tr.sched_limit),
-                                )
-                                .child(badge("Pro", Tone::Accent, &p)),
-                        )
-                        .child(div().text_xs().text_color(p.dim).child(tr.sched_limit_desc)),
-                )
-                .child(switch(
-                    "sched-limit",
-                    speed.on,
-                    |this, _, cx| {
-                        this.speed_draft.on = !this.speed_draft.on;
-                        cx.notify();
-                    },
-                    ui,
-                    cx,
-                )),
-        );
+    let mut block = block.gap_3().child(
+        h_flex()
+            .gap_4()
+            .items_center()
+            .child(crate::widgets::icon_badge(
+                IconName::Gauge,
+                p.accent,
+                40.,
+                &p,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr.sched_limit),
+                            )
+                            .child(badge("Pro", Tone::Accent, &p)),
+                    )
+                    .child(div().text_xs().text_color(p.dim).child(tr.sched_limit_desc)),
+            )
+            .child(switch(
+                "sched-limit",
+                speed.on,
+                |this, _, cx| {
+                    this.speed_draft.on = !this.speed_draft.on;
+                    cx.notify();
+                },
+                ui,
+                cx,
+            )),
+    );
     if speed.on {
         let step =
             |key: &'static str, icon, text: &'static str, by: i32, cx: &mut Context<AflaApp>| {
@@ -1389,7 +1387,7 @@ fn speed_block(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp
                         cx,
                     ))
                     .child(
-                        div().flex_1().min_w_0().px_2().child(
+                        div().w(size_px(186.)).px_2().child(
                             gpui_kit::component::slider::Slider::new(
                                 &app.sched_fields.speed_slider,
                             )
@@ -1439,7 +1437,7 @@ pub(crate) fn speed_card(
     if s.mode == UiMode::Base {
         return crate::widgets::feature_line(text::SPEED_PRO[at], &ui.p);
     }
-    let block = speed_block(app, ui, tr, cx);
+    let block = speed_block(card(&ui.p), app, ui, tr, cx);
     if !app.speed_changed(cx) {
         return block;
     }

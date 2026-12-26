@@ -969,7 +969,7 @@ fn buttons(
             button(
                 "update-stop",
                 words::STOP[at],
-                None,
+                Some(IconName::Square),
                 ButtonKind::Secondary,
                 |_: &ClickEvent, _, cx: &mut App| stop_download(cx),
                 ui,

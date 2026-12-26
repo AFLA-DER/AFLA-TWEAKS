@@ -16,8 +16,8 @@ use crate::i18n::Tr;
 use crate::settings_store::{self, BackupFile, format_time, notice};
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, PAGE_MAX_WIDTH, R_CONTROL, Tone, Ui, badge, body_text, button, card, icon_badge,
-    list_row, notice_banner, page, row_text, section_title, size_px,
+    ButtonKind, PAGE_MAX_WIDTH, R_CONTROL, Tone, Ui, badge, body_text, button, card, headline,
+    icon_badge, list_row, notice_banner, page, row_text, section_title, size_px, status_line,
 };
 
 pub fn render(
@@ -59,7 +59,11 @@ pub fn render(
 
     let mut list = v_flex();
     if app.backups.is_empty() {
-        list = list.child(list_row(&p).child(body_text(tr.no_backups, &p)));
+        list = list.child(list_row(&p).child(status_line(
+            IconName::DatabaseBackup,
+            tr.no_backups,
+            &p,
+        )));
     }
     for (index, backup) in app.backups.iter().enumerate() {
         let path = backup.path.clone();
@@ -204,10 +208,14 @@ pub fn render(
     }
 
     let app_backup = card(&p)
-        .child(section_title(tr.app_backup_title))
-        .child(body_text(tr.app_backup_desc, &p))
-        .child(h_flex().flex_wrap().gap_3().child(create).child(transfer))
-        .child(notice_banner(notice(cx), &p))
+        .child(headline(
+            IconName::DatabaseBackup,
+            tr.app_backup_title,
+            tr.app_backup_desc,
+            &p,
+        ))
+        .child(h_flex().flex_wrap().gap_2().child(create).child(transfer))
+        .children(notice_banner(notice(cx), &p))
         .child(list);
 
     let mut blocks = vec![

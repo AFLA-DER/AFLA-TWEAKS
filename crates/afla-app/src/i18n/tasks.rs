@@ -15,11 +15,6 @@ pub const EMPTY: Both = [
     "Nessuna attività con questi filtri.",
     "No tasks with these filters.",
 ];
-pub const OWNERS: [Both; 3] = [
-    ["Tutte", "All"],
-    ["Di Windows", "Windows"],
-    ["Di altri programmi", "Other programs"],
-];
 /// In the order of `TaskFilter`.
 pub const FILTERS: [Both; 6] = [
     ["Tutte", "All"],
@@ -29,7 +24,6 @@ pub const FILTERS: [Both; 6] = [
     ["Con errori", "With errors"],
     ["Modificate da te", "Changed by you"],
 ];
-pub const HOW_MANY: Both = ["{on} attive su {all}", "{on} on of {all}"];
 /// In the order of `TaskSort`.
 pub const COLUMNS: [Both; 4] = [
     ["NOME", "NAME"],

@@ -429,7 +429,7 @@ impl Render for DriverWindow {
                     .child(button(
                         "driver-retry",
                         words::RETRY[at],
-                        None,
+                        Some(IconName::RotateCcw),
                         ButtonKind::Primary,
                         cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.step = Step::Choose;

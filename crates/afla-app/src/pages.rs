@@ -270,7 +270,7 @@ impl Page {
                 ("Backup", "Save and restore settings and presets"),
             ),
             Page::Logs => (
-                ("Logs", "Tutto quello che l'app ha fatto, con l'ora"),
+                ("Log", "Tutto quello che l'app ha fatto, con l'ora"),
                 ("Logs", "Everything the app did, with the time"),
             ),
             Page::Roadmap => (

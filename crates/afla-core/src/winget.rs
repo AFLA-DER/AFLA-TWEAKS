@@ -22,6 +22,8 @@ pub struct ProgramsView {
     pub startup_view: bool,
     pub startup_filter: crate::startup::StartupFilter,
     pub startup_sort: crate::startup::StartupSort,
+    /// The other way round.
+    pub startup_reversed: bool,
     /// The page shows the installed programs instead of the catalog.
     pub installed_view: bool,
     /// Which installed programs show (since 28/11/2026).

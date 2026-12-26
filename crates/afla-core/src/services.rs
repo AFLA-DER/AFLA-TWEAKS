@@ -167,6 +167,29 @@ pub struct ServicesView {
     pub reversed: bool,
 }
 
+impl OwnerFilter {
+    /// `windows`: it is a part of Windows.
+    pub fn takes(self, windows: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Windows => windows,
+            Self::Others => !windows,
+        }
+    }
+}
+
+impl StateFilter {
+    /// `changed`: AFLA TWEAKS changed when it starts.
+    pub fn takes(self, service: &Service, changed: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Running => service.running,
+            Self::Stopped => !service.running,
+            Self::Changed => changed,
+        }
+    }
+}
+
 /// The positions in `list` that the page shows, in order.
 pub fn visible(
     list: &[Service],
@@ -178,16 +201,9 @@ pub fn visible(
     let mut shown: Vec<usize> = (0..list.len())
         .filter(|at| {
             let service = &list[*at];
-            (match view.owner {
-                OwnerFilter::All => true,
-                OwnerFilter::Windows => service.windows,
-                OwnerFilter::Others => !service.windows,
-            }) && (match view.state {
-                StateFilter::All => true,
-                StateFilter::Running => service.running,
-                StateFilter::Stopped => !service.running,
-                StateFilter::Changed => changed(&service.name),
-            }) && view.start.is_none_or(|start| start == service.start)
+            view.owner.takes(service.windows)
+                && view.state.takes(service, changed(&service.name))
+                && view.start.is_none_or(|start| start == service.start)
                 && (search.is_empty()
                     || [&service.title, &service.name, &service.description]
                         .iter()
@@ -289,6 +305,15 @@ mod tests {
             ),
             ["Beta"]
         );
+        // The numbers on the filters count the rows each one leaves.
+        for owner in [OwnerFilter::All, OwnerFilter::Windows, OwnerFilter::Others] {
+            let count = list.iter().filter(|one| owner.takes(one.windows)).count();
+            assert_eq!(names(ServicesView { owner, ..all }, "").len(), count);
+        }
+        for state in [StateFilter::Running, StateFilter::Stopped] {
+            let count = list.iter().filter(|one| state.takes(one, false)).count();
+            assert_eq!(names(ServicesView { state, ..all }, "").len(), count);
+        }
         let by_start = ServicesView {
             sort: ServiceSort::Start,
             reversed: true,

@@ -884,6 +884,22 @@ pub fn page_with_sticky(
     page.into_any_element()
 }
 
+/// The least a long list keeps of its page, in a short window or with large
+/// text: a few rows.
+pub const LIST_MIN_HEIGHT: f32 = 340.;
+
+/// A page as tall as the window, whose last block is a long list that takes the
+/// room left. When the list would get less than `LIST_MIN_HEIGHT`, which it
+/// asks for itself, the page scrolls.
+pub fn list_page(key: &'static str, page: Div, scroll: &ScrollHandle) -> AnyElement {
+    let page = page
+        .id(key)
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(scroll);
+    scroll_frame(key, page, scroll)
+}
+
 /// Puts the scrollbar on a frame that doesn't scroll, so it stays along the
 /// edge instead of moving with the content; the wheel glides it (`key`
 /// names its glide, see smooth_scroll.rs). The scrollbar has an arrow at each
@@ -1115,6 +1131,27 @@ pub fn page_header(
         .child(div().text_sm().text_color(p.muted).child(subtitle.into()))
 }
 
+/// [`page_header`] with the page's own commands beside it, on the line of the
+/// words under the title; below them when there is no room.
+pub fn page_header_with(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    side: impl IntoElement,
+    p: &Palette,
+) -> Div {
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap_4()
+        .items_end()
+        .child(
+            page_header(title, subtitle, p)
+                .flex_1()
+                .min_w(size_px(280.)),
+        )
+        .child(side)
+}
+
 /// A panel: thin border, light top edge, soft shadow.
 pub fn card(p: &Palette) -> Div {
     v_flex()
@@ -1133,6 +1170,33 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
         .text_lg()
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
+}
+
+/// The head of a panel: its icon, its title and what it is for. What it can do
+/// goes beside, as one more child.
+pub fn headline(
+    icon: IconName,
+    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    p: &Palette,
+) -> Div {
+    let words: SharedString = words.into();
+    h_flex().flex_wrap().gap_4().items_center().child(
+        h_flex()
+            .flex_1()
+            .min_w(size_px(260.))
+            .gap_4()
+            .items_center()
+            .child(icon_badge(icon, p.accent, 40., p))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(section_title(title))
+                    .when(!words.is_empty(), |text| text.child(body_text(words, p))),
+            ),
+    )
 }
 
 /// Something to know before going on, inside a panel: a sign and a sentence.
@@ -1207,6 +1271,20 @@ pub fn row_text(
                 .text_color(p.dim)
                 .child(subtitle.into()),
         )
+}
+
+/// Why a list is empty, or what the app is doing: an icon and a sentence.
+pub fn status_line(icon: IconName, text: impl Into<SharedString>, p: &Palette) -> Div {
+    h_flex()
+        .gap_3()
+        .items_center()
+        .child(
+            Icon::new(icon)
+                .size(size_px(16.))
+                .flex_shrink_0()
+                .text_color(p.dim),
+        )
+        .child(body_text(text, p).flex_1().min_w_0())
 }
 
 /// A check mark and a sentence, for "what it will do" lists.
@@ -1387,6 +1465,9 @@ pub enum ButtonKind {
     Ghost,
     /// Like Ghost, on the page background instead of a panel.
     Link,
+    /// One of several choices, chosen (`true`) or not: lifted like the chosen
+    /// part of [`segmented`], never red.
+    Choice(bool),
 }
 
 /// Height of a regular button, and of a small one (inside chips, small panels
@@ -1466,6 +1547,15 @@ fn sized_button<T: HoverHost>(
         ),
         ButtonKind::Ghost => (Rest::on(p.surface), p.text, p.accent),
         ButtonKind::Link => (Rest::on(p.background), p.text, p.accent),
+        ButtonKind::Choice(true) => (Rest::selected(p), p.text, p.accent),
+        ButtonKind::Choice(false) => (
+            Rest {
+                border: p.border,
+                ..Rest::on(p.surface)
+            },
+            p.muted,
+            p.dim,
+        ),
     };
     let element = h_flex()
         .id(ElementId::Name(key.clone()))
@@ -1564,39 +1654,37 @@ pub fn icon_button<T: HoverHost>(
 }
 
 /// The result of the last action, in green (done) or red (failed).
-pub fn notice_banner(notice: Option<crate::settings_store::Notice>, p: &Palette) -> Div {
-    match notice {
-        None => div(),
-        Some(notice) => {
-            let color = if notice.ok {
-                p.green_text
-            } else {
-                p.danger_text
-            };
-            h_flex()
-                .gap_2()
-                .items_center()
-                .px_3()
-                .py_2()
-                .rounded(px(R_CONTROL))
-                .bg(color.opacity(0.10))
-                .border_1()
-                .border_color(color.opacity(0.35))
-                .text_sm()
-                // The icon and border carry the color; the text stays plain and readable.
-                .text_color(p.text)
-                .child(
-                    Icon::new(if notice.ok {
-                        IconName::CircleCheck
-                    } else {
-                        IconName::CircleAlert
-                    })
-                    .size(size_px(16.))
-                    .text_color(color),
-                )
-                .child(div().flex_1().min_w_0().child(notice.text))
-        }
-    }
+pub fn notice_banner(notice: Option<crate::settings_store::Notice>, p: &Palette) -> Option<Div> {
+    let notice = notice?;
+    let color = if notice.ok {
+        p.green_text
+    } else {
+        p.danger_text
+    };
+    Some(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .px_3()
+            .py_2()
+            .rounded(px(R_CONTROL))
+            .bg(color.opacity(0.10))
+            .border_1()
+            .border_color(color.opacity(0.35))
+            .text_sm()
+            // The icon and border carry the color; the text stays plain and readable.
+            .text_color(p.text)
+            .child(
+                Icon::new(if notice.ok {
+                    IconName::CircleCheck
+                } else {
+                    IconName::CircleAlert
+                })
+                .size(size_px(16.))
+                .text_color(color),
+            )
+            .child(div().flex_1().min_w_0().child(notice.text)),
+    )
 }
 
 /// Wheel movement over each view button, turned into steps (a touchpad's
@@ -1985,7 +2073,11 @@ pub fn search_box<T: HoverHost>(
             if large { SEARCH_CLEAR_LARGE } else { 28. },
             bg,
             Some(Box::new(move |_, window, cx| {
-                clear_input.update(cx, |input, cx| input.set_value("", window, cx));
+                clear_input.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    // `set_value` says nothing to who listens to the field.
+                    cx.emit(gpui_kit::component::input::InputEvent::Change);
+                });
                 window.refresh();
             })),
             ui,

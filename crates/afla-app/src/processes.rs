@@ -15,7 +15,7 @@ use afla_core::settings::{Language, UiMode};
 use afla_core::{ProcessInfo, format, group_by_app};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, Size, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -393,7 +393,15 @@ impl TableDelegate for ProcessTable {
             .id(("process-column-title", col_ix))
             .w_full()
             .cursor_pointer()
-            .child(crate::widgets::sort_title(name, sorted, right, &p))
+            // Written as the titles of the app's other lists.
+            .text_xs()
+            .text_color(if sorted.is_some() { p.text } else { p.dim })
+            .child(crate::widgets::sort_title(
+                name.to_uppercase().into(),
+                sorted,
+                right,
+                &p,
+            ))
             // A right click on any title opens the columns menu (drawn by the app).
             .on_mouse_down(
                 MouseButton::Right,
@@ -719,11 +727,7 @@ impl ProcessesPage {
         self.grouped = s.processes.grouped;
         self.shown_columns = s.processes.visible();
         self.shown = self
-            .rows
-            .iter()
-            .filter(|process| s.processes.filter.keeps(process, &self.windows_dir))
-            // The idle process is no app: only Pro lists it.
-            .filter(|process| process.pid != 0 || s.mode == UiMode::Pro)
+            .kept(s.processes.filter, s.mode)
             .filter(|process| {
                 let description = process
                     .exe_path
@@ -788,6 +792,28 @@ impl ProcessesPage {
             .iter()
             .find(|process| process.pid == pid)
             .cloned()
+    }
+
+    /// How many of the running processes a filter keeps, whatever is searched.
+    pub fn how_many(&self, filter: ProcessFilter, mode: UiMode) -> usize {
+        let kept = self.kept(filter, mode);
+        match mode {
+            // One row per app.
+            UiMode::Base => kept
+                .map(|process| process.name.to_lowercase())
+                .collect::<HashSet<_>>()
+                .len(),
+            UiMode::Pro => kept.count(),
+        }
+    }
+
+    /// The running processes a filter keeps.
+    fn kept(&self, filter: ProcessFilter, mode: UiMode) -> impl Iterator<Item = &ProcessInfo> {
+        self.rows
+            .iter()
+            .filter(move |process| filter.keeps(process, &self.windows_dir))
+            // The idle process is no app: only Pro lists it.
+            .filter(move |process| process.pid != 0 || mode == UiMode::Pro)
     }
 
     /// How many processes are listed, and how many apps they make.
@@ -898,6 +924,8 @@ impl ProcessesPage {
                 }))
                 .child(
                     DataTable::new(&self.table)
+                        // The rows grow with the text.
+                        .with_size(Size::Size(px(32. * settings(cx).text_factor())))
                         .stripe(true)
                         .bordered(false)
                         // Its own scrollbar has no arrows: the app's one replaces it.

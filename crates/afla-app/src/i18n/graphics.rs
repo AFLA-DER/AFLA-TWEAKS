@@ -24,6 +24,7 @@ pub const COLORS_FAILED: Both = [
     "The driver gave no answer: below is only what Windows offers",
 ];
 pub const DEFAULTS: Both = ["Valori iniziali", "Defaults"];
+pub const DEFAULT_ONE: Both = ["Valore iniziale", "Default"];
 /// As they were before the app changed them, not the defaults.
 pub const PUT_BACK: Both = ["Rimetti com'era", "Put back as it was"];
 pub const PUT_BACK_FAILED: Both = [

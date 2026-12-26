@@ -35,6 +35,8 @@ use crate::widgets::*;
 
 const ROW_HEIGHT: f32 = 44.;
 const SIZE_COLUMN: f32 = 230.;
+/// The number of that column, without the bar beside it.
+const NUMBER: f32 = 92.;
 const MODIFIED_COLUMN: f32 = 150.;
 /// How often the sizes on screen follow the measure.
 const TICK: Duration = Duration::from_millis(300);
@@ -1324,28 +1326,26 @@ pub fn render(
         .child(look::measured(&app.storage.area))
         .child(items)
         .children(sweep_mark(&app.storage, &p, cx));
-    v_flex()
-        .size_full()
+    let page = v_flex()
         .map(|page| {
             if app.storage.full {
                 page.p_3().gap_3()
             } else {
                 let header = page_header(info.title, s.explain.pick(texts.subtitle), &p);
-                page.p_7().gap_4().child(header)
+                page.p_7().gap_4().child(header.flex_shrink_0())
             }
         })
-        .child(tab_bar(app, ui, cx))
+        .child(tab_bar(app, ui, cx).flex_shrink_0())
         .child(
             card(&p)
                 .flex_1()
-                .min_h_0()
                 .gap_3()
                 .child(path_bar(app, ui, cx))
                 .child(look::tool_bar(s, app.storage.full, ui, cx))
                 .child(
                     h_flex()
                         .flex_1()
-                        .min_h_0()
+                        .min_h(size_px(LIST_MIN_HEIGHT))
                         .w_full()
                         .gap_4()
                         .items_stretch()
@@ -1363,8 +1363,8 @@ pub fn render(
                         .when(view.preview, |row| row.child(look::side(app, s, ui))),
                 )
                 .child(status_bar(app, ui, cx)),
-        )
-        .into_any_element()
+        );
+    list_page("storage-page", page, &ui.scroll)
 }
 
 /// Development builds only: AFLA_DEV_STORAGE_VIEW=menu|shown|path|full|tabs|sweep shows
@@ -1507,7 +1507,7 @@ fn tab_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 .rounded(px(R_CONTROL))
                 .bg(if here { p.raised } else { p.surface })
                 .border_1()
-                .border_color(if here { p.accent } else { p.border })
+                .border_color(if here { p.border_strong } else { p.border })
                 .cursor_pointer()
                 .when(!here, |tab| tab.hover(|tab| tab.bg(p.raised)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -2103,15 +2103,21 @@ fn titles(app: &AflaApp, s: Settings, ui: &Ui, cx: &mut Context<AflaApp>) -> Div
                 },
             )),
         );
+    // Without room, the size loses its bar and the date goes.
+    let wide = app.columns_that_fit(cx) > 2;
+    let size = if wide { SIZE_COLUMN } else { NUMBER };
     for (key, by, width) in [
         ("storage-by-name", StorageSort::Name, None),
-        ("storage-by-size", StorageSort::Size, Some(SIZE_COLUMN)),
+        ("storage-by-size", StorageSort::Size, Some(size)),
         (
             "storage-by-modified",
             StorageSort::Modified,
             Some(MODIFIED_COLUMN),
         ),
     ] {
+        if by == StorageSort::Modified && !wide {
+            continue;
+        }
         // The arrow points down for the biggest, the newest or A first.
         let title = sort_button(
             key,
@@ -2222,6 +2228,7 @@ fn row(
     let item = tab.items().get(at)?;
     let selected = tab.selected.contains(&item.name);
     let cut = app.storage.cut.contains(&tab.folder.join(&item.name));
+    let wide = app.columns_that_fit(cx) > 2;
     let title = settings(cx).storage.name(item);
     let (icon, color) = if item.folder {
         (IconName::Folder, p.accent_text)
@@ -2275,7 +2282,7 @@ fn row(
         )
         .child(
             h_flex()
-                .w(size_px(SIZE_COLUMN))
+                .w(size_px(if wide { SIZE_COLUMN } else { NUMBER }))
                 .flex_shrink_0()
                 .gap_3()
                 .items_center()
@@ -2286,21 +2293,25 @@ fn row(
                         .text_sm()
                         .child(bytes(item.bytes)),
                 )
-                .child(div().flex_1().child(usage_bar(
-                    item.bytes as f32 / all as f32 * 100.,
-                    p.accent,
-                    4.,
-                    &p,
-                ))),
+                .when(wide, |cell| {
+                    cell.child(div().flex_1().child(usage_bar(
+                        item.bytes as f32 / all as f32 * 100.,
+                        p.accent,
+                        4.,
+                        &p,
+                    )))
+                }),
         )
-        .child(
-            div()
-                .w(size_px(MODIFIED_COLUMN))
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(p.muted)
-                .child(when(item.modified)),
-        )
+        .when(wide, |row| {
+            row.child(
+                div()
+                    .w(size_px(MODIFIED_COLUMN))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .child(when(item.modified)),
+            )
+        })
         .into_any_element(),
     )
 }

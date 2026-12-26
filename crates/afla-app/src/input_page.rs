@@ -640,27 +640,6 @@ pub fn render(
     page("input", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
-/// The top of a card: what it is about, whole at any text size.
-fn headline(
-    icon: IconName,
-    title: impl Into<SharedString>,
-    words: impl Into<SharedString>,
-    p: &Palette,
-) -> Div {
-    h_flex()
-        .gap_4()
-        .items_center()
-        .child(icon_badge(icon, p.accent, 40., p))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_1()
-                .child(section_title(title))
-                .child(body_text(words, p)),
-        )
-}
-
 /// A setting: its icon, its name, what it does and its control, which goes
 /// below when there is no room beside.
 fn setting_row(

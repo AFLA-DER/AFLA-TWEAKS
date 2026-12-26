@@ -23,7 +23,11 @@ pub const ADVICE: [Both; 3] = [
     ["Puoi spegnerlo", "You can turn it off"],
 ];
 
-pub const BY_WEIGHT: Both = ["Peso", "Weight"];
+pub const WEIGHT_NOW: Both = ["Peso ora", "Weight now"];
+pub const FILE: Both = ["File", "File"];
+pub const WHOSE: Both = ["Parte per", "Starts for"];
+pub const COMMAND: Both = ["Comando", "Command"];
+pub const CHECK_IT: Both = ["Da controllare", "Check it"];
 pub const NOT_RUNNING: Both = ["ora non è aperto", "not open now"];
 pub const MEMORY: Both = ["{size} di memoria ora", "{size} of memory now"];
 pub const CPU: Both = [

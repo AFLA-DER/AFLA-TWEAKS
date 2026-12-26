@@ -594,24 +594,20 @@ const PLANS_HEIGHT: f32 = 170.;
 fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let panel = card(&p).child(
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_3()
-                    .items_center()
-                    .child(section_title(text::PLANS[at]))
-                    // Its row may be further down the list.
-                    .children(read.plans.iter().find(|plan| plan.active).map(|plan| {
-                        badge(
-                            format!("{}: {}", text::IN_USE[at], plan.name),
-                            Tone::Success,
-                            &p,
-                        )
-                    })),
+        headline(
+            IconName::BatteryCharging,
+            text::PLANS[at],
+            text::PLANS_TEXT[at],
+            &p,
+        )
+        // Its row may be further down the list.
+        .children(read.plans.iter().find(|plan| plan.active).map(|plan| {
+            badge(
+                format!("{}: {}", text::IN_USE[at], plan.name),
+                Tone::Success,
+                &p,
             )
-            .child(body_text(text::PLANS_TEXT[at], &p)),
+        })),
     );
     let mut rows = v_flex();
     for (index, plan) in read.plans.iter().enumerate() {
@@ -684,6 +680,12 @@ fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
                 .flex_wrap()
                 .cursor_pointer()
                 .hover(|row| row.bg(p.raised))
+                .child(icon_badge(
+                    IconName::BatteryCharging,
+                    if plan.active { p.accent } else { p.dim },
+                    36.,
+                    &p,
+                ))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.power.picked = Some(picked.clone());
                     reload(this, cx);
@@ -785,21 +787,24 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         );
     }
     card(&p)
-        .child(
-            v_flex()
-                .gap_1()
-                .child(section_title(text::SUGGESTED[at]))
-                .child(body_text(text::SUGGESTED_TEXT[at], &p)),
-        )
+        .child(headline(
+            IconName::Lightbulb,
+            text::SUGGESTED[at],
+            text::SUGGESTED_TEXT[at],
+            &p,
+        ))
         .child(grid)
 }
 
 /// The processor's highest and lowest level, a click each.
 fn processor_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let mut panel = card(&p)
-        .child(section_title(text::PROCESSOR[at]))
-        .child(feature_line(text::COOLER[at], &p));
+    let mut panel = card(&p).child(headline(
+        IconName::Cpu,
+        text::PROCESSOR[at],
+        text::COOLER[at],
+        &p,
+    ));
     for (id, name, offered, keys) in [
         (
             PROCESSOR_MAX,
@@ -1066,11 +1071,7 @@ pub fn dialog(
                     format!("power-value-{}-{value}", supply.key()),
                     value_text(setting, value, at),
                     None,
-                    if value == now {
-                        ButtonKind::Primary
-                    } else {
-                        ButtonKind::Secondary
-                    },
+                    ButtonKind::Choice(value == now),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         set(this, &of, supply, value, cx)
                     }),
