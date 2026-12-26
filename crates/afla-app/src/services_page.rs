@@ -21,6 +21,8 @@ use crate::resident_link::{Long, TweakError};
 use crate::settings_store;
 use crate::widgets::*;
 
+mod plan;
+
 const STATE_COLUMN: f32 = 130.;
 const START_COLUMN: f32 = 170.;
 const OWNER_COLUMN: f32 = 170.;
@@ -49,11 +51,16 @@ pub struct ServicesState {
     picked: Option<StartKind>,
     ask: Option<Ask>,
     busy: bool,
+    /// "Tailored services", when it is open.
+    plan: Option<plan::Window>,
 }
 
 impl ServicesState {
     /// Closes the innermost thing open; false when nothing was.
     pub fn close_dialog(&mut self) -> bool {
+        if self.plan.take().is_some() {
+            return true;
+        }
         if self.ask.take().is_some() {
             return true;
         }
@@ -72,11 +79,20 @@ fn reload(cx: &mut Context<AflaApp>) {
         )
     });
     cx.spawn(async move |this, cx| {
-        let (list, originals) = task.await;
+        let (mut list, mut originals) = task.await;
+        // Development builds only: AFLA_DEV_SERVICE_PLAN=ask, changes or
+        // done opens its window.
+        let step = crate::app::dev_env("AFLA_DEV_SERVICE_PLAN");
+        if step.as_deref() == Some("done") {
+            plan::made_up(&mut list, &mut originals);
+        }
         let _ = this.update(cx, |this, cx| {
             // Development builds only: AFLA_DEV_SERVICE=<name> opens one.
             if this.services.list.is_none() {
                 this.services.open = crate::app::dev_env("AFLA_DEV_SERVICE");
+                if let Some(step) = &step {
+                    plan::open(this, step != "ask", cx);
+                }
             }
             this.services.list = Some(list);
             this.services.originals = originals;
@@ -133,6 +149,8 @@ fn set_start(
     if settings_store::settings(cx).backups.before_changes {
         settings_store::auto_backup(cx);
     }
+    // From now on it is the user's own choice.
+    plan::forget(name);
     let texts = &tools(cx).services;
     let done = match start {
         Some(_) => texts.done_start,
@@ -296,7 +314,26 @@ pub fn render(
         .size_full()
         .p_7()
         .gap_4()
-        .child(page_header(info.title, s.explain.pick(texts.subtitle), &p))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_end()
+                .child(
+                    page_header(info.title, s.explain.pick(texts.subtitle), &p)
+                        .flex_1()
+                        .min_w(size_px(320.)),
+                )
+                .child(button(
+                    "services-plan",
+                    crate::i18n::service_plan::TITLE[s.language as usize],
+                    Some(IconName::SlidersHorizontal),
+                    ButtonKind::Secondary,
+                    cx.listener(|this, _: &ClickEvent, _, cx| plan::open(this, false, cx)),
+                    ui,
+                    cx,
+                )),
+        )
         .child(filters)
         .child(
             card(&p)
@@ -407,6 +444,9 @@ pub fn dialog(
     s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
+    if app.services.plan.is_some() {
+        return plan::dialog(app, ui, tr, s, cx);
+    }
     let p = ui.p;
     let texts = &tools(cx).services;
     let list = app.services.list.as_ref()?;

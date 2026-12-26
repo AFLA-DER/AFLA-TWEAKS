@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 21] = [
+    const FILES: [&str; 22] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -188,6 +188,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "screen-sizes.json",
         "ignored-advice.json",
         "latest-drivers.json",
+        "service-plan.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -875,6 +876,25 @@ pub fn save_ignored_advice(all: &std::collections::BTreeSet<String>) -> Result<(
     let path = ignored_advice_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
+}
+
+fn service_plan_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("service-plan.json"))
+}
+
+/// The answers and the changes of "Tailored services".
+pub fn service_plan() -> afla_core::service_plan::Saved {
+    read(service_plan_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_service_plan(saved: &afla_core::service_plan::Saved) {
+    if let Some((path, text)) = service_plan_path().zip(serde_json::to_string(saved).ok())
+        && let Err(error) = write(&path, &text)
+    {
+        eprintln!("Could not save the service plan: {error}");
+    }
 }
 
 /// The screen colors the user chose (`colori.json`), given back to a driver

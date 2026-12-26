@@ -1051,8 +1051,8 @@ pub fn homepage(show: &str) -> Option<String> {
         .or_else(|| found.first().map(|(_, url)| url.clone()))
 }
 
-/// The address that asks Google's favicon service for a site's icon (as
-/// WinUtil does). Used only when the user turned "Show icons" on.
+/// The address that asks Google's favicon service for a site's icon.
+/// Used only when the user turned "Show icons" on.
 pub fn favicon_url(site: &str) -> String {
     let mut encoded = String::new();
     for byte in site.bytes() {

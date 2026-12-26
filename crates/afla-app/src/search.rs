@@ -386,7 +386,7 @@ fn page_keywords(page: Page) -> &'static str {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
         }
         Page::Services => {
-            "servizi services windows avvio automatico manuale disattivato ritardato startup automatic manual disabled delayed ferma avvia stop start spooler svchost"
+            "servizi su misura manuale tailored on manual services windows avvio automatico manuale disattivato ritardato startup automatic manual disabled delayed ferma avvia stop start spooler svchost"
         }
         Page::Tasks => {
             "attivita pianificate scheduled tasks utilita di pianificazione task scheduler automatico automatic avvio startup trigger esegui run disattiva disable"

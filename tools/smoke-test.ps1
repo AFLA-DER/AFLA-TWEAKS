@@ -68,6 +68,9 @@ $baseRail = New-DataFolder 'base-rail' '{"mode": "base", "intro": false, "menu_p
 # and Pro with the biggest text (windows that must stack their parts).
 $perProgram = New-DataFolder 'pro-per-program' '{"mode": "pro", "intro": false, "internet": {"programs": "allowed"}, "programs": {"install_mode": "per_program"}}'
 $bigText = New-DataFolder 'pro-big-text' '{"mode": "pro", "intro": false, "text_scale": 200}'
+# Two services already changed from "Tailored services".
+$tailored = New-DataFolder 'pro-tailored' '{"mode": "pro", "intro": false}'
+[IO.File]::WriteAllText("$tailored\service-plan.json", '{"set": {"mapsbroker": "disabled", "storsvc": "manual"}}')
 # Programs › Installed, with the chosen programs' bar and what opens from it
 # (the schedule is off: test runs never start it anyway).
 $installed = New-DataFolder 'pro-installed' '{"mode": "pro", "intro": false, "internet": {"programs": "allowed"}, "programs": {"installed_view": true}}'
@@ -188,6 +191,9 @@ foreach ($tab in 0..5) {
     Add-Case "personalization, light pictures, tab $tab" $pro @{ AFLA_DEV_PAGE = 'personalize'; AFLA_DEV_LOOK_TAB = "$tab"; AFLA_DEV_LOOK = 'dark_apps=0,dark_windows=0,taskbar_search=0,taskbar_screens=0,start_new_apps=0,start_recent_files=0,thumbnails=0,dragging=0,font_smoothing=0' }
 }
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
+Add-Case 'tailored services, questions' $pro @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
+Add-Case 'tailored services, changes' $tailored @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'done' }
+Add-Case 'tailored services, big text' $bigText @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
 foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }

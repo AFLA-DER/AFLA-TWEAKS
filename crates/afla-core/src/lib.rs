@@ -28,6 +28,7 @@ pub mod memory;
 pub mod monitor;
 pub mod network;
 pub mod notifications;
+
 pub mod originals;
 pub mod power;
 pub mod processes;
@@ -36,6 +37,7 @@ pub mod repairs;
 pub mod schedule;
 pub mod screens;
 pub mod search;
+pub mod service_plan;
 pub mod services;
 pub mod settings;
 pub mod slider;

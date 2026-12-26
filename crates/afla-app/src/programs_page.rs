@@ -4,7 +4,7 @@
 //! program at a time.
 //!
 //! Icons are off by default. When the user turns "Show icons" on, each icon is
-//! downloaded once from Google's favicon service (as WinUtil does) into the
+//! downloaded once from Google's favicon service into the
 //! `icon-cache` folder in the app's folder. Icons of programs only seen in a
 //! search are deleted from there the next time the page opens in a later run,
 //! unless the program is installed by then; the recommended apps' icons stay.

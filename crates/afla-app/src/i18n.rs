@@ -19,6 +19,7 @@ mod levels;
 pub mod monitor;
 pub mod personalize;
 pub mod power;
+pub mod service_plan;
 pub mod settings;
 pub mod startup;
 pub mod storage;

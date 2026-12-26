@@ -364,32 +364,61 @@ fn ping_while(to: Ipv4Addr, pings: &mut Pings, more: impl Fn(&Pings) -> bool) {
 /// those that programs add (VPNs, virtual machines).
 #[cfg(windows)]
 pub fn cards() -> Vec<String> {
+    use windows::Win32::NetworkManagement::IpHelper::{IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211};
+    let mut cards: Vec<String> = hardware_cards(|row| {
+        [IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211]
+            .contains(&row.Type)
+            .then(|| format!("{{{:?}}}", row.InterfaceGuid).to_lowercase())
+    })
+    .unwrap_or_default();
+    // Always in the same order.
+    cards.sort();
+    cards
+}
+
+/// The kinds of the network cards of this PC (`IF_TYPE_...`), `None` when
+/// they can't be read.
+#[cfg(windows)]
+pub fn card_kinds() -> Option<Vec<u32>> {
+    hardware_cards(|row| Some(row.Type))
+}
+
+/// A Wi-Fi card is connected, also under a VPN.
+#[cfg(windows)]
+pub fn wifi_connected() -> bool {
+    use windows::Win32::NetworkManagement::IpHelper::IF_TYPE_IEEE80211;
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    let up = |row: &windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2| {
+        (row.Type == IF_TYPE_IEEE80211 && row.OperStatus == IfOperStatusUp).then_some(())
+    };
+    hardware_cards(up).is_some_and(|cards| !cards.is_empty())
+}
+
+#[cfg(windows)]
+fn hardware_cards<T>(
+    read: impl Fn(&windows::Win32::NetworkManagement::IpHelper::MIB_IF_ROW2) -> Option<T>,
+) -> Option<Vec<T>> {
     use windows::Win32::NetworkManagement::IpHelper::{
-        FreeMibTable, GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2,
-        MIB_IF_TABLE2,
+        FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
     };
     const HARDWARE: u8 = 1;
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: Windows makes the table, read once and freed below.
-    let mut cards: Vec<String> = unsafe {
+    unsafe {
         if GetIfTable2(&mut table).is_err() || table.is_null() {
-            return Vec::new();
+            return None;
         }
         let count = (*table).NumEntries as usize;
         let rows =
             std::slice::from_raw_parts((&raw const (*table).Table).cast::<MIB_IF_ROW2>(), count);
         let cards = rows
             .iter()
-            .filter(|row| [IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211].contains(&row.Type))
             .filter(|row| row.InterfaceAndOperStatusFlags._bitfield & HARDWARE != 0)
-            .map(|row| format!("{{{:?}}}", row.InterfaceGuid).to_lowercase())
+            .filter_map(read)
             .collect();
         FreeMibTable(table.cast());
-        cards
-    };
-    // Always in the same order.
-    cards.sort();
-    cards
+        Some(cards)
+    }
 }
 
 /// The connection Windows would use to reach the Internet now.

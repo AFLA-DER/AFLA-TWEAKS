@@ -126,6 +126,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::Power,
+                2,
+                t("Servizi su misura", "Tailored services"),
+                t(
+                    "In Pro, dalla pagina Servizi: spunti quello che usi, dal Wi-Fi alla stampa, e l'app disattiva i servizi di quello che non usi. Il resto parte solo quando serve, compresi i servizi degli altri programmi. Vedi l'elenco prima di applicare e li rimetti com'erano, tutti o uno alla volta.",
+                    "In Pro, from the Services page: you tick what you use, from Wi-Fi to printing, and the app disables the services of what you don't use. The rest starts only when needed, other programs' services included. You see the list before anything changes and can put them back, all or one at a time.",
+                ),
+            ),
+            new(
                 IconName::Eye,
                 1,
                 t("Filtri colore di Windows", "Windows color filters"),

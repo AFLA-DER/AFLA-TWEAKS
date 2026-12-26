@@ -17,6 +17,138 @@ const WAIT_SECONDS: u64 = 30;
 /// The journal's file, and the services stopped and not yet running again.
 static JOURNAL: Mutex<(Option<PathBuf>, Vec<String>)> = Mutex::new((None, Vec::new()));
 
+/// What this PC says of how it is used, for "Tailored services". What
+/// is not here is not known, and counts as used.
+#[cfg(windows)]
+pub fn plan_facts() -> afla_core::service_plan::Facts {
+    use std::collections::{BTreeMap, HashSet};
+
+    use afla_core::service_plan::{Facts, Use, app_folder};
+    use windows::Win32::NetworkManagement::IpHelper::{IF_TYPE_IEEE80211, IF_TYPE_WWANPP};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    use crate::installed::registry::{dword, string, subkeys};
+
+    const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
+    // Windows' classes of devices.
+    const BLUETOOTH: &str = "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}";
+    const SCANNER: &str = "{6bdd1fc6-810f-11d0-bec7-08002be2092f}";
+    const CAMERA: &str = "{ca3e7ab9-b4c3-4ae6-8251-579ef933890f}";
+    const BIOMETRIC: &str = "{53d29ef7-377c-4d14-864b-eb3a85769359}";
+    const CARD_READER: &str = "{50dd5230-ba8a-11d1-bf5d-0000f805f530}";
+    const SENSOR: &str = "{5175d334-c371-4806-b3ba-71fd53c9258d}";
+
+    let number = |key: &str, name: &str| dword(HKEY_LOCAL_MACHINE, key, name);
+    let start = |name: &str| number(&format!(r"{SERVICES}\{name}"), "Start");
+    let mut uses = BTreeMap::new();
+    // Already turned off, or not on this PC: not used. The answers below know
+    // better.
+    for use_ in Use::ALL {
+        uses.insert(use_, start(use_.main()).is_some_and(|start| start != 4));
+    }
+    // Rare ones, or of no use to the user: asked, never supposed.
+    for use_ in [Use::Fax, Use::Maps, Use::Diagnostics] {
+        uses.insert(use_, false);
+    }
+    let devices = crate::devices::with_drivers();
+    // No device at all: they could not be read.
+    if !devices.is_empty() {
+        let has = |class: &str| {
+            devices
+                .iter()
+                .any(|device| device.key.to_lowercase().starts_with(class))
+        };
+        uses.insert(Use::Camera, has(CAMERA) || has(SCANNER));
+        uses.insert(Use::Biometrics, has(BIOMETRIC));
+        uses.insert(Use::Cards, has(CARD_READER));
+        uses.insert(Use::Tablet, has(SENSOR));
+        // Kept only if it was not turned off.
+        if !has(BLUETOOTH) {
+            uses.insert(Use::Bluetooth, false);
+        }
+    }
+    if let Some(kinds) = crate::network::card_kinds() {
+        uses.insert(Use::Wifi, kinds.contains(&IF_TYPE_IEEE80211));
+        uses.insert(Use::Sim, kinds.contains(&IF_TYPE_WWANPP));
+    }
+    let deny = number(
+        r"SYSTEM\CurrentControlSet\Control\Terminal Server",
+        "fDenyTSConnections",
+    );
+    uses.insert(Use::RemoteControl, deny == Some(0));
+    let domain = string(
+        HKEY_LOCAL_MACHINE,
+        &format!(r"{SERVICES}\Tcpip\Parameters"),
+        "Domain",
+    );
+    let joined = r"SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo";
+    uses.insert(
+        Use::Work,
+        domain.is_some_and(|domain| !domain.is_empty())
+            || !subkeys(HKEY_LOCAL_MACHINE, joined).is_empty(),
+    );
+    let flights = number(
+        r"SOFTWARE\Microsoft\WindowsSelfHost\Applicability",
+        "IsBuildFlightingEnabled",
+    );
+    uses.insert(Use::Insider, flights == Some(1));
+    // Its own machines, Linux, or this Windows is inside one.
+    let guest = string(
+        HKEY_LOCAL_MACHINE,
+        r"SOFTWARE\Microsoft\Virtual Machine\Guest\Parameters",
+        "HostName",
+    );
+    uses.insert(
+        Use::Virtual,
+        guest.is_some()
+            || ["vmms", "vmcompute", "WSLService"]
+                .iter()
+                .any(|name| start(name).is_some_and(|start| start != 4)),
+    );
+
+    let mut starting: HashSet<String> = crate::startup::list()
+        .iter()
+        .filter(|entry| entry.enabled && !entry.windows)
+        .filter_map(|entry| match entry.command.to_lowercase() {
+            // A shortcut has the app's name, not its folder.
+            link if link.ends_with(".lnk") => Path::new(&link)
+                .file_stem()
+                .map(|name| name.to_string_lossy().to_string()),
+            _ => app_folder(&entry.command),
+        })
+        .collect();
+    // The Store's apps keep theirs elsewhere: 2 is on, 4 is on by a policy.
+    const STORE: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+    for app in subkeys(HKEY_CURRENT_USER, STORE) {
+        let key = format!(r"{STORE}\{app}");
+        let on = subkeys(HKEY_CURRENT_USER, &key).iter().any(|task| {
+            let state = dword(HKEY_CURRENT_USER, &format!(r"{key}\{task}"), "State");
+            matches!(state, Some(2 | 4))
+        });
+        if let Some(name) = app.split('_').next().filter(|_| on) {
+            starting.insert(name.to_lowercase());
+        }
+    }
+
+    Facts {
+        uses,
+        online_by_wifi: crate::network::wifi_connected(),
+        protected: subkeys(HKEY_LOCAL_MACHINE, SERVICES)
+            .into_iter()
+            .filter(|name| {
+                number(&format!(r"{SERVICES}\{name}"), "LaunchProtected").is_some_and(|by| by != 0)
+            })
+            .map(|name| name.to_lowercase())
+            .collect(),
+        starting,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn plan_facts() -> afla_core::service_plan::Facts {
+    Default::default()
+}
+
 /// The journal's name in the resident's folder.
 pub const JOURNAL_FILE: &str = "servizi-fermati.txt";
 
@@ -198,6 +330,8 @@ pub fn running_user_instances(prefix: &str) -> Vec<String> {
 /// The Services page (PRD §6.9): the list with what Windows says of each, and
 /// the changes the resident makes.
 #[cfg(windows)]
+#[cfg(test)]
+use imp::is_model;
 pub use imp::{known, list, runnable, set_start, start_values, stop_all};
 
 #[cfg(windows)]
@@ -208,7 +342,7 @@ mod imp {
 
     use afla_core::services::{Service, StartKind};
     use windows::Win32::Foundation::ERROR_SERVICE_ALREADY_RUNNING;
-    use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, REG_DWORD, RegSetKeyValueW};
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::System::Services::{
         ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
@@ -438,7 +572,7 @@ mod imp {
         let service = services
             .iter()
             .find(|service| service.name.eq_ignore_ascii_case(name))?;
-        if service.kind & USER_SERVICE == 0 || service.kind & USER_INSTANCE != 0 {
+        if !is_model(service.kind) {
             return Some(service.name.clone());
         }
         Some(format!("{}{}", service.name, session_suffix(&services)?))
@@ -477,7 +611,47 @@ mod imp {
         stop(name, || {}).map(|_| ()).map_err(|(_, error)| error)
     }
 
+    /// Of the two ways Microsoft gives for the model of a per-user service,
+    /// the registry is for when the service manager refuses.
     pub fn set_start(name: &str, kind: StartKind) -> Result<(), String> {
+        let key = format!("{KEY}{name}");
+        configure(name, kind).or_else(|error| {
+            match registry::dword(HKEY_LOCAL_MACHINE, &key, "Type") {
+                Some(of) if is_model(of) => write_start(&key, kind),
+                _ => Err(error),
+            }
+        })
+    }
+
+    pub fn is_model(kind: u32) -> bool {
+        kind & USER_SERVICE != 0 && kind & USER_INSTANCE == 0
+    }
+
+    fn write_start(key: &str, kind: StartKind) -> Result<(), String> {
+        let delayed = match kind {
+            StartKind::Automatic => Some(("DelayedAutostart", 0)),
+            StartKind::Delayed => Some(("DelayedAutostart", 1)),
+            _ => None,
+        };
+        for (name, value) in [("Start", kind.number())].into_iter().chain(delayed) {
+            // SAFETY: the texts and the number live until the call returns.
+            unsafe {
+                RegSetKeyValueW(
+                    HKEY_LOCAL_MACHINE,
+                    &HSTRING::from(key),
+                    &HSTRING::from(name),
+                    REG_DWORD.0,
+                    Some((&raw const value).cast()),
+                    size_of::<u32>() as u32,
+                )
+            }
+            .ok()
+            .map_err(|error| format!("{key}: {}", error.message()))?;
+        }
+        Ok(())
+    }
+
+    fn configure(name: &str, kind: StartKind) -> Result<(), String> {
         let scm = manager(SC_MANAGER_CONNECT)?;
         let service = open_for(&scm, name, SERVICE_CHANGE_CONFIG)?;
         let failed = |error: windows::core::Error| format!("{name}: {}", error.message());
@@ -664,6 +838,32 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_per_user_service_and_its_copies() {
+        // The model, this account's copy, a common service.
+        assert!(super::is_model(0x60));
+        assert!(!super::is_model(0xE0));
+        assert!(!super::is_model(0x20));
+    }
+
+    /// Reads only: what would be proposed on this PC with no answer given.
+    #[test]
+    #[ignore]
+    fn prints_the_plan_of_this_pc() {
+        let since = std::time::Instant::now();
+        let facts = super::plan_facts();
+        println!("{:?}\n{facts:#?}", since.elapsed());
+        let list = super::list();
+        let none = std::collections::HashMap::new();
+        for row in afla_core::service_plan::plan(&list, &none, &facts, &Default::default()) {
+            let service = row.service;
+            println!(
+                "{}\t{:?}\t{:?}\t{}",
+                service.name, service.start, row.state, row.picked
+            );
+        }
+    }
+
     /// Reads only: lists the real services of this PC.
     #[test]
     #[ignore]

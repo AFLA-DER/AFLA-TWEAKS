@@ -65,6 +65,10 @@ pub const RELEASES: &[Release] = &[
                 "The programs catalog redone: 48 recommended, new categories and the open source tag.",
             ),
             text(
+                "Servizi su misura, in Pro: dici cosa usi, l'app disattiva il resto e mette su Manuale gli altri.",
+                "Tailored services, in Pro: say what you use, the app disables the rest and sets the others to Manual.",
+            ),
+            text(
                 "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",
                 "The OpenDyslexic font, and Windows' color filters in the Display page.",
             ),
