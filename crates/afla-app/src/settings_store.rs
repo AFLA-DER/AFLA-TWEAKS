@@ -925,13 +925,13 @@ fn macros_path() -> Option<PathBuf> {
 
 /// The macros of the Keyboard and mouse page. They stay on this PC: neither
 /// the presets nor an export hold them.
-pub fn macros() -> afla_core::input::Macros {
+pub fn macros() -> afla_core::macros::Macros {
     read(macros_path())
-        .map(|text| afla_core::input::Macros::from_json(&text))
+        .map(|text| afla_core::macros::Macros::from_json(&text))
         .unwrap_or_default()
 }
 
-pub fn save_macros(all: &afla_core::input::Macros) -> Result<(), String> {
+pub fn save_macros(all: &afla_core::macros::Macros) -> Result<(), String> {
     let path = macros_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())

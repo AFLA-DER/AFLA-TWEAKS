@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use afla_core::input::{EXTENDED, Event, Key, Macro, PAUSE, Setting, What, vendor};
+use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, vendor};
+use afla_core::macros::{Macro, Repeat, Trigger};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -313,8 +314,8 @@ pub struct Player {
     thread: u32,
     stop: Arc<AtomicBool>,
     running: Option<std::thread::JoinHandle<()>>,
-    /// The F keys another program already uses.
-    pub taken: Vec<u8>,
+    /// The macros, by their place, whose key another program already uses.
+    pub taken: Vec<usize>,
 }
 
 impl Player {
@@ -350,18 +351,27 @@ impl Drop for Player {
     }
 }
 
-fn wait_for_shortcuts(macros: &[Macro], stop: &AtomicBool, say: &mpsc::Sender<(u32, Vec<u8>)>) {
+fn wait_for_shortcuts(macros: &[Macro], stop: &AtomicBool, say: &mpsc::Sender<(u32, Vec<usize>)>) {
     let mut taken = Vec::new();
     let mut message = MSG::default();
     // SAFETY: the shortcuts belong to this thread, which has its own queue
     // from the first look at it, and go away with it.
     unsafe {
         let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
-        for one in macros {
-            let key = u32::from(VK_F1.0) + u32::from(one.slot) - 1;
-            let with = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-            if RegisterHotKey(None, one.slot.into(), with, key).is_err() {
-                taken.push(one.slot);
+        for (at, one) in macros.iter().enumerate() {
+            let mut with = MOD_NOREPEAT;
+            for (held, key) in [
+                (one.trigger.ctrl, MOD_CONTROL),
+                (one.trigger.alt, MOD_ALT),
+                (one.trigger.shift, MOD_SHIFT),
+            ] {
+                if held {
+                    with |= key;
+                }
+            }
+            let key = virtual_key(one.trigger);
+            if RegisterHotKey(None, at as i32, with, key.0.into()).is_err() {
+                taken.push(at);
             }
         }
         let _ = say.send((GetCurrentThreadId(), taken));
@@ -370,10 +380,7 @@ fn wait_for_shortcuts(macros: &[Macro], stop: &AtomicBool, say: &mpsc::Sender<(u
             if message.message != WM_HOTKEY || stop.load(Ordering::Relaxed) {
                 continue;
             }
-            if let Some(one) = macros
-                .iter()
-                .find(|one| usize::from(one.slot) == message.wParam.0)
-            {
+            if let Some(one) = macros.get(message.wParam.0) {
                 play(one, stop);
             }
         }
@@ -387,41 +394,89 @@ fn pressed_again() -> bool {
     unsafe { PeekMessageW(&mut message, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE) }.as_bool()
 }
 
+/// The key of Windows for the one that starts a macro.
+fn virtual_key(trigger: Trigger) -> VIRTUAL_KEY {
+    // The numbers at the side: by place they would be Home, End, the arrows.
+    const NUMBERS: [(Key, VIRTUAL_KEY); 11] = [
+        (0x52, VK_NUMPAD0),
+        (0x4f, VK_NUMPAD1),
+        (0x50, VK_NUMPAD2),
+        (0x51, VK_NUMPAD3),
+        (0x4b, VK_NUMPAD4),
+        (0x4c, VK_NUMPAD5),
+        (0x4d, VK_NUMPAD6),
+        (0x47, VK_NUMPAD7),
+        (0x48, VK_NUMPAD8),
+        (0x49, VK_NUMPAD9),
+        (0x53, VK_DECIMAL),
+    ];
+    let key = trigger.key;
+    if key == PAUSE {
+        return VK_PAUSE;
+    }
+    if let Some((_, number)) = NUMBERS.iter().find(|(place, _)| *place == key) {
+        return *number;
+    }
+    let extended = if key & EXTENDED != 0 { 0xe000 } else { 0 };
+    // SAFETY: plain numbers.
+    let code = unsafe { MapVirtualKeyW(u32::from(key & 0x7f) | extended, MAPVK_VSC_TO_VK_EX) };
+    VIRTUAL_KEY(code as u16)
+}
+
+fn is_down(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: only asks whether this key is down now.
+    unsafe { GetAsyncKeyState(key.0.into()) < 0 }
+}
+
 fn play(one: &Macro, stop: &AtomicBool) {
     const SLICE: Duration = Duration::from_millis(20);
-    // The keys of the shortcut are still down: they would mix in.
-    let limit = Instant::now() + Duration::from_secs(2);
-    let own = VIRTUAL_KEY(VK_F1.0 + u16::from(one.slot) - 1);
-    let shortcut = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, own];
-    // SAFETY: only asks whether these keys are down now.
-    while shortcut
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(key.0.into()) } < 0)
-    {
-        if Instant::now() > limit || stop.load(Ordering::Relaxed) {
-            return;
+    let own = virtual_key(one.trigger);
+    let holding = one.repeat == Repeat::Held;
+    if !holding {
+        // The keys that started it are still down: they would mix in.
+        let limit = Instant::now() + Duration::from_secs(2);
+        let shortcut = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, own];
+        while shortcut.into_iter().any(is_down) {
+            if Instant::now() > limit || stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(SLICE);
         }
-        std::thread::sleep(SLICE);
     }
-    let mut held: Vec<Key> = Vec::new();
-    'all: for stroke in &one.strokes {
-        let until = Instant::now() + Duration::from_millis(stroke.wait_ms.into());
+    // Waits; false when the macro has to end.
+    let wait = |time: Duration| {
+        let until = Instant::now() + time;
         loop {
-            if stop.load(Ordering::Relaxed) || pressed_again() {
-                break 'all;
+            if stop.load(Ordering::Relaxed) || pressed_again() || holding && !is_down(own) {
+                return false;
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                break;
+                return true;
             }
             std::thread::sleep(left.min(SLICE));
         }
-        if !send(stroke.key, stroke.down) {
+    };
+    let times = match one.repeat {
+        Repeat::Once => 1,
+        Repeat::Times(times) => times,
+        Repeat::Held | Repeat::Loop => u32::MAX,
+    };
+    let mut held: Vec<Key> = Vec::new();
+    'all: for time in 0..times {
+        if time > 0 && !wait(one.gap()) {
             break;
         }
-        held.retain(|key| *key != stroke.key);
-        if stroke.down {
-            held.push(stroke.key);
+        for stroke in &one.strokes {
+            // Windows refuses the keys when the PC is locked.
+            if !wait(Duration::from_millis(stroke.wait_ms.into())) || !send(stroke.key, stroke.down)
+            {
+                break 'all;
+            }
+            held.retain(|key| *key != stroke.key);
+            if stroke.down {
+                held.push(stroke.key);
+            }
         }
     }
     for key in held {
@@ -580,6 +635,26 @@ mod tests {
         }
         // SAFETY: the same window, no longer used.
         unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn the_key_that_starts_a_macro_is_the_one_of_windows() {
+        for (key, is) in [
+            (0x3b, VK_F1),
+            (0x57, VK_F11),
+            (0x47, VK_NUMPAD7),
+            (0x147, VK_HOME),
+            (0x152, VK_INSERT),
+            (PAUSE, VK_PAUSE),
+            (0x11c, VK_RETURN),
+            (0x135, VK_DIVIDE),
+        ] {
+            let trigger = Trigger {
+                key,
+                ..Default::default()
+            };
+            assert_eq!(virtual_key(trigger), is, "{key:x}");
+        }
     }
 
     /// With no macro, so that no shortcut is taken and nothing is played.

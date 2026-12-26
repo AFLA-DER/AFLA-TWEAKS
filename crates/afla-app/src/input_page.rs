@@ -5,11 +5,9 @@
 use std::time::Duration;
 
 use afla_core::board::Board;
-use afla_core::input::{
-    Event, InputTab, Key, KeyTest, Macro, Macros, Maker, MouseTest, Setting, Stroke, What, strokes,
-    without_way_out,
-};
+use afla_core::input::{Event, InputTab, Key, KeyTest, Maker, MouseTest, Setting, What};
 use afla_core::log::LogTag;
+use afla_core::macros::{Macro, Macros, Repeat, Stroke, Trigger, strokes, without_way_out};
 use afla_core::originals::Original;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
@@ -31,6 +29,7 @@ use crate::theme::Palette;
 use crate::widgets::*;
 
 mod board;
+mod macros;
 
 /// The page's values among the originals.
 pub const PREFIX: &str = "input/";
@@ -40,15 +39,20 @@ const TICK: Duration = Duration::from_millis(50);
 const LONGEST: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Hearing {
+pub enum Hearing {
     Keys,
     Mouse,
+    /// A macro being recorded.
     Macro,
+    /// The key that starts one.
+    Trigger,
+    /// A key to add to one.
+    Step,
 }
 
 enum Ask {
     MacrosOn,
-    Delete(u8),
+    Delete(usize),
 }
 
 struct Bar {
@@ -74,7 +78,7 @@ pub struct InputState {
     last_key: Option<Key>,
     mouse: MouseTest,
     recorded: Vec<Event>,
-    draft: Option<Vec<Stroke>>,
+    draft: Option<macros::Draft>,
     bars: Vec<Bar>,
     changed: bool,
     makers: Vec<(Maker, Option<Opens>)>,
@@ -248,7 +252,7 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
     app.input.hush();
     let to = match hearing {
         Hearing::Mouse => Listen::Mouse,
-        Hearing::Keys | Hearing::Macro => Listen::Keyboard,
+        Hearing::Keys | Hearing::Macro | Hearing::Trigger | Hearing::Step => Listen::Keyboard,
     };
     if let Err(error) = input::listen(handle, to) {
         settings_store::set_failure_in(cx, LogTag::App, error);
@@ -261,9 +265,8 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
     state.mouse.new_clock();
     state.turn += 1;
     let turn = state.turn;
-    if hearing == Hearing::Macro {
+    if !matches!(hearing, Hearing::Keys | Hearing::Mouse) {
         state.recorded.clear();
-        state.draft = None;
         state.keys = KeyTest::default();
     }
     cx.notify();
@@ -290,6 +293,7 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
     if !events.is_empty() {
         cx.notify();
     }
+    let mut done = false;
     for event in &events {
         state.lost |= event.what == What::Lost;
         if state.hearing == Some(Hearing::Mouse) {
@@ -297,6 +301,12 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
         } else {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
+                if let (Some(hearing), Some(draft)) = (state.hearing, &mut state.draft) {
+                    // Esc leaves without choosing.
+                    let waits = matches!(hearing, Hearing::Trigger | Hearing::Step);
+                    done |= waits && key == afla_core::input::ESC
+                        || !done && draft.hear(hearing, key, &state.keys.held);
+                }
             }
             state.keys.hear(*event);
         }
@@ -309,7 +319,7 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
     if out && recording {
         without_way_out(&mut state.recorded);
     }
-    let ends = state.lost || out || recording && now > LONGEST;
+    let ends = state.lost || out || done || recording && now > LONGEST;
     if ends {
         stop(app, cx);
     }
@@ -318,46 +328,22 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
 
 fn stop(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let state = &mut app.input;
-    if state.hearing == Some(Hearing::Macro) {
-        // What was typed is kept only as the macro to confirm.
+    if !matches!(state.hearing, Some(Hearing::Keys | Hearing::Mouse)) {
+        // What was typed stays only in the macro to confirm.
         let made = strokes(&std::mem::take(&mut state.recorded));
         state.keys = KeyTest::default();
         state.last_key = None;
-        if made.is_empty() {
-            let text = text::NO_KEYS[crate::i18n::at(cx)];
-            settings_store::show_notice(cx, text.into(), false);
-        } else {
-            state.draft = Some(made);
+        if state.hearing == Some(Hearing::Macro) {
+            if made.is_empty() {
+                let text = text::NO_KEYS[crate::i18n::at(cx)];
+                settings_store::show_notice(cx, text.into(), false);
+            } else if let Some(draft) = &mut state.draft {
+                draft.recorded(made);
+            }
         }
     }
     state.hush();
     cx.notify();
-}
-
-/// Changes the macros, saves them and makes their shortcuts ready.
-fn edit_macros(
-    app: &mut AflaApp,
-    log: String,
-    edit: impl FnOnce(&mut Macros),
-    cx: &mut Context<AflaApp>,
-) {
-    edit(&mut app.input.macros);
-    match settings_store::save_macros(&app.input.macros) {
-        // Never the keys: only which macro.
-        Ok(()) => crate::logs::info(cx, LogTag::App, log),
-        Err(error) => settings_store::set_failure_in(cx, LogTag::App, format!("{log}: {error}")),
-    }
-    app.input.play();
-    cx.notify();
-}
-
-fn turn_macros(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
-    let log = format!(
-        "{}: {}",
-        text::MACROS_ON[crate::i18n::at(cx)],
-        if on { "ON" } else { "OFF" }
-    );
-    edit_macros(app, log, |all| all.on = on, cx);
 }
 
 pub fn dialog(
@@ -385,14 +371,15 @@ pub fn dialog(
             close,
             |this, cx| {
                 this.input.ask = None;
-                turn_macros(this, true, cx);
+                macros::turn(this, true, cx);
             },
             ui,
             tr,
             cx,
         ),
-        Ask::Delete(slot) => {
-            let title = text::DELETE_TITLE[at].replace("{keys}", &Macro::shortcut(slot));
+        Ask::Delete(which) => {
+            let title =
+                text::DELETE_TITLE[at].replace("{keys}", &macros::title(&app.input, which, at));
             crate::app::ask(
                 Question {
                     id: "input-delete-ask",
@@ -405,9 +392,7 @@ pub fn dialog(
                 close,
                 move |this, cx| {
                     this.input.ask = None;
-                    let log = format!("{}: {}", text::DELETE[at], Macro::shortcut(slot));
-                    let edit = |all: &mut Macros| all.list.retain(|one| one.slot != slot);
-                    edit_macros(this, log, edit, cx);
+                    macros::delete(this, which, cx);
                 },
                 ui,
                 tr,
@@ -419,7 +404,7 @@ pub fn dialog(
 
 /// Development builds only: AFLA_DEV_INPUT shows a page in use. Nothing is
 /// heard, changed or played.
-fn made_up(app: &mut AflaApp, what: &str) {
+fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<AflaApp>) {
     let state = &mut app.input;
     let mut at = Duration::ZERO;
     let mut press = |key, down, after: u64| {
@@ -459,33 +444,55 @@ fn made_up(app: &mut AflaApp, what: &str) {
                 hear(3000 + step * 90, What::Wheel(120));
             }
         }
-        "recording" => {
-            state.hearing = Some(Hearing::Macro);
-            state.last_key = Some(0x1e);
-        }
-        "macros" | "delete" | "macro-on" | "draft" => {
-            let one = |slot, pairs: usize| Macro {
-                slot,
-                strokes: [true, false]
-                    .repeat(pairs)
-                    .into_iter()
-                    .map(|down| Stroke {
-                        key: 0x1e,
-                        down,
+        "macros" | "delete" | "macro-on" | "draft" | "recording" | "trigger" => {
+            let one = |name: &str, key, repeat, pairs: usize| {
+                let mut one = Macro {
+                    name: name.into(),
+                    trigger: Trigger {
+                        key,
+                        ctrl: repeat == Repeat::Once,
+                        alt: repeat == Repeat::Once,
+                        shift: false,
+                    },
+                    repeat,
+                    ..Default::default()
+                };
+                one.strokes = (0..pairs * 2)
+                    .map(|at| Stroke {
+                        key: 0x1e + (at / 2 % 6) as Key,
+                        down: at % 2 == 0,
                         wait_ms: 140,
                     })
-                    .collect(),
+                    .collect();
+                one
             };
             state.macros = Macros {
                 on: what != "macro-on",
-                list: vec![one(1, 12), one(2, 5)],
+                list: vec![
+                    one("Email", 0x3b, Repeat::Once, 12),
+                    one("", 0x40, Repeat::Held, 5),
+                ],
             };
-            state.draft = (what == "draft").then(|| one(3, 8).strokes);
+            let new = one("Combo", 0x41, Repeat::Times(5), 6);
+            for key in [0x1e, 0x1f, 0x39, 0x20, 0x21] {
+                state.recorded.push(press(key, true, 90));
+                state.recorded.push(press(key, false, 60));
+            }
+            state.hearing = match what {
+                "recording" => Some(Hearing::Macro),
+                "trigger" => Some(Hearing::Trigger),
+                _ => None,
+            };
             state.ask = match what {
-                "delete" => Some(Ask::Delete(2)),
+                "delete" => Some(Ask::Delete(0)),
                 "macro-on" => Some(Ask::MacrosOn),
                 _ => None,
             };
+            if matches!(what, "draft" | "recording" | "trigger") {
+                let mut draft = macros::Draft::new(None, new, window, cx);
+                draft.choose(Some(2), window, cx);
+                app.input.draft = Some(draft);
+            }
         }
         _ => {}
     }
@@ -493,7 +500,7 @@ fn made_up(app: &mut AflaApp, what: &str) {
 
 pub fn render(
     app: &mut AflaApp,
-    window: &Window,
+    window: &mut Window,
     ui: &Ui,
     s: Settings,
     cx: &mut Context<AflaApp>,
@@ -504,7 +511,7 @@ pub fn render(
     if !app.input.asked {
         open(app, cx);
         if let Some(what) = dev_env("AFLA_DEV_INPUT") {
-            made_up(app, &what);
+            made_up(app, &what, window, cx);
         }
     }
     app.input.letters.follow(s.board);
@@ -537,7 +544,7 @@ pub fn render(
             blocks.push(adjust(app, ui, at, cx));
             blocks.push(makers(&app.input, ui, at, cx));
         }
-        InputTab::Macros => blocks.push(macros(&app.input, ui, at, cx)),
+        InputTab::Macros => blocks.push(macros::render(&app.input, ui, at, window, cx)),
     }
     page("input", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
@@ -977,172 +984,4 @@ fn makers(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> 
         .children(rows)
         .child(body_text(text::MAKER_UNKNOWN[at], &p))
         .into_any_element()
-}
-
-fn length(strokes: &[Stroke], at: usize) -> String {
-    let one = Macro {
-        slot: 1,
-        strokes: strokes.to_vec(),
-    };
-    let mut time = format!("{:.1}", one.lasts().as_secs_f32());
-    if at == 0 {
-        time = time.replace('.', ",");
-    }
-    text::LENGTH[at]
-        .replace("{n}", &one.presses().to_string())
-        .replace("{time}", &time)
-}
-
-fn macros(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
-    let p = ui.p;
-    let on = state.macros.on;
-    let toggle = switch(
-        "input-macros",
-        on,
-        move |this, _, cx| {
-            if on {
-                turn_macros(this, false, cx);
-            } else {
-                this.input.ask = Some(Ask::MacrosOn);
-                cx.notify();
-            }
-        },
-        ui,
-        cx,
-    );
-    let head = card(&p)
-        .child(
-            h_flex()
-                .gap_4()
-                .items_center()
-                .child(section_title(text::MACROS_ON[at]).flex_1())
-                .child(toggle),
-        )
-        .child(body_text(text::MACROS_TEXT[at], &p))
-        .child(attention(text::ANTICHEAT[at], &p));
-    v_flex()
-        .gap_4()
-        .child(head)
-        .child(recorder(state, ui, at, cx))
-        .child(list(state, ui, at, cx))
-        .into_any_element()
-}
-
-/// Records a macro, or asks what to do with the one just recorded.
-fn recorder(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let free = state.macros.free();
-    let row = |title: String, words: String| {
-        h_flex().flex_wrap().gap_4().items_center().child(
-            v_flex()
-                .flex_1()
-                .min_w(size_px(260.))
-                .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(body_text(words, &p)),
-        )
-    };
-    let card = card(&p);
-    if state.hearing == Some(Hearing::Macro) {
-        return card.child(
-            row(text::RECORDING[at].into(), text::RECORDING_TEXT[at].into())
-                .child(stop_button(ui, at, cx)),
-        );
-    }
-    let Some(slot) = free else {
-        return card.child(body_text(text::FULL[at], &p));
-    };
-    if let Some(draft) = &state.draft {
-        let title = text::NEW[at].replace("{keys}", &Macro::shortcut(slot));
-        return card.child(
-            row(title, length(draft, at)).child(
-                h_flex()
-                    .gap_3()
-                    .child(button(
-                        "input-discard",
-                        text::DISCARD[at],
-                        None,
-                        ButtonKind::Secondary,
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.input.draft = None;
-                            cx.notify();
-                        }),
-                        ui,
-                        cx,
-                    ))
-                    .child(button(
-                        "input-save",
-                        text::SAVE[at],
-                        Some(IconName::Check),
-                        ButtonKind::Primary,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(strokes) = this.input.draft.take() {
-                                let log = text::NEW[at].replace("{keys}", &Macro::shortcut(slot));
-                                edit_macros(this, log, |all| all.add(Macro { slot, strokes }), cx);
-                            }
-                        }),
-                        ui,
-                        cx,
-                    )),
-            ),
-        );
-    }
-    card.child(
-        row(text::RECORD[at].into(), text::PASSWORDS[at].into()).child(button(
-            "input-record",
-            text::RECORD[at],
-            Some(IconName::Keyboard),
-            ButtonKind::Primary,
-            cx.listener(|this, _: &ClickEvent, window, cx| {
-                start(this, Hearing::Macro, window, cx);
-            }),
-            ui,
-            cx,
-        )),
-    )
-}
-
-fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let all = &state.macros.list;
-    if all.is_empty() {
-        return card(&p).child(body_text(text::NONE[at], &p));
-    }
-    let taken = state.player.as_ref().map_or(&[][..], |one| &one.taken);
-    let rows: Vec<Div> = all
-        .iter()
-        .map(|one| {
-            let slot = one.slot;
-            v_flex()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .gap_4()
-                        .items_center()
-                        .child(row_text(
-                            Macro::shortcut(slot),
-                            length(&one.strokes, at),
-                            &p,
-                        ))
-                        .child(small_button(
-                            format!("input-delete-{slot}"),
-                            text::DELETE[at],
-                            Some(IconName::Trash),
-                            ButtonKind::Ghost,
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.input.ask = Some(Ask::Delete(slot));
-                                cx.notify();
-                            }),
-                            ui,
-                            cx,
-                        )),
-                )
-                .when(taken.contains(&slot), |row| {
-                    row.child(attention(text::TAKEN[at], &p))
-                })
-        })
-        .collect();
-    card(&p)
-        .children(rows)
-        .child(body_text(text::HOW_TO_STOP[at], &p))
 }

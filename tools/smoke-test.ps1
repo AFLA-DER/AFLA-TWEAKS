@@ -209,7 +209,7 @@ foreach ($tab in 'mouse', 'adjust', 'macros') {
     $data = New-DataFolder "pro-input-$tab" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
     Add-Case "input, $tab" $data @{ AFLA_DEV_PAGE = 'input' }
 }
-foreach ($state in 'macros', 'draft', 'recording', 'delete', 'macro-on') {
+foreach ($state in 'macros', 'draft', 'recording', 'trigger', 'delete', 'macro-on') {
     Add-Case "input, macros, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
 }
 Add-Case 'input, keys' $pro @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }

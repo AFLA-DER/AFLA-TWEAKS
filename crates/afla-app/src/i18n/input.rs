@@ -1,6 +1,7 @@
 //! Texts of the Keyboard and mouse page.
 
 use afla_core::input::Setting;
+use afla_core::macros::Problem;
 
 use super::Both;
 
@@ -168,8 +169,8 @@ pub const MAKER_UNKNOWN: Both = [
 ];
 
 pub const MACROS_TEXT: Both = [
-    "Registri una serie di tasti e la ripeti con una combinazione. Funzionano solo mentre la finestra di AFLA TWEAKS è aperta, anche ridotta a icona, e non nei programmi avviati come amministratore.",
-    "Record a series of keys and play it again with a shortcut. They work only while the AFLA TWEAKS window is open, even minimized, and not in programs run as administrator.",
+    "Registri una serie di tasti e la ripeti con un tasto o una combinazione. Funzionano solo mentre la finestra di AFLA TWEAKS è aperta, anche ridotta a icona, e non nei programmi avviati come amministratore.",
+    "Record a series of keys and play it again with a key or a shortcut. They work only while the AFLA TWEAKS window is open, even minimized, and not in programs run as administrator.",
 ];
 pub const MACROS_ON: Both = ["Macro attive", "Macros on"];
 pub const ANTICHEAT: Both = [
@@ -182,35 +183,126 @@ pub const PASSWORDS: Both = [
     "Non registrare password: i tasti di una macro restano salvati in chiaro sul PC.",
     "Don't record passwords: a macro's keys are saved unprotected on the PC.",
 ];
-pub const RECORD: Both = ["Registra una macro", "Record a macro"];
+/// Title of the card and of the editor.
+pub const NEW: Both = ["Nuova macro", "New macro"];
+pub const CHANGE: Both = ["Modifica macro", "Change macro"];
+pub const RECORD: Both = ["Registra i tasti", "Record the keys"];
+pub const COMPOSE: Both = ["Componi a mano", "Build it by hand"];
 pub const RECORDING: Both = ["Registro i tasti…", "Recording the keys…"];
 pub const RECORDING_TEXT: Both = [
     "Scrivi quello che la macro deve ripetere. Per finire premi Ferma o tieni premuto Esc per un secondo e mezzo.",
     "Type what the macro must repeat. To finish press Stop, or hold Esc for a second and a half.",
 ];
+pub const NOTHING_YET: Both = ["Ancora nessun tasto.", "No keys yet."];
 /// "{n}" keys, "{time}" seconds.
 pub const LENGTH: Both = ["{n} tasti in {time} s", "{n} keys in {time} s"];
+pub const NAME: Both = ["Nome (facoltativo)", "Name (optional)"];
+pub const STARTS_WITH: Both = ["Parte con", "Starts with"];
+pub const TRIGGER_NONE: Both = ["Scegli un tasto", "Choose a key"];
+pub const TRIGGER_TEXT: Both = [
+    "Premi il tasto o la combinazione che deve farla partire. Esc annulla.",
+    "Press the key or the shortcut that must start it. Esc cancels.",
+];
+pub const HOW_OFTEN: Both = ["Quante volte", "How many times"];
+/// Once, a number of times, held, loop.
+pub const REPEAT: [Both; 4] = [
+    ["Una volta", "Once"],
+    ["Più volte", "Several times"],
+    ["Finché tengo premuto", "While I hold it"],
+    ["Continua", "Loop"],
+];
+pub const REPEAT_TEXT: [Both; 4] = [
+    [
+        "Parte quando lasci il tasto e si ripete una volta sola.",
+        "It starts when you let go of the key and plays only once.",
+    ],
+    [
+        "Si ripete il numero di volte che scegli, poi si ferma.",
+        "It plays as many times as you choose, then stops.",
+    ],
+    [
+        "Si ripete finché tieni premuto il tasto. Serve un tasto da solo, senza Ctrl, Alt o Maiusc.",
+        "It repeats while you hold the key. It needs a key alone, without Ctrl, Alt or Shift.",
+    ],
+    [
+        "Si ripete senza fine: premi di nuovo il tasto per fermarla.",
+        "It repeats without end: press the key again to stop it.",
+    ],
+];
+/// "{n}".
+pub const TIMES: Both = ["{n} volte", "{n} times"];
+pub const HOW_MANY: Both = ["Volte (da 2 a 1000)", "Times (2 to 1000)"];
+pub const GAP: Both = ["Pausa tra le volte (ms)", "Pause between times (ms)"];
+pub const KEYS: Both = ["Tasti", "Keys"];
+pub const KEYS_LEGEND: Both = [
+    "↓ premuto, ↑ lasciato. Il numero è l'attesa prima, in millesimi di secondo. Clicca un tasto per cambiarlo.",
+    "↓ pressed, ↑ let go. The number is the wait before it, in thousandths of a second. Click a key to change it.",
+];
+pub const WAIT: Both = ["Attesa prima (ms)", "Wait before (ms)"];
+pub const EARLIER: Both = ["Prima", "Earlier"];
+pub const LATER: Both = ["Dopo", "Later"];
+pub const REMOVE: Both = ["Togli", "Remove"];
+pub const ADD: Both = ["Aggiungi un tasto", "Add a key"];
+pub const ADDING: Both = [
+    "Premi il tasto da aggiungere. Esc annulla.",
+    "Press the key to add. Esc cancels.",
+];
+pub const RECORD_AGAIN: Both = ["Registra di nuovo", "Record again"];
 pub const SAVE: Both = ["Salva", "Save"];
 pub const DISCARD: Both = ["Scarta", "Discard"];
-/// "{keys}": the shortcut.
-pub const NEW: Both = ["Nuova macro: {keys}", "New macro: {keys}"];
+pub const EDIT: Both = ["Modifica", "Change"];
+
+pub fn problem(which: Problem) -> Both {
+    match which {
+        Problem::NoKeys => [
+            "Aggiungi almeno un tasto da premere.",
+            "Add at least one key to press.",
+        ],
+        Problem::NoTrigger => [
+            "Scegli il tasto che la fa partire.",
+            "Choose the key that starts it.",
+        ],
+        Problem::Reserved => [
+            "F12 ed Esc non si possono usare per farla partire: scegli un altro tasto.",
+            "F12 and Esc can't be used to start it: choose another key.",
+        ],
+        Problem::NeedsMore => [
+            "Questo tasto serve per scrivere e smetterebbe di funzionare negli altri programmi. Aggiungi Ctrl o Alt, oppure usa un tasto da F1 a F11, il tastierino, Ins, Bloc Scorr o Pausa.",
+            "This key is needed to write and would stop working in other programs. Add Ctrl or Alt, or use a key from F1 to F11, the number pad, Ins, Scroll Lock or Pause.",
+        ],
+        Problem::HeldAlone => [
+            "Per ripetere finché tieni premuto serve un tasto da solo, per esempio F6: Ctrl, Alt e Maiusc si mescolerebbero con i tasti della macro.",
+            "To repeat while you hold it, use a key alone, such as F6: Ctrl, Alt and Shift would mix with the macro's keys.",
+        ],
+        Problem::Itself => [
+            "Il tasto che la fa partire è anche dentro la macro: si riavvierebbe da sola.",
+            "The key that starts it is also inside the macro: it would start itself again.",
+        ],
+        Problem::Used => [
+            "Un'altra macro parte già con questo tasto.",
+            "Another macro already starts with this key.",
+        ],
+    }
+}
 pub const NO_KEYS: Both = ["Nessun tasto registrato.", "No key was recorded."];
 pub const FULL: Both = [
-    "Hai già 11 macro, il massimo. Eliminane una per registrarne un'altra.",
-    "You already have 11 macros, the most there can be. Delete one to record another.",
+    "Hai già 30 macro, il massimo. Eliminane una per farne un'altra.",
+    "You already have 30 macros, the most there can be. Delete one to make another.",
 ];
+pub const LIST: Both = ["Le tue macro", "Your macros"];
 pub const NONE: Both = ["Nessuna macro.", "No macros."];
 pub const DELETE: Both = ["Elimina", "Delete"];
+/// "{keys}": its name, or the keys that start it.
 pub const DELETE_TITLE: Both = ["Eliminare la macro {keys}?", "Delete the macro {keys}?"];
 pub const DELETE_TEXT: Both = [
     "I tasti registrati si cancellano e non si recuperano.",
     "The recorded keys are deleted and can't be recovered.",
 ];
 pub const TAKEN: Both = [
-    "Un altro programma usa già questa combinazione: qui non funziona.",
-    "Another program already uses this shortcut: it doesn't work here.",
+    "Un altro programma usa già questo tasto: qui non funziona.",
+    "Another program already uses this key: it doesn't work here.",
 ];
 pub const HOW_TO_STOP: Both = [
-    "Per interrompere una macro premi di nuovo la sua combinazione.",
-    "To interrupt a macro press its shortcut again.",
+    "Per interrompere una macro premi di nuovo il suo tasto. Mentre le macro sono attive, quel tasto non arriva agli altri programmi.",
+    "To interrupt a macro press its key again. While macros are on, that key doesn't reach other programs.",
 ];

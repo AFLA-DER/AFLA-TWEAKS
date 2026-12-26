@@ -1392,6 +1392,7 @@ const ICONS: &[IconName] = &[
     IconName::Printer,
     IconName::Radio,
     IconName::RefreshCw,
+    IconName::Repeat,
     IconName::Rocket,
     IconName::RotateCcw,
     IconName::RotateCw,

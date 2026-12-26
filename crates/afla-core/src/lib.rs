@@ -28,6 +28,7 @@ pub mod light;
 pub mod linux;
 pub mod log;
 pub mod look;
+pub mod macros;
 pub mod memory;
 pub mod monitor;
 pub mod mouse;
