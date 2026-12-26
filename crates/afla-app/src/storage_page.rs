@@ -1357,7 +1357,9 @@ pub fn render(
                                 .when(view.style != StorageStyle::Map, |part| {
                                     part.child(titles(app, s, ui, cx))
                                 })
-                                .children(message.map(|text| body_text(text, &p)))
+                                .children(
+                                    message.map(|text| status_line(IconName::Folder, text, &p)),
+                                )
                                 .child(list),
                         )
                         .when(view.preview, |row| row.child(look::side(app, s, ui))),

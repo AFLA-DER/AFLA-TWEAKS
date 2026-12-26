@@ -226,16 +226,18 @@ pub(crate) fn scroll_area(id: &'static str, area: Stateful<Div>) -> ScrollArea {
 
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle = window.use_keyed_state(
-            SharedString::from(format!("{}-scroll", self.id)),
-            cx,
-            |_, _| ScrollHandle::new(),
-        );
-        let handle = handle.read(cx).clone();
+        let handle = kept_handle(self.id, window, cx);
         wheel_scrolls(self.area, &handle)
             .overflow_y_scroll()
             .track_scroll(&handle)
     }
+}
+
+/// The scroll position of an area, forgotten when the area is no longer drawn.
+fn kept_handle(id: &'static str, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    let key = SharedString::from(format!("{id}-scroll"));
+    let handle = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new());
+    handle.read(cx).clone()
 }
 
 /// Scroll positions of the lists that scroll by themselves, by id.
@@ -261,25 +263,49 @@ pub(crate) fn scroll_list(
         .entry(id)
         .or_default()
         .clone();
-    let area = wheel_scrolls(area.id(id), &handle)
+    framed(id, area, shift, &handle)
+}
+
+/// `area` that scrolls with `handle`, in a frame with its scrollbar.
+fn framed(id: &'static str, area: Div, shift: f32, handle: &ScrollHandle) -> Div {
+    let area = wheel_scrolls(area.id(id), handle)
         .when(shift > 0., |area| area.pr(size_px(shift)))
         .overflow_y_scroll()
-        .track_scroll(&handle);
+        .track_scroll(handle);
     div()
         .relative()
         .when(shift > 0., |frame| frame.mr(size_px(-shift)))
         // The wheel glides it, as the pages (smooth_scroll.rs).
-        .child(crate::smooth_scroll::layer(id, &handle))
+        .child(crate::smooth_scroll::layer(id, handle))
         .child(area)
-        .child(crate::widgets::ScrollRail::new(id, &handle))
+        .child(crate::widgets::ScrollRail::new(id, handle))
 }
 
 /// The body of a dialog: as tall as its words, and when they don't fit it
-/// scrolls, with its scrollbar, between the title and the buttons.
-pub(crate) fn dialog_body(id: &'static str, body: Div, cx: &mut Context<AflaApp>) -> Div {
-    scroll_list(id, div().size_full().pr_2().child(body), 0., cx)
+/// scrolls, with its scrollbar, between the title and the buttons. It starts
+/// from the top every time the dialog opens.
+#[derive(IntoElement)]
+pub(crate) struct DialogBody {
+    id: &'static str,
+    body: Div,
+}
+
+pub(crate) fn dialog_body(id: &'static str, body: Div) -> DialogBody {
+    DialogBody { id, body }
+}
+
+impl RenderOnce for DialogBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = kept_handle(self.id, window, cx);
+        framed(
+            self.id,
+            div().size_full().pr_2().child(self.body),
+            0.,
+            &handle,
+        )
         .flex_1()
         .min_h_0()
+    }
 }
 
 #[cfg(test)]

@@ -871,7 +871,6 @@ pub fn dialog(
                 .child(crate::app::dialog_body(
                     "update-notes",
                     v_flex().child(notes),
-                    cx,
                 )),
         )
         .when_some(getting, |panel, percent| {

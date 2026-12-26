@@ -1129,7 +1129,7 @@ pub fn dialog(
         });
         panel
             .child(head(setting.name.clone().into(), Page::Power.icon(), cx))
-            .child(crate::app::dialog_body("power-body", body, cx))
+            .child(crate::app::dialog_body("power-body", body))
             .children(back)
     };
     Some(crate::app::modal(

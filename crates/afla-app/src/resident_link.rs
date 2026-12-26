@@ -1322,7 +1322,6 @@ pub fn protection_dialog(
         .child(crate::app::dialog_body(
             "protection-notice-text",
             body_text(text, &p).text_color(p.text),
-            cx,
         ))
         .child(
             h_flex()
@@ -1440,7 +1439,6 @@ pub fn dialog(
         .child(crate::app::dialog_body(
             "pro-admin-notice-text",
             body_text(text, &p).text_color(p.text),
-            cx,
         ))
         // Same link style as the installer's license link.
         .when(account && crate::links::ACCOUNT_TYPE.is_some(), |panel| {

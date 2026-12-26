@@ -1624,8 +1624,8 @@ fn copy_button(text: String, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> A
     )
 }
 
-fn scrolled(content: Div, cx: &mut Context<AflaApp>) -> AnyElement {
-    crate::app::dialog_body("diagnostics-body", content.gap_4(), cx).into_any_element()
+fn scrolled(content: Div) -> AnyElement {
+    crate::app::dialog_body("diagnostics-body", content.gap_4()).into_any_element()
 }
 
 fn field_line(label: Both, value: String, at: usize, p: &Palette) -> Option<Div> {
@@ -1674,7 +1674,6 @@ fn record_body(record: &Record, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
                     &p,
                 ))
                 .children(field_line(text::WHEN, when, at, &p)),
-            cx,
         ),
         h_flex()
             .justify_end()
@@ -1787,7 +1786,7 @@ fn event_body(
     }
     let app_handle = cx.entity().downgrade();
     vec![
-        scrolled(content, cx),
+        scrolled(content),
         h_flex()
             .flex_wrap()
             .gap_2()

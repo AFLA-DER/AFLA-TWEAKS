@@ -406,6 +406,8 @@ pub fn render(
             let (_, advice) = text::known(facts)?;
             Some(match (&facts.signer, advice) {
                 (None, _) => badge(text::CHECK_IT[at], Tone::Accent, &p),
+                // Already done.
+                (_, text::Advice::Free) if !on => return None,
                 (_, text::Advice::Free) => {
                     badge(text::ADVICE[advice as usize][at], Tone::Success, &p)
                 }

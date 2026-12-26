@@ -620,7 +620,7 @@ pub fn dialog(
                 )
                 .child(close_button),
         )
-        .child(crate::app::dialog_body("task-body", body, cx))
+        .child(crate::app::dialog_body("task-body", body))
         .children(warning)
         .child(actions);
     Some(crate::app::modal(
