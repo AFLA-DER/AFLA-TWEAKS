@@ -77,8 +77,8 @@ pub const RELEASES: &[Release] = &[
                 "Disk test: reading and writing with big and small files, results to compare.",
             ),
             text(
-                "Tastiera e mouse: prova dei tasti e del mouse, regolazioni e, in Pro, semplici macro.",
-                "Keyboard and mouse: tests of the keys and of the mouse, settings and, in Pro, simple macros.",
+                "Tastiera e mouse: prove, impostazioni di alcuni mouse, profili per gioco, porte USB e, in Pro, macro.",
+                "Keyboard and mouse: tests, settings of some mice, profiles for each game, USB ports and, in Pro, macros.",
             ),
             text(
                 "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",

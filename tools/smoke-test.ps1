@@ -212,6 +212,11 @@ foreach ($tab in 'mouse', 'adjust', 'macros') {
 foreach ($state in 'macros', 'draft', 'recording', 'trigger', 'delete', 'macro-on') {
     Add-Case "input, macros, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
 }
+foreach ($state in 'device', 'asleep', 'locked', 'games', 'ports', 'lights') {
+    $tab = @{ device = 'mouse'; asleep = 'mouse'; locked = 'mouse'; games = 'games'; ports = 'ports'; lights = 'keyboard' }[$state]
+    $data = New-DataFolder "pro-input-state-$state" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
+    Add-Case "input, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
+}
 Add-Case 'input, keys' $pro @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
 Add-Case 'input, big text' $bigText @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.

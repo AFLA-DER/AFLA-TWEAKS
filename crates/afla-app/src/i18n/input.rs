@@ -10,16 +10,16 @@ use super::Both;
 /// Simple, normal, technical.
 pub const SUBTITLE: [Both; 3] = [
     [
-        "Prova tasti e mouse e regola la velocità del puntatore.",
-        "Try your keys and mouse, and set how fast the pointer moves.",
+        "Prova tasti e mouse, regolali e dai al mouse un profilo per ogni gioco.",
+        "Try your keys and mouse, set them up and give the mouse a profile for each game.",
     ],
     [
-        "Trova i tasti rotti e i doppi clic involontari, misura il mouse e regola puntatore e tastiera.",
-        "Find broken keys and double clicks you didn't make, measure the mouse and set pointer and keyboard.",
+        "Trova i tasti rotti e i doppi clic involontari, regola mouse e tastiera e scegli un profilo per ogni gioco.",
+        "Find broken keys and double clicks you didn't make, set up mouse and keyboard and choose a profile for each game.",
     ],
     [
-        "Raw Input solo a finestra attiva e solo durante la prova; impostazioni con SystemParametersInfo.",
-        "Raw Input only while the window is active and only during a test; settings through SystemParametersInfo.",
+        "Raw Input solo a finestra attiva e durante la prova; DPI e frequenza via HID, il resto con SystemParametersInfo.",
+        "Raw Input only while the window is active, during a test; DPI and polling rate over HID, the rest through SystemParametersInfo.",
     ],
 ];
 /// In the order of `InputTab`.
@@ -160,8 +160,8 @@ pub const PLACE: Both = ["Tastiera e mouse", "Keyboard and mouse"];
 
 pub const MAKERS: Both = ["Il programma del produttore", "The maker's program"];
 pub const MAKERS_TEXT: Both = [
-    "DPI, luci, tasti da riassegnare e frequenza stanno nel mouse o nella tastiera: li cambia solo il programma di chi li ha fatti.",
-    "DPI, lights, remapped keys and polling rate live inside the mouse or the keyboard: only the program of who made them can change them.",
+    "Per quello che l'app non può cambiare, come i tasti da riassegnare e le luci di molti dispositivi, serve il programma di chi li ha fatti.",
+    "What the app can't change, such as key remapping and the lights of many devices, takes the program of who made them.",
 ];
 /// "{maker}".
 pub const MAKER_FOUND: Both = ["Dispositivo {maker} collegato", "{maker} device connected"];

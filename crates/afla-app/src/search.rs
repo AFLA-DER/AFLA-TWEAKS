@@ -420,7 +420,7 @@ fn page_keywords(page: Page) -> &'static str {
             "test dischi disco disk drive benchmark velocita speed lettura read scrittura write sequenziale sequential casuale random ssd nvme hdd chiavetta usb stick lento slow"
         }
         Page::Input => {
-            "tastiera keyboard mouse puntatore pointer cursore cursor test prova tasti keys tasto rotto broken key ghosting rollover doppio clic double click rotella wheel scroll frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione ripetizione repeat macro macros logitech razer corsair steelseries asus"
+            "tastiera keyboard mouse puntatore pointer cursore cursor test prova tasti keys tasto rotto broken key ghosting rollover doppio clic double click rotella wheel scroll frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione ripetizione repeat macro macros logitech razer corsair steelseries asus attack shark batteria battery profili profiles gioco game porta usb port hub ricevitore receiver ritardo delay latenza latency luci lights led rgb switch meccanici mechanical magnetici magnetic layout qwerty"
         }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker"
