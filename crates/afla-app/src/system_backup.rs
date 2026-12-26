@@ -137,6 +137,15 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
             admin: false,
         });
     }
+    for (rest, _) in originals.under(crate::input_page::device::PREFIX) {
+        changes.push(Change {
+            title: crate::input_page::device::change_title(rest, at),
+            what: What::Original(format!("{}{rest}", crate::input_page::device::PREFIX)),
+            place: crate::i18n::input::PLACE[at].to_string(),
+            at_unix: None,
+            admin: false,
+        });
+    }
     let mut power = crate::power_page::ChangeNames::default();
     for (rest, _) in originals.under("power/") {
         let (title, plan) = power.of(rest, at);
@@ -333,6 +342,7 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
         }
         What::Original(key) => {
             app.system_backup.busy = true;
+            let at = crate::i18n::at(cx);
             let log = done.clone();
             let job = move || {
                 if key.starts_with("power/") {
@@ -341,6 +351,8 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
                     colors::undo(&key)
                 } else if key.starts_with(crate::input_page::PREFIX) {
                     crate::input_page::undo(&key)
+                } else if key.starts_with(crate::input_page::device::PREFIX) {
+                    crate::input_page::device::undo(&key, at)
                 } else {
                     crate::personalize_page::undo(&key)
                 }

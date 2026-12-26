@@ -1,7 +1,9 @@
 //! Speaking to the parts of a keyboard or a mouse that hold its settings.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
+use afla_core::input::Names;
 use afla_core::mouse::{Answer, Packet, REPLY};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::HumanInterfaceDevice::*;
@@ -68,6 +70,44 @@ pub fn parts() -> Vec<Part> {
         .filter(|path| !path.is_empty())
         .filter_map(|path| part(path.iter().copied().chain([0]).collect()))
         .collect()
+}
+
+/// The names of the keyboards and the mice, touchpads left out.
+pub fn names() -> Names {
+    const MOUSE: (u16, u16) = (1, 2);
+    const KEYBOARD: (u16, u16) = (1, 6);
+    const TOUCHPAD: (u16, u16) = (0x0d, 5);
+    let mut devices: BTreeMap<(u16, u16), Vec<Part>> = BTreeMap::new();
+    for part in parts() {
+        let device = (part.vendor, part.product);
+        devices.entry(device).or_default().push(part);
+    }
+    let mut names = Names::default();
+    for parts in devices.values() {
+        let has = |usage| parts.iter().find(|part| part.usage == usage);
+        let (keyboard, mouse) = (has(KEYBOARD), has(MOUSE));
+        let Some(open) = (keyboard.or(mouse))
+            .filter(|_| has(TOUCHPAD).is_none())
+            .and_then(|part| open_path(&part.path, 0).ok())
+        else {
+            continue;
+        };
+        let mut text = [[0u16; 127]; 2];
+        let size = size_of_val(&text[0]) as u32;
+        // SAFETY: the buffers are as long as said.
+        let read = unsafe {
+            [
+                HidD_GetProductString(open.0, text[0].as_mut_ptr().cast(), size),
+                HidD_GetManufacturerString(open.0, text[1].as_mut_ptr().cast(), size),
+            ]
+        };
+        let [name, maker] = [0, 1].map(|at| {
+            let end = (text[at].iter().position(|unit| *unit == 0)).filter(|_| read[at]);
+            String::from_utf16_lossy(&text[at][..end.unwrap_or(0)])
+        });
+        names.add(&name, &maker, keyboard.is_some(), mouse.is_some());
+    }
+    names
 }
 
 fn part(path: Vec<u16>) -> Option<Part> {
@@ -167,6 +207,7 @@ mod tests {
     #[test]
     #[ignore = "reads this PC's mouse"]
     fn what_this_mouse_says() {
+        println!("{:?}", names());
         for part in parts() {
             let (vendor, product) = (part.vendor, part.product);
             println!("{vendor:04x}:{product:04x} {:04x?}", part.usage);

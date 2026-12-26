@@ -32,6 +32,7 @@ pub mod macros;
 pub mod memory;
 pub mod monitor;
 pub mod mouse;
+pub mod mouse_profiles;
 pub mod network;
 pub mod notifications;
 

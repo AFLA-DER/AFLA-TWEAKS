@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 24] = [
+    const FILES: [&str; 27] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -191,6 +191,9 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "service-plan.json",
         "disk-tests.json",
         "macros.json",
+        "mouse-profiles.json",
+        "mouse-battery.json",
+        "mouse-before.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -935,6 +938,35 @@ pub fn save_macros(all: &afla_core::macros::Macros) -> Result<(), String> {
     let path = macros_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
+}
+
+fn mouse_file(name: &str) -> Option<String> {
+    read(data_dir().map(|dir| dir.join(name)))
+}
+
+/// What the mouse does in each game.
+pub fn mouse_profiles() -> afla_core::mouse_profiles::Profiles {
+    mouse_file(afla_system::mouse_watch::PROFILES)
+        .map(|text| afla_core::mouse_profiles::Profiles::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_mouse_profiles(all: &afla_core::mouse_profiles::Profiles) -> Result<(), String> {
+    let folder = data_dir().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&folder.join(afla_system::mouse_watch::PROFILES), &text)
+        .map_err(|error| error.to_string())
+}
+
+/// The profile the mouse has now, if a game gave it one.
+pub fn mouse_applied() -> Option<afla_core::mouse_profiles::Applied> {
+    serde_json::from_str(&mouse_file(afla_system::mouse_watch::APPLIED)?).ok()
+}
+
+pub fn mouse_charges() -> afla_core::mouse::Charges {
+    mouse_file(afla_system::mouse_watch::CHARGES)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// Deletes the test file a power cut left on a drive.

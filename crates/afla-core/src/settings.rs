@@ -757,6 +757,8 @@ pub struct Settings {
     pub input_tab: crate::input::InputTab,
     /// The keyboard that page draws (since 0.5.0).
     pub board: crate::board::Board,
+    /// Days of the chart of the mouse's battery: 1, 7 or 30 (since 0.5.0).
+    pub battery_days: u8,
     /// How the Live monitor page was left (since 0.3.0).
     pub monitor: crate::monitor::MonitorView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
@@ -831,6 +833,7 @@ impl Default for Settings {
             disk_test: Default::default(),
             input_tab: Default::default(),
             board: Default::default(),
+            battery_days: 1,
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
@@ -863,6 +866,9 @@ impl Settings {
         self.backups = self.backups.sanitized();
         self.monitor = self.monitor.sanitized();
         self.disk_test = self.disk_test.sanitized();
+        if ![1, 7, 30].contains(&self.battery_days) {
+            self.battery_days = 1;
+        }
         // Ctrl+B was the floating menu's default until 26/11/2026; now it is Ctrl+S.
         if self.shortcuts_version < 1 {
             if self.menu_shortcut == Shortcut::parse("ctrl-b").expect("valid") {
@@ -1065,6 +1071,7 @@ mod tests {
                 seconds: 300,
             },
             input_tab: crate::input::InputTab::Mouse,
+            battery_days: 7,
             board: crate::board::Board {
                 layout: Some(0x0409),
                 size: crate::board::Size::NoNumbers,

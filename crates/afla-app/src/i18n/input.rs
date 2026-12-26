@@ -2,6 +2,7 @@
 
 use afla_core::input::Setting;
 use afla_core::macros::Problem;
+use afla_core::mouse::Dial;
 
 use super::Both;
 
@@ -21,9 +22,10 @@ pub const SUBTITLE: [Both; 3] = [
     ],
 ];
 /// In the order of `InputTab`.
-pub const TABS: [Both; 4] = [
+pub const TABS: [Both; 5] = [
     ["Tastiera", "Keyboard"],
     ["Mouse", "Mouse"],
+    ["Profili", "Profiles"],
     ["Regolazioni", "Settings"],
     ["Macro", "Macros"],
 ];
@@ -306,3 +308,225 @@ pub const HOW_TO_STOP: Both = [
     "Per interrompere una macro premi di nuovo il suo tasto. Mentre le macro sono attive, quel tasto non arriva agli altri programmi.",
     "To interrupt a macro press its key again. While macros are on, that key doesn't reach other programs.",
 ];
+
+/// "{value}": what the app suggests.
+pub const ADVISED: Both = ["Consigliato: {value}", "Suggested: {value}"];
+pub const ADVISED_USE: Both = ["Usa questo", "Use it"];
+pub const ON: Both = ["Attivo", "On"];
+pub const OFF: Both = ["Spento", "Off"];
+pub const NEVER: Both = ["Mai", "Never"];
+
+/// Names of the devices, as they give them.
+pub const DEVICE_MOUSE: Both = ["Mouse collegati", "Connected mice"];
+pub const DEVICE_KEYBOARD: Both = ["Tastiere collegate", "Connected keyboards"];
+
+pub const PACE: Both = ["Misuratore", "Meter"];
+/// "{n}": the top of the chart.
+pub const PACE_CHART: Both = [
+    "Ultimi 6 secondi. La cima del grafico è {n} Hz.",
+    "The last 6 seconds. The top of the chart is {n} Hz.",
+];
+/// "{n}": the rate chosen in the mouse.
+pub const RATE_SET: Both = ["Impostata: {n} Hz", "Set to {n} Hz"];
+pub const PACE_USUAL: Both = ["Tra un segnale e l'altro", "Between two signals"];
+/// "{n}" milliseconds.
+pub const PACE_WORST: Both = ["Attesa più lunga: {n} ms", "Longest wait: {n} ms"];
+pub const PACE_MISSING: Both = ["Segnali persi", "Missing signals"];
+pub const PACE_MISSING_TEXT: Both = [
+    "Conta solo se muovi il mouse veloce: da fermo o piano manda meno segnali.",
+    "It counts only while you move the mouse fast: slow or still, it sends fewer.",
+];
+pub const DELAY: Both = ["Ritardo del segnale", "Signal delay"];
+pub const DELAY_TEXT: Both = [
+    "Quanto aspetta in media un movimento prima di partire verso il PC.",
+    "How long a movement waits on average before it leaves for the PC.",
+];
+pub const DELAY_WHOLE: Both = [
+    "Il ritardo completo, dal clic allo schermo, un programma da solo non lo può misurare: serve uno strumento con un sensore di luce.",
+    "The whole delay, from the click to the screen, can't be measured by a program alone: it takes a tool with a light sensor.",
+];
+
+pub const MOUSE_INSIDE: Both = ["Impostazioni del mouse", "Mouse settings"];
+pub const READ_AGAIN: Both = ["Rileggi", "Read again"];
+pub const READING: Both = ["Leggo il mouse…", "Reading the mouse…"];
+pub const UNKNOWN_MOUSE: Both = [
+    "Con questo mouse l'app non sa ancora parlare: DPI, frequenza e luci si cambiano dal programma del produttore. Le prove qui sotto funzionano con tutti.",
+    "The app can't talk to this mouse yet: change DPI, polling rate and lights in the maker's program. The tests below work with every mouse.",
+];
+pub const ASLEEP: Both = [
+    "Il mouse dorme o è spento: muovilo e l'app lo rilegge da sola.",
+    "The mouse is asleep or off: move it and the app reads it again by itself.",
+];
+pub const BUSY: Both = [
+    "Un altro programma tiene occupato il mouse: chiudi quello del produttore e rileggi.",
+    "Another program keeps the mouse for itself: close the maker's one and read again.",
+];
+pub const REFUSED: Both = [
+    "Questo mouse non accetta la richiesta.",
+    "This mouse doesn't accept the request.",
+];
+pub const OTHER_MOUSE: Both = [
+    "Il valore è di un altro mouse: collegalo e riprova.",
+    "The value belongs to another mouse: connect it and try again.",
+];
+pub const ON_CABLE: Both = ["Collegato con il cavo", "Connected by cable"];
+pub const ON_RECEIVER: Both = ["Collegato con il ricevitore", "Connected by receiver"];
+pub const UNTRIED: Both = [
+    "Nessuno ha ancora provato questo modello con l'app: usa gli stessi comandi di uno provato. Dopo ogni modifica l'app rilegge il valore e ti avvisa se il mouse non l'ha preso.",
+    "Nobody has tried this model with the app yet: it uses the same commands as one that was. After every change the app reads the value again and tells you if the mouse didn't take it.",
+];
+/// "{name}": the game.
+pub const PLAYING: Both = [
+    "Adesso il mouse usa il profilo di {name}. Quando lo chiudi tornano i valori di prima.",
+    "The mouse is using the profile of {name} now. The values from before come back when you close it.",
+];
+pub const MOUSE_RESTORED: Both = ["Mouse com'era prima", "Mouse as it was before"];
+pub const MOUSE_SETTINGS: Both = ["Sensore e pulsanti", "Sensor and buttons"];
+pub const UNREADABLE: Both = [
+    "Questo mouse non dice com'è impostato, quindi l'app non lo tocca.",
+    "This mouse doesn't say how it is set, so the app leaves it alone.",
+];
+
+pub const DPI_TITLE: Both = ["DPI", "DPI"];
+pub const DPI_TEXT: Both = [
+    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600.",
+    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600.",
+];
+pub const DPI_EXACT: Both = ["Valore preciso", "Exact value"];
+pub const DPI_FIELD: Both = ["850, poi Invio", "850, then Enter"];
+pub const STEPS: Both = ["Passi", "Steps"];
+pub const STEPS_TEXT: Both = [
+    "Il tasto DPI del mouse passa da uno all'altro.",
+    "The mouse's DPI button goes from one to the next.",
+];
+pub const STEP_ADD: Both = ["Aggiungi un passo", "Add a step"];
+pub const STEP_LESS: Both = ["Togli l'ultimo", "Remove the last"];
+pub const DPI_COLORS: Both = ["Luce dei DPI", "DPI light"];
+pub const DPI_COLORS_TEXT: Both = [
+    "Il colore che il mouse mostra per qualche secondo quando cambi DPI. Clicca un passo e scegli il colore.",
+    "The color the mouse shows for a few seconds when you change the DPI. Click a step and choose its color.",
+];
+/// As the colors of the DPI light.
+pub const COLOR_NAMES: [Both; 9] = [
+    ["Rosso", "Red"],
+    ["Arancione", "Orange"],
+    ["Giallo", "Yellow"],
+    ["Verde", "Green"],
+    ["Azzurro", "Light blue"],
+    ["Blu", "Blue"],
+    ["Viola", "Purple"],
+    ["Bianco", "White"],
+    ["Spenta", "Off"],
+];
+
+pub fn dial(which: Dial) -> Both {
+    match which {
+        Dial::Rate => ["Frequenza", "Polling rate"],
+        Dial::Stage => ["Passo dei DPI", "DPI step"],
+        Dial::LiftOff => ["Distanza di distacco", "Lift-off distance"],
+        Dial::AngleSnap => ["Linee dritte", "Angle snapping"],
+        Dial::MotionSync => ["Movimento sincronizzato", "Motion sync"],
+        Dial::Ripple => ["Riduzione del tremolio", "Ripple control"],
+        Dial::Hyper => ["Sensore al massimo", "Sensor at full speed"],
+        Dial::Debounce => ["Attesa dei pulsanti", "Button debounce"],
+        Dial::Sleep => ["Riposo", "Sleep"],
+    }
+}
+
+pub fn dial_text(which: Dial) -> Both {
+    match which {
+        Dial::Rate => [
+            "Quante volte al secondo parla con il PC. Oltre 1000 Hz il ritardo cala di meno di mezzo millesimo di secondo, ma batteria e processore lavorano di più.",
+            "How many times a second it speaks to the PC. Above 1000 Hz the delay drops by less than half a thousandth of a second, but battery and processor work more.",
+        ],
+        Dial::Stage => STEPS_TEXT,
+        Dial::LiftOff => [
+            "A che altezza dal tappetino smette di seguire il movimento. Bassa è meglio se alzi spesso il mouse; se perde colpi, alzala.",
+            "How high above the pad it stops following. Low is better if you lift the mouse often; raise it if tracking skips.",
+        ],
+        Dial::AngleSnap => [
+            "Raddrizza i movimenti quasi dritti. Per mirare è meglio spento: il puntatore va dove vai tu.",
+            "Straightens movements that are almost straight. Off is better for aiming: the pointer goes where you go.",
+        ],
+        Dial::MotionSync => [
+            "Allinea la lettura del sensore ai segnali verso il PC: movimento più regolare, con un piccolo ritardo in più. È questione di gusti.",
+            "Lines up the sensor's readings with the signals to the PC: smoother movement, with a tiny extra delay. It's a matter of taste.",
+        ],
+        Dial::Ripple => [
+            "Leviga il movimento ad alti DPI, ma aggiunge ritardo. Serve solo se vedi il puntatore tremare.",
+            "Smooths the movement at high DPI, but adds delay. You need it only if you see the pointer shake.",
+        ],
+        Dial::Hyper => [
+            "Tiene il sensore sempre alla massima velocità e consuma più batteria.",
+            "Keeps the sensor always at full speed and uses more battery.",
+        ],
+        Dial::Debounce => [
+            "Quanto aspetta prima di accettare un altro clic. Più basso è più rapido; se la prova trova doppi clic involontari, alzalo.",
+            "How long it waits before taking another click. Lower is quicker; raise it if the test finds double clicks you didn't make.",
+        ],
+        Dial::Sleep => [
+            "Dopo quanto si addormenta per risparmiare batteria. Al risveglio il primo movimento può perdersi.",
+            "How long before it sleeps to save battery. When it wakes, the first movement can be lost.",
+        ],
+    }
+}
+
+pub const BATTERY: Both = ["Batteria", "Battery"];
+pub const CHARGING: Both = ["In carica.", "Charging."];
+/// "{n}" percent an hour, "{hours}" left.
+pub const DRAIN: Both = [
+    "Cala di circa {n}% all'ora: restano più o meno {hours} ore.",
+    "It drops by about {n}% an hour: about {hours} hours are left.",
+];
+pub const DRAIN_UNKNOWN: Both = [
+    "Per stimare quanto dura servono almeno due ore di uso.",
+    "It takes at least two hours of use to estimate how long it lasts.",
+];
+pub const DAYS: [Both; 3] = [
+    ["24 ore", "24 hours"],
+    ["7 giorni", "7 days"],
+    ["30 giorni", "30 days"],
+];
+pub const BATTERY_EMPTY: Both = [
+    "Ancora nessun dato in questo periodo.",
+    "No data in this period yet.",
+];
+pub const BATTERY_TEXT: Both = [
+    "L'app la segna ogni 10 minuti mentre è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
+    "The app notes it every 10 minutes while it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
+];
+
+pub const GAMES: Both = [
+    "Un mouse diverso per ogni gioco",
+    "A different mouse for each game",
+];
+pub const GAMES_TEXT: Both = [
+    "Quando apri il gioco il mouse prende questi valori; quando lo chiudi tornano quelli di prima. Funziona con l'app aperta o con la sua icona accanto all'orologio.",
+    "When you open the game the mouse takes these values; when you close it the ones from before come back. It works with the app open or with its icon by the clock.",
+];
+pub const GAMES_NO_MOUSE: Both = [
+    "Non è collegato un mouse con cui l'app sa parlare: i profili si salvano, ma per ora non fanno niente.",
+    "No mouse the app can talk to is connected: profiles are saved, but do nothing for now.",
+];
+pub const GAMES_NONE: Both = ["Nessun profilo.", "No profiles."];
+pub const GAME_ADD: Both = [
+    "Aggiungi un gioco o un programma",
+    "Add a game or a program",
+];
+pub const GAME_BROWSE: Both = ["Scegli un file", "Choose a file"];
+pub const GAME_SEARCH: Both = [
+    "Cerca un gioco o un programma",
+    "Search for a game or a program",
+];
+pub const READING_PROGRAMS: Both = ["Cerco i programmi…", "Looking for programs…"];
+/// Open now, a game, any other program.
+pub const KINDS: [Both; 3] = [
+    ["Aperto ora", "Open now"],
+    ["Gioco", "Game"],
+    ["Programma", "Program"],
+];
+pub const NOT_A_PROGRAM: Both = ["Scegli un file .exe.", "Choose an .exe file."];
+pub const GAME_EMPTY: Both = ["Non cambia ancora niente", "It changes nothing yet"];
+pub const GAME_NOW: Both = ["Attivo ora", "Active now"];
+pub const GAME_KEEP: Both = ["Non cambiare", "Don't change"];
+pub const GAME_DELETE: Both = ["Elimina il profilo", "Delete the profile"];

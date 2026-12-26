@@ -25,6 +25,9 @@ const WHEEL_BACK: Duration = Duration::from_millis(60);
 const STILL: Duration = Duration::from_millis(60);
 const RATE_OVER: Duration = Duration::from_secs(1);
 const RATE_AT_LEAST: Duration = Duration::from_millis(500);
+/// The history of the rate: this many values, each over this long.
+pub const SLICES: usize = 60;
+const SLICE: Duration = Duration::from_millis(100);
 
 /// What a test hears. `Lost`: the window is no longer in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +147,20 @@ pub struct Rate {
     device: isize,
     pub now: Option<f32>,
     pub best: Option<f32>,
+    /// Signals in each `SLICE` of time, the last ones.
+    slices: VecDeque<(u128, u32)>,
+}
+
+/// How even the signals are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pace {
+    /// The rate the mouse is set to, as far as the signals tell.
+    pub set: u32,
+    /// Milliseconds between two signals: the usual and the longest wait.
+    pub usual: f32,
+    pub worst: f32,
+    /// Out of a hundred, the signals that did not come.
+    pub missing: f32,
 }
 
 impl Rate {
@@ -154,6 +171,16 @@ impl Rate {
         }
         self.device = device;
         self.times.push_back(at);
+        let slice = at.as_millis() / SLICE.as_millis();
+        match self.slices.back_mut() {
+            Some((last, count)) if *last == slice => *count += 1,
+            _ => self.slices.push_back((slice, 1)),
+        }
+        while (self.slices.front())
+            .is_some_and(|(first, _)| slice.saturating_sub(*first) >= SLICES as u128)
+        {
+            self.slices.pop_front();
+        }
         while self
             .times
             .front()
@@ -168,6 +195,50 @@ impl Rate {
             self.now = Some(now);
             self.best = Some(self.best.unwrap_or(0.).max(now));
         }
+    }
+
+    /// The rate in the last few seconds, a value for each slice of time.
+    pub fn history(&self) -> [f32; SLICES] {
+        let last = self.slices.back().map_or(0, |(last, _)| *last);
+        let mut history = [0.; SLICES];
+        for (slice, count) in &self.slices {
+            let back = (last - slice) as usize;
+            if back < SLICES {
+                history[SLICES - 1 - back] = *count as f32 / SLICE.as_secs_f32();
+            }
+        }
+        history
+    }
+
+    /// `None` until the mouse has moved long enough.
+    pub fn pace(&self) -> Option<Pace> {
+        const RATES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
+        let (first, last) = (self.times.front()?, self.times.back()?);
+        if last.saturating_sub(*first) < RATE_AT_LEAST {
+            return None;
+        }
+        let times = self.times.iter().zip(self.times.iter().skip(1));
+        let mut waits: Vec<f32> = times
+            .map(|(one, next)| (*next - *one).as_secs_f32() * 1000.)
+            .collect();
+        waits.sort_by(f32::total_cmp);
+        let usual = waits[waits.len() / 2];
+        // The nearest by ratio: 700 is nearer to 500 than to 1000.
+        let off = |rate: &u32| (*rate as f32 * usual / 1000.).ln().abs();
+        let set = (RATES.into_iter()).min_by(|one, other| off(one).total_cmp(&off(other)))?;
+        let every = 1000. / set as f32;
+        // A late signal pushes the next one closer: only a wait as long as
+        // two or more is a signal that never came.
+        let lost: f32 = (waits.iter())
+            .map(|wait| (wait / every).round() - 1.)
+            .filter(|lost| *lost > 0.)
+            .fold(0., |all, lost| all + lost);
+        Some(Pace {
+            set,
+            usual,
+            worst: *waits.last()?,
+            missing: 100. * lost / (lost + waits.len() as f32),
+        })
     }
 }
 
@@ -192,6 +263,7 @@ impl MouseTest {
         }
         self.last_wheel = None;
         self.rate.times.clear();
+        self.rate.slices.clear();
     }
 
     pub fn hear(&mut self, event: Event) {
@@ -370,6 +442,47 @@ pub fn vendor(device: &str) -> Option<u16> {
     u16::from_str_radix(device.get(at..at + 4)?, 16).ok()
 }
 
+/// The names of the keyboards and the mice of a PC.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub keyboards: Vec<String>,
+    pub mice: Vec<String>,
+}
+
+impl Names {
+    /// Adds a device by its own words. Many mice also say they are a
+    /// keyboard, for their macros, and some keyboards a mouse: then the name
+    /// decides, if it can.
+    pub fn add(&mut self, name: &str, maker: &str, keyboard: bool, mouse: bool) {
+        const NOBODY: [&str; 4] = ["receiver", "composite", "usb device", "wireless device"];
+        let (name, maker) = (name.trim(), maker.trim());
+        if name.is_empty() {
+            return;
+        }
+        let low = name.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
+        let is_mouse = has(&["mouse", "mice"]);
+        let is_keyboard = has(&["key", "kbd", "tastiera"]);
+        let title = if has(&NOBODY) && !low.contains(&maker.to_lowercase()) {
+            format!("{maker} {name}")
+        } else {
+            name.to_string()
+        };
+        let unclear = is_mouse == is_keyboard;
+        for (list, wanted) in [
+            (
+                &mut self.keyboards,
+                keyboard && (unclear || is_keyboard || !mouse),
+            ),
+            (&mut self.mice, mouse && (unclear || is_mouse || !keyboard)),
+        ] {
+            if wanted && !list.contains(&title) {
+                list.push(title.clone());
+            }
+        }
+    }
+}
+
 /// The part of the page on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -377,6 +490,8 @@ pub enum InputTab {
     #[default]
     Keyboard,
     Mouse,
+    /// What the mouse does in each game.
+    Games,
     Adjust,
     /// Only in Pro.
     Macros,
@@ -473,6 +588,44 @@ mod tests {
         test.hear(key(1700, A, false));
         test.hear(key(1700, ESC, false));
         assert!(!test.wants_out(now(9000)));
+    }
+
+    #[test]
+    fn a_device_is_named_once_and_in_its_place() {
+        let mut names = Names::default();
+        names.add("R5 Ultra Mouse 2.4G ", "Attack Shark", true, true);
+        names.add("N-KEY Device", "ASUSTeK", true, true);
+        names.add("USB Receiver", "Logitech", true, true);
+        names.add("K8", "Keychron", true, false);
+        names.add("K8", "Keychron", true, false);
+        names.add("", "Nobody", false, true);
+        assert_eq!(
+            names.keyboards,
+            ["N-KEY Device", "Logitech USB Receiver", "K8"]
+        );
+        assert_eq!(names.mice, ["R5 Ultra Mouse 2.4G", "Logitech USB Receiver"]);
+    }
+
+    #[test]
+    fn the_pace_finds_the_signals_that_did_not_come() {
+        let mut test = MouseTest::default();
+        assert_eq!(test.rate.pace(), None);
+        for ms in (0..1000).filter(|ms| ms % 100 != 7) {
+            // Never exactly on time.
+            let at = Duration::from_micros(ms * 1000 + ms % 3 * 100);
+            test.hear(Event {
+                at,
+                what: What::Move(1),
+            });
+        }
+        let pace = test.rate.pace().unwrap();
+        assert_eq!(pace.set, 1000);
+        assert!((pace.usual - 1.).abs() < 0.2, "{pace:?}");
+        assert!((1.8..2.3).contains(&pace.worst), "{pace:?}");
+        assert!((pace.missing - 1.).abs() < 0.1, "{pace:?}");
+        let history = test.rate.history();
+        assert!((history[SLICES - 1] - 990.).abs() < 1.);
+        assert_eq!(history[0], 0.);
     }
 
     #[test]

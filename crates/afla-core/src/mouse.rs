@@ -1,8 +1,13 @@
 //! The settings a mouse keeps inside itself, for the family of mice this app
-//! can talk to: what to ask, what to tell and what an answer means.
+//! can talk to: what to ask, what to tell and what an answer means. Then the
+//! battery over time.
 //!
 //! The packets hold only the settings listed here: nothing resets the mouse
 //! or touches its firmware.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 /// What goes to the mouse, after the number of the report (always 0).
 pub const PACKET: usize = 64;
@@ -60,7 +65,8 @@ pub fn rates(on_cable: bool) -> &'static [u16] {
 }
 
 /// One setting with one value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dial {
     /// Times a second.
     Rate,
@@ -82,7 +88,7 @@ pub enum Dial {
 /// `Dial::Sleep`: never.
 pub const NEVER: u16 = u16::MAX;
 /// The most milliseconds of `Dial::Debounce`.
-pub const MOST_DEBOUNCE: u16 = 20;
+pub const MOST_DEBOUNCE: u16 = 15;
 
 impl Dial {
     pub const ALL: [Dial; 9] = [
@@ -176,6 +182,104 @@ impl Dial {
             Dial::Sleep => u16::from_be_bytes(bytes),
             _ => one,
         })
+    }
+}
+
+impl Dial {
+    /// The value the app suggests, for the ones where one is better than the
+    /// others for nearly everybody.
+    pub fn advised(self) -> Option<u16> {
+        match self {
+            Dial::Rate => Some(1000),
+            Dial::AngleSnap | Dial::Ripple => Some(0),
+            _ => None,
+        }
+    }
+}
+
+/// What a mouse says of itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub name: &'static str,
+    pub tried: bool,
+    pub on_cable: bool,
+    pub battery: Option<Battery>,
+    /// Which of its sets of settings it uses.
+    pub profile: u8,
+    pub dials: BTreeMap<Dial, u16>,
+    pub stages: Vec<[u16; 2]>,
+    pub colors: Option<[Color; MOST_STAGES]>,
+}
+
+impl State {
+    /// Where the DPI in use is among the steps.
+    pub fn stage(&self) -> Option<usize> {
+        let at = usize::from(*self.dials.get(&Dial::Stage)?).checked_sub(1)?;
+        (at < self.stages.len()).then_some(at)
+    }
+
+    /// The steps with another DPI for the one in use.
+    pub fn with_dpi(&self, dpi: u16) -> Option<Vec<[u16; 2]>> {
+        let mut stages = self.stages.clone();
+        *stages.get_mut(self.stage()?)? = [dpi.clamp(DPI.0, DPI.1); 2];
+        Some(stages)
+    }
+}
+
+/// One thing to change in the mouse, as it is also remembered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Dial(Dial, u16),
+    Stages(Vec<[u16; 2]>),
+    Colors([Color; MOST_STAGES]),
+}
+
+impl Change {
+    pub fn key(&self) -> &'static str {
+        match self {
+            Change::Dial(dial, _) => dial.key(),
+            Change::Stages(_) => "stages",
+            Change::Colors(_) => "colors",
+        }
+    }
+
+    /// What the mouse has now in the same place.
+    pub fn before(&self, state: &State) -> Option<Change> {
+        match self {
+            Change::Dial(dial, _) => {
+                (state.dials.get(dial)).map(|value| Change::Dial(*dial, *value))
+            }
+            Change::Stages(_) => {
+                (!state.stages.is_empty()).then(|| Change::Stages(state.stages.clone()))
+            }
+            Change::Colors(_) => state.colors.map(Change::Colors),
+        }
+    }
+
+    pub fn packet(&self, profile: u8) -> Option<Packet> {
+        match self {
+            Change::Dial(dial, value) => tell(*dial, profile, *value),
+            Change::Stages(stages) => tell_stages(profile, stages),
+            Change::Colors(colors) => Some(tell_colors(profile, colors)),
+        }
+    }
+
+    /// The packet that asks whether the mouse has kept it.
+    pub fn check(&self, profile: u8) -> Packet {
+        match self {
+            Change::Dial(dial, _) => ask(*dial, profile),
+            Change::Stages(_) => ask_stages(profile),
+            Change::Colors(_) => ask_colors(profile),
+        }
+    }
+
+    pub fn is_kept(&self, reply: &[u8; REPLY]) -> bool {
+        match self {
+            Change::Dial(dial, value) => told(*dial, reply) == Some(*value),
+            Change::Stages(stages) => told_stages(reply).as_ref() == Some(stages),
+            Change::Colors(colors) => told_colors(reply) == *colors,
+        }
     }
 }
 
@@ -320,6 +424,85 @@ pub fn tell_colors(profile: u8, colors: &[Color; MOST_STAGES]) -> Packet {
     packet([0x13, 2, 0x01], profile, colors.as_flattened())
 }
 
+/// What the battery was at a moment, in Unix seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Charge {
+    pub at: u64,
+    pub percent: u8,
+    pub charging: bool,
+}
+
+/// The battery over the last month, written by the app while it runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Charges {
+    /// The mouse they are of.
+    pub mouse: String,
+    pub list: Vec<Charge>,
+}
+
+const HOUR: u64 = 3600;
+const KEPT: u64 = 31 * 24 * HOUR;
+/// Between two values further apart nobody knows what happened.
+const GAP: u64 = 12 * HOUR;
+
+impl Charges {
+    /// Adds a value; false when it says nothing new.
+    pub fn add(&mut self, mouse: &str, one: Charge) -> bool {
+        const EVERY: u64 = 30 * 60;
+        if self.mouse != mouse {
+            self.mouse = mouse.into();
+            self.list.clear();
+        }
+        // The PC's clock went back.
+        self.list
+            .retain(|has| has.at <= one.at && one.at - has.at < KEPT);
+        if let Some(last) = self.list.last()
+            && last.percent == one.percent
+            && last.charging == one.charging
+            && one.at - last.at < EVERY
+        {
+            return false;
+        }
+        self.list.push(one);
+        true
+    }
+
+    /// The mean of each of `parts` equal parts of the last `hours`; `None`
+    /// where nothing was read.
+    pub fn over(&self, now: u64, hours: u64, parts: usize) -> Vec<Option<f32>> {
+        let from = now.saturating_sub(hours * HOUR);
+        let mut sums = vec![(0., 0); parts];
+        for one in self
+            .list
+            .iter()
+            .filter(|one| one.at > from && one.at <= now)
+        {
+            let part = (one.at - from - 1) as usize * parts / (hours * HOUR) as usize;
+            sums[part].0 += f32::from(one.percent);
+            sums[part].1 += 1;
+        }
+        sums.into_iter()
+            .map(|(sum, count)| (count > 0).then(|| sum / count as f32))
+            .collect()
+    }
+
+    /// Percent lost in an hour since the last charge; `None` until enough
+    /// was seen to say it.
+    pub fn drain(&self) -> Option<f32> {
+        let last = self.list.last()?;
+        let mut first = last;
+        for one in self.list.iter().rev() {
+            if one.charging || one.percent < first.percent || first.at - one.at > GAP {
+                break;
+            }
+            first = one;
+        }
+        let (lost, time) = (first.percent - last.percent, last.at - first.at);
+        (lost >= 3 && time >= 2 * HOUR).then(|| f32::from(lost) * HOUR as f32 / time as f32)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,7 +524,7 @@ mod tests {
             (Dial::MotionSync, vec![0, 1]),
             (Dial::Ripple, vec![0, 1]),
             (Dial::Hyper, vec![0, 1]),
-            (Dial::Debounce, vec![0, 20]),
+            (Dial::Debounce, vec![0, 15]),
             (Dial::Sleep, vec![10, 600, NEVER]),
         ];
         assert_eq!(values.len(), Dial::ALL.len());
@@ -367,7 +550,7 @@ mod tests {
             (Dial::Stage, 7),
             (Dial::LiftOff, 15),
             (Dial::Hyper, 2),
-            (Dial::Debounce, 21),
+            (Dial::Debounce, 16),
             (Dial::Sleep, 0),
         ] {
             assert_eq!(tell(dial, 1, value), None);
@@ -417,6 +600,89 @@ mod tests {
         let other = reply(&ask(Dial::Ripple, 1), 0xa1, &[1]);
         assert_eq!(rate.answer(&other), Answer::Other);
         assert_eq!(rate.answer(&[0; REPLY]), Answer::Other);
+    }
+
+    #[test]
+    fn a_change_knows_what_was_there_and_whether_it_stayed() {
+        let mut state = State {
+            name: "",
+            tried: true,
+            on_cable: false,
+            battery: None,
+            profile: 1,
+            dials: [(Dial::Stage, 2), (Dial::Rate, 1000)].into(),
+            stages: vec![[400, 400], [1600, 1600]],
+            colors: None,
+        };
+        let change = Change::Stages(state.with_dpi(800).unwrap());
+        assert_eq!(change, Change::Stages(vec![[400, 400], [800, 800]]));
+        assert_eq!(
+            change.before(&state),
+            Some(Change::Stages(state.stages.clone()))
+        );
+        let sent = change.packet(1).unwrap();
+        let back = reply(&change.check(1), 0xa1, &sent.0[7..20]);
+        assert!(change.is_kept(&back));
+        assert!(!Change::Stages(state.stages.clone()).is_kept(&back));
+        assert_eq!(Change::Dial(Dial::Hyper, 1).before(&state), None);
+        state.dials.insert(Dial::Stage, 5);
+        assert_eq!(state.with_dpi(800), None);
+        let text = serde_json::to_string(&change).unwrap();
+        assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), change);
+        for dial in Dial::ALL {
+            if let Some(value) = dial.advised() {
+                assert!(tell(dial, 1, value).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn the_battery_over_time() {
+        let mut all = Charges::default();
+        let start = 1_800_000_000;
+        let mut add = |minutes: u64, percent, charging| {
+            let at = start + minutes * 60;
+            all.add(
+                "a",
+                Charge {
+                    at,
+                    percent,
+                    charging,
+                },
+            )
+        };
+        assert!(add(0, 40, true));
+        assert!(add(60, 90, true));
+        assert!(add(70, 90, false));
+        assert!(!add(80, 90, false), "nothing new");
+        for hour in 1..=5 {
+            add(70 + hour * 60, 90 - hour as u8 * 2, false);
+        }
+        assert!((all.drain().unwrap() - 2.).abs() < 0.01);
+        let now = start + 370 * 60;
+        let day = all.over(now, 24, 24);
+        assert_eq!(day.len(), 24);
+        assert_eq!(day[0], None);
+        assert_eq!(day[23], Some(80.));
+        // Off for a day: what happened in between is not known.
+        all.add(
+            "a",
+            Charge {
+                at: now + 86_400,
+                percent: 60,
+                charging: false,
+            },
+        );
+        assert_eq!(all.drain(), None);
+        all.add(
+            "b",
+            Charge {
+                at: now + 86_401,
+                percent: 50,
+                charging: false,
+            },
+        );
+        assert_eq!(all.list.len(), 1);
     }
 
     #[test]

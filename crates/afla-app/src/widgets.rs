@@ -1807,6 +1807,21 @@ pub fn segmented_with_counts<T: HoverHost, V: Copy + PartialEq + 'static>(
 }
 
 /// Like [`segmented`], with a flag before each language.
+pub fn segmented_with_icons<T: HoverHost, V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: Vec<(V, SharedString, IconName)>,
+    selected: V,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    on_select: impl Fn(V, &mut App) + 'static,
+) -> Div {
+    let options = options
+        .into_iter()
+        .map(|(value, label, icon)| (value, label, None, Some(Mark::Lucide(icon)), None))
+        .collect();
+    segmented_inner(id, options, selected, ui, cx, on_select)
+}
+
 pub fn segmented_with_flags<T: HoverHost, V: Copy + PartialEq + 'static>(
     id: &'static str,
     options: Vec<(V, SharedString, &'static str)>,

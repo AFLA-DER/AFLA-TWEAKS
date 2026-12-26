@@ -294,6 +294,16 @@ fn tray_texts() -> TrayTexts {
     }
 }
 
+/// The mouse's profiles and its battery. Development builds never touch the
+/// mouse by themselves.
+fn watch_mouse() {
+    if !cfg!(debug_assertions)
+        && let Some(folder) = settings_store::data_dir()
+    {
+        afla_system::mouse_watch::start(folder);
+    }
+}
+
 /// This process becomes the resident with the icon.
 fn serve(
     user_sid: Option<String>,
@@ -302,6 +312,7 @@ fn serve(
     single_click: bool,
     open_window: bool,
 ) -> i32 {
+    watch_mouse();
     resident::serve_tray(ServeConfig {
         user_sid,
         replace,
@@ -724,6 +735,7 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     // Screenshot runs of a page go without it (Pro would ask Windows).
     if app::dev_start_page().is_none() {
         resident_link::init(cx);
+        watch_mouse();
     }
     // Development builds only: AFLA_DEV_CRASH=1 crashes at once, to check that.
     if app::dev_env("AFLA_DEV_CRASH").is_some() {

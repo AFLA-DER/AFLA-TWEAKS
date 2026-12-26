@@ -37,6 +37,8 @@ pub mod linux;
 pub mod look;
 pub mod maker_apps;
 pub mod memory;
+pub mod mouse_device;
+pub mod mouse_watch;
 pub mod network;
 pub mod power;
 pub mod processes;

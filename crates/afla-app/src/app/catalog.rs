@@ -36,7 +36,7 @@ use crate::widgets::{
     icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with,
     notice_banner, page, page_header, row_text, scroll_frame, scroll_strip, search_box,
     section_title, segmented, segmented_with_counts, segmented_with_flags, segmented_with_fonts,
-    size_px, small_button, star_button, text_field, text_px, usage_bar,
+    segmented_with_icons, size_px, small_button, star_button, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1689,6 +1689,19 @@ fn components(
         cx,
         on_language,
     );
+    // The tabs of Keyboard and mouse.
+    let on_language = on_catalog(cx, |c, language| c.language = language);
+    let icons = segmented_with_icons(
+        "catalog-icons",
+        vec![
+            (Language::It, "Italiano".into(), IconName::Languages),
+            (Language::En, "English".into(), IconName::Globe),
+        ],
+        c.language,
+        ui,
+        cx,
+        on_language,
+    );
     // The Optimization page's filters: each option with its icon and count.
     let on_filter = on_catalog(cx, |c, filter| c.filter = filter);
     let counts = {
@@ -2114,6 +2127,7 @@ fn components(
                 .child(flag(flag_path(Language::It), 28.))
                 .into_any_element(),
         ))
+        .child(group("segmented_with_icons", icons.into_any_element()))
         .child(group("segmented_with_counts", counts.into_any_element()))
         .child(group("choice_card", choices.into_any_element()))
         .child(group("layout_choice", layout))

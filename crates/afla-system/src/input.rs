@@ -2,19 +2,21 @@
 //! and playing macros.
 //!
 //! A test hears only what is typed while the app's window is in front (raw
-//! input without `RIDEV_INPUTSINK`, no hooks). Macros don't listen: Windows
+//! input, no hooks). Macros don't listen: Windows
 //! tells the app when one of their shortcuts is pressed.
 
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, vendor};
 use afla_core::macros::{Macro, Repeat, Trigger};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{
+    GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -36,6 +38,7 @@ struct Listening {
     own: isize,
     since: Instant,
     heard: Vec<Event>,
+    ear: Option<Ear>,
 }
 
 thread_local! {
@@ -49,21 +52,31 @@ thread_local! {
 pub fn listen(window: isize, to: Listen) -> Result<(), String> {
     hush();
     let window = HWND(window as *mut _);
-    register(to, Some(window)).map_err(|error| error.message())?;
+    let since = Instant::now();
+    let ear = match to {
+        Listen::Keyboard => {
+            register(KEYBOARD, Some(window)).map_err(|error| error.message())?;
+            None
+        }
+        Listen::Mouse => Some(Ear::open(window.0 as isize, since)?),
+    };
     // SAFETY: a window of this thread, and `procedure` lives as long as the
     // program; `hush` puts the old one back.
     let own = unsafe { SetWindowLongPtrW(window, GWLP_WNDPROC, procedure as *const () as isize) };
     if own == 0 {
         let error = windows::core::Error::from_thread();
-        let _ = register(to, None);
+        if to == Listen::Keyboard {
+            let _ = register(KEYBOARD, None);
+        }
         return Err(error.message());
     }
     NOW.set(Some(Listening {
         window,
         to,
         own,
-        since: Instant::now(),
+        since,
         heard: Vec::new(),
+        ear,
     }));
     Ok(())
 }
@@ -71,7 +84,9 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
 /// Stops listening, if a test was.
 pub fn hush() {
     if let Some(now) = NOW.take() {
-        let _ = register(now.to, None);
+        if now.to == Listen::Keyboard {
+            let _ = register(KEYBOARD, None);
+        }
         // SAFETY: the same window and the procedure it had; a window that is
         // gone only makes the call fail.
         unsafe { SetWindowLongPtrW(now.window, GWLP_WNDPROC, now.own) };
@@ -82,17 +97,123 @@ pub fn hush() {
 pub fn heard() -> Option<(Vec<Event>, Duration)> {
     NOW.with_borrow_mut(|now| {
         let now = now.as_mut()?;
-        Some((std::mem::take(&mut now.heard), now.since.elapsed()))
+        let mut heard = (now.ear.as_ref()).map_or_else(Vec::new, Ear::heard);
+        heard.append(&mut now.heard);
+        Some((heard, now.since.elapsed()))
     })
 }
 
-/// With no window: Windows stops sending.
-fn register(to: Listen, window: Option<HWND>) -> windows::core::Result<()> {
-    let (usage, flags) = match to {
-        // Without the usual messages: a key tested must not do anything here.
-        Listen::Keyboard => (6, RIDEV_NOLEGACY | RIDEV_NOHOTKEYS),
-        Listen::Mouse => (2, RAWINPUTDEVICE_FLAGS(0)),
+/// Hears the mouse on a thread that does nothing else: the time of a signal
+/// is when it comes, not when the page has finished drawing.
+struct Ear {
+    thread: u32,
+    heard: Arc<Mutex<Vec<Event>>>,
+    running: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Ear {
+    /// Only what comes while `front` is the window in front is kept.
+    fn open(front: isize, since: Instant) -> Result<Self, String> {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (say, said) = mpsc::channel();
+        let running = std::thread::Builder::new()
+            .name("mouse test".into())
+            .spawn({
+                let heard = heard.clone();
+                move || listen_to_mouse(HWND(front as *mut _), since, &heard, &say)
+            })
+            .map_err(|error| error.to_string())?;
+        let thread = said.recv().map_err(|error| error.to_string())??;
+        Ok(Self {
+            thread,
+            heard,
+            running: Some(running),
+        })
+    }
+
+    fn heard(&self) -> Vec<Event> {
+        self.heard
+            .lock()
+            .map(|mut heard| std::mem::take(&mut *heard))
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        // SAFETY: a message without addresses, for a thread of the app that
+        // has its queue.
+        let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        if let Some(running) = self.running.take() {
+            let _ = running.join();
+        }
+    }
+}
+
+fn listen_to_mouse(
+    front: HWND,
+    since: Instant,
+    heard: &Mutex<Vec<Event>>,
+    say: &mpsc::Sender<Result<u32, String>>,
+) {
+    // SAFETY: a message-only window of this thread, destroyed below.
+    let window = unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            windows::core::w!("STATIC"),
+            None,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            None,
+            None,
+        )
     };
+    let ready = window.and_then(|window| register(MOUSE, Some(window)).map(|()| window));
+    let window = match ready {
+        Ok(window) => window,
+        Err(error) => {
+            let _ = say.send(Err(error.message()));
+            return;
+        }
+    };
+    // SAFETY: plain numbers and a message of ours, on this thread's queue.
+    unsafe {
+        let _ = say.send(Ok(GetCurrentThreadId()));
+        let mut message = MSG::default();
+        // Ends with WM_QUIT.
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            let at = since.elapsed();
+            if message.message == WM_INPUT
+                && GetForegroundWindow() == front
+                && let Some(input) = raw(HRAWINPUT(message.lParam.0 as *mut _))
+                && let Ok(mut heard) = heard.lock()
+            {
+                each(&input, |what| heard.push(Event { at, what }));
+            }
+            DispatchMessageW(&message);
+        }
+        let _ = register(MOUSE, None);
+        let _ = DestroyWindow(window);
+    }
+}
+
+type Usage = (u16, RAWINPUTDEVICE_FLAGS);
+/// Without the usual messages: a key tested must not do anything here.
+const KEYBOARD: Usage = (
+    6,
+    RAWINPUTDEVICE_FLAGS(RIDEV_NOLEGACY.0 | RIDEV_NOHOTKEYS.0),
+);
+/// To a window that is never in front: `Ear` looks at which one is.
+const MOUSE: Usage = (2, RIDEV_INPUTSINK);
+
+/// With no window: Windows stops sending.
+fn register((usage, flags): Usage, window: Option<HWND>) -> windows::core::Result<()> {
     let device = RAWINPUTDEVICE {
         usUsagePage: 1,
         usUsage: usage,
@@ -128,7 +249,10 @@ unsafe extern "system" fn procedure(
                 }
             }
             WM_KILLFOCUS => {
-                let _ = register(now.to, None);
+                match now.to {
+                    Listen::Keyboard => drop(register(KEYBOARD, None)),
+                    Listen::Mouse => now.ear = None,
+                }
                 let what = What::Lost;
                 now.heard.push(Event { at, what });
             }
