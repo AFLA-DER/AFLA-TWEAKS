@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use afla_core::mouse::Dial;
+use afla_core::mouse::{Dial, rates};
 use afla_core::mouse_profiles::{MOST_PROFILES, Profile, Profiles};
 use gpui_kit::component::input::InputState as Field;
 
@@ -391,7 +391,7 @@ fn profile(
         .gap_5()
         .child(line(text::DPI_TITLE[at], IconName::Crosshair, dpis));
     for dial in DIALS {
-        let values = match device::choices(dial, false) {
+        let values = match device::choices(dial, rates(false)) {
             [] => &[1, 0],
             values => values,
         };

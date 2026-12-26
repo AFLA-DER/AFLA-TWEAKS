@@ -45,6 +45,9 @@ impl Profile {
     /// What has to change in the mouse, with what was there; not what is
     /// already so.
     pub fn changes(&self, state: &State) -> Vec<(Change, Change)> {
+        if state.locked {
+            return Vec::new();
+        }
         let stages = self.dpi.and_then(|dpi| state.with_dpi(dpi));
         let dials = self
             .dials
@@ -54,9 +57,7 @@ impl Profile {
             .chain(dials)
             // On the cable there are fewer rates.
             .filter(|change| match change {
-                Change::Dial(Dial::Rate, rate) => {
-                    crate::mouse::rates(state.on_cable).contains(rate)
-                }
+                Change::Dial(Dial::Rate, rate) => state.rates.contains(rate),
                 _ => true,
             })
             .filter_map(|change| Some((change.before(state)?, change)))
@@ -168,7 +169,7 @@ mod tests {
 
     fn state(rate: u16) -> State {
         State {
-            name: "",
+            name: String::new(),
             tried: true,
             on_cable: false,
             battery: None,
@@ -176,6 +177,10 @@ mod tests {
             dials: [(Dial::Rate, rate), (Dial::Stage, 1)].into(),
             stages: vec![[1600, 1600], [400, 400]],
             colors: None,
+            rates: crate::mouse::rates(false).to_vec(),
+            dpi: crate::mouse::DPI,
+            most_stages: 6,
+            locked: false,
         }
     }
 
@@ -276,6 +281,7 @@ mod tests {
         let mut now = state(1000);
         assert_eq!(profile("a.exe", 1000).changes(&now), []);
         now.on_cable = true;
+        now.rates = crate::mouse::rates(true).to_vec();
         assert_eq!(profile("a.exe", 8000).changes(&now), []);
     }
 

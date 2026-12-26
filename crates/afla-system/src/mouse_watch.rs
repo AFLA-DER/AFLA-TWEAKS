@@ -132,7 +132,7 @@ impl Watch {
         let changes = profile.changes(&state);
         let applied = Applied {
             profile,
-            mouse: state.name.into(),
+            mouse: state.name.clone(),
             set: state.profile,
             changes,
         };

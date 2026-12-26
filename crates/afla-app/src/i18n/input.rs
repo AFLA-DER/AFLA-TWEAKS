@@ -373,13 +373,17 @@ pub const OTHER_MOUSE: Both = [
 pub const ON_CABLE: Both = ["Collegato con il cavo", "Connected by cable"];
 pub const ON_RECEIVER: Both = ["Collegato con il ricevitore", "Connected by receiver"];
 pub const UNTRIED: Both = [
-    "Nessuno ha ancora provato questo modello con l'app: usa gli stessi comandi di uno provato. Dopo ogni modifica l'app rilegge il valore e ti avvisa se il mouse non l'ha preso.",
-    "Nobody has tried this model with the app yet: it uses the same commands as one that was. After every change the app reads the value again and tells you if the mouse didn't take it.",
+    "Nessuno ha ancora provato questo modello con l'app: i comandi sono quelli pubblici della sua famiglia. Dopo ogni modifica l'app rilegge il valore e ti avvisa se il mouse non l'ha preso.",
+    "Nobody has tried this model with the app yet: the commands are the public ones of its family. After every change the app reads the value again and tells you if the mouse didn't take it.",
 ];
 /// "{name}": the game.
 pub const PLAYING: Both = [
     "Adesso il mouse usa il profilo di {name}. Quando lo chiudi tornano i valori di prima.",
     "The mouse is using the profile of {name} now. The values from before come back when you close it.",
+];
+pub const MOUSE_LOCKED: Both = [
+    "Questo mouse segue le impostazioni salvate dentro di sé dal programma del produttore, e l'app non le tocca. Per cambiarle qui, spegni in quel programma la memoria del mouse.",
+    "This mouse follows the settings its maker's program saved inside it, and the app leaves them alone. To change them here, turn off the mouse's own memory in that program.",
 ];
 pub const MOUSE_RESTORED: Both = ["Mouse com'era prima", "Mouse as it was before"];
 pub const MOUSE_SETTINGS: Both = ["Sensore e pulsanti", "Sensor and buttons"];

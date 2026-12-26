@@ -200,7 +200,7 @@ impl Dial {
 /// What a mouse says of itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
-    pub name: &'static str,
+    pub name: String,
     pub tried: bool,
     pub on_cable: bool,
     pub battery: Option<Battery>,
@@ -209,6 +209,14 @@ pub struct State {
     pub dials: BTreeMap<Dial, u16>,
     pub stages: Vec<[u16; 2]>,
     pub colors: Option<[Color; MOST_STAGES]>,
+    /// The polling rates to choose from.
+    pub rates: Vec<u16>,
+    /// The lowest and the highest DPI.
+    pub dpi: (u16, u16),
+    pub most_stages: usize,
+    /// It follows the settings its maker's program put inside it, and only
+    /// that program changes them.
+    pub locked: bool,
 }
 
 impl State {
@@ -221,7 +229,7 @@ impl State {
     /// The steps with another DPI for the one in use.
     pub fn with_dpi(&self, dpi: u16) -> Option<Vec<[u16; 2]>> {
         let mut stages = self.stages.clone();
-        *stages.get_mut(self.stage()?)? = [dpi.clamp(DPI.0, DPI.1); 2];
+        *stages.get_mut(self.stage()?)? = [dpi.clamp(self.dpi.0, self.dpi.1); 2];
         Some(stages)
     }
 }
@@ -605,7 +613,7 @@ mod tests {
     #[test]
     fn a_change_knows_what_was_there_and_whether_it_stayed() {
         let mut state = State {
-            name: "",
+            name: String::new(),
             tried: true,
             on_cable: false,
             battery: None,
@@ -613,6 +621,10 @@ mod tests {
             dials: [(Dial::Stage, 2), (Dial::Rate, 1000)].into(),
             stages: vec![[400, 400], [1600, 1600]],
             colors: None,
+            rates: rates(false).to_vec(),
+            dpi: DPI,
+            most_stages: MOST_STAGES,
+            locked: false,
         };
         let change = Change::Stages(state.with_dpi(800).unwrap());
         assert_eq!(change, Change::Stages(vec![[400, 400], [800, 800]]));

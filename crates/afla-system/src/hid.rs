@@ -1,14 +1,19 @@
 //! Speaking to the parts of a keyboard or a mouse that hold its settings.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use afla_core::input::Names;
-use afla_core::mouse::{Answer, Packet, REPLY};
+use afla_core::mouse::Answer;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::HumanInterfaceDevice::*;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE,
+    WAIT_OBJECT_0,
+};
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{GUID, PCWSTR};
 
 /// One part of a device: a mouse has several.
@@ -17,7 +22,16 @@ pub struct Part {
     pub vendor: u16,
     pub product: u16,
     pub usage: (u16, u16),
+    pub lengths: Lengths,
     path: Vec<u16>,
+}
+
+/// How long its packets are, the number of the report included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lengths {
+    pub input: u16,
+    pub output: u16,
+    pub feature: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,19 +118,7 @@ pub fn names() -> Names {
         else {
             continue;
         };
-        let mut text = [[0u16; 127]; 2];
-        let size = size_of_val(&text[0]) as u32;
-        // SAFETY: the buffers are as long as said.
-        let read = unsafe {
-            [
-                HidD_GetProductString(open.0, text[0].as_mut_ptr().cast(), size),
-                HidD_GetManufacturerString(open.0, text[1].as_mut_ptr().cast(), size),
-            ]
-        };
-        let [name, maker] = [0, 1].map(|at| {
-            let end = (text[at].iter().position(|unit| *unit == 0)).filter(|_| read[at]);
-            String::from_utf16_lossy(&text[at][..end.unwrap_or(0)])
-        });
+        let (name, maker) = open.names();
         names.add(&name, &maker, keyboard.is_some(), mouse.is_some());
     }
     names
@@ -145,12 +147,25 @@ fn part(path: Vec<u16>) -> Option<Part> {
             vendor: numbers.VendorID,
             product: numbers.ProductID,
             usage: (can.UsagePage, can.Usage),
+            lengths: Lengths {
+                input: can.InputReportByteLength,
+                output: can.OutputReportByteLength,
+                feature: can.FeatureReportByteLength,
+            },
             path,
         })
     }
 }
 
 pub(crate) fn open_path(path: &[u16], access: u32) -> windows::core::Result<Open> {
+    open_with(path, access, FILE_FLAGS_AND_ATTRIBUTES(0)).map(Open)
+}
+
+fn open_with(
+    path: &[u16],
+    access: u32,
+    flags: FILE_FLAGS_AND_ATTRIBUTES,
+) -> windows::core::Result<HANDLE> {
     // SAFETY: the path ends with a zero.
     unsafe {
         CreateFileW(
@@ -159,17 +174,21 @@ pub(crate) fn open_path(path: &[u16], access: u32) -> windows::core::Result<Open
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
             OPEN_EXISTING,
-            FILE_FLAGS_AND_ATTRIBUTES(0),
+            flags,
             None,
         )
     }
-    .map(Open)
 }
 
 impl Part {
     pub fn open(&self) -> Result<Open, Trouble> {
+        self.open_as(FILE_FLAGS_AND_ATTRIBUTES(0)).map(Open)
+    }
+
+    fn open_as(&self, flags: FILE_FLAGS_AND_ATTRIBUTES) -> Result<HANDLE, Trouble> {
         const SHARING: windows::core::HRESULT = windows::core::HRESULT(0x8007_0020_u32 as i32);
-        open_path(&self.path, (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0).map_err(|error| {
+        let access = (FILE_GENERIC_READ | FILE_GENERIC_WRITE).0;
+        open_with(&self.path, access, flags).map_err(|error| {
             if error.code() == ERROR_ACCESS_DENIED.to_hresult() || error.code() == SHARING {
                 Trouble::Busy
             } else {
@@ -177,29 +196,45 @@ impl Part {
             }
         })
     }
+
+    /// With no access asked: Windows lets settings through even for what it
+    /// keeps for itself, as the mouse's movements.
+    pub fn open_shared(&self) -> Result<Open, Trouble> {
+        Ok(open_path(&self.path, 0)?)
+    }
+
+    pub fn talk(&self) -> Result<Talk, Trouble> {
+        let open = Open(self.open_as(FILE_FLAG_OVERLAPPED)?);
+        // SAFETY: a new event of ours, closed with the rest.
+        let event = Open(unsafe { CreateEventW(None, true, false, None) }?);
+        Ok(Talk { open, event })
+    }
 }
 
 impl Open {
-    /// Sends a packet and waits for its own answer.
-    pub fn say(&self, packet: &Packet) -> Result<[u8; REPLY], Trouble> {
+    /// Sends a packet and waits for its own answer, which `answer` knows.
+    pub fn ask<const N: usize>(
+        &self,
+        report: &[u8; N],
+        answer: impl Fn(&[u8; N]) -> Answer,
+    ) -> Result<[u8; N], Trouble> {
         const TRIES: u32 = 12;
         const WAIT: Duration = Duration::from_millis(10);
-        let report = packet.report();
         let failed = || Trouble::from(windows::core::Error::from_thread());
         // SAFETY: whole buffers, with their size.
-        if !unsafe { HidD_SetFeature(self.0, report.as_ptr().cast(), REPLY as u32) } {
+        if !unsafe { HidD_SetFeature(self.0, report.as_ptr().cast(), N as u32) } {
             return Err(failed());
         }
         let mut last = Trouble::Failed("no answer".into());
         for _ in 0..TRIES {
             std::thread::sleep(WAIT);
-            let mut reply = [0u8; REPLY];
+            let mut reply = [0u8; N];
             // SAFETY: as above.
-            if !unsafe { HidD_GetFeature(self.0, reply.as_mut_ptr().cast(), REPLY as u32) } {
+            if !unsafe { HidD_GetFeature(self.0, reply.as_mut_ptr().cast(), N as u32) } {
                 last = failed();
                 continue;
             }
-            match packet.answer(&reply) {
+            match answer(&reply) {
                 Answer::Yes => return Ok(reply),
                 Answer::No => return Err(Trouble::Refused),
                 Answer::Asleep => last = Trouble::Asleep,
@@ -207,6 +242,99 @@ impl Open {
             }
         }
         Err(last)
+    }
+
+    /// The device's name and its maker's, as it says them.
+    pub fn names(&self) -> (String, String) {
+        let mut text = [[0u16; 127]; 2];
+        let size = size_of_val(&text[0]) as u32;
+        // SAFETY: the buffers are as long as said.
+        let read = unsafe {
+            [
+                HidD_GetProductString(self.0, text[0].as_mut_ptr().cast(), size),
+                HidD_GetManufacturerString(self.0, text[1].as_mut_ptr().cast(), size),
+            ]
+        };
+        let [name, maker] = [0, 1].map(|at| {
+            let end = (text[at].iter().position(|unit| *unit == 0)).filter(|_| read[at]);
+            let text = String::from_utf16_lossy(&text[at][..end.unwrap_or(0)]);
+            text.trim().to_string()
+        });
+        (name, maker)
+    }
+}
+
+/// A part that answers with a report like those of its movements, among
+/// others that aren't for us.
+pub struct Talk {
+    open: Open,
+    event: Open,
+}
+
+impl Talk {
+    /// Sends a message and gives every report to `heard` until it knows one.
+    pub fn ask<T>(
+        &self,
+        message: &[u8],
+        within: Duration,
+        heard: impl Fn(&[u8]) -> Option<T>,
+    ) -> Result<T, Trouble> {
+        const LONGEST: usize = 64;
+        let handle = self.open.0;
+        // SAFETY: `wait` comes back only when Windows is done with the buffer.
+        self.wait(within, |state| unsafe {
+            WriteFile(handle, Some(message), None, Some(state))
+        })?;
+        let until = Instant::now() + within;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Trouble::Asleep);
+            }
+            let mut reply = [0u8; LONGEST];
+            let buffer = &mut reply[..message.len()];
+            // SAFETY: as above.
+            let len = self.wait(left, |state| unsafe {
+                ReadFile(handle, Some(buffer), None, Some(state))
+            })?;
+            if let Some(known) = heard(&reply[..len]) {
+                return Ok(known);
+            }
+        }
+    }
+
+    fn wait(
+        &self,
+        within: Duration,
+        start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
+    ) -> Result<usize, Trouble> {
+        let mut state = OVERLAPPED {
+            hEvent: self.event.0,
+            ..Default::default()
+        };
+        if let Err(error) = start(&mut state)
+            && error.code() != ERROR_IO_PENDING.to_hresult()
+        {
+            return Err(error.into());
+        }
+        let mut len = 0;
+        // SAFETY: what is late is stopped, and in both cases Windows says when
+        // it no longer uses `state`.
+        let done = unsafe {
+            let late =
+                WaitForSingleObject(self.event.0, within.as_millis() as u32) != WAIT_OBJECT_0;
+            if late {
+                let _ = CancelIoEx(self.open.0, Some(&state));
+            }
+            GetOverlappedResult(self.open.0, &state, &mut len, true)
+        };
+        match done {
+            Ok(()) => Ok(len as usize),
+            Err(error) if error.code() == ERROR_OPERATION_ABORTED.to_hresult() => {
+                Err(Trouble::Asleep)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -233,13 +361,13 @@ mod tests {
             let open = part.open().unwrap();
             let say = |what: &str, packet: Packet| {
                 assert!(packet.is_read());
-                let mut heard = open.say(&packet);
+                let mut heard = open.ask(&packet.report(), |heard| packet.answer(heard));
                 for _ in 0..3 {
                     if heard != Err(Trouble::Asleep) {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(200));
-                    heard = open.say(&packet);
+                    heard = open.ask(&packet.report(), |heard| packet.answer(heard));
                 }
                 match &heard {
                     Ok(bytes) => println!("  {what}: {:02x?}", &bytes[..34]),

@@ -1,7 +1,7 @@
 //! The settings inside the mouse, for the mice the app can talk to, and its
 //! battery. Every change is read again from the mouse before it is shown.
 
-use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, rates};
+use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State};
 use afla_core::mouse_profiles::Applied;
 use afla_core::originals::Originals;
 use afla_system::hid::Trouble;
@@ -79,7 +79,7 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             && let Some(battery) = state.battery
             && let Some(folder) = settings_store::data_dir()
         {
-            mouse_watch::note_battery(&folder, state.name, battery);
+            mouse_watch::note_battery(&folder, &state.name, battery);
         }
         let applied = settings_store::mouse_applied();
         (heard, settings_store::mouse_charges(), applied)
@@ -345,7 +345,7 @@ pub fn render(
             cx,
         )
     });
-    let head = plain(state.name.into(), way[at].into())
+    let head = plain(state.name.clone(), way[at].into())
         .when(!state.tried, |card| {
             card.child(attention(text::UNTRIED[at], &p))
         })
@@ -355,6 +355,29 @@ pub fn render(
                 .map(|name| body_text(text::PLAYING[at].replace("{name}", name), &p)),
         )
         .children(back.map(|back| h_flex().child(back)));
+    if state.locked {
+        // Only what it is set to.
+        let told = [
+            state.stage().map(|stage| {
+                let dpi = state.stages[stage][0].to_string();
+                (IconName::Crosshair, text::DPI_TITLE[at], dpi)
+            }),
+            state.dials.get(&Dial::Rate).map(|rate| {
+                let rate = dial_value(Dial::Rate, *rate, at);
+                (icon(Dial::Rate), text::dial(Dial::Rate)[at], rate)
+            }),
+        ];
+        let told = told.into_iter().flatten().map(|(icon, name, value)| {
+            let value = badge(value, Tone::Neutral, &p).into_any_element();
+            setting_row(icon, name, "", value, &p)
+        });
+        return v_flex()
+            .gap_4()
+            .child(head.child(attention(text::MOUSE_LOCKED[at], &p)))
+            .child(card(&p).gap_5().children(told))
+            .children((state.battery).map(|_| battery(device, state, days, ui, at, cx)))
+            .into_any_element();
+    }
     let mut dials = card(&p)
         .gap_5()
         .child(section_title(text::MOUSE_SETTINGS[at]));
@@ -363,8 +386,8 @@ pub fn render(
             continue;
         }
         let row = match state.dials.get(&dial) {
-            Some(now) => dial_row(dial, *now, state.on_cable, ui, at, cx),
-            None if dial == Dial::Hyper => setting_row(
+            Some(now) => dial_row(dial, *now, &state.rates, ui, at, cx),
+            None if dial == Dial::Hyper && state.most_stages > 1 => setting_row(
                 icon(dial),
                 text::dial(dial)[at],
                 text::UNREADABLE[at],
@@ -393,7 +416,7 @@ fn typed_dpi(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let Ok(dpi) = field.read(cx).value().trim().parse::<u32>() else {
         return;
     };
-    let dpi = dpi.clamp(DPI.0.into(), DPI.1.into()) as u16;
+    let dpi = dpi.clamp(state.dpi.0.into(), state.dpi.1.into()) as u16;
     if let Some(stages) = state.with_dpi(dpi) {
         change(app, Change::Stages(stages), cx);
     }
@@ -433,8 +456,8 @@ fn dpi(
             )
         })
     };
-    let less = state.with_dpi(now.saturating_sub(DPI_STEP).max(DPI.0));
-    let more = state.with_dpi(now.saturating_add(DPI_STEP).min(DPI.1));
+    let less = state.with_dpi(now.saturating_sub(DPI_STEP).max(state.dpi.0));
+    let more = state.with_dpi(now.saturating_add(DPI_STEP).min(state.dpi.1));
     let number = h_flex()
         .flex_wrap()
         .gap_3()
@@ -453,7 +476,10 @@ fn dpi(
         .children(device.dpi.as_ref().map(|(field, _)| {
             text_field(text::DPI_EXACT[at], field, window, &p, cx).w(size_px(190.))
         }));
-    let presets = PRESETS.map(|dpi| (dpi, dpi.to_string().into())).to_vec();
+    let presets = (PRESETS.into_iter())
+        .filter(|dpi| (state.dpi.0..=state.dpi.1).contains(dpi))
+        .map(|dpi| (dpi, dpi.to_string().into()))
+        .collect();
     let this = cx.entity();
     let presets = segmented("mouse-presets", presets, now, ui, cx, move |dpi, cx| {
         this.update(cx, |this, cx| {
@@ -486,7 +512,7 @@ fn dpi(
             cx,
         )
     };
-    let add = (state.stages.len() < MOST_STAGES).then(|| {
+    let add = (state.stages.len() < state.most_stages).then(|| {
         let mut stages = state.stages.clone();
         stages.push([now, now]);
         with(
@@ -509,7 +535,7 @@ fn dpi(
             cx,
         )
     });
-    whole.child(number).child(h_flex().child(presets)).child(
+    let steps = (state.most_stages > 1).then(|| {
         v_flex()
             .gap_2()
             .child(
@@ -526,14 +552,18 @@ fn dpi(
                     .child(steps)
                     .children(add)
                     .children(remove),
-            ),
-    )
+            )
+    });
+    whole
+        .child(number)
+        .child(h_flex().child(presets))
+        .children(steps)
 }
 
 /// The values to choose from; empty for a switch.
-pub fn choices(dial: Dial, on_cable: bool) -> &'static [u16] {
+pub fn choices(dial: Dial, rates: &[u16]) -> &[u16] {
     match dial {
-        Dial::Rate => rates(on_cable),
+        Dial::Rate => rates,
         Dial::LiftOff => &[7, 10, 20],
         Dial::Debounce => &[0, 1, 2, 4, 8, 12, 15],
         Dial::Sleep => &[10, 30, 60, 120, 300, 600, NEVER],
@@ -544,13 +574,13 @@ pub fn choices(dial: Dial, on_cable: bool) -> &'static [u16] {
 fn dial_row(
     dial: Dial,
     now: u16,
-    on_cable: bool,
+    rates: &[u16],
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let values = choices(dial, on_cable);
+    let values = choices(dial, rates);
     let side = if values.is_empty() {
         let on = now != 0;
         switch(
@@ -759,7 +789,7 @@ fn battery(
 }
 
 /// Development builds only: a mouse that isn't there.
-pub fn made_up(state: &mut InputState, asleep: bool) {
+pub fn made_up(state: &mut InputState, asleep: bool, locked: bool) {
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .map_or(0, |now| now.as_secs());
@@ -778,7 +808,7 @@ pub fn made_up(state: &mut InputState, asleep: bool) {
             Err(Trouble::Asleep)
         } else {
             Ok(State {
-                name: "Attack Shark R5 Ultra",
+                name: "Attack Shark R5 Ultra".into(),
                 tried: true,
                 on_cable: false,
                 battery: Some(afla_core::mouse::Battery {
@@ -801,6 +831,10 @@ pub fn made_up(state: &mut InputState, asleep: bool) {
                 colors: Some([
                     COLORS[0], COLORS[3], COLORS[5], COLORS[7], COLORS[4], COLORS[2],
                 ]),
+                rates: afla_core::mouse::rates(false).to_vec(),
+                dpi: DPI,
+                most_stages: MOST_STAGES,
+                locked: false,
             })
         }),
         charges: Charges {
@@ -819,4 +853,10 @@ pub fn made_up(state: &mut InputState, asleep: bool) {
         coloring: Some(1),
         ..Default::default()
     };
+    if locked && let Some(Ok(mouse)) = &mut state.device.heard {
+        mouse.name = "G502 X LIGHTSPEED".into();
+        mouse.tried = false;
+        mouse.locked = true;
+        state.device.playing = None;
+    }
 }

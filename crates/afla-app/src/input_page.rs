@@ -446,15 +446,16 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                 state.last_key = Some(key);
             }
         }
-        "device" => device::made_up(state, false),
+        "device" => device::made_up(state, false, false),
         "ports" => ports::made_up(state),
-        "asleep" => device::made_up(state, true),
+        "asleep" => device::made_up(state, true, false),
+        "locked" => device::made_up(state, false, true),
         "games" => {
-            device::made_up(state, false);
+            device::made_up(state, false, false);
             games::made_up(state);
         }
         "mouse" => {
-            device::made_up(state, false);
+            device::made_up(state, false, false);
             state.hearing = Some(Hearing::Mouse);
             let mut hear = |ms, what| {
                 let at = Duration::from_millis(ms);
