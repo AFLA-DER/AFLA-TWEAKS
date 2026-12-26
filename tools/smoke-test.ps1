@@ -189,7 +189,7 @@ foreach ($tab in 0..5) {
 }
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
-foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait') {
+foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }
 }
 Add-Case 'advice, big text' $bigText @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = 'many'; AFLA_DEV_HOUR = '23' }

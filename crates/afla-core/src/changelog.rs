@@ -61,6 +61,10 @@ pub const RELEASES: &[Release] = &[
                 "The Epic Games Launcher's games among the installed programs.",
             ),
             text(
+                "Catalogo dei programmi rifatto: 48 consigliati, categorie nuove e il tag open source.",
+                "The programs catalog redone: 48 recommended, new categories and the open source tag.",
+            ),
+            text(
                 "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",
                 "The OpenDyslexic font, and Windows' color filters in the Display page.",
             ),

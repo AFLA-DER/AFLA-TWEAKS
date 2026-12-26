@@ -18,10 +18,11 @@ use std::time::{Duration, Instant};
 use afla_core::install_progress::{InstallEvent, SpeedMeter};
 use afla_core::settings::{Consent, InternetUse, Settings, UiMode, ViewLayout};
 use afla_core::winget::{
-    AppCategory, ChosenList, Components, InstallKind, InstallMode, InstalledFilter, InstalledIndex,
-    InstalledPackage, InstalledSort, Origin, Package, RECOMMENDED, Recommended, icon_file_name,
-    icons_to_remove, sort_installed,
+    AppCategory, ChosenList, Components, G_HELPER, InstallKind, InstallMode, InstalledFilter,
+    InstalledIndex, InstalledPackage, InstalledSort, Origin, Package, RECOMMENDED, Recommended,
+    icon_file_name, icons_to_remove, sort_installed,
 };
+use afla_system::advice;
 use afla_system::maker_apps::MakerApp;
 use afla_system::profile_inspector;
 use afla_system::winget::WingetError;
@@ -102,6 +103,8 @@ pub struct Programs {
     pub(crate) startup_icons: HashMap<String, Arc<Image>>,
     /// Ids (lowercase) of the installed programs, once WinGet answered.
     installed: Option<InstalledIndex>,
+    /// G-Helper is on this PC, also when it was not WinGet to put it there.
+    g_helper: bool,
     /// The installed programs WinGet knows, with their updates.
     installed_list: Vec<InstalledPackage>,
     /// Their icons, from the files on this PC (by lowercase id).
@@ -285,10 +288,11 @@ fn drop_old_chrome_icon() {
 fn ask_installed(cx: &mut Context<AflaApp>) {
     let task = cx
         .background_executor()
-        .spawn(async { afla_system::winget::installed() });
+        .spawn(async { (afla_system::winget::installed(), advice::g_helper()) });
     cx.spawn(async move |this, cx| {
-        let result = task.await;
+        let (result, g_helper) = task.await;
         let _ = this.update(cx, |this, cx| {
+            this.programs.g_helper = g_helper == Some(true);
             match result {
                 Ok(mut list) => {
                     if still_leaving(&mut list, &mut this.programs.removed) {
@@ -1296,6 +1300,21 @@ fn download_icon(job: &IconJob) -> Option<PathBuf> {
 fn toggle_selected(app: &mut AflaApp, id: &str, name: &str, cx: &mut Context<AflaApp>) {
     app.programs.selected.toggle(id, name);
     cx.notify();
+}
+
+/// Opens the catalog with this recommended app picked, ready to install.
+pub fn choose(app: &mut AflaApp, id: &'static str, cx: &mut Context<AflaApp>) {
+    settings_store::save_view(cx, |s| {
+        s.programs.startup_view = false;
+        s.programs.installed_view = false;
+    });
+    if let Some(found) = afla_core::winget::recommended(id) {
+        app.programs.selected.add(id, found.name);
+    }
+    app.go_to(
+        crate::search::Target::Page(crate::pages::Page::Programs),
+        cx,
+    );
 }
 
 // ---------------------------------------------------------------- Drawing
@@ -3124,7 +3143,8 @@ fn recommended_card(
     for category in AppCategory::ALL {
         let mut tiles = div().grid().grid_cols(TILE_COLUMNS).gap_3();
         for (index, recommended) in RECOMMENDED.iter().enumerate() {
-            if recommended.category == category {
+            let suits = recommended.id != G_HELPER || advice::asus_laptop();
+            if recommended.category == category && suits {
                 tiles = tiles.child(tile(app, index, recommended, ui, tr, s, cx));
             }
         }
@@ -3151,7 +3171,8 @@ fn tile(
 ) -> AnyElement {
     let p = ui.p;
     let id = recommended.id;
-    let installed = app.programs.is_installed(id, recommended.name);
+    let installed =
+        app.programs.is_installed(id, recommended.name) || id == G_HELPER && app.programs.g_helper;
     let busy = downloads::is_active(cx, id);
     let selected = app.programs.selected.contains(id);
     let key = format!("program-tile-{id}");
@@ -3171,10 +3192,20 @@ fn tile(
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(recommended.name),
+                            // The tag goes under a name that needs the room.
+                            h_flex()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(recommended.name),
+                                )
+                                .when(recommended.open_source, |name| {
+                                    name.child(badge("Open source", Tone::Neutral, &p))
+                                }),
                         )
                         .when(s.mode == UiMode::Pro, |name| {
                             name.child(
@@ -3183,7 +3214,14 @@ fn tile(
                                     .text_xs()
                                     .text_color(p.dim)
                                     .font_family(crate::widgets::MONO)
-                                    .child(id),
+                                    .child(if recommended.web {
+                                        recommended
+                                            .site
+                                            .trim_start_matches("https://")
+                                            .trim_end_matches('/')
+                                    } else {
+                                        id
+                                    }),
                             )
                         }),
                 )
@@ -3201,6 +3239,14 @@ fn tile(
                         IconName::Download,
                         p.accent,
                         tr.programs_in_progress,
+                        cx,
+                    )
+                } else if recommended.web {
+                    tile_state(
+                        id,
+                        IconName::ExternalLink,
+                        p.muted,
+                        tr.programs_from_site,
                         cx,
                     )
                 } else {
@@ -3221,6 +3267,11 @@ fn tile(
             .bg(p.surface)
             .border_color(p.border)
             .into_any_element();
+    }
+    if recommended.web {
+        let site = recommended.site;
+        let content = content.on_click(move |_: &ClickEvent, _, cx| cx.open_url(site));
+        return choice_card(key, false, content, ui, cx);
     }
     let name = recommended.name;
     let content = content.on_click(

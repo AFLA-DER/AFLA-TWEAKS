@@ -55,6 +55,7 @@ pub fn topic(topic: Topic) -> Both {
         Topic::OldDriver => ["driver della scheda video", "graphics driver"],
         Topic::Tweaks => ["tweak", "tweaks"],
         Topic::Failures => ["blocchi degli ultimi giorni", "failures of the last days"],
+        Topic::GHelper => ["modello del PC", "model of the PC"],
     }
 }
 
@@ -260,6 +261,16 @@ pub fn advice(advice: &Advice, at: usize) -> (String, &'static str) {
                 "Sudden shutdowns or error screens. See when it happened.",
             ],
         ),
+        Advice::GHelper => (
+            [
+                "Sul tuo portatile ASUS puoi usare G-Helper",
+                "You can use G-Helper on your ASUS laptop",
+            ],
+            [
+                "Regola ventole, prestazioni e batteria al posto di Armoury Crate: meglio non usarli insieme. Una volta installato si apre con Win+R, scrivendo ghelper.",
+                "It sets fans, performance and battery in place of Armoury Crate: better not to use both. Once installed, it opens with Win+R, typing ghelper.",
+            ],
+        ),
     };
     let (mut name, mut size, mut degrees) = (String::new(), 0, 0.);
     let (mut count, mut version) = (0, "");
@@ -290,7 +301,8 @@ pub fn advice(advice: &Advice, at: usize) -> (String, &'static str) {
         Advice::PowerSaving
         | Advice::OneModule
         | Advice::SlowCable { .. }
-        | Advice::MechanicalWindows => {}
+        | Advice::MechanicalWindows
+        | Advice::GHelper => {}
     }
     let title = title[at]
         .replace("{size}", &bytes(size))

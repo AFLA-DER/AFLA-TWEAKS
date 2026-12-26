@@ -25,6 +25,55 @@ pub fn memory_app() -> Option<Option<(String, u64)>> {
     Some(afla_core::advice::memory_app(memory, &processes))
 }
 
+/// Whether this is an ASUS laptop, which G-Helper is made for.
+pub fn asus_laptop() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| crate::drivers::laptop() && asus())
+}
+
+fn asus() -> bool {
+    #[cfg(windows)]
+    let maker =
+        crate::installed::machine_text(r"HARDWARE\DESCRIPTION\System\BIOS", "SystemManufacturer");
+    #[cfg(not(windows))]
+    let maker: Option<String> = None;
+    maker.is_some_and(|maker| maker.to_uppercase().starts_with("ASUS"))
+}
+
+/// Whether G-Helper is on this ASUS laptop, none on the other PCs. It has no
+/// installer: it is there when WinGet put it, or when it is open.
+pub fn g_helper() -> Option<bool> {
+    if !asus_laptop() {
+        return None;
+    }
+    let by_winget = [
+        ("LOCALAPPDATA", r"Microsoft\WinGet\Packages"),
+        ("ProgramFiles", r"WinGet\Packages"),
+    ]
+    .into_iter()
+    .filter_map(|(root, folder)| {
+        std::fs::read_dir(std::path::Path::new(&std::env::var_os(root)?).join(folder)).ok()
+    })
+    .flatten()
+    .flatten()
+    .any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        name.starts_with(afla_core::winget::G_HELPER)
+    });
+    Some(by_winget || open_now("GHelper.exe"))
+}
+
+fn open_now(exe: &str) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return false;
+    };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    system
+        .processes()
+        .values()
+        .any(|process| process.name().eq_ignore_ascii_case(exe))
+}
+
 #[cfg(windows)]
 mod imp {
     use afla_core::advice::DriveHealth;
@@ -111,6 +160,7 @@ mod tests {
         lap("cable", format!("{:?}", super::slow_cable()));
         lap("card", format!("{:?}", super::card_degrees()));
         lap("memory", format!("{:?}", super::memory_app()));
+        lap("G-Helper", format!("{:?}", super::g_helper()));
         let count = crate::startup::list()
             .iter()
             .filter(|one| one.enabled)

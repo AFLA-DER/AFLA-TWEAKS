@@ -1335,6 +1335,7 @@ const ICONS: &[IconName] = &[
     IconName::Info,
     IconName::Keyboard,
     IconName::Languages,
+    IconName::Laptop,
     IconName::Layers,
     IconName::LayoutGrid,
     IconName::LifeBuoy,

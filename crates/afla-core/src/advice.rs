@@ -44,6 +44,7 @@ pub enum Topic {
     OldDriver,
     Tweaks,
     Failures,
+    GHelper,
 }
 
 /// One reading.
@@ -108,6 +109,9 @@ pub struct Facts {
     /// Tweaks the app turned on and Windows turned off.
     pub undone: Seen<usize>,
     pub failures: Seen<Option<Failures>>,
+    /// On an ASUS laptop, whether G-Helper is there; none on the others. A
+    /// suggestion and not a check: what can't be read is not said.
+    pub g_helper: Option<bool>,
 }
 
 /// Repeated failures of the last days: of one program, or of Windows.
@@ -135,6 +139,7 @@ pub enum Advice {
     OldDriver { card: String, version: String },
     Tweaks { count: usize },
     Failures(Failures),
+    GHelper,
 }
 
 impl Advice {
@@ -156,6 +161,7 @@ impl Advice {
             Self::OldDriver { .. } => Topic::OldDriver,
             Self::Tweaks { .. } => Topic::Tweaks,
             Self::Failures(_) => Topic::Failures,
+            Self::GHelper => Topic::GHelper,
         }
     }
 
@@ -179,6 +185,7 @@ impl Advice {
             Topic::OldDriver => "driver",
             Topic::Tweaks => "tweaks",
             Topic::Failures => "failures",
+            Topic::GHelper => "g-helper",
         };
         let about = match self {
             Self::Disk { name } | Self::MemoryApp { name, .. } | Self::SlowCable { name } => name,
@@ -314,6 +321,9 @@ pub fn review(facts: &Facts, ignored: &BTreeSet<String>) -> Review {
     if let Some(Some(failures)) = value(&facts.failures, Topic::Failures, &mut out) {
         all.push(Advice::Failures(failures.clone()));
     }
+    if facts.g_helper == Some(false) {
+        all.push(Advice::GHelper);
+    }
 
     all.sort_by_key(Advice::topic);
     let found = all.len();
@@ -444,6 +454,7 @@ mod tests {
             old_driver: Seen::Is(None),
             undone: Seen::Is(0),
             failures: Seen::Is(None),
+            g_helper: Some(true),
         }
     }
 
@@ -542,11 +553,21 @@ mod tests {
                 program: None,
                 count: 2,
             })),
+            g_helper: Some(false),
         };
         let found = topics(&facts);
-        assert_eq!(found.len(), 16);
+        assert_eq!(found.len(), 17);
         assert!(found.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(found[0], Topic::Disks);
+    }
+
+    #[test]
+    fn g_helper_is_suggested_only_where_it_works_and_is_missing() {
+        let with = |g_helper| Facts { g_helper, ..calm() };
+        assert_eq!(topics(&with(Some(false))), [Topic::GHelper]);
+        assert!(topics(&with(Some(true))).is_empty());
+        let other = review(&with(None), &BTreeSet::new());
+        assert!(other.all_well());
     }
 
     #[test]

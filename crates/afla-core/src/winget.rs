@@ -394,11 +394,11 @@ pub enum AppCategory {
     Browsers,
     Communication,
     Gaming,
-    Media,
-    Utilities,
-    Security,
+    Video,
+    Audio,
     Development,
-    Hardware,
+    Ai,
+    Utilities,
 }
 
 impl AppCategory {
@@ -406,11 +406,11 @@ impl AppCategory {
         AppCategory::Browsers,
         AppCategory::Communication,
         AppCategory::Gaming,
-        AppCategory::Media,
-        AppCategory::Utilities,
-        AppCategory::Security,
+        AppCategory::Video,
+        AppCategory::Audio,
         AppCategory::Development,
-        AppCategory::Hardware,
+        AppCategory::Ai,
+        AppCategory::Utilities,
     ];
 
     /// Place in `ALL` (and in the translated names).
@@ -428,6 +428,13 @@ pub struct Recommended {
     pub category: AppCategory,
     /// The maker's website, for the app's icon when the user turns icons on.
     pub site: &'static str,
+    /// The program WinGet installs is under an open source license, the very
+    /// build and not only the code it comes from. 7-Zip and NanaZip count:
+    /// only their RAR reader has a limit (no making of RAR archives with it).
+    pub open_source: bool,
+    /// WinGet doesn't have it: `site` is where it is downloaded, and the id is
+    /// only for the app.
+    pub web: bool,
 }
 
 const fn app(
@@ -441,24 +448,67 @@ const fn app(
         name,
         category,
         site,
+        open_source: false,
+        web: false,
+    }
+}
+
+const fn open(
+    id: &'static str,
+    name: &'static str,
+    category: AppCategory,
+    site: &'static str,
+) -> Recommended {
+    Recommended {
+        open_source: true,
+        ..app(id, name, category, site)
+    }
+}
+
+/// Both of those there are, are open source.
+const fn web(
+    id: &'static str,
+    name: &'static str,
+    category: AppCategory,
+    site: &'static str,
+) -> Recommended {
+    Recommended {
+        web: true,
+        ..open(id, name, category, site)
     }
 }
 
 /// How many apps the page recommends (their descriptions in the app's
 /// translations follow this order).
-pub const RECOMMENDED_COUNT: usize = 30;
+pub const RECOMMENDED_COUNT: usize = 49;
+
+/// Only for ASUS laptops: shown and suggested only there.
+pub const G_HELPER: &str = "seerge.g-helper";
 
 /// Well-known, free (or free to start) apps. Every id was checked on
-/// 27/11/2026 with `winget show --id <id> -e -s winget`.
+/// 26/12/2026 with `winget show --id <id> -e`, each maker's license too.
 pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
     use AppCategory::*;
     [
+        open(
+            "Zen-Team.Zen-Browser",
+            "Zen Browser",
+            Browsers,
+            "https://zen-browser.app/",
+        ),
         app(
+            "Vivaldi.Vivaldi",
+            "Vivaldi",
+            Browsers,
+            "https://vivaldi.com/",
+        ),
+        open(
             "Mozilla.Firefox",
             "Firefox",
             Browsers,
             "https://www.firefox.com/",
         ),
+        open("Brave.Brave", "Brave", Browsers, "https://brave.com/"),
         app(
             "Google.Chrome",
             "Google Chrome",
@@ -466,18 +516,29 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             // google.com would give Google's own icon.
             "https://developer.chrome.com/",
         ),
-        app("Brave.Brave", "Brave", Browsers, "https://brave.com/"),
         app(
             "Discord.Discord",
             "Discord",
             Communication,
             "https://discord.com/",
         ),
-        app(
+        open(
             "Telegram.TelegramDesktop",
             "Telegram",
             Communication,
             "https://telegram.org/",
+        ),
+        app(
+            "TeamSpeakSystems.TeamSpeakClient.Beta.6",
+            "TeamSpeak 6",
+            Communication,
+            "https://www.teamspeak.com/",
+        ),
+        app(
+            "SlackTechnologies.Slack",
+            "Slack",
+            Communication,
+            "https://slack.com/",
         ),
         app("Zoom.Zoom", "Zoom", Communication, "https://zoom.us/"),
         app(
@@ -494,55 +555,126 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
         ),
         app("GOG.Galaxy", "GOG Galaxy", Gaming, "https://www.gog.com/"),
         app(
+            "ElectronicArts.EADesktop",
+            "EA app",
+            Gaming,
+            "https://www.ea.com/",
+        ),
+        open(
             "VideoLAN.VLC",
             "VLC media player",
-            Media,
+            Video,
             "https://www.videolan.org/",
         ),
         app(
+            "Daum.PotPlayer",
+            "PotPlayer",
+            Video,
+            "https://potplayer.tv/",
+        ),
+        // The builds mpv.io points to, with an installer: mpv's own package has
+        // none, so nothing in Start.
+        open("shinchiro.mpv", "mpv", Video, "https://mpv.io/"),
+        web(
+            "Concat.Concat",
+            "Concat",
+            Video,
+            "https://concat.standalones.org/",
+        ),
+        open("SonoraHQ.Sonora", "Sonora", Audio, "https://sonorahq.org/"),
+        app(
             "Spotify.Spotify",
             "Spotify",
-            Media,
+            Audio,
             "https://www.spotify.com/",
         ),
         app(
-            "OBSProject.OBSStudio",
-            "OBS Studio",
-            Media,
-            "https://obsproject.com/",
+            "9PFHDD62MXS1",
+            "Apple Music",
+            Audio,
+            "https://music.apple.com/",
         ),
         app(
-            "Audacity.Audacity",
-            "Audacity",
-            Media,
-            "https://www.audacityteam.org/",
+            "Amazon.Music",
+            "Amazon Music",
+            Audio,
+            "https://music.amazon.com/",
         ),
-        // Google has no icon for www.gimp.org.
-        app("GIMP.GIMP.3", "GIMP", Media, "https://developer.gimp.org/"),
+        open("ZedIndustries.Zed", "Zed", Development, "https://zed.dev/"),
         app(
-            "BlenderFoundation.Blender",
-            "Blender",
-            Media,
-            "https://www.blender.org/",
-        ),
-        app("7zip.7zip", "7-Zip", Utilities, "https://7-zip.org/"),
-        app(
-            "Notepad++.Notepad++",
-            "Notepad++",
+            "Microsoft.VisualStudioCode",
+            "Visual Studio Code",
             Development,
-            "https://notepad-plus-plus.org/",
+            "https://code.visualstudio.com/",
         ),
+        open(
+            "Anomaly.OpenCode.Desktop",
+            "OpenCode",
+            Development,
+            "https://opencode.ai/",
+        ),
+        open("Git.Git", "Git", Development, "https://git-scm.com/"),
         app(
+            "Docker.DockerDesktop",
+            "Docker Desktop",
+            Development,
+            "https://www.docker.com/",
+        ),
+        open(
+            "Microsoft.PowerShell",
+            "PowerShell 7",
+            Development,
+            "https://learn.microsoft.com/powershell/",
+        ),
+        app("Anthropic.Claude", "Claude", Ai, "https://claude.ai/"),
+        app("OpenAI.ChatGPT", "ChatGPT", Ai, "https://chatgpt.com/"),
+        app("Anysphere.Cursor", "Cursor", Ai, "https://cursor.com/"),
+        app(
+            "GitHub.CopilotApp",
+            "GitHub Copilot",
+            Ai,
+            "https://github.com/",
+        ),
+        open("Ollama.Ollama", "Ollama", Ai, "https://ollama.com/"),
+        open("UnslothAI.Unsloth", "Unsloth", Ai, "https://unsloth.ai/"),
+        app("Obsidian.Obsidian", "Obsidian", Ai, "https://obsidian.md/"),
+        app(
+            "Notion.Notion",
+            "Notion",
+            Utilities,
+            "https://www.notion.com/",
+        ),
+        // WinGet has the build with code under Bitwarden's own license.
+        app(
+            "Bitwarden.Bitwarden",
+            "Bitwarden",
+            Utilities,
+            "https://bitwarden.com/",
+        ),
+        open(
+            "Proton.ProtonVPN",
+            "Proton VPN",
+            Utilities,
+            "https://protonvpn.com/",
+        ),
+        open(
+            "M2Team.NanaZip",
+            "NanaZip",
+            Utilities,
+            "https://github.com/M2Team",
+        ),
+        open("7zip.7zip", "7-Zip", Utilities, "https://7-zip.org/"),
+        app(
+            "RARLab.WinRAR",
+            "WinRAR",
+            Utilities,
+            "https://www.win-rar.com/",
+        ),
+        open(
             "Microsoft.PowerToys",
             "PowerToys",
             Utilities,
             "https://learn.microsoft.com/windows/powertoys/",
-        ),
-        app(
-            "ShareX.ShareX",
-            "ShareX",
-            Utilities,
-            "https://getsharex.com/",
         ),
         app(
             "voidtools.Everything",
@@ -550,56 +682,32 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             Utilities,
             "https://www.voidtools.com/",
         ),
-        app(
-            "TheDocumentFoundation.LibreOffice",
-            "LibreOffice",
-            Utilities,
-            "https://www.libreoffice.org/",
-        ),
-        app(
+        open(
             "qBittorrent.qBittorrent",
             "qBittorrent",
             Utilities,
             "https://www.qbittorrent.org/",
         ),
+        app("9N7JSXC1SJK6", "Blip", Utilities, "https://blip.net/"),
         app(
-            "Bitwarden.Bitwarden",
-            "Bitwarden",
-            Security,
-            "https://bitwarden.com/",
+            "OPAutoClicker.OPAutoClicker",
+            "OP Auto Clicker",
+            Utilities,
+            "https://www.opautoclicker.com/",
         ),
         app(
-            "Malwarebytes.Malwarebytes",
-            "Malwarebytes",
-            Security,
-            "https://www.malwarebytes.com/",
+            "9PFXXSHC64H3",
+            "Raycast",
+            Utilities,
+            "https://www.raycast.com/",
         ),
-        app(
-            "Microsoft.VisualStudioCode",
-            "Visual Studio Code",
-            Development,
-            "https://code.visualstudio.com/",
+        web(
+            "ArtCraft.Launcher",
+            "ArtCraft Launcher",
+            Utilities,
+            "https://getartcraft.com/apps",
         ),
-        app("Git.Git", "Git", Development, "https://git-scm.com/"),
-        app(
-            "REALiX.HWiNFO",
-            "HWiNFO",
-            Hardware,
-            "https://www.hwinfo.com/",
-        ),
-        app("CPUID.CPU-Z", "CPU-Z", Hardware, "https://www.cpuid.com/"),
-        app(
-            "Guru3D.Afterburner",
-            "MSI Afterburner",
-            Hardware,
-            "https://www.msi.com/Landing/afterburner/",
-        ),
-        app(
-            "CrystalDewWorld.CrystalDiskInfo",
-            "CrystalDiskInfo",
-            Hardware,
-            "https://crystalmark.info/",
-        ),
+        open(G_HELPER, "G-Helper", Utilities, "https://g-helper.com/"),
     ]
 };
 

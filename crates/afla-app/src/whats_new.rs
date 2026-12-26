@@ -117,6 +117,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::Package,
+                1,
+                t("Nuovo catalogo dei programmi", "A new programs catalog"),
+                t(
+                    "I consigliati passano da 30 a 48, con le categorie Video, Audio e AI: tra gli altri Claude, ChatGPT, Ollama, Zed, Docker Desktop e Apple Music. Un tag segna quelli open source. Sui portatili ASUS c'è anche G-Helper, che la Home suggerisce. Quelli tolti si trovano ancora con la ricerca.",
+                    "The recommended programs go from 30 to 48, with the Video, Audio and AI categories: among them Claude, ChatGPT, Ollama, Zed, Docker Desktop and Apple Music. A tag marks the open source ones. ASUS laptops also get G-Helper, which the Home suggests. The ones removed can still be found with the search.",
+                ),
+            ),
+            new(
                 IconName::Eye,
                 1,
                 t("Filtri colore di Windows", "Windows color filters"),

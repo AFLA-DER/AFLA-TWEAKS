@@ -11,6 +11,7 @@ use afla_core::advice::{
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakFilter;
+use afla_core::winget::G_HELPER;
 use afla_system::{advice as system, display, drivers, events, memory, session, startup};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -62,6 +63,7 @@ struct Quick {
     slow_cable: Seen<Option<String>>,
     restart: Seen<(bool, u64)>,
     old_driver: Seen<Option<(String, String)>>,
+    g_helper: Option<bool>,
 }
 
 fn quick() -> Quick {
@@ -92,6 +94,7 @@ fn quick() -> Quick {
         slow_cable: Seen::Is(system::slow_cable()),
         restart: Seen::read(system::restart_waiting().zip(days)),
         old_driver: crate::drivers_page::old_driver((now_unix() / DAY) as i64),
+        g_helper: system::g_helper(),
     }
 }
 
@@ -116,6 +119,7 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             facts.slow_cable = quick.slow_cable;
             facts.restart = quick.restart;
             facts.old_driver = quick.old_driver;
+            facts.g_helper = quick.g_helper;
             cx.notify();
         });
     })
@@ -203,7 +207,7 @@ fn watch_heat(cx: &mut Context<AflaApp>) {
 }
 
 /// Development builds only, a made-up PC: AFLA_DEV_ADVICE=many, well, unread,
-/// ignored or wait.
+/// ignored, wait or asus.
 fn made_up(kind: &str) -> (Facts, BTreeSet<String>) {
     let screen = |hz| Screen {
         name: "LG ULTRAGEAR".into(),
@@ -236,6 +240,7 @@ fn made_up(kind: &str) -> (Facts, BTreeSet<String>) {
         old_driver: Seen::NotChecked,
         undone: Seen::Is(0),
         failures: Seen::Is(None),
+        g_helper: None,
     };
     let facts = match kind {
         "well" => well,
@@ -243,6 +248,10 @@ fn made_up(kind: &str) -> (Facts, BTreeSet<String>) {
         "unread" => Facts {
             health: Seen::Unread,
             hot_card: Seen::Unread,
+            ..well
+        },
+        "asus" => Facts {
+            g_helper: Some(false),
             ..well
         },
         "ignored" => Facts {
@@ -302,12 +311,15 @@ enum Goes {
     Page(Page),
     Startup,
     WindowsUpdate,
+    /// The catalog, with this program already picked.
+    Program(&'static str),
 }
 
 fn goes(topic: Topic) -> Goes {
     Goes::Page(match topic {
         Topic::Startup => return Goes::Startup,
         Topic::Restart => return Goes::WindowsUpdate,
+        Topic::GHelper => return Goes::Program(G_HELPER),
         Topic::Disks | Topic::MechanicalWindows => Page::Storage,
         Topic::Refresh | Topic::Motherboard => Page::Hardware,
         Topic::PowerSaving => Page::Power,
@@ -334,6 +346,7 @@ fn icon(topic: Topic) -> IconName {
         Topic::OldDriver => IconName::Gpu,
         Topic::Tweaks => IconName::Settings2,
         Topic::Failures => IconName::TriangleAlert,
+        Topic::GHelper => IconName::Laptop,
     }
 }
 
@@ -448,6 +461,7 @@ fn row(
         Goes::Page(page) => page.info(s.language, s.mode).title,
         Goes::Startup => text::STARTUP[at],
         Goes::WindowsUpdate => "Windows Update",
+        Goes::Program(_) => Page::Programs.info(s.language, s.mode).title,
     };
     // A failing disk is the one thing that can't wait.
     let urgent = topic == Topic::Disks;
@@ -494,6 +508,7 @@ fn row(
                         Goes::Page(page) => this.go_to(Target::Page(page), cx),
                         Goes::Startup => this.go_to(Target::StartupList, cx),
                         Goes::WindowsUpdate => cx.open_url("ms-settings:windowsupdate"),
+                        Goes::Program(id) => crate::programs_page::choose(this, id, cx),
                     }),
                     ui,
                     cx,
