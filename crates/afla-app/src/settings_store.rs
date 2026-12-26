@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 22] = [
+    const FILES: [&str; 23] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -189,6 +189,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "ignored-advice.json",
         "latest-drivers.json",
         "service-plan.json",
+        "disk-tests.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -235,6 +236,7 @@ pub fn init(cx: &mut App) {
         .unwrap_or_default();
     cx.set_global(AppTweaks(journal));
     cx.set_global(WindowsAnimations(afla_system::desktop::animations_enabled()));
+    sweep_disk_test();
     crate::theme::apply(&settings, cx);
 }
 
@@ -894,6 +896,37 @@ pub fn save_service_plan(saved: &afla_core::service_plan::Saved) {
         && let Err(error) = write(&path, &text)
     {
         eprintln!("Could not save the service plan: {error}");
+    }
+}
+
+fn disk_tests_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("disk-tests.json"))
+}
+
+/// The results of the Disk test page.
+pub fn disk_tests() -> afla_core::disk_test::Saved {
+    read(disk_tests_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_disk_tests(saved: &afla_core::disk_test::Saved) {
+    if let Some((path, text)) = disk_tests_path().zip(serde_json::to_string(saved).ok())
+        && let Err(error) = write(&path, &text)
+    {
+        eprintln!("Could not save the disk tests: {error}");
+    }
+}
+
+/// Deletes the test file a power cut left on a drive.
+fn sweep_disk_test() {
+    let mut saved = disk_tests();
+    if saved
+        .pending
+        .take_if(|path| afla_system::disk_test::sweep(path))
+        .is_some()
+    {
+        save_disk_tests(&saved);
     }
 }
 

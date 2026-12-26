@@ -16,6 +16,7 @@ pub mod core_temps;
 mod counters;
 pub mod desktop;
 pub mod devices;
+pub mod disk_test;
 pub mod display;
 pub mod dns;
 pub mod driver_copy;

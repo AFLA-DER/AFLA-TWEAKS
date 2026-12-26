@@ -416,6 +416,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Programs => {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla debloat preinstallate preinstalled bloatware rimuovi remove uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
         }
+        Page::DiskTest => {
+            "test dischi disco disk drive benchmark velocita speed lettura read scrittura write sequenziale sequential casuale random ssd nvme hdd chiavetta usb stick lento slow"
+        }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker"
         }

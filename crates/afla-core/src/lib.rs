@@ -8,6 +8,7 @@ pub mod backup;
 pub mod changelog;
 pub mod cleanup;
 pub mod core_temps;
+pub mod disk_test;
 pub mod driver_choices;
 pub mod drivers;
 pub mod easing;

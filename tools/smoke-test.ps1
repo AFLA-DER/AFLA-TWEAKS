@@ -95,7 +95,7 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
     $cases.Add([pscustomobject]@{ Name = $name; Data = $data; Vars = $vars })
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
-    'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'linux', 'downloads',
+    'storage', 'disk-test', 'optimize', 'power', 'personalize', 'network', 'programs', 'linux', 'downloads',
     'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
@@ -199,6 +199,11 @@ foreach ($state in 'firmware', 'install', 'enabling', 'restart', 'services', 'hy
     Add-Case "linux, $state" $pro @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = $state }
 }
 Add-Case 'linux, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'services' }
+# Disk test (0.5.0) with made-up numbers: nothing is written on the drive.
+foreach ($state in 'results', 'running') {
+    Add-Case "disk test, $state" $pro @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = $state }
+}
+Add-Case 'disk test, big text' $bigText @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = 'results' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
 foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }

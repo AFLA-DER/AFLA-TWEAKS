@@ -751,6 +751,8 @@ pub struct Settings {
     pub diagnostics: crate::events::DiagnosticsView,
     /// How the Disk space page was left (since 0.3.0).
     pub storage: crate::storage::StorageView,
+    /// Drive, file and repetitions of the Disk test page (since 0.5.0).
+    pub disk_test: crate::disk_test::DiskTestView,
     /// How the Live monitor page was left (since 0.3.0).
     pub monitor: crate::monitor::MonitorView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
@@ -822,6 +824,7 @@ impl Default for Settings {
             power: Default::default(),
             diagnostics: Default::default(),
             storage: Default::default(),
+            disk_test: Default::default(),
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
@@ -853,6 +856,7 @@ impl Settings {
         }
         self.backups = self.backups.sanitized();
         self.monitor = self.monitor.sanitized();
+        self.disk_test = self.disk_test.sanitized();
         // Ctrl+B was the floating menu's default until 26/11/2026; now it is Ctrl+S.
         if self.shortcuts_version < 1 {
             if self.menu_shortcut == Shortcut::parse("ctrl-b").expect("valid") {
@@ -1053,6 +1057,11 @@ mod tests {
                 cores: true,
                 bits: true,
                 seconds: 300,
+            },
+            disk_test: crate::disk_test::DiskTestView {
+                drive: Some('D'),
+                size_mib: 256,
+                repeats: 5,
             },
             storage: crate::storage::StorageView {
                 sort: crate::storage::StorageSort::Name,

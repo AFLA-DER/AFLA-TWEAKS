@@ -19,6 +19,7 @@ pub enum Page {
     Downloads,
     Cleaner,
     Storage,
+    DiskTest,
     /// The monitors: their refresh rate and resolution.
     Hardware,
     Drivers,
@@ -54,7 +55,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 22] = [
+    pub const ALL: [Page; 23] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -68,6 +69,7 @@ impl Page {
         Page::Downloads,
         Page::Cleaner,
         Page::Storage,
+        Page::DiskTest,
         Page::Hardware,
         Page::Drivers,
         Page::Network,
@@ -88,6 +90,7 @@ impl Page {
             Page::Tasks => "tasks",
             Page::Cleaner => "cleaner",
             Page::Storage => "storage",
+            Page::DiskTest => "disk-test",
             Page::Optimize => "optimize",
             Page::Power => "power",
             Page::Personalize => "personalize",
@@ -113,7 +116,7 @@ impl Page {
                 Section::Windows
             }
             Page::Programs | Page::Linux | Page::Downloads => Section::Programs,
-            Page::Cleaner | Page::Storage => Section::Disk,
+            Page::Cleaner | Page::Storage | Page::DiskTest => Section::Disk,
             Page::Hardware | Page::Drivers | Page::Network => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
             Page::Backup | Page::Logs | Page::Roadmap | Page::Settings => Section::App,
@@ -129,6 +132,7 @@ impl Page {
             Page::Tasks => IconName::CalendarClock,
             Page::Cleaner => IconName::BrushCleaning,
             Page::Storage => IconName::HardDrive,
+            Page::DiskTest => IconName::Timer,
             Page::Optimize => IconName::Zap,
             Page::Power => IconName::BatteryCharging,
             Page::Personalize => IconName::Palette,
@@ -224,6 +228,10 @@ impl Page {
             Page::Storage => (
                 ("Spazio su disco", "Cosa occupa spazio, e i tuoi file"),
                 ("Disk space", "See what takes up space"),
+            ),
+            Page::DiskTest => (
+                ("Test dei dischi", "Velocità di lettura e scrittura"),
+                ("Disk test", "How fast a drive reads and writes"),
             ),
             Page::Hardware => (
                 ("Schermo", "Risoluzione, orientamento e colori"),

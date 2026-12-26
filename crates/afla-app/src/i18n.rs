@@ -10,6 +10,7 @@ use crate::settings_store::settings;
 pub mod advice;
 pub mod details;
 pub mod diagnostics;
+pub mod disk_test;
 pub mod downloads;
 pub mod driver_parts;
 pub mod graphics;

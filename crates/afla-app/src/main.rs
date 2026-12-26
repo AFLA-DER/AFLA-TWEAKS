@@ -11,6 +11,7 @@ mod core_temps;
 mod desktop_link;
 mod details;
 mod diagnostics_page;
+mod disk_test_page;
 mod downloads;
 mod downloads_page;
 mod driver_window;
