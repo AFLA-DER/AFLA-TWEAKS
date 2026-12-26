@@ -135,6 +135,33 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::SquareTerminal,
+                3,
+                t("Linux dentro Windows", "Linux inside Windows"),
+                t(
+                    "In Pro, la pagina Linux dice se Windows è pronto, mostra le distribuzioni disponibili e le installa con i comandi di Microsoft. Apri quelle che hai con un clic e le togli solo dopo aver scritto il loro nome.",
+                    "In Pro, the Linux page says whether Windows is ready, shows the distributions available and installs them with Microsoft's commands. You open the ones you have with a click and remove them only after typing their name.",
+                ),
+            ),
+            new(
+                IconName::Timer,
+                0,
+                t("Test dei dischi", "Disk test"),
+                t(
+                    "Misuri lettura e scrittura di un disco, con file grandi e piccoli. Scegli grandezza e ripetizioni; l'app dice prima quanto scrive e cancella il file di prova anche se la fermi. I risultati restano, per confrontarli.",
+                    "You measure how fast a drive reads and writes, with big and small files. You choose size and repetitions; the app says first how much it writes, and deletes the test file even if you stop it. The results stay, so you can compare them.",
+                ),
+            ),
+            new(
+                IconName::Keyboard,
+                1,
+                t("Tastiera e mouse", "Keyboard and mouse"),
+                t(
+                    "Trovi i tasti rotti e i doppi clic involontari, misuri la frequenza del mouse e regoli puntatore e ripetizione dei tasti. In Pro registri semplici macro, spente all'inizio. L'app ascolta i tasti solo durante la prova o la registrazione.",
+                    "You find broken keys and double clicks you didn't make, measure the mouse's polling rate and set the pointer and key repeat. In Pro you record simple macros, off at first. The app hears the keys only during the test or the recording.",
+                ),
+            ),
+            new(
                 IconName::Eye,
                 1,
                 t("Filtri colore di Windows", "Windows color filters"),

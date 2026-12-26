@@ -210,13 +210,13 @@ fn watch_heat(cx: &mut Context<AflaApp>) {
 /// ignored, wait or asus.
 fn made_up(kind: &str) -> (Facts, BTreeSet<String>) {
     let screen = |hz| Screen {
-        name: "LG ULTRAGEAR".into(),
+        name: "Monitor 27\"".into(),
         hz,
         max_hz: 144,
         on_motherboard: false,
     };
     let drive = |healthy| DriveHealth {
-        name: "Samsung SSD 980".into(),
+        name: "SSD 1 TB".into(),
         healthy: Some(healthy),
     };
     let well = Facts {

@@ -44,8 +44,8 @@ pub const RELEASES: &[Release] = &[
         version: "0.5.0",
         date: None,
         title: text(
-            "Consigli nella Home, moduli di memoria e giochi di Epic",
-            "Advice in Home, memory modules and Epic games",
+            "Consigli nella Home, servizi su misura, Linux, test dei dischi, tastiera e mouse",
+            "Advice in Home, tailored services, Linux, disk test, keyboard and mouse",
         ),
         changes: &[
             text(
@@ -67,6 +67,18 @@ pub const RELEASES: &[Release] = &[
             text(
                 "Servizi su misura, in Pro: dici cosa usi, l'app disattiva il resto e mette su Manuale gli altri.",
                 "Tailored services, in Pro: say what you use, the app disables the rest and sets the others to Manual.",
+            ),
+            text(
+                "Pagina Linux, in Pro: controlla se Windows è pronto, installa le distribuzioni e le toglie.",
+                "Linux page, in Pro: checks whether Windows is ready, installs distributions and removes them.",
+            ),
+            text(
+                "Test dei dischi: lettura e scrittura con file grandi e piccoli, risultati da confrontare.",
+                "Disk test: reading and writing with big and small files, results to compare.",
+            ),
+            text(
+                "Tastiera e mouse: prova dei tasti e del mouse, regolazioni e, in Pro, semplici macro.",
+                "Keyboard and mouse: tests of the keys and of the mouse, settings and, in Pro, simple macros.",
             ),
             text(
                 "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",
@@ -436,7 +448,7 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Advice in Home, memory modules and Epic games"
+            "Advice in Home, tailored services, Linux, disk test, keyboard and mouse"
         );
         assert_eq!(older().len(), 6);
     }

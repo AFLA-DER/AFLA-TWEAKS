@@ -38,6 +38,14 @@ const GROUPS: [Group; 2] = [
         ],
         items: &[
             item(
+                IconName::Package,
+                ["Windows su misura", "Windows made to measure"],
+                [
+                    "Una ISO di Windows 11 preparata da te, a partire da quella ufficiale: cosa togliere e cosa lasciare.",
+                    "A Windows 11 ISO prepared by you from the official one: what to take out and what to leave in.",
+                ],
+            ),
+            item(
                 IconName::Gauge,
                 ["Overlay nei giochi", "Overlay in games"],
                 [
