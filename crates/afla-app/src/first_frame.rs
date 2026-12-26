@@ -20,8 +20,11 @@ pub fn open_window<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) -> Result<(AnyWindowHandle, Entity<V>)> {
-    // Development builds only: tests must not take the keyboard either.
-    options.focus = !quiet && crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_none();
+    // Development builds only: tests must not take the keyboard either, unless
+    // AFLA_DEV_FRONT asks for it.
+    options.focus = !quiet
+        && (crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_none()
+            || crate::app::dev_env("AFLA_DEV_FRONT").is_some());
     let covering = afla_system::tray::cover_what_opens();
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         // The first frame draws, the next one finds the picture on the window.

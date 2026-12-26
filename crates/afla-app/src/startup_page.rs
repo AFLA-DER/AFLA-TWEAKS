@@ -347,19 +347,21 @@ pub fn render(
         .child(field);
     // Base shows only the user's own programs, so the filter is Pro only.
     if pro {
-        let [all, windows, others] = crate::i18n::tools::tools(cx).services.owners;
-        let options = [
-            (StartupFilter::All, all, IconName::List),
-            (StartupFilter::Windows, windows, IconName::AppWindow),
-            (StartupFilter::Programs, others, IconName::Package),
+        let values = [
+            StartupFilter::All,
+            StartupFilter::Windows,
+            StartupFilter::Programs,
         ]
-        .map(|(filter, name, icon)| {
-            let count = visible(&entries, pro, filter, "", StartupSort::Name).len();
-            (filter, name.into(), Some(icon), count)
+        .map(|filter| {
+            (
+                filter,
+                visible(&entries, pro, filter, "", StartupSort::Name).len(),
+            )
         });
-        bar = bar.child(segmented_with_counts(
+        bar = bar.child(crate::services_page::owner_filter(
             "startup-filter",
-            options.into(),
+            crate::i18n::tools::tools(cx).services.owners[0],
+            values,
             view.startup_filter,
             ui,
             cx,
@@ -370,8 +372,10 @@ pub fn render(
     if list.is_empty() {
         let text = if reading {
             tr.programs_reading_installed
-        } else {
+        } else if entries.is_empty() {
             tr.startup_empty
+        } else {
+            tr.logs_nothing_found
         };
         rows = v_flex().child(status_line(IconName::Rocket, text, &p));
     }
