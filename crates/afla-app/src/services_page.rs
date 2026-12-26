@@ -745,9 +745,6 @@ pub fn dialog(
             row.child(badge(texts.essential, Tone::Accent, &p))
         });
     let body = v_flex()
-        .id("service-body")
-        .flex_1()
-        .min_h_0()
         .gap_4()
         .child(
             v_flex()
@@ -786,7 +783,7 @@ pub fn dialog(
                 )
                 .child(close_button),
         )
-        .child(crate::app::scroll_area("service-body", body))
+        .child(crate::app::dialog_body("service-body", body, cx))
         .children(warning)
         .child(actions);
     Some(crate::app::modal(

@@ -194,6 +194,14 @@ pub const HISTORY: &[Release] = &[
                         "La notifica di poco spazio libero arriva prima per gli SSD: sotto il 25% invece del 20%.",
                         "The low space notification comes earlier for SSDs: under 25% instead of 20%.",
                     ),
+                    t(
+                        "Tutte le pagine hanno lo stesso aspetto: titolo e pulsanti nello stesso punto, filtri con icona e numero di righe, elenchi che si aprono con un clic.",
+                        "Every page looks the same: title and buttons in the same place, filters with an icon and the number of rows, lists that open with a click.",
+                    ),
+                    t(
+                        "In Programmi › Avvio clicchi su un programma per sapere a cosa serve, da dove parte e quanta memoria usa.",
+                        "In Programs › Startup you click a program to know what it is for, where it starts from and how much memory it uses.",
+                    ),
                 ],
             },
             Change {
@@ -202,10 +210,20 @@ pub const HISTORY: &[Release] = &[
                 color: 0,
                 title: t("Correzioni", "Fixes"),
                 text: t("", ""),
-                points: &[t(
-                    "Nella Home, con un carattere largo, il titolo Notifiche non va più a capo a ogni lettera.",
-                    "In Home, with a wide font, the Notifications title no longer breaks at every letter.",
-                )],
+                points: &[
+                    t(
+                        "Nella Home, con un carattere largo, il titolo Notifiche non va più a capo a ogni lettera.",
+                        "In Home, with a wide font, the Notifications title no longer breaks at every letter.",
+                    ),
+                    t(
+                        "Aprendo l'app dall'icona vicino all'orologio non si vede più per un attimo una finestra vuota con il solo bordo.",
+                        "Opening the app from the icon by the clock no longer shows an empty window with only its border for a moment.",
+                    ),
+                    t(
+                        "Con il testo grande o la finestra bassa gli elenchi lunghi restano leggibili: la pagina scorre.",
+                        "With large text or a short window the long lists stay readable: the page scrolls.",
+                    ),
+                ],
             },
         ],
     },

@@ -41,7 +41,7 @@ use crate::widgets::{
     size_px,
 };
 use crate::{backup_page, home, optimize_page, settings_page};
-pub(crate) use autoscroll::{scroll_area, scroll_list, wheel_scrolls};
+pub(crate) use autoscroll::{dialog_body, scroll_area, scroll_list, wheel_scrolls};
 pub(crate) use title_bar::{Question, ask, modal};
 pub(crate) use title_bar::{TitlePanel, window_buttons};
 use welcome::WelcomeStep;

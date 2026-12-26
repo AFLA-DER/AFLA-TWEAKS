@@ -1319,13 +1319,10 @@ pub fn protection_dialog(
                 ))
                 .child(section_title(tr.protection_title)),
         )
-        .child(crate::app::scroll_area(
+        .child(crate::app::dialog_body(
             "protection-notice-text",
-            div()
-                .id("protection-notice-text")
-                .flex_1()
-                .min_h_0()
-                .child(body_text(text, &p).text_color(p.text)),
+            body_text(text, &p).text_color(p.text),
+            cx,
         ))
         .child(
             h_flex()
@@ -1440,13 +1437,10 @@ pub fn dialog(
                 .child(icon_badge(IconName::Lock, p.accent, 40., &p))
                 .child(section_title(tr.pro_admin_title)),
         )
-        .child(crate::app::scroll_area(
+        .child(crate::app::dialog_body(
             "pro-admin-notice-text",
-            div()
-                .id("pro-admin-notice-text")
-                .flex_1()
-                .min_h_0()
-                .child(body_text(text, &p).text_color(p.text)),
+            body_text(text, &p).text_color(p.text),
+            cx,
         ))
         // Same link style as the installer's license link.
         .when(account && crate::links::ACCOUNT_TYPE.is_some(), |panel| {

@@ -17,7 +17,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -3112,6 +3112,9 @@ fn data_views(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &App) -> AnyElement {
         .relative()
         .child(
             DataTable::new(&app.catalog.table)
+                .with_size(gpui_kit::component::Size::Size(crate::widgets::table_row(
+                    cx,
+                )))
                 .stripe(true)
                 .bordered(false)
                 .scrollbar_visible(false, true),

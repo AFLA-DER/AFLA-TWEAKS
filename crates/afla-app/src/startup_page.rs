@@ -249,7 +249,7 @@ fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
         ),
         (
             "startup-by-weight",
-            tr.programs_col_size,
+            text::WEIGHT[s.language as usize],
             StartupSort::Weight,
             Some(WEIGHT_COLUMN),
         ),

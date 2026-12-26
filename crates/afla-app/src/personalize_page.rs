@@ -60,6 +60,9 @@ const PICTURE_FIRST: Duration = Duration::from_millis(250);
 const COLUMN_MIN_WIDTH: f32 = 420.;
 /// Both columns together.
 const COLUMNS_MAX_WIDTH: f32 = 1500.;
+/// In a window shorter than this, two columns would scroll a few lines each:
+/// the page is one column that scrolls whole.
+const TWO_COLUMNS_HEIGHT: f32 = 600.;
 
 #[derive(Clone)]
 struct Read {
@@ -835,9 +838,10 @@ pub fn render(
             .into_any_element(),
     );
     let (columns, measure) = fitting_columns("look-columns", 2, COLUMN_MIN_WIDTH, cx);
+    let tall = f32::from(window.viewport_size().height) >= TWO_COLUMNS_HEIGHT * s.text_factor();
     let content = match preview {
         // The picture stays in view while the options scroll.
-        Some(preview) if columns == 2 => v_flex()
+        Some(preview) if columns == 2 && tall => v_flex()
             .size_full()
             .max_w(size_px(COLUMNS_MAX_WIDTH))
             .mx_auto()

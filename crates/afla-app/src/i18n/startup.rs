@@ -23,6 +23,7 @@ pub const ADVICE: [Both; 3] = [
     ["Puoi spegnerlo", "You can turn it off"],
 ];
 
+pub const WEIGHT: Both = ["PESO", "WEIGHT"];
 pub const WEIGHT_NOW: Both = ["Peso ora", "Weight now"];
 pub const FILE: Both = ["File", "File"];
 pub const WHOSE: Both = ["Parte per", "Starts for"];

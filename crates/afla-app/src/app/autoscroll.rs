@@ -274,6 +274,14 @@ pub(crate) fn scroll_list(
         .child(crate::widgets::ScrollRail::new(id, &handle))
 }
 
+/// The body of a dialog: as tall as its words, and when they don't fit it
+/// scrolls, with its scrollbar, between the title and the buttons.
+pub(crate) fn dialog_body(id: &'static str, body: Div, cx: &mut Context<AflaApp>) -> Div {
+    scroll_list(id, div().size_full().pr_2().child(body), 0., cx)
+        .flex_1()
+        .min_h_0()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DEAD_ZONE, MAX_SPEED, speed};

@@ -1294,11 +1294,7 @@ pub fn panel(
         .max_h(relative(0.9))
         .occlude()
         .child(header)
-        .child(
-            crate::app::scroll_list("sched-body", div().size_full().pr_2().child(body), 0., cx)
-                .flex_1()
-                .min_h_0(),
-        )
+        .child(crate::app::dialog_body("sched-body", body, cx))
         .child(footer);
     Some(modal("sched-backdrop", panel, cx.listener(close)))
 }

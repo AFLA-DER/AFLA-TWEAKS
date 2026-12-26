@@ -921,9 +921,14 @@ pub fn scroll_frame(
         .into_any_element()
 }
 
+/// Height of a gpui-kit table's rows and header, which grows with the text.
+pub fn table_row(cx: &App) -> Pixels {
+    px(32. * crate::settings_store::settings(cx).text_factor())
+}
+
 /// The scrollbar with arrows for a gpui-kit table, which must be drawn with
 /// `.scrollbar_visible(false, true)`: placed over the table's right edge,
-/// from under its header (one row of the default size) to the bottom.
+/// from under its header (one row) to the bottom.
 pub fn table_rail<D: gpui_kit::component::table::TableDelegate>(
     key: &'static str,
     table: &Entity<gpui_kit::component::table::TableState<D>>,
@@ -939,7 +944,7 @@ pub fn table_rail<D: gpui_kit::component::table::TableDelegate>(
     let rows = state.vertical_scroll_handle.0.borrow().base_handle.clone();
     div()
         .absolute()
-        .top(gpui_kit::component::Size::Medium.table_row_height())
+        .top(table_row(cx))
         .right_0()
         // Leaves the table's horizontal scrollbar its right end.
         .bottom(gpui_kit::component::scroll::Scrollbar::width())

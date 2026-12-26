@@ -1056,12 +1056,7 @@ pub fn dialog(
         } else {
             setting.description.clone()
         };
-        let mut body = v_flex()
-            .id("power-body")
-            .flex_1()
-            .min_h_0()
-            .gap_4()
-            .child(body_text(description, &p));
+        let mut body = v_flex().gap_4().child(body_text(description, &p));
         for supply in read.supplies().iter().copied() {
             let now = setting.now[supply as usize];
             let mut choices = h_flex().flex_wrap().gap_2();
@@ -1134,7 +1129,7 @@ pub fn dialog(
         });
         panel
             .child(head(setting.name.clone().into(), Page::Power.icon(), cx))
-            .child(crate::app::scroll_area("power-body", body))
+            .child(crate::app::dialog_body("power-body", body, cx))
             .children(back)
     };
     Some(crate::app::modal(

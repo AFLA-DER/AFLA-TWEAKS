@@ -584,9 +584,6 @@ pub fn dialog(
             row.child(badge(text::HIDDEN[at], Tone::Neutral, &p))
         });
     let body = v_flex()
-        .id("task-body")
-        .flex_1()
-        .min_h_0()
         .gap_4()
         .child(body_text(description, &p))
         .children(line(text::WHEN, when))
@@ -623,7 +620,7 @@ pub fn dialog(
                 )
                 .child(close_button),
         )
-        .child(crate::app::scroll_area("task-body", body))
+        .child(crate::app::dialog_body("task-body", body, cx))
         .children(warning)
         .child(actions);
     Some(crate::app::modal(

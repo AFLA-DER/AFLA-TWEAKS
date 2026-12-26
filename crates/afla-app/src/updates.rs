@@ -868,9 +868,10 @@ pub fn dialog(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr.update_notes),
                 )
-                .child(crate::app::scroll_area(
+                .child(crate::app::dialog_body(
                     "update-notes",
-                    div().id("update-notes").flex_1().min_h_0().child(notes),
+                    v_flex().child(notes),
+                    cx,
                 )),
         )
         .when_some(getting, |panel, percent| {

@@ -25,7 +25,7 @@ use crate::pages::Page;
 use crate::settings_store::settings;
 use crate::theme::Palette;
 use crate::widgets::{
-    MONO, app_icon, card, list_row, page, row_text, size_px, table_rail, usage_bar,
+    MONO, app_icon, card, list_row, page, row_text, size_px, table_rail, table_row, usage_bar,
 };
 
 /// What kind of process, in words.
@@ -925,7 +925,7 @@ impl ProcessesPage {
                 .child(
                     DataTable::new(&self.table)
                         // The rows grow with the text.
-                        .with_size(Size::Size(px(32. * settings(cx).text_factor())))
+                        .with_size(Size::Size(table_row(cx)))
                         .stripe(true)
                         .bordered(false)
                         // Its own scrollbar has no arrows: the app's one replaces it.
