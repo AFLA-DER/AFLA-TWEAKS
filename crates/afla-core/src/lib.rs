@@ -57,6 +57,7 @@ pub mod tray;
 pub mod tweak_file;
 pub mod tweaks;
 pub mod updates;
+pub mod usb;
 pub mod web_search;
 pub mod window_state;
 pub mod winget;

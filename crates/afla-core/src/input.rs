@@ -450,9 +450,22 @@ pub struct Names {
 }
 
 impl Names {
-    /// Adds a device by its own words. Many mice also say they are a
-    /// keyboard, for their macros, and some keyboards a mouse: then the name
-    /// decides, if it can.
+    /// What a device really is. Many mice also say they are a keyboard, for
+    /// their macros, and some keyboards a mouse: then the name decides, if it
+    /// can.
+    pub fn kind(name: &str, keyboard: bool, mouse: bool) -> (bool, bool) {
+        let low = name.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
+        let is_mouse = has(&["mouse", "mice"]);
+        let is_keyboard = has(&["key", "kbd", "tastiera"]);
+        let unclear = is_mouse == is_keyboard;
+        (
+            keyboard && (unclear || is_keyboard || !mouse),
+            mouse && (unclear || is_mouse || !keyboard),
+        )
+    }
+
+    /// Adds a device by its own words.
     pub fn add(&mut self, name: &str, maker: &str, keyboard: bool, mouse: bool) {
         const NOBODY: [&str; 4] = ["receiver", "composite", "usb device", "wireless device"];
         let (name, maker) = (name.trim(), maker.trim());
@@ -461,21 +474,13 @@ impl Names {
         }
         let low = name.to_lowercase();
         let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
-        let is_mouse = has(&["mouse", "mice"]);
-        let is_keyboard = has(&["key", "kbd", "tastiera"]);
         let title = if has(&NOBODY) && !low.contains(&maker.to_lowercase()) {
             format!("{maker} {name}")
         } else {
             name.to_string()
         };
-        let unclear = is_mouse == is_keyboard;
-        for (list, wanted) in [
-            (
-                &mut self.keyboards,
-                keyboard && (unclear || is_keyboard || !mouse),
-            ),
-            (&mut self.mice, mouse && (unclear || is_mouse || !keyboard)),
-        ] {
+        let (keyboard, mouse) = Self::kind(name, keyboard, mouse);
+        for (list, wanted) in [(&mut self.keyboards, keyboard), (&mut self.mice, mouse)] {
             if wanted && !list.contains(&title) {
                 list.push(title.clone());
             }
@@ -492,6 +497,8 @@ pub enum InputTab {
     Mouse,
     /// What the mouse does in each game.
     Games,
+    /// Which USB port each device is in.
+    Ports,
     Adjust,
     /// Only in Pro.
     Macros,

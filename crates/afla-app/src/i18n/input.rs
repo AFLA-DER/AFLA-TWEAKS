@@ -22,10 +22,11 @@ pub const SUBTITLE: [Both; 3] = [
     ],
 ];
 /// In the order of `InputTab`.
-pub const TABS: [Both; 5] = [
+pub const TABS: [Both; 6] = [
     ["Tastiera", "Keyboard"],
     ["Mouse", "Mouse"],
     ["Profili", "Profiles"],
+    ["Porte USB", "USB ports"],
     ["Regolazioni", "Settings"],
     ["Macro", "Macros"],
 ];
@@ -530,3 +531,50 @@ pub const GAME_EMPTY: Both = ["Non cambia ancora niente", "It changes nothing ye
 pub const GAME_NOW: Both = ["Attivo ora", "Active now"];
 pub const GAME_KEEP: Both = ["Non cambiare", "Don't change"];
 pub const GAME_DELETE: Both = ["Elimina il profilo", "Delete the profile"];
+
+pub const PORTS: Both = ["La porta giusta", "The right port"];
+pub const PORTS_TEXT: Both = [
+    "Dove sono collegati mouse, tastiera e gli altri dispositivi USB. Quelli Bluetooth e il touchpad qui non ci sono.",
+    "Where your mouse, keyboard and other USB devices are plugged in. Bluetooth ones and the touchpad aren't here.",
+];
+pub const PORTS_READING: Both = ["Guardo le porte…", "Looking at the ports…"];
+/// "{n}": free ports.
+pub const PORTS_FREE: Both = [
+    "Porte libere: {n}. Windows non sa dire dove si trovano sul PC: sposta il dispositivo e premi Rileggi per vedere dov'è finito. Un ricevitore senza fili lavora meglio vicino al mouse e lontano da dischi e chiavette USB 3, che disturbano il suo segnale.",
+    "Free ports: {n}. Windows can't say where they are on the PC: move the device and press Read again to see where it ended up. A wireless receiver works better close to the mouse and far from USB 3 drives and sticks, which disturb its signal.",
+];
+pub const PORTS_NONE: Both = [
+    "Nessun mouse o tastiera USB collegati.",
+    "No USB mouse or keyboard connected.",
+];
+pub const PORTS_ALL: Both = ["Tutte le porte", "All the ports"];
+pub const PLACE_PROCESSOR: Both = ["Processore", "Processor"];
+pub const PLACE_CHIPSET: Both = ["Chipset", "Chipset"];
+pub const PLACE_OTHER: Both = ["Chip a parte", "Separate chip"];
+pub const PORT_PC: Both = ["Processore", "Processor"];
+/// "{n}": hertz.
+pub const PORT_MOST: Both = ["fino a {n} Hz", "up to {n} Hz"];
+pub const PORT_BUILT_IN: Both = ["Dentro il PC", "Inside the PC"];
+pub const PORT_BUILT_IN_TEXT: Both = [
+    "È montato dentro il PC: non si può spostare.",
+    "It is built in the PC: it can't be moved.",
+];
+pub const PORT_FINE: Both = ["Va bene così", "Good as it is"];
+pub const PORT_FINE_TEXT: Both = [
+    "È collegato al PC senza hub in mezzo. Tra una porta del processore e una del chipset la differenza è troppo piccola per sentirla.",
+    "It is connected to the PC with no hub in between. The difference between a processor's port and a chipset's one is too small to feel.",
+];
+pub const PORT_BETTER: Both = ["Si può migliorare", "Can be better"];
+pub const PORT_HUB_TEXT: Both = [
+    "Passa da un hub, che divide con gli altri dispositivi. Collegalo direttamente al PC, se hai una porta libera.",
+    "It goes through a hub, shared with other devices. Plug it straight into the PC if a port is free.",
+];
+pub const PORT_SLOWED_TEXT: Both = [
+    "È un dispositivo USB 3 in una porta più lenta, o con un cavo USB 2: spostalo in una porta USB 3.",
+    "It is a USB 3 device in a slower port, or on a USB 2 cable: move it to a USB 3 port.",
+];
+/// "{n}": the group's number.
+pub const PORT_GROUP: Both = ["Gruppo di porte {n}", "Port group {n}"];
+pub const PORT_FREE_NONE: Both = ["Nessuna porta libera", "No free ports"];
+pub const PORT_FREE_ONE: Both = ["1 porta libera", "1 free port"];
+pub const PORT_FREE_MANY: Both = ["{n} porte libere", "{n} free ports"];

@@ -61,6 +61,7 @@ pub mod toast;
 pub mod tray;
 pub mod tweaks;
 pub mod updates;
+pub mod usb;
 pub mod winget;
 
 use std::time::Instant;

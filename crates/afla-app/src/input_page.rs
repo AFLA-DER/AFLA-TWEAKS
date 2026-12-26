@@ -32,6 +32,7 @@ mod board;
 pub mod device;
 mod games;
 mod macros;
+mod ports;
 
 /// The page's values among the originals.
 pub const PREFIX: &str = "input/";
@@ -92,6 +93,7 @@ pub struct InputState {
     ask: Option<Ask>,
     device: device::Device,
     games: games::Games,
+    ports: ports::Ports,
 }
 
 impl InputState {
@@ -108,6 +110,7 @@ impl InputState {
         self.games.close();
         // Read again the next time: the mouse has its own buttons for it.
         self.device.asked = false;
+        self.ports.asked = false;
     }
 
     fn hush(&mut self) {
@@ -444,6 +447,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             }
         }
         "device" => device::made_up(state, false),
+        "ports" => ports::made_up(state),
         "asleep" => device::made_up(state, true),
         "games" => {
             device::made_up(state, false);
@@ -546,6 +550,7 @@ pub fn render(
         InputTab::Keyboard,
         InputTab::Mouse,
         InputTab::Games,
+        InputTab::Ports,
         InputTab::Adjust,
     ];
     if pro {
@@ -558,6 +563,7 @@ pub fn render(
                 InputTab::Keyboard => IconName::Keyboard,
                 InputTab::Mouse => IconName::Mouse,
                 InputTab::Games => IconName::Gamepad2,
+                InputTab::Ports => IconName::Usb,
                 InputTab::Adjust => IconName::SlidersHorizontal,
                 InputTab::Macros => IconName::Repeat,
             };
@@ -583,6 +589,7 @@ pub fn render(
             blocks.push(mouse(&app.input, ui, at, cx));
         }
         InputTab::Games => blocks.push(games::render(app, ui, at, window, cx)),
+        InputTab::Ports => blocks.push(ports::render(app, ui, at, cx)),
         InputTab::Adjust => {
             blocks.push(adjust(app, ui, at, cx));
             blocks.push(makers(&app.input, ui, at, cx));

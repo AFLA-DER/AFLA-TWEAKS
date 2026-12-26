@@ -102,6 +102,9 @@ pub fn troubles() -> Vec<Trouble> {
 }
 
 #[cfg(windows)]
+pub(crate) use imp::{raw, texts};
+
+#[cfg(windows)]
 mod imp {
     use super::{Phantom, Trouble};
     use afla_core::drivers::{Device, device_ids, pci_place};
@@ -224,7 +227,7 @@ mod imp {
     }
 
     /// The raw bytes of a device's property.
-    fn raw(device: u32, key: &DEVPROPKEY) -> Option<Vec<u8>> {
+    pub fn raw(device: u32, key: &DEVPROPKEY) -> Option<Vec<u8>> {
         let mut kind = DEVPROPTYPE::default();
         let mut buffer = vec![0u8; 8192];
         let mut size = buffer.len() as u32;
@@ -244,7 +247,7 @@ mod imp {
     }
 
     /// A property made of texts, one or many.
-    fn texts(device: u32, key: &DEVPROPKEY) -> Vec<String> {
+    pub fn texts(device: u32, key: &DEVPROPKEY) -> Vec<String> {
         let bytes = raw(device, key).unwrap_or_default();
         let wide: Vec<u16> = bytes
             .as_chunks::<2>()

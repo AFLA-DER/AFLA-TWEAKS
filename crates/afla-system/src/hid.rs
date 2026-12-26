@@ -9,7 +9,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::HumanInterfaceDevice::*;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
-use windows::core::PCWSTR;
+use windows::core::{GUID, PCWSTR};
 
 /// One part of a device: a mouse has several.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +42,12 @@ pub struct Open(HANDLE);
 // SAFETY: a handle can be used from any thread, one at a time.
 unsafe impl Send for Open {}
 
+impl Open {
+    pub(crate) fn handle(&self) -> HANDLE {
+        self.0
+    }
+}
+
 impl Drop for Open {
     fn drop(&mut self) {
         // SAFETY: the handle is ours and closed once.
@@ -51,24 +57,30 @@ impl Drop for Open {
 
 /// Every part of every keyboard, mouse and similar device on this PC.
 pub fn parts() -> Vec<Part> {
+    // SAFETY: it only gives back a number.
+    let class = unsafe { HidD_GetHidGuid() };
+    interfaces(&class).into_iter().filter_map(part).collect()
+}
+
+/// The paths of the connected devices of one kind, each with a zero at the end.
+pub(crate) fn interfaces(class: &GUID) -> Vec<Vec<u16>> {
     // SAFETY: first the length, then as many characters as asked.
     let list = unsafe {
-        let class = HidD_GetHidGuid();
         let mut len = 0;
         let present = CM_GET_DEVICE_INTERFACE_LIST_PRESENT;
         let none = PCWSTR::null();
-        if CM_Get_Device_Interface_List_SizeW(&mut len, &class, none, present) != CR_SUCCESS {
+        if CM_Get_Device_Interface_List_SizeW(&mut len, class, none, present) != CR_SUCCESS {
             return Vec::new();
         }
         let mut list = vec![0u16; len as usize];
-        if CM_Get_Device_Interface_ListW(&class, none, &mut list, present) != CR_SUCCESS {
+        if CM_Get_Device_Interface_ListW(class, none, &mut list, present) != CR_SUCCESS {
             return Vec::new();
         }
         list
     };
     list.split(|unit| *unit == 0)
         .filter(|path| !path.is_empty())
-        .filter_map(|path| part(path.iter().copied().chain([0]).collect()))
+        .map(|path| path.iter().copied().chain([0]).collect())
         .collect()
 }
 
@@ -138,7 +150,7 @@ fn part(path: Vec<u16>) -> Option<Part> {
     }
 }
 
-fn open_path(path: &[u16], access: u32) -> windows::core::Result<Open> {
+pub(crate) fn open_path(path: &[u16], access: u32) -> windows::core::Result<Open> {
     // SAFETY: the path ends with a zero.
     unsafe {
         CreateFileW(
