@@ -14,6 +14,8 @@ pub enum Page {
     Services,
     Tasks,
     Programs,
+    /// Windows Subsystem for Linux.
+    Linux,
     Downloads,
     Cleaner,
     Storage,
@@ -52,7 +54,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 21] = [
+    pub const ALL: [Page; 22] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -62,6 +64,7 @@ impl Page {
         Page::Services,
         Page::Tasks,
         Page::Programs,
+        Page::Linux,
         Page::Downloads,
         Page::Cleaner,
         Page::Storage,
@@ -90,6 +93,7 @@ impl Page {
             Page::Personalize => "personalize",
             Page::Network => "network",
             Page::Programs => "programs",
+            Page::Linux => "linux",
             Page::Downloads => "downloads",
             Page::Diagnostics => "diagnostics",
             Page::Repairs => "repairs",
@@ -108,7 +112,7 @@ impl Page {
             Page::Optimize | Page::Power | Page::Personalize | Page::Services | Page::Tasks => {
                 Section::Windows
             }
-            Page::Programs | Page::Downloads => Section::Programs,
+            Page::Programs | Page::Linux | Page::Downloads => Section::Programs,
             Page::Cleaner | Page::Storage => Section::Disk,
             Page::Hardware | Page::Drivers | Page::Network => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
@@ -130,6 +134,7 @@ impl Page {
             Page::Personalize => IconName::Palette,
             Page::Network => IconName::Wifi,
             Page::Programs => IconName::Package,
+            Page::Linux => IconName::SquareTerminal,
             Page::Downloads => IconName::Download,
             Page::Diagnostics => IconName::Stethoscope,
             Page::Repairs => IconName::Wrench,
@@ -145,7 +150,10 @@ impl Page {
     /// Shown only in Pro: what changes the system with the administrator, and
     /// the technical log.
     pub fn pro_only(self) -> bool {
-        matches!(self, Page::Services | Page::Tasks | Page::Logs)
+        matches!(
+            self,
+            Page::Services | Page::Tasks | Page::Linux | Page::Logs
+        )
     }
 
     pub fn visible_in(self, mode: UiMode) -> bool {
@@ -200,6 +208,10 @@ impl Page {
             Page::Programs => (
                 ("Programmi", "Cerca, installa, aggiorna e togli programmi"),
                 ("Programs", "Find, install, update and remove programs"),
+            ),
+            Page::Linux => (
+                ("Linux", "Linux dentro Windows, con i comandi di Microsoft"),
+                ("Linux", "Linux inside Windows, with Microsoft's commands"),
             ),
             Page::Downloads => (
                 ("Download", "Coda, ordine e velocità"),

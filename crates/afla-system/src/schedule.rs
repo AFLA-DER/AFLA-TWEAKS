@@ -215,7 +215,10 @@ mod imp {
             if code == 0 {
                 Ok(())
             } else {
-                Err(format!("PowerShell: 0x{code:08X}"))
+                let name = std::path::Path::new(program)
+                    .file_stem()
+                    .unwrap_or_default();
+                Err(format!("{}: 0x{code:08X}", name.to_string_lossy()))
             }
         }
     }

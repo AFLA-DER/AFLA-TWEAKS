@@ -22,6 +22,7 @@ pub mod home;
 pub mod install_progress;
 pub mod leftovers;
 pub mod light;
+pub mod linux;
 pub mod log;
 pub mod look;
 pub mod memory;

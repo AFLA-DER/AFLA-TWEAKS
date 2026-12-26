@@ -22,6 +22,7 @@ mod installer;
 mod leftovers;
 mod legal;
 mod links;
+mod linux_page;
 mod logs;
 mod monitor;
 mod monitor_page;

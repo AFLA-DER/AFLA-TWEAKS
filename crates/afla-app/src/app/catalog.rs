@@ -1416,6 +1416,7 @@ const ICONS: &[IconName] = &[
     IconName::Spade,
     IconName::Sparkles,
     IconName::Square,
+    IconName::SquareTerminal,
     IconName::Star,
     IconName::Stethoscope,
     IconName::Sun,

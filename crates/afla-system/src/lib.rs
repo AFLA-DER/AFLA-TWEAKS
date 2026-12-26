@@ -29,6 +29,7 @@ pub mod graphics;
 pub mod install;
 pub mod installed;
 pub mod leftovers;
+pub mod linux;
 pub mod look;
 pub mod maker_apps;
 pub mod memory;

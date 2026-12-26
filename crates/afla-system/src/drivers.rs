@@ -92,7 +92,7 @@ fn signer_in(xml: &str, inf: &str) -> Option<String> {
 }
 
 /// A page of the makers' servers as text; `more`: options for that server.
-fn read(url: &str, more: &[&str]) -> Result<String, String> {
+pub(crate) fn read(url: &str, more: &[&str]) -> Result<String, String> {
     let mut args = vec!["--silent", "--show-error", "--fail", "--max-time", "20"];
     args.extend(more);
     args.push(url);

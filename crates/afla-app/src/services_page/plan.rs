@@ -278,6 +278,21 @@ fn questions(
                     saved.uses.insert(use_, !on);
                 })
             }))
+            .children((use_ == Use::Virtual).then(|| {
+                small_button(
+                    "service-plan-linux",
+                    "Linux",
+                    Some(IconName::ArrowRight),
+                    ButtonKind::Ghost,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.services.plan = None;
+                        this.navigate(Page::Linux, cx);
+                    }),
+                    ui,
+                    cx,
+                )
+            }))
             .child(check_box(on, &p))
     });
     let body = vec![

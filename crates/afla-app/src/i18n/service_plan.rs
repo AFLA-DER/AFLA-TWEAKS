@@ -204,8 +204,8 @@ pub fn question(use_: Use) -> [Both; 2] {
         Use::Virtual => [
             ["Hyper-V, Linux o Docker", "Hyper-V, Linux or Docker"],
             [
-                "O se questo Windows è in una macchina virtuale",
-                "Or if this Windows is in a virtual machine",
+                "O Windows in una macchina virtuale",
+                "Or Windows in a virtual machine",
             ],
         ],
         Use::Work => [

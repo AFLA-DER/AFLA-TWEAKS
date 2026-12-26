@@ -480,10 +480,13 @@ const fn web(
 
 /// How many apps the page recommends (their descriptions in the app's
 /// translations follow this order).
-pub const RECOMMENDED_COUNT: usize = 49;
+pub const RECOMMENDED_COUNT: usize = 50;
 
 /// Only for ASUS laptops: shown and suggested only there.
 pub const G_HELPER: &str = "seerge.g-helper";
+
+/// Not a program: it opens the Linux page, so it shows only in Pro.
+pub const LINUX: &str = "afla.linux";
 
 /// Well-known, free (or free to start) apps. Every id was checked on
 /// 26/12/2026 with `winget show --id <id> -e`, each maker's license too.
@@ -625,6 +628,12 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             "PowerShell 7",
             Development,
             "https://learn.microsoft.com/powershell/",
+        ),
+        app(
+            LINUX,
+            "Linux",
+            Development,
+            "https://learn.microsoft.com/windows/wsl/",
         ),
         app("Anthropic.Claude", "Claude", Ai, "https://claude.ai/"),
         app("OpenAI.ChatGPT", "ChatGPT", Ai, "https://chatgpt.com/"),

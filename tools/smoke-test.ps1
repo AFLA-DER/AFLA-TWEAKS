@@ -95,7 +95,7 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
     $cases.Add([pscustomobject]@{ Name = $name; Data = $data; Vars = $vars })
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
-    'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'downloads',
+    'storage', 'optimize', 'power', 'personalize', 'network', 'programs', 'linux', 'downloads',
     'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
@@ -194,6 +194,11 @@ Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1
 Add-Case 'tailored services, questions' $pro @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
 Add-Case 'tailored services, changes' $tailored @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'done' }
 Add-Case 'tailored services, big text' $bigText @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
+# Linux (0.5.0) with made-up states: no command runs.
+foreach ($state in 'firmware', 'install', 'enabling', 'restart', 'services', 'hypervisor', 'installing', 'ask', 'restart-ask') {
+    Add-Case "linux, $state" $pro @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = $state }
+}
+Add-Case 'linux, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'services' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
 foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }

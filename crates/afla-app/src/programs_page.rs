@@ -19,8 +19,8 @@ use afla_core::install_progress::{InstallEvent, SpeedMeter};
 use afla_core::settings::{Consent, InternetUse, Settings, UiMode, ViewLayout};
 use afla_core::winget::{
     AppCategory, ChosenList, Components, G_HELPER, InstallKind, InstallMode, InstalledFilter,
-    InstalledIndex, InstalledPackage, InstalledSort, Origin, Package, RECOMMENDED, Recommended,
-    icon_file_name, icons_to_remove, sort_installed,
+    InstalledIndex, InstalledPackage, InstalledSort, LINUX, Origin, Package, RECOMMENDED,
+    Recommended, icon_file_name, icons_to_remove, sort_installed,
 };
 use afla_system::advice;
 use afla_system::maker_apps::MakerApp;
@@ -3143,7 +3143,11 @@ fn recommended_card(
     for category in AppCategory::ALL {
         let mut tiles = div().grid().grid_cols(TILE_COLUMNS).gap_3();
         for (index, recommended) in RECOMMENDED.iter().enumerate() {
-            let suits = recommended.id != G_HELPER || advice::asus_laptop();
+            let suits = match recommended.id {
+                G_HELPER => advice::asus_laptop(),
+                LINUX => s.mode == UiMode::Pro,
+                _ => true,
+            };
             if recommended.category == category && suits {
                 tiles = tiles.child(tile(app, index, recommended, ui, tr, s, cx));
             }
@@ -3214,7 +3218,7 @@ fn tile(
                                     .text_xs()
                                     .text_color(p.dim)
                                     .font_family(crate::widgets::MONO)
-                                    .child(if recommended.web {
+                                    .child(if recommended.web || id == LINUX {
                                         recommended
                                             .site
                                             .trim_start_matches("https://")
@@ -3239,6 +3243,14 @@ fn tile(
                         IconName::Download,
                         p.accent,
                         tr.programs_in_progress,
+                        cx,
+                    )
+                } else if id == LINUX {
+                    tile_state(
+                        id,
+                        IconName::ArrowRight,
+                        p.muted,
+                        crate::i18n::linux::IN_THE_APP[s.language as usize],
                         cx,
                     )
                 } else if recommended.web {
@@ -3267,6 +3279,11 @@ fn tile(
             .bg(p.surface)
             .border_color(p.border)
             .into_any_element();
+    }
+    if id == LINUX {
+        let content = content
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.navigate(Page::Linux, cx)));
+        return choice_card(key, false, content, ui, cx);
     }
     if recommended.web {
         let site = recommended.site;

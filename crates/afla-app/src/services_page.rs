@@ -69,6 +69,18 @@ impl ServicesState {
     }
 }
 
+/// The list of "Tailored services" with Linux among what the user does: its
+/// services that were disabled come back from there.
+pub(crate) fn open_for_linux(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let mut saved = settings_store::service_plan();
+    saved
+        .uses
+        .insert(afla_core::service_plan::Use::Virtual, true);
+    settings_store::save_service_plan(&saved);
+    app.navigate(Page::Services, cx);
+    plan::open(app, true, cx);
+}
+
 /// Reads the services again, off the window's thread.
 fn reload(cx: &mut Context<AflaApp>) {
     let task = cx.background_executor().spawn(async {

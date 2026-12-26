@@ -126,10 +126,20 @@ impl ConsoleReader {
         self.line.clear();
         if let Some((done, total)) = download_sizes(&text) {
             on_event(InstallEvent::Bytes { done, total });
+        } else if let Some(percent) = bar_percent(&text) {
+            on_event(InstallEvent::Percent(percent));
         } else if text.chars().filter(|c| c.is_alphabetic()).count() >= 3 {
             self.last_line = text;
         }
     }
+}
+
+/// The percent in a bar made of text, as WSL draws it: "[====  45.0%      ]".
+fn bar_percent(text: &str) -> Option<u8> {
+    let bar = text.strip_prefix('[')?.strip_suffix(']')?;
+    let number = bar.trim_matches(['=', ' ']).strip_suffix('%')?;
+    let percent: f32 = number.replace(',', ".").parse().ok()?;
+    Some(percent.clamp(0., 100.) as u8)
 }
 
 /// A download's speed in bytes per second, from the sizes seen over time,
@@ -191,6 +201,18 @@ Downloading \u{1b}[94mhttps://example.com/Setup.exe\u{1b}]9;4;3;0\u{1b}\\\u{1b}[
             reader.feed(piece, |event| events.push(event));
         }
         (events, reader.last_line().to_string())
+    }
+
+    #[test]
+    fn a_bar_of_text_has_its_percent_too() {
+        let bar =
+            b"Downloading: Ubuntu\r\n\r[====     12.7%          ]\r[====100.0%====]\r\nDone it\r\n";
+        let (events, last) = read(&[bar]);
+        assert_eq!(
+            events,
+            [InstallEvent::Percent(12), InstallEvent::Percent(100)]
+        );
+        assert_eq!(last, "Done it");
     }
 
     fn expected() -> Vec<InstallEvent> {
