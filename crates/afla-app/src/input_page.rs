@@ -452,6 +452,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         "device" => device::made_up(state, false, false),
         "lights" => lights::made_up(state),
         "ports" => ports::made_up(state),
+        "pick" => games::choose(app, window, cx),
         "asleep" => device::made_up(state, true, false),
         "locked" => device::made_up(state, false, true),
         "games" => {

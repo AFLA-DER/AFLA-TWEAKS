@@ -86,6 +86,22 @@ fn look_for() -> Vec<Found> {
     found
 }
 
+/// Opens the list of programs to choose from.
+pub fn choose(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
+    let at = crate::i18n::at(cx);
+    app.input.games.query =
+        Some(cx.new(|cx| Field::new(window, cx).placeholder(text::GAME_SEARCH[at])));
+    let task = (cx.background_executor()).spawn(async { look_for() });
+    cx.spawn(async move |this, cx| {
+        let found = task.await;
+        let _ = this.update(cx, |this, cx| {
+            this.input.games.found = found;
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 fn edit(app: &mut AflaApp, change: impl FnOnce(&mut Profiles), cx: &mut Context<AflaApp>) {
     let all = app.input.games.all.get_or_insert_default();
     change(all);
@@ -177,18 +193,7 @@ pub fn render(
             ButtonKind::Primary,
             cx.listener(move |this, _: &ClickEvent, window, cx| {
                 if !this.input.games.close() {
-                    this.input.games.query = Some(
-                        cx.new(|cx| Field::new(window, cx).placeholder(text::GAME_SEARCH[at])),
-                    );
-                    let task = cx.background_executor().spawn(async { look_for() });
-                    cx.spawn(async move |this, cx| {
-                        let found = task.await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.input.games.found = found;
-                            cx.notify();
-                        });
-                    })
-                    .detach();
+                    choose(this, window, cx);
                 }
                 cx.notify();
             }),
