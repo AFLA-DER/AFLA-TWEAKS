@@ -33,10 +33,11 @@ use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
     choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, icon_badge,
-    icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row, menu_row_with,
-    notice_banner, page, page_header, row_text, scroll_frame, scroll_strip, search_box,
-    section_title, segmented, segmented_with_counts, segmented_with_flags, segmented_with_fonts,
-    segmented_with_icons, size_px, small_button, star_button, text_field, text_px, usage_bar,
+    icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row,
+    menu_row_pictured, menu_row_with, notice_banner, page, page_header, row_text, scroll_frame,
+    scroll_strip, search_box, section_title, segmented, segmented_with_counts,
+    segmented_with_flags, segmented_with_fonts, segmented_with_icons, size_px, small_button,
+    star_button, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1924,6 +1925,15 @@ fn components(
             ui,
             cx,
         ))
+        .child(menu_row_pictured(
+            "catalog-tray-app",
+            app_icon(None, 18., p),
+            tr.settings_tooltip,
+            None,
+            |_, _, _| {},
+            ui,
+            cx,
+        ))
         .child(menu_row(
             "catalog-tray-exit",
             IconName::Power,
@@ -2157,7 +2167,7 @@ fn components(
         .child(proposed("text_field", field.into_any_element()))
         .child(eyebrow(tr.catalog_panel, p))
         .child(proposed(
-            "floating_panel · menu_row · menu_row_with",
+            "floating_panel · menu_row · menu_row_with · menu_row_pictured",
             tray.into_any_element(),
         ))
         .child(eyebrow(tr.catalog_checks, p))

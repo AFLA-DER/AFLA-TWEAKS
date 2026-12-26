@@ -140,7 +140,7 @@ pub fn setting_text(which: Setting) -> Both {
     }
 }
 /// About how many times a second a held key repeats: "{n}".
-pub const A_SECOND: Both = ["circa {n} al secondo", "about {n} a second"];
+pub const A_SECOND: Both = ["~{n} al s", "~{n} per s"];
 pub const POINTER: Both = ["Puntatore e tastiera", "Pointer and keyboard"];
 pub const POINTER_TEXT: Both = [
     "Valgono subito e solo per il tuo account. L'app ricorda i valori di prima.",
@@ -311,6 +311,9 @@ pub const HOW_TO_STOP: Both = [
     "To interrupt a macro press its key again. While macros are on, that key doesn't reach other programs.",
 ];
 
+/// "{what}": the last thing changed.
+pub const UNDO_LAST: Both = ["Annulla: {what}", "Undo: {what}"];
+pub const TYPE_IT: Both = ["scrivi il valore", "type the value"];
 /// "{value}": what the app suggests.
 pub const ADVISED: Both = ["Consigliato: {value}", "Suggested: {value}"];
 pub const ADVISED_USE: Both = ["Usa questo", "Use it"];
@@ -395,11 +398,9 @@ pub const UNREADABLE: Both = [
 
 pub const DPI_TITLE: Both = ["DPI", "DPI"];
 pub const DPI_TEXT: Both = [
-    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600.",
-    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600.",
+    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600. Trascina il cursore, gira la rotella sul numero, oppure clicca il numero e scrivilo.",
+    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600. Drag the slider, turn the wheel over the number, or click the number and type it.",
 ];
-pub const DPI_EXACT: Both = ["Valore preciso", "Exact value"];
-pub const DPI_FIELD: Both = ["850, poi Invio", "850, then Enter"];
 pub const STEPS: Both = ["Passi", "Steps"];
 pub const STEPS_TEXT: Both = [
     "Il tasto DPI del mouse passa da uno all'altro.",
@@ -534,7 +535,7 @@ pub const KINDS: [Both; 3] = [
 pub const NOT_A_PROGRAM: Both = ["Scegli un file .exe.", "Choose an .exe file."];
 pub const GAME_EMPTY: Both = ["Non cambia ancora niente", "It changes nothing yet"];
 pub const GAME_NOW: Both = ["Attivo ora", "Active now"];
-pub const GAME_KEEP: Both = ["Non cambiare", "Don't change"];
+pub const GAME_KEEP: Both = ["Resta com'è", "Stays as it is"];
 pub const GAME_DELETE: Both = ["Elimina il profilo", "Delete the profile"];
 
 pub const PORTS: Both = ["La porta giusta", "The right port"];

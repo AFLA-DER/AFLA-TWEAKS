@@ -351,7 +351,7 @@ pub fn sign(key: Key) -> Option<&'static str> {
 }
 
 /// A setting of the mouse or the keyboard, all of the user's own account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Setting {
     PointerSpeed,
     /// How soon a key held down starts to repeat; 0 is the soonest.

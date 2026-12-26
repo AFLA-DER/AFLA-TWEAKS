@@ -64,6 +64,25 @@ pub fn rates(on_cable: bool) -> &'static [u16] {
     if on_cable { &ALL[..4] } else { &ALL }
 }
 
+/// The DPI to turn through, close together where a hand feels the
+/// difference; every other one can be typed.
+pub fn dpi_steps((least, most): (u16, u16)) -> Vec<u32> {
+    let mut steps = vec![u32::from(least)];
+    let mut dpi = u32::from(least);
+    while dpi < u32::from(most) {
+        let by = match dpi {
+            ..2_000 => 50,
+            2_000..5_000 => 100,
+            5_000..10_000 => 200,
+            10_000..20_000 => 500,
+            _ => 1_000,
+        };
+        dpi = (dpi / by * by + by).min(most.into());
+        steps.push(dpi);
+    }
+    steps
+}
+
 /// One setting with one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -520,6 +539,21 @@ mod tests {
         bytes[1] = status;
         bytes[8..8 + rest.len()].copy_from_slice(rest);
         bytes
+    }
+
+    #[test]
+    fn the_dpi_turns_through_round_numbers_to_both_ends() {
+        let steps = dpi_steps(DPI);
+        assert_eq!((steps[0], steps[1]), (100, 150));
+        assert_eq!(steps.last(), Some(&42_000));
+        assert!(steps.is_sorted_by(|one, next| one < next));
+        for dpi in [400, 800, 1200, 1600, 3200, 6400] {
+            assert!(steps.contains(&dpi), "{dpi}");
+        }
+        // Ends that are not round, as some mice have.
+        let steps = dpi_steps((130, 25_600));
+        assert_eq!(&steps[..3], [130, 150, 200]);
+        assert_eq!(steps.last(), Some(&25_600));
     }
 
     #[test]

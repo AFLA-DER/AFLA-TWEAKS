@@ -266,6 +266,40 @@ pub fn has_family(family: &str) -> bool {
         .any(|package| package.starts_with(&start) && package.ends_with(&end))
 }
 
+/// The icons, as PNG, of programs told by their file or by a game's folder,
+/// with their names; not those without one. Call it from a background thread.
+pub fn program_icons(wanted: Vec<(PathBuf, String)>) -> Vec<(PathBuf, Vec<u8>)> {
+    use crate::exe_info::{icon_png_at, shell_icon_png};
+    let folders = wanted.iter().any(|(path, _)| path.is_dir());
+    let apps: Vec<(PathBuf, InstalledApp)> = if folders {
+        (crate::epic::games().into_iter().map(|(app, _)| app))
+            .chain(installed_apps())
+            .filter_map(|app| Some((program_folder(&app)?, app)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let of_folder = |folder: &PathBuf, name: &str| {
+        let own = apps
+            .iter()
+            .find(|(at, app)| at == folder && app.name == name)
+            .and_then(|(_, app)| app.icon_file())
+            .and_then(|(file, index)| icon_png_at(&file, index));
+        own.or_else(|| shell_icon_png(&find_program_exe(folder, name)?))
+    };
+    wanted
+        .into_iter()
+        .filter_map(|(path, name)| {
+            let png = if path.is_dir() {
+                of_folder(&path, &name)
+            } else {
+                shell_icon_png(&path)
+            }?;
+            Some((path, png))
+        })
+        .collect()
+}
+
 /// The programs open now, services and this app left out: number and file.
 pub fn running_now() -> Vec<(u32, PathBuf)> {
     let Ok(mut system) = sysinfo::System::new() else {

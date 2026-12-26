@@ -33,7 +33,9 @@ pub mod device;
 mod games;
 pub mod lights;
 mod macros;
+mod picker;
 mod ports;
+mod reel;
 
 /// The page's values among the originals.
 pub const PREFIX: &str = "input/";
@@ -59,14 +61,6 @@ enum Ask {
     Delete(usize),
 }
 
-struct Bar {
-    setting: Setting,
-    /// What Windows says.
-    now: u32,
-    slider: Entity<SliderState>,
-    _moved: Subscription,
-}
-
 /// The page's state while the app runs.
 #[derive(Default)]
 pub struct InputState {
@@ -83,7 +77,8 @@ pub struct InputState {
     mouse: MouseTest,
     recorded: Vec<Event>,
     draft: Option<macros::Draft>,
-    bars: Vec<Bar>,
+    /// What Windows says.
+    windows: Vec<(Setting, u32)>,
     changed: bool,
     makers: Vec<(Maker, Option<Opens>)>,
     names: Names,
@@ -94,6 +89,7 @@ pub struct InputState {
     ask: Option<Ask>,
     device: device::Device,
     games: games::Games,
+    picker: picker::Picker,
     ports: ports::Ports,
     lights: lights::Lights,
 }
@@ -101,7 +97,7 @@ pub struct InputState {
 impl InputState {
     /// Closes the question; false when it wasn't open.
     pub fn close_dialog(&mut self) -> bool {
-        self.ask.take().is_some() || self.letters.close() || self.games.close()
+        self.ask.take().is_some() || self.letters.close() || self.picker.close()
     }
 
     /// Another page opens: nothing is heard any more.
@@ -109,7 +105,7 @@ impl InputState {
         self.hush();
         self.lost = false;
         self.letters.close();
-        self.games.close();
+        self.picker.close();
         // Read again the next time: the mouse has its own buttons for it.
         self.device.asked = false;
         self.ports.asked = false;
@@ -166,31 +162,10 @@ fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     cx.spawn(async move |this, cx| {
         let (now, changed, makers, names) = task.await;
         let _ = this.update(cx, |this, cx| {
-            let bars = now.into_iter().filter_map(|(setting, now)| {
-                let now = now.ok()?;
-                let (least, most) = setting.range();
-                let slider = cx.new(|_| {
-                    SliderState::new()
-                        .min(least as f32)
-                        .max(most as f32)
-                        .step(1.)
-                        .default_value(now as f32)
-                });
-                // Windows is told once, when the bar is let go.
-                let moved = cx.subscribe(&slider, move |this, _, event: &SliderEvent, cx| {
-                    if let SliderEvent::Release(value) = event {
-                        set(this, setting, value.end().round() as u32, cx);
-                    }
-                    cx.notify();
-                });
-                Some(Bar {
-                    setting,
-                    now,
-                    slider,
-                    _moved: moved,
-                })
-            });
-            this.input.bars = bars.collect();
+            this.input.windows = (now.into_iter())
+                .filter_map(|(setting, now)| Some((setting, now.ok()?)))
+                .collect();
+            reel::settled(cx);
             this.input.changed = changed;
             this.input.makers = makers;
             if dev_env("AFLA_DEV_INPUT").is_none() {
@@ -202,14 +177,13 @@ fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp>) {
-    let Some(bar) = app.input.bars.iter().find(|bar| bar.setting == setting) else {
-        return;
+fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp>) -> reel::Told {
+    let now = (app.input.windows.iter()).find(|(one, now)| *one == setting && *now != value);
+    let Some((_, before)) = now.copied() else {
+        return reel::Told::Done;
     };
-    let before = bar.now;
-    if before == value {
-        return;
-    }
+    let undo = reel::Back::Windows(setting, before);
+    reel::remember(text::setting(setting)[crate::i18n::at(cx)], undo, cx);
     let log = format!(
         "{}: {before} → {value}",
         text::setting(setting)[crate::i18n::at(cx)]
@@ -223,6 +197,7 @@ fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp
         )
     };
     in_background(job, None, log, open, cx);
+    reel::Told::Sent
 }
 
 /// Puts back one value the page changed, by its key in the originals.
@@ -452,7 +427,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         "device" => device::made_up(state, false, false),
         "lights" => lights::made_up(state),
         "ports" => ports::made_up(state),
-        "pick" => games::choose(app, window, cx),
+        "pick" => picker::toggle(app, picker::For::Profile, window, cx),
         "asleep" => device::made_up(state, true, false),
         "locked" => device::made_up(state, false, true),
         "games" => {
@@ -579,16 +554,24 @@ pub fn render(
     let this = cx.entity();
     let tabs = segmented_with_icons("input-tabs", tabs, tab, ui, cx, move |tab, cx| {
         this.update(cx, |this, _| this.input.leave());
+        reel::forget(cx);
         settings_store::save_view(cx, |s| s.input_tab = tab);
     });
     let mut blocks = vec![
         page_header(info.title, s.explain.pick(text::SUBTITLE)[at], &p).into_any_element(),
-        h_flex().child(tabs).into_any_element(),
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .child(tabs)
+            .children(reel::back_button(ui, at, cx))
+            .into_any_element(),
     ];
     match tab {
         InputTab::Keyboard => {
             blocks.push(keyboard(&app.input, s.board, ui, at, window, cx));
-            blocks.push(lights::render(app, ui, at, cx).into_any_element());
+            blocks.push(lights::render(app, ui, at, window, cx).into_any_element());
         }
         InputTab::Mouse => {
             let names = &app.input.names.mice;
@@ -600,7 +583,7 @@ pub fn render(
         InputTab::Games => blocks.push(games::render(app, ui, at, window, cx)),
         InputTab::Ports => blocks.push(ports::render(app, ui, at, cx)),
         InputTab::Adjust => {
-            blocks.push(adjust(app, ui, at, cx));
+            blocks.push(adjust(app, ui, at, window, cx));
             blocks.push(makers(&app.input, ui, at, cx));
         }
         InputTab::Macros => blocks.push(macros::render(&app.input, ui, at, window, cx)),
@@ -1060,51 +1043,52 @@ fn value(setting: Setting, now: u32, at: usize) -> String {
     }
 }
 
-fn adjust(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+fn adjust(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
     let p = ui.p;
-    let bars: Vec<Div> = app
-        .input
-        .bars
-        .iter()
-        .map(|bar| {
-            let shown = bar.slider.read(cx).value().end().round() as u32;
-            let name = text::setting(bar.setting)[at];
-            let shown = div()
-                .flex_shrink_0()
-                .font_family(MONO)
-                .text_sm()
-                .child(value(bar.setting, shown, at))
-                .into_any_element();
-            let (icon, best) = match bar.setting {
+    let bars: Vec<Div> = (app.input.windows.iter())
+        .map(|(setting, now)| {
+            let (setting, now) = (*setting, *now);
+            let name = text::setting(setting)[at];
+            let (icon, best) = match setting {
                 // Every step of the mouse is one of the pointer.
                 Setting::PointerSpeed => (IconName::MousePointer2, Some(10)),
                 Setting::RepeatDelay => (IconName::Timer, None),
                 Setting::RepeatSpeed => (IconName::Repeat, None),
             };
-            let setting = bar.setting;
             let best = best.map(|best| {
                 advice(
                     setting.key(),
-                    bar.now == best,
+                    now == best,
                     best.to_string(),
-                    move |this, cx| set(this, setting, best, cx),
+                    move |this, cx| {
+                        set(this, setting, best, cx);
+                    },
                     ui,
                     at,
                     cx,
                 )
             });
+            let (least, most) = setting.range();
+            let look = reel::Look {
+                name,
+                values: (least..=most).collect(),
+                now,
+                exact: false,
+                show: &|now| value(setting, now, at),
+            };
+            let turned = reel::render(reel::Target::Windows(setting), look, ui, at, window, cx);
+            let words = text::setting_text(setting)[at];
+            let empty = div().into_any_element();
             v_flex()
                 .gap_3()
-                .child(setting_row(
-                    icon,
-                    name,
-                    text::setting_text(bar.setting)[at],
-                    shown,
-                    &p,
-                ))
-                .child(at_base_size(
-                    Slider::new(&bar.slider).accessibility_label(name),
-                ))
+                .child(setting_row(icon, name, words, empty, &p))
+                .child(turned)
                 .children(best)
         })
         .collect();

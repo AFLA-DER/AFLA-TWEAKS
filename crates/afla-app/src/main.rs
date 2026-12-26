@@ -3,6 +3,7 @@
 
 mod advice;
 mod app;
+mod app_icons;
 mod assets;
 mod backup_page;
 mod cleanup_page;

@@ -36,6 +36,17 @@ struct Glide {
 struct Glides(HashMap<&'static str, Glide>);
 impl Global for Glides {}
 
+/// When the wheel last moved an area.
+struct Moved(Instant);
+impl Global for Moved {}
+
+/// Whether the wheel moved an area less than `time` ago: a control under the
+/// pointer that the wheel turns waits for the page to stop.
+pub fn moved_within(time: std::time::Duration, cx: &App) -> bool {
+    cx.try_global::<Moved>()
+        .is_some_and(|moved| moved.0.elapsed() < time)
+}
+
 fn glide<'a>(cx: &'a mut App, key: &'static str) -> &'a mut Glide {
     cx.default_global::<Glides>()
         .0
@@ -73,6 +84,9 @@ pub fn layer_along(key: &'static str, handle: &ScrollHandle, axis: Axis) -> impl
                         let Some(before) = glide(cx, key).before.take() else {
                             return;
                         };
+                        if handle.offset().along(axis) != before {
+                            cx.set_global(Moved(Instant::now()));
+                        }
                         let wheel = matches!(event.delta, ScrollDelta::Lines(_));
                         if !wheel || !settings(cx).smooth_scroll {
                             return;

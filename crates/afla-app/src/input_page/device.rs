@@ -1,20 +1,18 @@
 //! The settings inside the mouse, for the mice the app can talk to, and its
 //! battery. Every change is read again from the mouse before it is shown.
 
-use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State};
+use super::reel::{self, Back, Look, Target, Told};
+use super::*;
+use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, dpi_steps};
 use afla_core::mouse_profiles::Applied;
 use afla_core::originals::Originals;
 use afla_system::hid::Trouble;
 use afla_system::resident::serde_json;
 use afla_system::{mouse_device, mouse_watch};
-use gpui_kit::component::input::{InputEvent, InputState as Field};
-
-use super::*;
 
 /// The mouse's values among the originals.
 pub const PREFIX: &str = "mouse/";
 const PRESETS: [u16; 6] = [400, 800, 1200, 1600, 3200, 6400];
-const DPI_STEP: u16 = 50;
 /// The colors to choose for the DPI steps; the last one is no light.
 const COLORS: [Color; 9] = [
     [255, 0, 0],
@@ -43,7 +41,6 @@ pub struct Device {
     playing: Option<Applied>,
     /// The DPI step whose color is being chosen.
     coloring: Option<usize>,
-    dpi: Option<(Entity<Field>, Subscription)>,
 }
 
 impl Device {
@@ -93,6 +90,7 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             device.heard = heard;
             device.charges = charges;
             device.playing = playing;
+            reel::settled(cx);
             cx.notify();
         });
         if asleep {
@@ -112,17 +110,17 @@ fn key(state: &State, change: &Change) -> String {
     format!("{PREFIX}{mouse}/{}/{}", state.profile, change.key())
 }
 
-fn change(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
+pub fn change(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) -> Told {
     let device = &mut app.input.device;
-    let Some(Ok(state)) = &device.heard else {
-        return;
-    };
-    let Some(before) = change.before(state) else {
-        return;
-    };
-    if device.reading || before == change {
-        return;
+    if device.reading {
+        return Told::Busy;
     }
+    let Some(Ok(state)) = &device.heard else {
+        return Told::Done;
+    };
+    let Some(before) = change.before(state).filter(|before| *before != change) else {
+        return Told::Done;
+    };
     // One change at a time: `read` puts this back.
     device.reading = true;
     let at = crate::i18n::at(cx);
@@ -133,6 +131,7 @@ fn change(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
         value(&before, at),
         value(&change, at)
     );
+    reel::remember(name(&change, at), Back::Mouse(before.clone()), cx);
     // While a game's profile is on, the value to go back to is the one from
     // before the game.
     let before = (device.playing.iter())
@@ -156,6 +155,18 @@ fn change(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
     };
     in_background(job, None, log, after, cx);
     cx.notify();
+    Told::Sent
+}
+
+/// Another DPI for the step in use.
+pub fn set_dpi(app: &mut AflaApp, dpi: u16, cx: &mut Context<AflaApp>) -> Told {
+    let Some(Ok(state)) = &app.input.device.heard else {
+        return Told::Done;
+    };
+    match state.with_dpi(dpi) {
+        Some(stages) => change(app, Change::Stages(stages), cx),
+        None => Told::Done,
+    }
 }
 
 fn original(originals: &Originals, key: &str) -> Option<Change> {
@@ -276,16 +287,6 @@ pub fn render(
     if !app.input.device.asked {
         read(app, cx);
     }
-    if app.input.device.dpi.is_none() {
-        let field = cx.new(|cx| Field::new(window, cx).placeholder(text::DPI_FIELD[at]));
-        // Enter tells the mouse.
-        let entered = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                typed_dpi(this, cx);
-            }
-        });
-        app.input.device.dpi = Some((field, entered));
-    }
     let device = &app.input.device;
     let again = small_button(
         "mouse-read",
@@ -386,7 +387,7 @@ pub fn render(
             continue;
         }
         let row = match state.dials.get(&dial) {
-            Some(now) => dial_row(dial, *now, &state.rates, ui, at, cx),
+            Some(now) => dial_row(dial, *now, &state.rates, ui, at, window, cx),
             None if dial == Dial::Hyper && state.most_stages > 1 => setting_row(
                 icon(dial),
                 text::dial(dial)[at],
@@ -401,35 +402,14 @@ pub fn render(
     v_flex()
         .gap_4()
         .child(head)
-        .child(dpi(device, state, ui, at, window, cx))
+        .child(dpi(state, ui, at, window, cx))
         .child(dials)
         .children((state.colors.as_ref()).map(|colors| lights(device, state, colors, ui, at, cx)))
         .children((state.battery).map(|_| battery(device, state, days, ui, at, cx)))
         .into_any_element()
 }
 
-fn typed_dpi(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
-    let device = &app.input.device;
-    let (Some((field, _)), Some(Ok(state))) = (&device.dpi, &device.heard) else {
-        return;
-    };
-    let Ok(dpi) = field.read(cx).value().trim().parse::<u32>() else {
-        return;
-    };
-    let dpi = dpi.clamp(state.dpi.0.into(), state.dpi.1.into()) as u16;
-    if let Some(stages) = state.with_dpi(dpi) {
-        change(app, Change::Stages(stages), cx);
-    }
-}
-
-fn dpi(
-    device: &Device,
-    state: &State,
-    ui: &Ui,
-    at: usize,
-    window: &Window,
-    cx: &mut Context<AflaApp>,
-) -> Div {
+fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let whole = card(&p).gap_5().child(headline(
         IconName::Crosshair,
@@ -441,41 +421,20 @@ fn dpi(
         return whole.child(body_text(text::REFUSED[at], &p));
     };
     let now = state.stages[stage][0];
-    let by = |id: &'static str, icon, stages: Option<Vec<[u16; 2]>>, cx: &mut Context<AflaApp>| {
-        stages.map(|stages| {
-            small_button(
-                id,
-                format!("{DPI_STEP}"),
-                Some(icon),
-                ButtonKind::Secondary,
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    change(this, Change::Stages(stages.clone()), cx);
-                }),
-                ui,
-                cx,
-            )
-        })
-    };
-    let less = state.with_dpi(now.saturating_sub(DPI_STEP).max(state.dpi.0));
-    let more = state.with_dpi(now.saturating_add(DPI_STEP).min(state.dpi.1));
-    let number = h_flex()
-        .flex_wrap()
-        .gap_3()
-        .items_center()
-        .children(by("mouse-dpi-less", IconName::Minus, less, cx))
-        .child(
-            div()
-                .min_w(size_px(90.))
-                .text_center()
-                .text_size(text_px(26.))
-                .line_height(text_px(32.))
-                .font_weight(FontWeight::BOLD)
-                .child(now.to_string()),
-        )
-        .children(by("mouse-dpi-more", IconName::Plus, more, cx))
-        .children(device.dpi.as_ref().map(|(field, _)| {
-            text_field(text::DPI_EXACT[at], field, window, &p, cx).w(size_px(190.))
-        }));
+    let number = reel::render(
+        Target::Dpi,
+        Look {
+            name: text::DPI_TITLE[at],
+            values: dpi_steps(state.dpi),
+            now: now.into(),
+            exact: true,
+            show: &|dpi| dpi.to_string(),
+        },
+        ui,
+        at,
+        window,
+        cx,
+    );
     let presets = (PRESETS.into_iter())
         .filter(|dpi| (state.dpi.0..=state.dpi.1).contains(dpi))
         .map(|dpi| (dpi, dpi.to_string().into()))
@@ -483,11 +442,7 @@ fn dpi(
     let this = cx.entity();
     let presets = segmented("mouse-presets", presets, now, ui, cx, move |dpi, cx| {
         this.update(cx, |this, cx| {
-            if let Some(Ok(state)) = &this.input.device.heard
-                && let Some(stages) = state.with_dpi(dpi)
-            {
-                change(this, Change::Stages(stages), cx);
-            }
+            set_dpi(this, dpi, cx);
         });
     });
     let steps = (state.stages.iter().enumerate())
@@ -565,7 +520,7 @@ pub fn choices(dial: Dial, rates: &[u16]) -> &[u16] {
     match dial {
         Dial::Rate => rates,
         Dial::LiftOff => &[7, 10, 20],
-        Dial::Debounce => &[0, 1, 2, 4, 8, 12, 15],
+        Dial::Debounce => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
         Dial::Sleep => &[10, 30, 60, 120, 300, 600, NEVER],
         _ => &[],
     }
@@ -577,42 +532,33 @@ fn dial_row(
     rates: &[u16],
     ui: &Ui,
     at: usize,
+    window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
     let values = choices(dial, rates);
-    let side = if values.is_empty() {
+    let side = values.is_empty().then(|| {
         let on = now != 0;
         switch(
             dial.key(),
             on,
-            move |this, _, cx| change(this, Change::Dial(dial, u16::from(!on)), cx),
+            move |this, _, cx| {
+                change(this, Change::Dial(dial, u16::from(!on)), cx);
+            },
             ui,
             cx,
         )
-    } else {
-        // A value set by another program has its place too.
-        let mut values = values.to_vec();
-        if !values.contains(&now) {
-            values.push(now);
-            values.sort_unstable();
-        }
-        let values = values
-            .into_iter()
-            .map(|value| (value, dial_value(dial, value, at).into()))
-            .collect();
-        let this = cx.entity();
-        segmented(dial.key(), values, now, ui, cx, move |value, cx| {
-            this.update(cx, |this, cx| change(this, Change::Dial(dial, value), cx));
-        })
-        .into_any_element()
-    };
+    });
+    let reel = (!values.is_empty())
+        .then(|| dial_reel(Target::Dial(dial), dial, values, now, ui, at, window, cx));
     let advice = dial.advised().map(|best| {
         advice(
             dial.key(),
             now == best,
             dial_value(dial, best, at),
-            move |this, cx| change(this, Change::Dial(dial, best), cx),
+            move |this, cx| {
+                change(this, Change::Dial(dial, best), cx);
+            },
             ui,
             at,
             cx,
@@ -622,10 +568,33 @@ fn dial_row(
         icon(dial),
         text::dial(dial)[at],
         text::dial_text(dial)[at],
-        side,
+        side.unwrap_or_else(|| div().into_any_element()),
         &p,
     )
+    .children(reel)
     .children(advice)
+}
+
+/// The reel of a value with steps, for the mouse or for a profile.
+#[allow(clippy::too_many_arguments)]
+pub fn dial_reel(
+    target: Target,
+    dial: Dial,
+    values: &[u16],
+    now: u16,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let look = Look {
+        name: text::dial(dial)[at],
+        values: values.iter().map(|value| u32::from(*value)).collect(),
+        now: now.into(),
+        exact: false,
+        show: &|value| dial_value(dial, value as u16, at),
+    };
+    reel::render(target, look, ui, at, window, cx)
 }
 
 /// The colors the mouse shows when the DPI changes.

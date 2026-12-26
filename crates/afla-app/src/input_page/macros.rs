@@ -725,3 +725,6 @@ fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         .children(rows)
         .child(body_text(text::HOW_TO_STOP[at], &p))
 }
+
+/// The program chosen for the macro being made.
+pub fn aim(_: &mut AflaApp, _: super::picker::Found, _: &mut Context<AflaApp>) {}

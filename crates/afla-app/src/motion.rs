@@ -89,6 +89,10 @@ pub const OPT_LEVEL_MS: f32 = 200.;
 pub const OPT_LEVEL_STAGGER_MS: f32 = 70.;
 pub const OPT_SWEEP_MS: f32 = 520.;
 pub const OPT_SWEEP_STEP_MS: f32 = 110.;
+/// A number turned as on a wheel (Keyboard and mouse, 26/12/2026): the new one
+/// comes in 8 px from the side it was turned. Short: a wheel turns many times.
+pub const REEL_MS: (f32, f32) = (120., 90.);
+pub const REEL_SHIFT: f32 = 8.;
 /// The drawing of the screens (25/12/2026): after one is let go or turned, each
 /// goes to its new place. Full only: with the others they are there at once.
 pub const SCREENS_GLIDE_MS: f32 = 240.;

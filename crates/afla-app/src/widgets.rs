@@ -2138,8 +2138,27 @@ pub fn menu_row_with<T: HoverHost>(
 ) -> AnyElement {
     let p = ui.p;
     let key: SharedString = key.into();
+    let icon = Icon::new(icon)
+        .size(size_px(16.))
+        .text_color(if ui.hover.is(&key) { p.accent } else { p.muted });
+    menu_row_pictured(key, icon.into_any_element(), label, note, on_click, ui, cx)
+}
+
+/// The same with any picture at its start, as a program's own icon.
+pub fn menu_row_pictured<T: HoverHost>(
+    key: impl Into<SharedString>,
+    picture: AnyElement,
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ui: &Ui,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let p = ui.p;
+    let key: SharedString = key.into();
     let element = h_flex()
         .id(ElementId::Name(key.clone()))
+        .w_full()
         .h(size_px(36.))
         .px_3()
         .gap_3()
@@ -2149,11 +2168,7 @@ pub fn menu_row_with<T: HoverHost>(
         .cursor_pointer()
         .text_sm()
         .on_click(on_click)
-        .child(
-            Icon::new(icon)
-                .size(size_px(16.))
-                .text_color(if ui.hover.is(&key) { p.accent } else { p.muted }),
-        )
+        .child(picture)
         .child(label.into())
         .children(note.map(|note| {
             div()
