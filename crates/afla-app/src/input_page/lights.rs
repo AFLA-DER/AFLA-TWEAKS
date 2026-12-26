@@ -2,6 +2,8 @@
 //! what each kind of switch is about.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use afla_core::board::Switches;
 use afla_core::key_lights::{ASUS_LEVELS, Channel, Value};
@@ -127,7 +129,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
         &p,
     ));
     for light in &lights.list {
-        shown = shown.child(match &light.kind {
+        let one = match &light.kind {
             Kind::Via(channel, now) => via(light, *channel, now, ui, at, cx),
             Kind::Asus => asus(light, lights.asus, ui, at, cx),
             Kind::Windows => {
@@ -142,7 +144,9 @@ pub fn render(app: &mut AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
                 );
                 titled(light, text::LIGHTS_WINDOWS[at], &p).child(h_flex().child(open))
             }
-        });
+        };
+        // Two keyboards have the same choices: each under its own name.
+        shown = shown.child(v_flex().id(SharedString::from(light.id.clone())).child(one));
     }
     v_flex().gap_4().child(shown).child(switches)
 }
@@ -168,9 +172,17 @@ fn asus(light: &Light, chosen: Option<u8>, ui: &Ui, at: usize, cx: &mut Context<
         let Some(level) = level else { return };
         this.update(cx, |_, cx| {
             let log = format!("{}: {level}", text::light(Value::Brightness)[at]);
-            let job = move || key_lights::asus(level).map_err(|error| trouble(error, at));
+            let taken = Arc::new(AtomicBool::new(false));
+            let done = taken.clone();
+            let job = move || {
+                key_lights::asus(level).map_err(|error| trouble(error, at))?;
+                done.store(true, Ordering::Relaxed);
+                Ok(())
+            };
             let after = move |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
-                this.input.lights.asus = Some(level);
+                if taken.load(Ordering::Relaxed) {
+                    this.input.lights.asus = Some(level);
+                }
                 cx.notify();
             };
             in_background(job, None, log, after, cx);
