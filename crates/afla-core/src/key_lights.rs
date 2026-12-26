@@ -2,6 +2,8 @@
 //! keyboards that VIA can set up (their firmware is QMK), and those inside
 //! ASUS laptops. The packets change only the lights.
 
+use serde::{Deserialize, Serialize};
+
 /// The part of a VIA keyboard that takes these packets.
 pub const VIA_USAGE: (u16, u16) = (0xff60, 0x61);
 /// The number of the report, always 0, and then its bytes.
@@ -68,7 +70,7 @@ const SET: u8 = 7;
 const GET: u8 = 8;
 const SAVE: u8 = 9;
 
-fn report(bytes: &[u8]) -> Report {
+pub(crate) fn report(bytes: &[u8]) -> Report {
     let mut report = [0; VIA_REPORT];
     report[1..1 + bytes.len()].copy_from_slice(bytes);
     report
@@ -117,6 +119,106 @@ pub fn asus_brightness(level: u8) -> [u8; ASUS_REPORT] {
     report
 }
 
+/// The number of the report that holds the effects.
+pub const ASUS_EFFECTS_ID: u8 = 0x5d;
+
+/// The effects every ASUS keyboard with colors is expected to have, by the
+/// numbers it knows them with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AsusEffect {
+    #[default]
+    Still = 0,
+    Breathe = 1,
+    Cycle = 2,
+    Wave = 3,
+    Pulse = 10,
+}
+
+impl AsusEffect {
+    pub const ALL: [AsusEffect; 5] = [
+        AsusEffect::Still,
+        AsusEffect::Breathe,
+        AsusEffect::Cycle,
+        AsusEffect::Wave,
+        AsusEffect::Pulse,
+    ];
+
+    /// Whether it shows the chosen color; the others show them all.
+    pub fn has_color(self) -> bool {
+        !matches!(self, AsusEffect::Cycle | AsusEffect::Wave)
+    }
+
+    pub fn has_speed(self) -> bool {
+        !matches!(self, AsusEffect::Still | AsusEffect::Pulse)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AsusSpeed {
+    Slow = 0xe1,
+    #[default]
+    Medium = 0xeb,
+    Fast = 0xf5,
+}
+
+impl AsusSpeed {
+    pub const ALL: [AsusSpeed; 3] = [AsusSpeed::Slow, AsusSpeed::Medium, AsusSpeed::Fast];
+}
+
+/// How an ASUS keyboard is lit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AsusGlow {
+    pub effect: AsusEffect,
+    /// Hue and saturation, as in `Value::Color`.
+    pub color: u16,
+    pub speed: AsusSpeed,
+}
+
+impl Default for AsusGlow {
+    fn default() -> Self {
+        AsusGlow {
+            effect: AsusEffect::Still,
+            color: 0x00ff,
+            speed: AsusSpeed::Medium,
+        }
+    }
+}
+
+/// The effect, then the order to take it and the one to keep it.
+pub fn asus_glow(glow: AsusGlow) -> [[u8; ASUS_REPORT]; 3] {
+    let [red, green, blue] = rgb(glow.color);
+    let packet = |bytes: &[u8]| {
+        let mut packet = [0; ASUS_REPORT];
+        packet[0] = ASUS_EFFECTS_ID;
+        packet[1..1 + bytes.len()].copy_from_slice(bytes);
+        packet
+    };
+    // The zero after the first number means the whole keyboard.
+    let effect = [
+        0xb3,
+        0,
+        glow.effect as u8,
+        red,
+        green,
+        blue,
+        glow.speed as u8,
+    ];
+    [packet(&effect), packet(&[0xb5]), packet(&[0xb4])]
+}
+
+/// Red, green and blue of a full color given as hue and saturation.
+fn rgb(color: u16) -> [u8; 3] {
+    let [hue, saturation] = color.to_be_bytes().map(|one| f32::from(one) / 255.);
+    [5., 3., 1.].map(|from| {
+        let at = (from + hue * 6.) % 6.;
+        let taken = at.min(4. - at).clamp(0., 1.);
+        ((1. - saturation * taken) * 255.).round() as u8
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +243,36 @@ mod tests {
     fn asus_levels_stay_in_their_place() {
         assert_eq!(asus_brightness(2)[..5], [0x5a, 0xba, 0xc5, 0xc4, 2]);
         assert_eq!(asus_brightness(9)[4], 3);
+    }
+
+    #[test]
+    fn an_asus_effect_is_told_then_taken_then_kept() {
+        let glow = AsusGlow {
+            effect: AsusEffect::Breathe,
+            color: 0x55ff,
+            speed: AsusSpeed::Fast,
+        };
+        let [effect, take, keep] = asus_glow(glow);
+        assert_eq!(effect[..9], [0x5d, 0xb3, 0, 1, 0, 255, 0, 0xf5, 0]);
+        assert_eq!(
+            (take[..3].to_vec(), keep[..3].to_vec()),
+            (vec![0x5d, 0xb5, 0], vec![0x5d, 0xb4, 0])
+        );
+    }
+
+    #[test]
+    fn a_color_becomes_red_green_and_blue() {
+        for (color, wanted) in [
+            (0x00ff, [255, 0, 0]),
+            (0x55ff, [0, 255, 0]),
+            (0xaaff, [0, 0, 255]),
+            (0x0000, [255, 255, 255]),
+            (0xffff, [255, 0, 0]),
+        ] {
+            assert_eq!(rgb(color), wanted, "{color:04x}");
+        }
+        let [red, green, blue] = rgb(0x2bff);
+        assert!(red > 250 && green > 250 && blue == 0, "yellow");
     }
 
     #[test]

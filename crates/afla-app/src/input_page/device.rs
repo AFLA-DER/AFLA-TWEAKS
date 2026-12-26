@@ -131,7 +131,13 @@ pub fn change(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) -> T
         value(&before, at),
         value(&change, at)
     );
-    reel::remember(name(&change, at), Back::Mouse(before.clone()), cx);
+    let target = match change {
+        Change::Stages(_) => Some(Target::Dpi),
+        // Which step is in use has no number to turn.
+        Change::Dial(dial, _) if dial != Dial::Stage => Some(Target::Dial(dial)),
+        _ => None,
+    };
+    reel::remember(name(&change, at), target, Back::Mouse(before.clone()), cx);
     // While a game's profile is on, the value to go back to is the one from
     // before the game.
     let before = (device.playing.iter())
@@ -240,18 +246,21 @@ fn value(change: &Change, at: usize) -> String {
     }
 }
 
+/// A number given in tenths.
+pub fn tenths(tenths: u32, at: usize) -> String {
+    let point = if at == 0 { ',' } else { '.' };
+    format!("{}{point}{}", tenths / 10, tenths % 10)
+}
+
+pub fn millimeters(value: u32, at: usize) -> String {
+    format!("{} mm", tenths(value, at))
+}
+
 pub fn dial_value(dial: Dial, value: u16, at: usize) -> String {
     match dial {
         Dial::Rate => format!("{value} Hz"),
         Dial::Stage => value.to_string(),
-        Dial::LiftOff => {
-            let height = format!("{:.1} mm", f32::from(value) / 10.);
-            if at == 0 {
-                height.replace('.', ",")
-            } else {
-                height
-            }
-        }
+        Dial::LiftOff => millimeters(value.into(), at),
         Dial::Debounce => format!("{value} ms"),
         Dial::Sleep if value == NEVER => text::NEVER[at].into(),
         Dial::Sleep if value < 60 => format!("{value} s"),
@@ -411,14 +420,14 @@ pub fn render(
 
 fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let whole = card(&p).gap_5().child(headline(
+    let head = headline(
         IconName::Crosshair,
         text::DPI_TITLE[at],
         text::DPI_TEXT[at],
         &p,
-    ));
+    );
     let Some(stage) = state.stage() else {
-        return whole.child(body_text(text::REFUSED[at], &p));
+        return card(&p).child(head).child(body_text(text::REFUSED[at], &p));
     };
     let now = state.stages[stage][0];
     let number = reel::render(
@@ -509,8 +518,16 @@ fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<
                     .children(remove),
             )
     });
-    whole
-        .child(number)
+    card(&p)
+        .gap_5()
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .child(head.flex_1().min_w(size_px(260.)))
+                .child(number),
+        )
         .child(h_flex().child(presets))
         .children(steps)
 }
@@ -537,7 +554,7 @@ fn dial_row(
 ) -> Div {
     let p = ui.p;
     let values = choices(dial, rates);
-    let side = values.is_empty().then(|| {
+    let side = if values.is_empty() {
         let on = now != 0;
         switch(
             dial.key(),
@@ -548,9 +565,9 @@ fn dial_row(
             ui,
             cx,
         )
-    });
-    let reel = (!values.is_empty())
-        .then(|| dial_reel(Target::Dial(dial), dial, values, now, ui, at, window, cx));
+    } else {
+        dial_reel(Target::Dial(dial), dial, values, now, ui, at, window, cx).into_any_element()
+    };
     let advice = dial.advised().map(|best| {
         advice(
             dial.key(),
@@ -568,10 +585,9 @@ fn dial_row(
         icon(dial),
         text::dial(dial)[at],
         text::dial_text(dial)[at],
-        side.unwrap_or_else(|| div().into_any_element()),
+        side,
         &p,
     )
-    .children(reel)
     .children(advice)
 }
 

@@ -29,7 +29,9 @@ fn edit(app: &mut AflaApp, change: impl FnOnce(&mut Profiles), cx: &mut Context<
     change(&mut all);
     if all != before {
         let what = text::TABS[2][crate::i18n::at(cx)];
-        reel::remember(what, Back::Profiles(before), cx);
+        // The places may be of other profiles now.
+        reel::forget_if(cx, |target| matches!(target, Target::Profile(..)));
+        reel::remember(what, None, Back::Profiles(before), cx);
         put(app, all, cx);
     }
 }
@@ -51,17 +53,21 @@ pub fn set(
     value: Option<u16>,
     cx: &mut Context<AflaApp>,
 ) {
-    let change = |all: &mut Profiles| {
-        let Some(one) = all.list.get_mut(place) else {
-            return;
-        };
-        match (dial, value) {
-            (None, dpi) => one.dpi = dpi,
-            (Some(dial), Some(value)) => drop(one.dials.insert(dial, value)),
-            (Some(dial), None) => drop(one.dials.remove(&dial)),
-        }
+    let mut all = app.input.games.all.clone().unwrap_or_default();
+    let Some(one) = all.list.get_mut(place) else {
+        return;
     };
-    edit(app, change, cx);
+    let before = match (dial, value) {
+        (None, dpi) => std::mem::replace(&mut one.dpi, dpi),
+        (Some(dial), Some(value)) => one.dials.insert(dial, value),
+        (Some(dial), None) => one.dials.remove(&dial),
+    };
+    if before != value {
+        let what = dial.map_or(text::DPI_TITLE, text::dial)[crate::i18n::at(cx)];
+        let undo = Back::Profile(place, dial, before);
+        reel::remember(what, Some(Target::Profile(place, dial)), undo, cx);
+        put(app, all, cx);
+    }
 }
 
 pub fn add(app: &mut AflaApp, one: Found, cx: &mut Context<AflaApp>) {
@@ -277,7 +283,14 @@ fn profile(
             text::GAME_KEEP[at]
         };
         let icon = dial.map_or(IconName::Crosshair, device::icon);
-        card = card.child(setting_row(icon, name, words, changes, &p).children(value));
+        let side = h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .children(value)
+            .child(changes)
+            .into_any_element();
+        card = card.child(setting_row(icon, name, words, side, &p));
     }
     card.child(body_text(one.file.to_string_lossy().into_owned(), &p))
         .child(h_flex().child(small_button(

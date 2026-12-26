@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use afla_core::board::{Board, Row, Shape, Size, rows, width};
-use afla_core::input::{Key, KeyTest, sign};
+use afla_core::input::{Key, KeyTest, Switch as Tried, sign};
 use afla_system::layouts::{self, Layout};
 use gpui_kit::component::input::InputState as Field;
 
@@ -225,8 +225,14 @@ fn list(
         })
 }
 
-/// The drawing, with the keys tried in their colors.
-pub fn draw(letters: &Letters, rows: &[Row], test: &KeyTest, window: &Window, p: &Palette) -> Div {
+/// The drawing. `look` finishes a key from its number, its cap with the sign on
+/// it and how big the sign is.
+pub fn draw(
+    letters: &Letters,
+    rows: &[Row],
+    window: &Window,
+    mut look: impl FnMut(Key, Div, f32) -> AnyElement,
+) -> Div {
     /// How many keys wide the widest one is: every size is drawn to scale.
     const WIDEST: f32 = 23.;
     // The drawing keeps its proportions: its signs follow the window and not
@@ -237,36 +243,50 @@ pub fn draw(letters: &Letters, rows: &[Row], test: &KeyTest, window: &Window, p:
         .w(relative(wide / WIDEST))
         .mx_auto()
         .children(rows.iter().map(|row| {
-            h_flex().w_full().children(row.iter().map(|(key, width)| {
+            let mut line = h_flex().w_full();
+            for (key, width) in row {
                 let cell = div().w(relative(width / wide)).h(px(sign * 3.2)).p(px(1.5));
-                if *key == 0 {
-                    return cell;
-                }
-                let switch = test.keys.get(key);
-                let (back, edge, front) = if test.held.contains(key) {
-                    (p.accent_fill, p.accent, p.on_accent)
-                } else if switch.is_some_and(|switch| switch.bounces > 0) {
-                    (p.danger.opacity(0.18), p.danger, p.danger_text)
-                } else if switch.is_some() {
-                    (p.green.opacity(0.18), p.green.opacity(0.6), p.green_text)
+                line = line.child(if *key == 0 {
+                    cell
                 } else {
-                    (p.track, p.border, p.muted)
-                };
-                cell.child(
-                    div()
+                    let cap = div()
                         .size_full()
                         .flex()
                         .items_center()
                         .justify_center()
                         .overflow_hidden()
                         .rounded(px(5.))
-                        .bg(back)
                         .border_1()
-                        .border_color(edge)
-                        .text_color(front)
                         .text_size(px(sign))
-                        .child(letters.label(*key)),
-                )
-            }))
+                        .child(letters.label(*key));
+                    cell.child(look(*key, cap, sign))
+                });
+            }
+            line
         }))
+}
+
+/// The colors of a key or a button in a test: what is behind, its edge and its
+/// sign.
+pub fn marks(held: bool, tried: Option<&Tried>, p: &Palette) -> (Hsla, Hsla, Hsla) {
+    if held {
+        (p.accent_fill, p.accent, p.on_accent)
+    } else if tried.is_some_and(|tried| tried.bounces > 0) {
+        (p.danger.opacity(0.18), p.danger, p.danger_text)
+    } else if tried.is_some_and(|tried| tried.presses > 0) {
+        (p.green.opacity(0.18), p.green.opacity(0.6), p.green_text)
+    } else {
+        (p.track, p.border, p.muted)
+    }
+}
+
+/// The keys tried, in their colors.
+pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key, Div, f32) -> AnyElement {
+    move |key, cap, _| {
+        let (back, edge, front) = marks(test.held.contains(&key), test.keys.get(&key), &p);
+        cap.bg(back)
+            .border_color(edge)
+            .text_color(front)
+            .into_any_element()
+    }
 }

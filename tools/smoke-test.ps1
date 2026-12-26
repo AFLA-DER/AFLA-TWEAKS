@@ -209,11 +209,11 @@ foreach ($tab in 'mouse', 'adjust', 'macros') {
     $data = New-DataFolder "pro-input-$tab" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
     Add-Case "input, $tab" $data @{ AFLA_DEV_PAGE = 'input' }
 }
-foreach ($state in 'macros', 'draft', 'recording', 'trigger', 'delete', 'macro-on') {
+foreach ($state in 'macros', 'draft', 'macro-mouse', 'recording', 'trigger', 'delete', 'macro-on') {
     Add-Case "input, macros, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
 }
-foreach ($state in 'device', 'asleep', 'locked', 'games', 'pick', 'ports', 'lights') {
-    $tab = @{ device = 'mouse'; asleep = 'mouse'; locked = 'mouse'; games = 'games'; pick = 'games'; ports = 'ports'; lights = 'keyboard' }[$state]
+foreach ($state in 'device', 'asleep', 'locked', 'games', 'pick', 'ports', 'lights', 'switches') {
+    $tab = @{ device = 'mouse'; asleep = 'mouse'; locked = 'mouse'; games = 'games'; pick = 'games'; ports = 'ports'; lights = 'keyboard'; switches = 'keyboard' }[$state]
     $data = New-DataFolder "pro-input-state-$state" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
     Add-Case "input, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
 }

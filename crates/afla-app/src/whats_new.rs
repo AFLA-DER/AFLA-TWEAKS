@@ -157,8 +157,8 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Tastiera e mouse", "Keyboard and mouse"),
                 t(
-                    "Provi tasti e mouse, regoli DPI e frequenza di alcuni mouse e gli dai un profilo per ogni gioco. Vedi se la porta USB è quella giusta e cambi le luci di alcune tastiere. In Pro crei macro, spente all'inizio. L'app ascolta i tasti solo durante la prova o la registrazione.",
-                    "You test keys and mouse, set DPI and polling rate of some mice and give them a profile for each game. You see whether the USB port is the right one and change the lights of some keyboards. In Pro you make macros, off at first. The app hears the keys only during the test or the recording.",
+                    "Provi tasti e mouse, regoli DPI e frequenza di alcuni mouse e gli dai un profilo per ogni gioco. Cambi le luci di alcune tastiere e gli switch magnetici tasto per tasto. In Pro crei macro con tasti, clic e trascinamenti, anche in una finestra dietro le altre; all'inizio sono spente. L'app ascolta i tasti solo durante la prova o la registrazione.",
+                    "You test keys and mouse, set DPI and polling rate of some mice and give them a profile for each game. You change the lights of some keyboards and magnetic switches key by key. In Pro you make macros with keys, clicks and drags, also in a window behind the others; they are off at first. The app hears the keys only during the test or the recording.",
                 ),
             ),
             new(

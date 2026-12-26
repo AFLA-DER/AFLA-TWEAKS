@@ -21,7 +21,6 @@ pub struct Found {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum For {
     Profile,
-    #[allow(dead_code)]
     Macro,
 }
 

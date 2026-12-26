@@ -757,6 +757,9 @@ pub struct Settings {
     pub input_tab: crate::input::InputTab,
     /// The keyboard that page draws (since 0.5.0).
     pub board: crate::board::Board,
+    /// How the lights of an ASUS keyboard were set last: the keyboard never
+    /// says it (since 0.5.0).
+    pub asus_glow: Option<crate::key_lights::AsusGlow>,
     /// Days of the chart of the mouse's battery: 1, 7 or 30 (since 0.5.0).
     pub battery_days: u8,
     /// How the Live monitor page was left (since 0.3.0).
@@ -833,6 +836,7 @@ impl Default for Settings {
             disk_test: Default::default(),
             input_tab: Default::default(),
             board: Default::default(),
+            asus_glow: None,
             battery_days: 1,
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
@@ -1072,6 +1076,10 @@ mod tests {
             },
             input_tab: crate::input::InputTab::Mouse,
             battery_days: 7,
+            asus_glow: Some(crate::key_lights::AsusGlow {
+                color: 0x55ff,
+                ..Default::default()
+            }),
             board: crate::board::Board {
                 switches: crate::board::Switches::Magnetic,
                 layout: Some(0x0409),

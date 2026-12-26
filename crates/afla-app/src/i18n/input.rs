@@ -2,10 +2,11 @@
 
 use afla_core::input::Setting;
 use afla_core::key_lights::Value;
-use afla_core::macros::Problem;
+use afla_core::macros::{Button, Problem};
 use afla_core::mouse::Dial;
 
 use super::Both;
+use crate::input_page::magnetic::Part;
 
 /// Simple, normal, technical.
 pub const SUBTITLE: [Both; 3] = [
@@ -173,8 +174,8 @@ pub const MAKER_UNKNOWN: Both = [
 ];
 
 pub const MACROS_TEXT: Both = [
-    "Registri una serie di tasti e la ripeti con un tasto o una combinazione. Funzionano solo mentre la finestra di AFLA TWEAKS è aperta, anche ridotta a icona, e non nei programmi avviati come amministratore.",
-    "Record a series of keys and play it again with a key or a shortcut. They work only while the AFLA TWEAKS window is open, even minimized, and not in programs run as administrator.",
+    "Tasti, clic, trascinamenti e rotella che si ripetono da soli, ovunque, in un programma o in una finestra. Funzionano mentre AFLA TWEAKS è aperta, anche ridotta a icona.",
+    "Keys, clicks, drags and wheel that repeat by themselves, everywhere, in one program or in one window. They work while AFLA TWEAKS is open, even minimized.",
 ];
 pub const MACROS_ON: Both = ["Macro attive", "Macros on"];
 pub const ANTICHEAT: Both = [
@@ -191,15 +192,18 @@ pub const PASSWORDS: Both = [
 pub const NEW: Both = ["Nuova macro", "New macro"];
 pub const CHANGE: Both = ["Modifica macro", "Change macro"];
 pub const RECORD: Both = ["Registra i tasti", "Record the keys"];
-pub const COMPOSE: Both = ["Componi a mano", "Build it by hand"];
+pub const COMPOSE: Both = [
+    "Mouse e tasti, passo per passo",
+    "Mouse and keys, step by step",
+];
 pub const RECORDING: Both = ["Registro i tasti…", "Recording the keys…"];
 pub const RECORDING_TEXT: Both = [
     "Scrivi quello che la macro deve ripetere. Per finire premi Ferma o tieni premuto Esc per un secondo e mezzo.",
     "Type what the macro must repeat. To finish press Stop, or hold Esc for a second and a half.",
 ];
 pub const NOTHING_YET: Both = ["Ancora nessun tasto.", "No keys yet."];
-/// "{n}" keys, "{time}" seconds.
-pub const LENGTH: Both = ["{n} tasti in {time} s", "{n} keys in {time} s"];
+/// "{n}" steps, "{time}" seconds.
+pub const LENGTH: Both = ["{n} passi in {time} s", "{n} steps in {time} s"];
 pub const NAME: Both = ["Nome (facoltativo)", "Name (optional)"];
 pub const STARTS_WITH: Both = ["Parte con", "Starts with"];
 pub const TRIGGER_NONE: Both = ["Scegli un tasto", "Choose a key"];
@@ -235,33 +239,126 @@ pub const REPEAT_TEXT: [Both; 4] = [
 ];
 /// "{n}".
 pub const TIMES: Both = ["{n} volte", "{n} times"];
-pub const HOW_MANY: Both = ["Volte (da 2 a 1000)", "Times (2 to 1000)"];
-pub const GAP: Both = ["Pausa tra le volte (ms)", "Pause between times (ms)"];
-pub const KEYS: Both = ["Tasti", "Keys"];
-pub const KEYS_LEGEND: Both = [
-    "↓ premuto, ↑ lasciato. Il numero è l'attesa prima, in millesimi di secondo. Clicca un tasto per cambiarlo.",
-    "↓ pressed, ↑ let go. The number is the wait before it, in thousandths of a second. Click a key to change it.",
+pub const HOW_MANY: Both = ["Volte", "Times"];
+pub const GAP: Both = ["Pausa tra una volta e l'altra", "Pause between times"];
+pub const WAIT: Both = ["Attesa prima", "Wait before"];
+pub const HOLD: Both = ["Quanto resta premuto", "How long it's held"];
+pub const LASTS: Both = ["Durata", "How long it takes"];
+pub const NOTCHES: Both = ["Scatti della rotella", "Notches of the wheel"];
+pub const A_KEY: Both = ["Tasto", "Key"];
+pub const BUTTON_TEXT: Both = [
+    "Quel pulsante del mouse fa anche quello che faceva prima, per esempio Indietro nel browser.",
+    "That mouse button also does what it did before, such as Back in the browser.",
 ];
-pub const WAIT: Both = ["Attesa prima (ms)", "Wait before (ms)"];
+pub const BUTTON: Both = ["Pulsante", "Button"];
+pub const HOW_MANY_CLICKS: Both = ["Quanti clic", "How many clicks"];
+/// One, two or three clicks.
+pub const CLICKS: [Both; 3] = [
+    ["Clic", "Click"],
+    ["Doppio clic", "Double click"],
+    ["Triplo clic", "Triple click"],
+];
+pub const RIGHT_CLICK: Both = ["Clic destro", "Right click"];
+pub const DRAG: Both = ["Trascina", "Drag"];
+pub const MOVE: Both = ["Sposta", "Move"];
+pub const WHEEL_STEP: Both = ["Rotella", "Wheel"];
+pub const WHEEL_WAY: Both = ["Verso", "Direction"];
+pub const WHEEL_UP: Both = ["Su", "Up"];
+pub const WHEEL_DOWN: Both = ["Giù", "Down"];
+
+pub fn button(which: Button) -> Both {
+    match which {
+        Button::Left => ["Sinistro", "Left"],
+        Button::Right => ["Destro", "Right"],
+        Button::Middle => ["Centrale", "Middle"],
+        Button::Back => ["Indietro", "Back"],
+        Button::Forward => ["Avanti", "Forward"],
+    }
+}
+
+/// The buttons of the mouse that can start a macro.
+pub fn starting_button(which: Button) -> Both {
+    match which {
+        Button::Middle => ["Rotella premuta", "Wheel button"],
+        Button::Back => ["Laterale indietro", "Side button, back"],
+        Button::Forward => ["Laterale avanti", "Side button, forward"],
+        other => button(other),
+    }
+}
+
+pub const WHERE: Both = ["Dove", "Where"];
+/// Everywhere, with the program in front, in its window.
+pub const WAYS: [Both; 3] = [
+    ["Ovunque", "Everywhere"],
+    ["Solo in un programma", "Only in one program"],
+    ["In una finestra, mouse libero", "In a window, mouse free"],
+];
+pub const WAYS_TEXT: [Both; 3] = [
+    [
+        "Usa il tuo mouse e la tua tastiera, nella finestra che hai davanti.",
+        "It uses your mouse and keyboard, in the window in front of you.",
+    ],
+    [
+        "Parte solo quando quel programma è davanti e si ferma se passi a un altro.",
+        "It starts only while that program is in front, and stops if you switch to another.",
+    ],
+    [
+        "Clicca in quella finestra anche se è dietro le altre, mentre usi il mouse per altro. Non può essere ridotta a icona. Molti giochi ignorano questi clic: prova con Avvia.",
+        "It clicks in that window even behind the others, while you use the mouse for something else. It can't be minimized. Many games ignore these clicks: try it with Start.",
+    ],
+];
+pub const PROGRAM_CHOOSE: Both = ["Scegli il programma", "Choose the program"];
+pub const OTHER_PROGRAM: Both = ["Cambia", "Change"];
+pub const STEPS_OF_MACRO: Both = ["Passi", "Steps"];
+pub const STEPS_NONE: Both = [
+    "Aggiungi il primo: scegli i punti su un'immagine, oppure usa un pulsante.",
+    "Add the first one: choose the places on a picture, or use a button.",
+];
+pub const STEPS_LEGEND: Both = [
+    "Clicca un passo per cambiarlo. I nuovi vanno dopo quello scelto, oppure in fondo. ↓ tasto premuto, ↑ lasciato.",
+    "Click a step to change it. New ones go after the chosen one, or at the end. ↓ key pressed, ↑ let go.",
+];
+pub const LOOK: Both = ["Scegli i punti", "Choose the places"];
+pub const LOOK_AGAIN: Both = ["Aggiorna l'immagine", "New picture"];
+pub const LOOK_CLOSE: Both = ["Chiudi l'immagine", "Close the picture"];
+pub const GESTURES: Both = [
+    "Fai qui quello che la macro deve fare: clic, doppio clic, clic destro o trascinamento. Ogni gesto diventa un passo. L'immagine non si salva.",
+    "Do here what the macro must do: click, double click, right click or drag. Each gesture becomes a step. The picture isn't saved.",
+];
+pub const PLACE_AGAIN: Both = [
+    "Clicca il punto del passo scelto. Se è un trascinamento, trascina.",
+    "Click the place of the chosen step. If it's a drag, drag.",
+];
+pub const PLACE_CHOOSE: Both = ["Scegli il punto", "Choose the place"];
+pub const PLACE_CHANGE: Both = ["Cambia punto", "Change place"];
+pub const START_IT: Both = ["Avvia", "Start"];
+pub const PLAYS: Both = ["In esecuzione", "Playing"];
+pub const NOT_OPEN: Both = [
+    "Il programma non è aperto: aprilo e riprova.",
+    "The program isn't open: open it and try again.",
+];
+pub const MINIMIZED: Both = [
+    "La finestra è ridotta a icona: riaprila, può restare dietro le altre.",
+    "The window is minimized: open it again, it can stay behind the others.",
+];
+pub const AS_ADMIN: Both = [
+    "Quel programma è avviato come amministratore e non accetta clic da AFLA TWEAKS.",
+    "That program runs as administrator and doesn't take clicks from AFLA TWEAKS.",
+];
 pub const EARLIER: Both = ["Prima", "Earlier"];
 pub const LATER: Both = ["Dopo", "Later"];
 pub const REMOVE: Both = ["Togli", "Remove"];
-pub const ADD: Both = ["Aggiungi un tasto", "Add a key"];
 pub const ADDING: Both = [
     "Premi il tasto da aggiungere. Esc annulla.",
     "Press the key to add. Esc cancels.",
 ];
-pub const RECORD_AGAIN: Both = ["Registra di nuovo", "Record again"];
 pub const SAVE: Both = ["Salva", "Save"];
 pub const DISCARD: Both = ["Scarta", "Discard"];
 pub const EDIT: Both = ["Modifica", "Change"];
 
 pub fn problem(which: Problem) -> Both {
     match which {
-        Problem::NoKeys => [
-            "Aggiungi almeno un tasto da premere.",
-            "Add at least one key to press.",
-        ],
+        Problem::NoKeys => ["Aggiungi almeno un passo.", "Add at least one step."],
         Problem::NoTrigger => [
             "Scegli il tasto che la fa partire.",
             "Choose the key that starts it.",
@@ -286,6 +383,11 @@ pub fn problem(which: Problem) -> Both {
             "Un'altra macro parte già con questo tasto.",
             "Another macro already starts with this key.",
         ],
+        Problem::NoProgram => ["Scegli il programma.", "Choose the program."],
+        Problem::NoPlace => [
+            "In una finestra col mouse libero ogni clic ha bisogno del suo punto: scegli il passo e premi Scegli il punto.",
+            "In a window with the mouse free each click needs its place: choose the step and press Choose the place.",
+        ],
     }
 }
 pub const NO_KEYS: Both = ["Nessun tasto registrato.", "No key was recorded."];
@@ -299,20 +401,21 @@ pub const DELETE: Both = ["Elimina", "Delete"];
 /// "{keys}": its name, or the keys that start it.
 pub const DELETE_TITLE: Both = ["Eliminare la macro {keys}?", "Delete the macro {keys}?"];
 pub const DELETE_TEXT: Both = [
-    "I tasti registrati si cancellano e non si recuperano.",
-    "The recorded keys are deleted and can't be recovered.",
+    "Finché l'app resta aperta puoi riaverla con Annulla, in alto.",
+    "While the app stays open you can have it back with Undo, at the top.",
 ];
 pub const TAKEN: Both = [
     "Un altro programma usa già questo tasto: qui non funziona.",
     "Another program already uses this key: it doesn't work here.",
 ];
 pub const HOW_TO_STOP: Both = [
-    "Per interrompere una macro premi di nuovo il suo tasto. Mentre le macro sono attive, quel tasto non arriva agli altri programmi.",
-    "To interrupt a macro press its key again. While macros are on, that key doesn't reach other programs.",
+    "Per fermare una macro premi di nuovo il suo tasto, oppure Ferma. Mentre le macro sono attive quel tasto non arriva agli altri programmi; i pulsanti del mouse sì. Le macro non funzionano nei programmi avviati come amministratore.",
+    "To stop a macro press its key again, or Stop. While macros are on that key doesn't reach other programs; mouse buttons do. Macros don't work in programs run as administrator.",
 ];
 
 /// "{what}": the last thing changed.
 pub const UNDO_LAST: Both = ["Annulla: {what}", "Undo: {what}"];
+pub const UNDO_ONE: Both = ["Annulla l'ultima modifica", "Undo the last change"];
 pub const TYPE_IT: Both = ["scrivi il valore", "type the value"];
 /// "{value}": what the app suggests.
 pub const ADVISED: Both = ["Consigliato: {value}", "Suggested: {value}"];
@@ -398,8 +501,8 @@ pub const UNREADABLE: Both = [
 
 pub const DPI_TITLE: Both = ["DPI", "DPI"];
 pub const DPI_TEXT: Both = [
-    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600. Trascina il cursore, gira la rotella sul numero, oppure clicca il numero e scrivilo.",
-    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600. Drag the slider, turn the wheel over the number, or click the number and type it.",
+    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600. Gira la rotella sul numero, oppure cliccalo e scrivilo.",
+    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600. Turn the wheel over the number, or click it and type it.",
 ];
 pub const STEPS: Both = ["Passi", "Steps"];
 pub const STEPS_TEXT: Both = [
@@ -600,9 +703,20 @@ pub const LIGHTS_WINDOWS: Both = [
     "Its lights are changed in Windows' settings, under Dynamic Lighting.",
 ];
 pub const LIGHTS_ASUS: Both = [
-    "La tastiera non dice a che livello è, quindi l'app non può ricordare quello di prima. Se hai aperto un programma ASUS o simile, può rimettere il suo.",
-    "The keyboard doesn't say which level it has, so the app can't remember the one from before. An open ASUS program or a similar one may put its own back.",
+    "La tastiera non dice com'è accesa adesso: l'app può rimettere solo quello che hai scelto da qui. Se è aperto un programma ASUS o simile, può rimettere il suo. Con le luci solo bianche contano luminosità ed effetto.",
+    "The keyboard doesn't say how it is lit now: the app can only put back what you chose here. An open ASUS program or a similar one may put its own back. With white-only lights, brightness and effect are what count.",
 ];
+/// In the order of `AsusEffect::ALL`.
+pub const ASUS_EFFECTS: [Both; 5] = [
+    ["Fisso", "Still"],
+    ["Respiro", "Breathing"],
+    ["Tutti i colori", "All colors"],
+    ["Onda", "Wave"],
+    ["Lampeggio", "Flashing"],
+];
+pub const ASUS_SPEEDS: [Both; 3] = [["Lento", "Slow"], ["Medio", "Medium"], ["Veloce", "Fast"]];
+pub const SHADE: Both = ["Tinta", "Shade"];
+
 pub const LIGHTS_VIA: Both = [
     "Le modifiche restano nella tastiera anche se la scolleghi. Nessuno ha ancora provato questi comandi con l'app: dopo ognuno l'app rilegge il valore.",
     "Changes stay in the keyboard even if you unplug it. Nobody has tried these commands with the app yet: after each one the app reads the value again.",
@@ -631,7 +745,61 @@ pub fn light(value: Value) -> Both {
     }
 }
 
+/// The keyboard with magnetic switches that is plugged in.
+pub const MAGNETIC_TEXT: Both = [
+    "Clicca i tasti da regolare, uno o più insieme. Il numero sul tasto è a quanti millimetri scatta; è verde dove c'è il rilascio rapido. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
+    "Click the keys to set, one or more together. The number on a key is how many millimeters down it acts; it's green where rapid trigger is on. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
+];
+/// "{n}": one of the three sets of values the keyboard remembers.
+pub const PROFILE_NUMBER: Both = ["profilo {n}", "profile {n}"];
+/// Which keys to choose at once.
+pub const PICKS: [Both; 3] = [
+    ["Tutti", "All"],
+    ["W A S D", "W A S D"],
+    ["Nessuno", "None"],
+];
+pub const SWITCHES_PICK: Both = [
+    "Scegli almeno un tasto sul disegno.",
+    "Choose at least one key on the drawing.",
+];
+/// "{row}" and "{column}": a key the drawing doesn't have.
+pub const KEY_AT: Both = ["Fila {row}, tasto {column}", "Row {row}, key {column}"];
+
+pub fn switch_part(part: Part) -> Both {
+    match part {
+        Part::Depth => ["Punto di attivazione", "Actuation point"],
+        Part::Press => ["Quanto riscende per scattare", "How far down to act again"],
+        Part::Release => ["Quanto risale per staccarsi", "How far up to let go"],
+    }
+}
+
+pub const DEPTH_TEXT: Both = [
+    "Quanto premi prima che il tasto conti. Consigliato: 1–1,5 mm per scrivere, meno per muoverti nei giochi.",
+    "How far you press before the key counts. Suggested: 1–1.5 mm for typing, less for moving in games.",
+];
+pub const RAPID: Both = ["Rilascio rapido", "Rapid trigger"];
+pub const RAPID_TEXT: Both = [
+    "Il tasto si stacca appena lo alzi. Utile nei giochi di mira, inutile per scrivere.",
+    "The key lets go as soon as you lift it. Useful in aiming games, useless for typing.",
+];
+pub const SWITCHES_KEEP: Both = [
+    "Le modifiche valgono subito, ma la tastiera le dimentica quando la stacchi. Se le salvi restano, e puoi rimettere i valori di prima dalla pagina Backup.",
+    "Changes work at once, but the keyboard forgets them when you unplug it. If you save them they stay, and you can put the old values back from the Backup page.",
+];
+pub const SWITCHES_SAVE: Both = ["Salva nella tastiera", "Save in the keyboard"];
+pub const SWITCHES_SAVED: Both = ["Tasti salvati nella tastiera", "Keys saved in the keyboard"];
+/// "{n}": the set of values.
+pub const SWITCHES_CHANGED: Both = [
+    "Switch magnetici, profilo {n}",
+    "Magnetic switches, profile {n}",
+];
+pub const MAGNETIC_GONE: Both = [
+    "La tastiera non risponde: controlla il cavo e riapri la pagina.",
+    "The keyboard doesn't answer: check the cable and open the page again.",
+];
+
 pub const SWITCHES: Both = ["Switch dei tasti", "Key switches"];
+
 pub const SWITCHES_TEXT: Both = [
     "Windows non sa quali hai: sceglili tu e l'app ti dice cosa conta per loro.",
     "Windows can't tell which ones you have: choose them and the app says what matters for them.",
@@ -676,10 +844,10 @@ pub const SWITCH_WORDS: [&[(Both, Both)]; 3] = [
             ],
         ),
         (
-            ["Dove si cambiano", "Where to change them"],
+            ["Quali si regolano da qui", "Which ones can be set here"],
             [
-                "Solo nel programma o nel sito del produttore. Ogni marca usa comandi suoi, spesso non pubblici, e un comando sbagliato può rovinare la calibrazione: per questo l'app non li manda.",
-                "Only in the maker's program or website. Each brand has its own commands, often not public, and a wrong one can spoil the calibration: that is why the app doesn't send them.",
+                "Le tastiere HE di Keychron e Lemokey, collegate col cavo: il produttore pubblica i loro comandi. Compaiono qui sopra con tutti i tasti. Le altre marche usano comandi non pubblici, e uno sbagliato può rovinare la calibrazione: per quelle serve il loro programma o il loro sito.",
+                "Keychron and Lemokey HE keyboards, plugged in with the cable: their maker publishes the commands. They show up above with all their keys. Other brands use commands that aren't public, and a wrong one can spoil the calibration: those take their own program or website.",
             ],
         ),
     ],

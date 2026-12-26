@@ -31,6 +31,7 @@ pub mod log;
 pub mod logitech;
 pub mod look;
 pub mod macros;
+pub mod magnetic;
 pub mod memory;
 pub mod monitor;
 pub mod mouse;

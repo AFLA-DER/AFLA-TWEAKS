@@ -303,6 +303,16 @@ pub struct Talk {
 }
 
 impl Talk {
+    /// Sends a message that has no answer.
+    pub fn tell(&self, message: &[u8], within: Duration) -> Result<(), Trouble> {
+        let handle = self.open.0;
+        // SAFETY: `wait` comes back only when Windows is done with the buffer.
+        self.wait(within, |state| unsafe {
+            WriteFile(handle, Some(message), None, Some(state))
+        })?;
+        Ok(())
+    }
+
     /// Sends a message and gives every report to `heard` until it knows one.
     pub fn ask<T>(
         &self,
@@ -311,11 +321,8 @@ impl Talk {
         heard: impl Fn(&[u8]) -> Option<T>,
     ) -> Result<T, Trouble> {
         const LONGEST: usize = 64;
+        self.tell(message, within)?;
         let handle = self.open.0;
-        // SAFETY: `wait` comes back only when Windows is done with the buffer.
-        self.wait(within, |state| unsafe {
-            WriteFile(handle, Some(message), None, Some(state))
-        })?;
         let until = Instant::now() + within;
         loop {
             let left = until.saturating_duration_since(Instant::now());
@@ -324,7 +331,7 @@ impl Talk {
             }
             let mut reply = [0u8; LONGEST];
             let buffer = &mut reply[..message.len()];
-            // SAFETY: as above.
+            // SAFETY: as in `tell`.
             let len = self.wait(left, |state| unsafe {
                 ReadFile(handle, Some(buffer), None, Some(state))
             })?;

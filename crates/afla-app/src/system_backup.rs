@@ -155,6 +155,15 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
             admin: false,
         });
     }
+    for (rest, _) in originals.under(crate::input_page::magnetic::PREFIX) {
+        changes.push(Change {
+            title: crate::input_page::magnetic::change_title(rest, at),
+            what: What::Original(format!("{}{rest}", crate::input_page::magnetic::PREFIX)),
+            place: crate::i18n::input::PLACE[at].to_string(),
+            at_unix: None,
+            admin: false,
+        });
+    }
     let mut power = crate::power_page::ChangeNames::default();
     for (rest, _) in originals.under("power/") {
         let (title, plan) = power.of(rest, at);
@@ -364,6 +373,8 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
                     crate::input_page::device::undo(&key, at)
                 } else if key.starts_with(crate::input_page::lights::PREFIX) {
                     crate::input_page::lights::undo(&key, at)
+                } else if key.starts_with(crate::input_page::magnetic::PREFIX) {
+                    crate::input_page::magnetic::undo(&key, at)
                 } else {
                     crate::personalize_page::undo(&key)
                 }

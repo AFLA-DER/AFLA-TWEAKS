@@ -1,11 +1,13 @@
-//! One control for every value with steps: a slider for the long way, and the
-//! number as on a wheel that turns with the mouse's own, or that can be typed.
-//! The device hears only the value it stops on. Then the last changes, to
-//! take back one by one.
+//! One small control for every value with steps: a short slider, the number,
+//! which turns with the mouse's wheel or can be typed, and the button that takes
+//! back the last change of this value alone. The device hears only the value it
+//! stops on.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
-use afla_core::key_lights::Value;
+use afla_core::key_lights::{AsusGlow, Value};
+use afla_core::magnetic::{Place, Switch};
 use afla_core::mouse::{Change, Dial};
 use afla_core::mouse_profiles::Profiles;
 use gpui_kit::component::input::{InputEvent, InputState as Field};
@@ -23,6 +25,8 @@ const PASSING: Duration = Duration::from_millis(400);
 /// A touchpad moves by pixels: this many are a step.
 const PIXELS: f32 = 24.;
 const MOST_BACK: usize = 50;
+/// Changes of one number this close are one.
+const TOGETHER: Duration = Duration::from_secs(1);
 
 /// Which value a reel turns.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,8 +36,25 @@ pub enum Target {
     Windows(Setting),
     /// A keyboard's light, by the keyboard's id.
     Light(String, Value),
+    /// The color of an ASUS keyboard.
+    Glow,
+    /// A number of the chosen magnetic switches.
+    Switch(magnetic::Part),
     /// A profile's value, by its place; `None` is the DPI.
     Profile(usize, Option<Dial>),
+    /// A number of the macro being made.
+    Macro(Part),
+}
+
+/// A number of a macro; the ones of a step, by its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    Times,
+    Gap,
+    Wait(usize),
+    /// How long a click is held or a drag lasts.
+    Lasts(usize),
+    Notches(usize),
 }
 
 /// What became of a value told.
@@ -51,8 +72,14 @@ fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp
         Target::Dial(dial) => device::change(app, Change::Dial(*dial, value as u16), cx),
         Target::Windows(setting) => set(app, *setting, value, cx),
         Target::Light(id, light) => lights::set(app, id, *light, value as u16, cx),
+        Target::Glow => lights::color(value as u16, cx),
+        Target::Switch(part) => magnetic::set(app, *part, value, cx),
         Target::Profile(place, dial) => {
             games::set(app, *place, *dial, Some(value as u16), cx);
+            Told::Done
+        }
+        Target::Macro(part) => {
+            macros::set(app, *part, value, cx);
             Told::Done
         }
     }
@@ -102,7 +129,23 @@ pub enum Back {
     Mouse(Change),
     Windows(Setting, u32),
     Light(String, Value, u16),
+    Glow(AsusGlow),
+    /// What it is about and the keys as they were.
+    Switches(String, Vec<(Place, Switch)>),
+    Profile(usize, Option<Dial>, Option<u16>),
     Profiles(Profiles),
+    Number(Part, u32),
+    /// The macro being made, as it was.
+    Draft(Macro),
+    Macros(Macros),
+}
+
+struct Step {
+    what: String,
+    /// The control that takes it back; without one, the button at the top does.
+    target: Option<Target>,
+    before: Back,
+    at: Instant,
 }
 
 #[derive(Default)]
@@ -110,8 +153,7 @@ struct Reels {
     all: BTreeMap<Target, Reel>,
     /// The number being typed.
     typing: Option<(Target, Entity<Field>, Subscription)>,
-    /// What each change was about, and what was there.
-    back: Vec<(String, Back)>,
+    back: Vec<Step>,
 }
 
 impl Global for Reels {}
@@ -132,52 +174,138 @@ pub fn forget(cx: &mut App) {
     reels.typing = None;
 }
 
-/// Before a change: `what` it is about and what is there now.
-pub fn remember(what: impl Into<String>, before: Back, cx: &mut App) {
+/// These places mean something else now: their half chosen values and their
+/// last changes go.
+pub fn forget_if(cx: &mut App, gone: impl Fn(&Target) -> bool) {
+    let reels = cx.default_global::<Reels>();
+    reels.all.retain(|target, _| !gone(target));
+    (reels.back).retain(|one| !one.target.as_ref().is_some_and(&gone));
+}
+
+/// The macro being made is saved or left: its changes can't be taken back.
+pub fn forget_draft(cx: &mut App) {
+    forget_if(cx, |target| matches!(target, Target::Macro(_)));
     let back = &mut cx.default_global::<Reels>().back;
+    back.retain(|one| !matches!(one.before, Back::Draft(_)));
+}
+
+/// Before a change: `what` it is about, the control it was made with and what
+/// is there now.
+pub fn remember(what: impl Into<String>, target: Option<Target>, before: Back, cx: &mut App) {
+    let back = &mut cx.default_global::<Reels>().back;
+    // The numbers of a macro change at every step of the wheel: together they
+    // are one change.
+    if let (Some(last), Back::Number(..)) = (back.last_mut(), &before)
+        && last.target == target
+        && last.at.elapsed() < TOGETHER
+    {
+        last.at = Instant::now();
+        return;
+    }
     if back.len() == MOST_BACK {
         back.remove(0);
     }
-    back.push((what.into(), before));
+    back.push(Step {
+        what: what.into(),
+        target,
+        before,
+        at: Instant::now(),
+    });
 }
 
-fn go_back(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
-    let back = &mut cx.default_global::<Reels>().back;
-    let Some((what, before)) = back.last().cloned() else {
+fn last_of(target: Option<&Target>, cx: &App) -> Option<usize> {
+    let back = &cx.try_global::<Reels>()?.back;
+    back.iter().rposition(|one| one.target.as_ref() == target)
+}
+
+fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>) {
+    let Some(place) = last_of(target, cx) else {
         return;
     };
-    let left = back.len() - 1;
-    let told = match before.clone() {
+    let back = &mut cx.default_global::<Reels>().back;
+    let one = back.remove(place);
+    let left = back.len();
+    let told = match one.before.clone() {
         Back::Mouse(change) => device::change(app, change, cx),
         Back::Windows(setting, value) => set(app, setting, value, cx),
         Back::Light(id, light, value) => lights::set(app, &id, light, value, cx),
+        Back::Glow(glow) => lights::glow(glow, None, cx),
+        Back::Switches(what, keys) => magnetic::put(app, &what, keys, None, cx),
+        Back::Profile(place, dial, value) => {
+            games::set(app, place, dial, value, cx);
+            Told::Done
+        }
         Back::Profiles(all) => {
             games::put(app, all, cx);
             Told::Done
         }
+        Back::Number(part, value) => {
+            macros::set(app, part, value, cx);
+            Told::Done
+        }
+        Back::Draft(one) => {
+            macros::put_draft(app, one, cx);
+            Told::Done
+        }
+        Back::Macros(all) => {
+            macros::put(app, all, cx);
+            Told::Done
+        }
     };
     // Going back is not a change to go back from.
-    let back = &mut cx.default_global::<Reels>().back;
-    back.truncate(left);
+    let reels = cx.default_global::<Reels>();
+    reels.back.truncate(left);
     if matches!(told, Told::Busy) {
-        back.push((what, before));
+        reels.back.insert(place.min(left), one);
+    } else if let Some(reel) = target.and_then(|target| reels.all.get_mut(target)) {
+        // What was half chosen goes too.
+        reel.chosen = None;
+        reel.turn += 1;
     }
     cx.notify();
 }
 
-/// The button that takes back the last change of the page, while there is one.
+/// The number a reel shows now, also while it turns.
+pub fn shown(target: &Target, cx: &App) -> Option<u32> {
+    let reel = cx.try_global::<Reels>()?.all.get(target)?;
+    Some(reel.shown())
+}
+
+/// The button that takes back the last change without a control of its own,
+/// while there is one.
 pub fn back_button(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
-    let (what, _) = cx.try_global::<Reels>()?.back.last()?;
+    let place = last_of(None, cx)?;
+    let what = &cx.global::<Reels>().back[place].what;
     let label = text::UNDO_LAST[at].replace("{what}", what);
     Some(small_button(
         "input-undo",
         label,
         Some(IconName::Undo2),
         ButtonKind::Secondary,
-        cx.listener(|this, _: &ClickEvent, _, cx| go_back(this, cx)),
+        cx.listener(|this, _: &ClickEvent, _, cx| go_back(this, None, cx)),
         ui,
         cx,
     ))
+}
+
+/// The small button that takes back the last change of one value. Its place
+/// stays when there is nothing to take back.
+pub fn undo_button(target: &Target, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    let has = last_of(Some(target), cx).is_some();
+    let of = target.clone();
+    let click = has.then(|| -> ClickHandler {
+        Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| go_back(this, Some(&of), cx)))
+    });
+    icon_button(
+        format!("undo-{target:?}"),
+        IconName::Undo2,
+        text::UNDO_ONE[at],
+        30.,
+        ui.p.surface,
+        click,
+        ui,
+        cx,
+    )
 }
 
 /// A value was chosen: it shows at once and is told when the choice rests.
@@ -195,7 +323,7 @@ fn choose(target: &Target, value: u32, at_once: bool, cx: &mut Context<AflaApp>)
     let (turn, target) = (reel.turn, target.clone());
     cx.notify();
     cx.spawn(async move |this, cx| {
-        if !at_once {
+        if !at_once && !matches!(target, Target::Macro(_)) {
             cx.background_executor().timer(SETTLE).await;
         }
         loop {
@@ -385,38 +513,11 @@ pub fn render(
     };
     let (shown, up, turned) = (reel.shown(), reel.up, reel.turn);
     let waits = reel.chosen.is_some_and(|chosen| chosen != reel.now);
-    let ends = [reel.values.first(), reel.values.last()].map(|end| end.copied().map(show));
     let slider = reel.slider.clone();
-    let (more, less) = (reel.next(true), reel.next(false));
     let id = format!("reel-{target:?}");
-    let beside = |to: Option<u32>, up: bool, cx: &mut Context<AflaApp>| {
-        let of = target.clone();
-        div()
-            .id(SharedString::from(format!("{id}-{up}")))
-            .h(size_px(18.))
-            .w_full()
-            .text_center()
-            .text_xs()
-            .text_color(p.dim)
-            .children(to.map(show))
-            .when_some(to, |beside, to| {
-                beside
-                    .role(Role::Button)
-                    .aria_label(format!("{name}: {}", show(to)))
-                    .cursor_pointer()
-                    .hover(|beside| beside.text_color(p.accent_text))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-                        turn(&of, up, window, cx);
-                    }))
-            })
-    };
-    let above = beside(more, true, cx);
-    let below = beside(less, false, cx);
     let m = Motion::of(cx);
     let number = div()
-        .text_size(text_px(22.))
-        .line_height(text_px(28.))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .when(waits, |number| number.text_color(p.accent_text))
         .child(show(shown));
@@ -438,35 +539,23 @@ pub fn render(
             )
             .into_any_element()
     };
+    let typed = typing.is_some();
     let of = target.clone();
+    let turned = target.clone();
     let number = div()
-        .id(SharedString::from(format!("{id}-number")))
+        .id(SharedString::from(id))
+        .flex_shrink_0()
+        .w(size_px(96.))
         .h(size_px(32.))
         .flex()
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .child(number)
-        .when(exact, |number| {
-            number
-                .role(Role::Button)
-                .aria_label(format!("{name}: {}", text::TYPE_IT[at]))
-                .cursor_text()
-                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-                    type_it(&of, window, cx);
-                }))
-        });
-    let of = target.clone();
-    let wheel = v_flex()
-        .id(SharedString::from(id.clone()))
-        .flex_shrink_0()
-        .w(size_px(132.))
-        .py_1()
         .rounded(px(R_CONTROL))
         .bg(p.background)
         .border_1()
         .border_color(if waits { p.accent } else { p.border })
-        .hover(|wheel| wheel.border_color(p.accent.opacity(0.6)))
+        .hover(|number| number.border_color(p.accent.opacity(0.6)))
         .on_scroll(cx.listener(move |_, event: &ScrollEvent, window, cx| {
             if crate::smooth_scroll::moved_within(PASSING, cx) {
                 return;
@@ -476,7 +565,7 @@ pub fn render(
             let steps = match event.delta {
                 ScrollDelta::Lines(lines) => lines.y.signum(),
                 ScrollDelta::Pixels(pixels) => {
-                    let Some(reel) = cx.default_global::<Reels>().all.get_mut(&of) else {
+                    let Some(reel) = cx.default_global::<Reels>().all.get_mut(&turned) else {
                         return;
                     };
                     reel.rest += f32::from(pixels.y) / PIXELS;
@@ -486,42 +575,35 @@ pub fn render(
                 }
             };
             for _ in 0..steps.abs() as usize {
-                turn(&of, steps > 0., window, cx);
+                turn(&turned, steps > 0., window, cx);
             }
         }))
-        .child(above)
         .child(match typing {
-            Some(field) => div()
-                .px_2()
-                .child(
-                    gpui_kit::component::input::Input::new(&field)
-                        .w_full()
-                        .text_center(),
-                )
+            Some(field) => gpui_kit::component::input::Input::new(&field)
+                .appearance(false)
+                .w_full()
+                .text_center()
                 .into_any_element(),
-            None => number.into_any_element(),
+            None => number,
         })
-        .child(below);
-    let [least, most] = ends;
+        .when(exact && !typed, |number| {
+            number
+                .role(Role::Button)
+                .aria_label(format!("{name}: {}", text::TYPE_IT[at]))
+                .cursor_text()
+                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                    type_it(&of, window, cx);
+                }))
+        });
     h_flex()
-        .w_full()
-        .flex_wrap()
-        .gap_5()
+        .flex_shrink_0()
+        .gap_3()
         .items_center()
         .child(
-            v_flex()
-                .flex_1()
-                .min_w(size_px(200.))
-                .gap_1()
-                .child(at_base_size(Slider::new(&slider).accessibility_label(name)))
-                .child(
-                    h_flex()
-                        .justify_between()
-                        .text_xs()
-                        .text_color(p.dim)
-                        .children(least)
-                        .children(most),
-                ),
+            div()
+                .w(size_px(170.))
+                .child(at_base_size(Slider::new(&slider).accessibility_label(name))),
         )
-        .child(wheel)
+        .child(number)
+        .child(undo_button(&target, ui, at, cx))
 }

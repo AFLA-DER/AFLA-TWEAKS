@@ -27,11 +27,7 @@ impl Profile {
     /// Whether an open program is this one. A single file is known by its
     /// name: an update can change its folder.
     fn is(&self, program: &Path) -> bool {
-        if self.folder {
-            crate::processes::is_inside(program, &self.file)
-        } else {
-            exe_name(program) == exe_name(&self.file)
-        }
+        is_program(program, &self.file, self.folder)
     }
 
     fn is_on(&self) -> bool {
@@ -64,6 +60,15 @@ impl Profile {
             .filter(|(before, change)| before != change)
             .map(|(before, change)| (change, before))
             .collect()
+    }
+}
+
+/// Whether an open program is the file chosen, or one inside the folder chosen.
+pub fn is_program(program: &Path, file: &Path, folder: bool) -> bool {
+    if folder {
+        crate::processes::is_inside(program, file)
+    } else {
+        exe_name(program) == exe_name(file)
     }
 }
 

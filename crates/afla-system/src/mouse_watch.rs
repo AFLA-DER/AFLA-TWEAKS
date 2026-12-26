@@ -259,7 +259,7 @@ impl Programs {
     }
 }
 
-fn file_of(pid: u32) -> Option<PathBuf> {
+pub(crate) fn file_of(pid: u32) -> Option<PathBuf> {
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
     // SAFETY: the buffer is as long as said; the handle is closed.

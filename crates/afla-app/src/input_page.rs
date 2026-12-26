@@ -7,11 +7,14 @@ use std::time::Duration;
 use afla_core::board::Board;
 use afla_core::input::{Event, InputTab, Key, KeyTest, Maker, MouseTest, Names, Setting, What};
 use afla_core::log::LogTag;
-use afla_core::macros::{Macro, Macros, Repeat, Stroke, Trigger, strokes, without_way_out};
+use afla_core::macros::{
+    Act, Button, Macro, Macros, Repeat, Stroke, Target, Trigger, Way, strokes, without_way_out,
+};
 use afla_core::originals::Original;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
-use afla_system::input::{self, Listen, Player};
+use afla_system::input::{self, Listen};
+use afla_system::macro_player::{Doing, Player};
 use afla_system::maker_apps::{self, Opens};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -33,7 +36,9 @@ pub mod device;
 mod games;
 pub mod lights;
 mod macros;
+pub mod magnetic;
 mod picker;
+mod places;
 mod ports;
 mod reel;
 
@@ -84,6 +89,9 @@ pub struct InputState {
     names: Names,
     macros: Macros,
     player: Option<Player>,
+    /// How each macro is doing, looked at while the page is open.
+    doing: Vec<Doing>,
+    watching: Option<Task<()>>,
     /// The macros were read, in this mode of the app.
     mode: Option<UiMode>,
     ask: Option<Ask>,
@@ -92,6 +100,7 @@ pub struct InputState {
     picker: picker::Picker,
     ports: ports::Ports,
     lights: lights::Lights,
+    magnetic: magnetic::Magnetic,
 }
 
 impl InputState {
@@ -103,6 +112,7 @@ impl InputState {
     /// Another page opens: nothing is heard any more.
     pub fn leave(&mut self) {
         self.hush();
+        self.watching = None;
         self.lost = false;
         self.letters.close();
         self.picker.close();
@@ -110,6 +120,7 @@ impl InputState {
         self.device.asked = false;
         self.ports.asked = false;
         self.lights.asked = false;
+        self.magnetic.asked = false;
     }
 
     fn hush(&mut self) {
@@ -124,6 +135,7 @@ impl InputState {
     fn play(&mut self) {
         // The old ones first: two players can't have the same shortcuts.
         self.player = None;
+        self.doing.clear();
         if self.mode == Some(UiMode::Pro) && self.macros.on && !self.macros.list.is_empty() {
             self.player = Player::start(self.macros.list.clone());
         }
@@ -182,8 +194,9 @@ fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp
     let Some((_, before)) = now.copied() else {
         return reel::Told::Done;
     };
-    let undo = reel::Back::Windows(setting, before);
-    reel::remember(text::setting(setting)[crate::i18n::at(cx)], undo, cx);
+    let name = text::setting(setting)[crate::i18n::at(cx)];
+    let target = reel::Target::Windows(setting);
+    reel::remember(name, Some(target), reel::Back::Windows(setting, before), cx);
     let log = format!(
         "{}: {before} → {value}",
         text::setting(setting)[crate::i18n::at(cx)]
@@ -278,7 +291,6 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
 
 /// Takes what was heard; false when the test ends.
 fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
-    let state = &mut app.input;
     let Some((events, now)) = input::heard() else {
         return false;
     };
@@ -287,22 +299,24 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
     }
     let mut done = false;
     for event in &events {
+        let state = &mut app.input;
         state.lost |= event.what == What::Lost;
         if state.hearing == Some(Hearing::Mouse) {
             state.mouse.hear(*event);
         } else {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
-                if let (Some(hearing), Some(draft)) = (state.hearing, &mut state.draft) {
+                if let Some(hearing @ (Hearing::Trigger | Hearing::Step)) = state.hearing {
                     // Esc leaves without choosing.
-                    let waits = matches!(hearing, Hearing::Trigger | Hearing::Step);
-                    done |= waits && key == afla_core::input::ESC
-                        || !done && draft.hear(hearing, key, &state.keys.held);
+                    let held = state.keys.held.clone();
+                    done |= key == afla_core::input::ESC
+                        || !done && macros::hear(app, hearing, key, &held, cx);
                 }
             }
-            state.keys.hear(*event);
+            app.input.keys.hear(*event);
         }
     }
+    let state = &mut app.input;
     let recording = state.hearing == Some(Hearing::Macro);
     if recording {
         state.recorded.extend(events);
@@ -329,12 +343,12 @@ fn stop(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             if made.is_empty() {
                 let text = text::NO_KEYS[crate::i18n::at(cx)];
                 settings_store::show_notice(cx, text.into(), false);
-            } else if let Some(draft) = &mut state.draft {
-                draft.recorded(made);
+            } else {
+                macros::recorded(app, made, cx);
             }
         }
     }
-    state.hush();
+    app.input.hush();
     cx.notify();
 }
 
@@ -426,6 +440,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         }
         "device" => device::made_up(state, false, false),
         "lights" => lights::made_up(state),
+        "switches" => magnetic::made_up(state),
         "ports" => ports::made_up(state),
         "pick" => picker::toggle(app, picker::For::Profile, window, cx),
         "asleep" => device::made_up(state, true, false),
@@ -451,7 +466,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                 hear(3000 + step * 90, What::Wheel(120));
             }
         }
-        "macros" | "delete" | "macro-on" | "draft" | "recording" | "trigger" => {
+        "macros" | "delete" | "macro-on" | "draft" | "recording" | "trigger" | "macro-mouse" => {
             let one = |name: &str, key, repeat, pairs: usize| {
                 let mut one = Macro {
                     name: name.into(),
@@ -465,21 +480,30 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                     ..Default::default()
                 };
                 one.strokes = (0..pairs * 2)
-                    .map(|at| Stroke {
-                        key: 0x1e + (at / 2 % 6) as Key,
-                        down: at % 2 == 0,
-                        wait_ms: 140,
-                    })
+                    .map(|at| Stroke::key(0x1e + (at / 2 % 6) as Key, at % 2 == 0, 140))
                     .collect();
                 one
+            };
+            let aimed = Target {
+                name: "Notepad".into(),
+                file: r"C:\Windows\notepad.exe".into(),
+                folder: false,
+                way: Way::Window,
             };
             state.macros = Macros {
                 on: what != "macro-on",
                 list: vec![
                     one("Email", 0x3b, Repeat::Once, 12),
                     one("", 0x40, Repeat::Held, 5),
+                    Macro {
+                        target: Some(aimed.clone()),
+                        ..one("Farm", 0x42, Repeat::Loop, 1)
+                    },
                 ],
             };
+            state.doing = vec![Doing::default(); 3];
+            state.doing[1].taken = true;
+            state.doing[2].playing = true;
             let new = one("Combo", 0x41, Repeat::Times(5), 6);
             for key in [0x1e, 0x1f, 0x39, 0x20, 0x21] {
                 state.recorded.push(press(key, true, 90));
@@ -497,8 +521,31 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             };
             if matches!(what, "draft" | "recording" | "trigger") {
                 let mut draft = macros::Draft::new(None, new, window, cx);
-                draft.choose(Some(2), window, cx);
+                draft.chosen = Some(2);
                 app.input.draft = Some(draft);
+            }
+            if what == "macro-mouse" {
+                let mut new = one("Farm", 0x42, Repeat::Loop, 0);
+                new.target = Some(aimed);
+                new.gap_ms = 500;
+                let at = |x, y| afla_core::macros::Point { x, y };
+                for act in [
+                    places::click(Button::Left, 1, Some(at(420, 310))),
+                    places::click(Button::Left, 2, Some(at(700, 520))),
+                    places::click(Button::Right, 1, Some(at(1100, 700))),
+                    Act::Drag {
+                        drag: Button::Left,
+                        from: at(500, 800),
+                        to: at(1200, 420),
+                        ms: 300,
+                    },
+                ] {
+                    new.insert_act(act, None);
+                }
+                let mut draft = macros::Draft::new(None, new, window, cx);
+                draft.chosen = Some(1);
+                app.input.draft = Some(draft);
+                places::look(app, window, cx);
             }
         }
         _ => {}
@@ -571,6 +618,8 @@ pub fn render(
     match tab {
         InputTab::Keyboard => {
             blocks.push(keyboard(&app.input, s.board, ui, at, window, cx));
+            let switches = magnetic::render(app, ui, at, window, cx);
+            blocks.extend(switches.map(IntoElement::into_any_element));
             blocks.push(lights::render(app, ui, at, window, cx).into_any_element());
         }
         InputTab::Mouse => {
@@ -586,7 +635,7 @@ pub fn render(
             blocks.push(adjust(app, ui, at, window, cx));
             blocks.push(makers(&app.input, ui, at, cx));
         }
-        InputTab::Macros => blocks.push(macros::render(&app.input, ui, at, window, cx)),
+        InputTab::Macros => blocks.push(macros::render(app, ui, at, window, cx)),
     }
     page("input", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
@@ -795,7 +844,7 @@ fn keyboard(
     let on = state.hearing == Some(Hearing::Keys);
     let words = if on { text::KEYS_ON } else { text::KEYS_TEXT };
     let rows = state.letters.rows(chosen);
-    let board = board::draw(&state.letters, &rows, test, window, &p);
+    let board = board::draw(&state.letters, &rows, window, board::tried(test, p));
     let others: Vec<Div> = test
         .keys
         .keys()
@@ -911,21 +960,95 @@ fn mouse(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> A
     v_flex()
         .gap_4()
         .child(
-            card(&p)
-                .child(test_head(
-                    state,
-                    Hearing::Mouse,
-                    text::MOUSE_TEXT[at],
-                    used,
-                    ui,
-                    at,
-                    cx,
-                ))
-                .child(body_text(text::DOUBLE_TEXT[at], &p)),
+            card(&p).child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_6()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(size_px(260.))
+                            .gap_4()
+                            .child(test_head(
+                                state,
+                                Hearing::Mouse,
+                                text::MOUSE_TEXT[at],
+                                used,
+                                ui,
+                                at,
+                                cx,
+                            ))
+                            .child(body_text(text::DOUBLE_TEXT[at], &p)),
+                    )
+                    .child(mouse_drawn(test, &p)),
+            ),
         )
         .child(pace(state, ui, at, cx))
         .child(grid)
         .into_any_element()
+}
+
+/// The mouse seen from above: each button lights up as the test hears it.
+fn mouse_drawn(test: &MouseTest, p: &Palette) -> Div {
+    let part = |which: usize| {
+        let (back, edge, _) = board::marks(test.held[which], Some(&test.buttons[which]), p);
+        div().absolute().bg(back).border_1().border_color(edge)
+    };
+    let (half, tall) = (size_px(50.), size_px(64.));
+    let side = |which: usize, top: f32| {
+        part(which)
+            .left(size_px(0.))
+            .top(size_px(top))
+            .w(size_px(10.))
+            .h(size_px(24.))
+            .rounded(px(4.))
+    };
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(size_px(112.))
+        .h(size_px(164.))
+        .child(
+            div()
+                .absolute()
+                .left(size_px(6.))
+                .top_0()
+                .w(size_px(100.))
+                .h_full()
+                .rounded(size_px(48.))
+                .bg(p.background)
+                .border_1()
+                .border_color(p.border_strong),
+        )
+        .child(
+            part(0)
+                .left(size_px(6.))
+                .top_0()
+                .w(half)
+                .h(tall)
+                .rounded_tl(size_px(48.))
+                .rounded_br(px(4.)),
+        )
+        .child(
+            part(1)
+                .left(size_px(56.))
+                .top_0()
+                .w(half)
+                .h(tall)
+                .rounded_tr(size_px(48.))
+                .rounded_bl(px(4.)),
+        )
+        .child(
+            part(2)
+                .left(size_px(49.))
+                .top(size_px(18.))
+                .w(size_px(14.))
+                .h(size_px(32.))
+                .rounded_full(),
+        )
+        .child(side(4, 72.))
+        .child(side(3, 100.))
 }
 
 /// How often the mouse really speaks, how even it is and the wait it adds.
@@ -1084,12 +1207,7 @@ fn adjust(
             };
             let turned = reel::render(reel::Target::Windows(setting), look, ui, at, window, cx);
             let words = text::setting_text(setting)[at];
-            let empty = div().into_any_element();
-            v_flex()
-                .gap_3()
-                .child(setting_row(icon, name, words, empty, &p))
-                .child(turned)
-                .children(best)
+            setting_row(icon, name, words, turned.into_any_element(), &p).children(best)
         })
         .collect();
     // The optimization turns the acceleration off.
