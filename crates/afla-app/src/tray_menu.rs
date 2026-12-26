@@ -230,7 +230,7 @@ fn in_front(window: &Window) -> bool {
     window.is_window_active() && afla_system::tray::foreground_is_this_thread()
 }
 
-fn uncover(window: &Window) {
+pub fn uncover(window: &Window) {
     if let Some(hwnd) = hwnd(window) {
         afla_system::tray::cover(hwnd, false);
     }

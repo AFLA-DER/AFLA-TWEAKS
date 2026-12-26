@@ -127,7 +127,7 @@ pub fn open(app: &mut AflaApp, window: &Window, cx: &mut Context<AflaApp>) {
     // After this turn: the new window draws the app, which is busy now.
     cx.defer(move |cx| {
         let shown = me.clone();
-        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let opened = crate::first_frame::open_window(options, false, cx, move |window, cx| {
             window.on_window_should_close(cx, |window, _| {
                 save(PLACE, window);
                 true

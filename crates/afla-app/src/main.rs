@@ -17,6 +17,7 @@ mod downloads;
 mod downloads_page;
 mod driver_window;
 mod drivers_page;
+mod first_frame;
 mod hardware_page;
 mod home;
 mod i18n;
@@ -781,7 +782,7 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
         ..Default::default()
     };
 
-    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+    let (window, _) = first_frame::open_window(options, start.minimized, cx, |window, cx| {
         cx.new(|cx| app::AflaApp::new(window, cx))
     })
     .expect("failed to open the main window");
@@ -791,12 +792,6 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     // times the menu opened by a process that is already running.
     if app::dev_env("AFLA_DEV_MENU_WARM").is_some() {
         warm_menu_spike(cx);
-    }
-
-    // Screenshot runs (development only) must not steal focus from other apps.
-    // A scheduled or background start opens minimized and doesn't take the focus.
-    if app::dev_start_page().is_none() && !start.minimized {
-        cx.activate(true);
     }
 }
 

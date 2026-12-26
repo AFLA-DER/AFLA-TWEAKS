@@ -260,7 +260,7 @@ fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             if let Some(before) = before {
                 let _ = before.update(cx, |_, window, _| window.remove_window());
             }
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            let opened = crate::first_frame::open_window(options, false, cx, |window, cx| {
                 window.on_window_should_close(cx, |window, _| {
                     save(PLACE, window);
                     true

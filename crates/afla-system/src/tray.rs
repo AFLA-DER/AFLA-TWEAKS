@@ -119,6 +119,15 @@ pub fn cover(window: isize, covered: bool) {
     imp::cover(window, covered)
 }
 
+/// While this is held, every window the calling thread shows is covered
+/// ([`cover`]) just before it is on the screen: whoever opens it uncovers it
+/// once it is drawn.
+pub struct Covering(#[allow(dead_code, reason = "it ends when dropped")] imp::Hook);
+
+pub fn cover_what_opens() -> Covering {
+    Covering(imp::Hook::new())
+}
+
 /// Gives this process's memory back to Windows as far as it can (its working
 /// set), for the spare, which waits long without drawing: the pages come back
 /// one by one as it touches them. What it has reserved stays reserved.
@@ -178,6 +187,7 @@ mod imp {
         MonitorFromPoint,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -185,15 +195,17 @@ mod imp {
         Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-        DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows, GW_OWNER, GWL_EXSTYLE,
-        GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW,
-        GetWindowLongW, GetWindowThreadProcessId, HICON, IMAGE_ICON, IsIconic, IsWindowVisible,
-        KillTimer, LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SetForegroundWindow,
-        SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, WM_APP, WM_DESTROY,
-        WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-        WM_TIMER, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+        AllowSetForegroundWindow, CWPSTRUCT, CallNextHookEx, ChangeWindowMessageFilterEx,
+        CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows,
+        GW_OWNER, GWL_EXSTYLE, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow,
+        GetWindowLongPtrW, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HICON, IMAGE_ICON,
+        IsIconic, IsWindowVisible, KillTimer, LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW,
+        PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
+        SW_RESTORE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+        SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WH_CALLWNDPROC,
+        WINDOWPOS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+        WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER, WM_WINDOWPOSCHANGING,
+        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -633,9 +645,7 @@ mod imp {
         unsafe {
             let front = GetForegroundWindow();
             // No window in front (a locked or switched desktop) belongs to no one.
-            !front.is_invalid()
-                && GetWindowThreadProcessId(front, None)
-                    == windows::Win32::System::Threading::GetCurrentThreadId()
+            !front.is_invalid() && GetWindowThreadProcessId(front, None) == GetCurrentThreadId()
         }
     }
 
@@ -653,6 +663,56 @@ mod imp {
 
     pub fn cover(window: isize, covered: bool) {
         set_attribute(window, DWMWA_CLOAK, u32::from(covered));
+    }
+
+    /// Hears the thread's own messages before its windows do.
+    pub struct Hook(Option<HHOOK>);
+
+    impl Hook {
+        pub fn new() -> Self {
+            // SAFETY: `before_shown` has the shape Windows asks for; the hook
+            // is of this thread only.
+            let hook = unsafe {
+                SetWindowsHookExW(
+                    WH_CALLWNDPROC,
+                    Some(before_shown),
+                    None,
+                    GetCurrentThreadId(),
+                )
+            };
+            Self(hook.ok())
+        }
+    }
+
+    impl Drop for Hook {
+        fn drop(&mut self) {
+            if let Some(hook) = self.0.take() {
+                // SAFETY: the hook made in `new`, taken away once.
+                let _ = unsafe { UnhookWindowsHookEx(hook) };
+            }
+        }
+    }
+
+    unsafe extern "system" fn before_shown(code: i32, from: WPARAM, about: LPARAM) -> LRESULT {
+        if code >= 0 {
+            // SAFETY: for these codes Windows passes a CWPSTRUCT, and with
+            // WM_WINDOWPOSCHANGING the address of a WINDOWPOS in it.
+            unsafe {
+                let sent = &*(about.0 as *const CWPSTRUCT);
+                let shown = match sent.message {
+                    WM_SHOWWINDOW => sent.wParam.0 != 0,
+                    WM_WINDOWPOSCHANGING => (*(sent.lParam.0 as *const WINDOWPOS))
+                        .flags
+                        .contains(SWP_SHOWWINDOW),
+                    _ => false,
+                };
+                if shown {
+                    cover(sent.hwnd.0 as isize, true);
+                }
+            }
+        }
+        // SAFETY: passes on what it was given.
+        unsafe { CallNextHookEx(None, code, from, about) }
     }
 
     pub fn frameless(window: isize) {
@@ -752,6 +812,14 @@ mod imp {
     pub fn frameless(_: isize) {}
 
     pub fn cover(_: isize, _: bool) {}
+
+    pub struct Hook;
+
+    impl Hook {
+        pub fn new() -> Self {
+            Self
+        }
+    }
 
     pub fn trim_memory() {}
 

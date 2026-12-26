@@ -406,7 +406,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
     let download = install::recorded_download().filter(|download| download.path.exists());
     let kit = afla_system::recovery::kit_state();
     let read_point = kit.is_some();
-    gpui_kit::open_window(options, cx, move |_, cx| {
+    crate::first_frame::open_window(options, false, cx, move |_, cx| {
         cx.new(|cx| {
             // The kit's warning names the newest restore point; Windows
             // takes a while to list them, so it is read off this thread.

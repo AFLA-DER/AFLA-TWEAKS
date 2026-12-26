@@ -192,7 +192,7 @@ pub fn open(vendor: Vendor, display: Option<DisplayId>, cx: &mut App) {
         window_min_size: Some(size(px(560.), px(420.))),
         ..Default::default()
     };
-    gpui_kit::open_window(options, cx, move |_, cx| {
+    crate::first_frame::open_window(options, false, cx, move |_, cx| {
         cx.new(|_| DriverWindow {
             vendor,
             picked: Picked::first(vendor, afla_system::drivers::laptop()),
