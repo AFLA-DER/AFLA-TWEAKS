@@ -236,27 +236,6 @@ fn key(board: &RAWKEYBOARD) -> Option<(Key, bool)> {
     (key & 0x7f != 0).then_some((key, flags & RI_KEY_BREAK == 0))
 }
 
-/// What a key writes, in the language of the keyboard in use; a number for
-/// one Windows has no character for.
-pub fn label(key: Key) -> String {
-    if let Some(sign) = afla_core::input::sign(key) {
-        return sign.into();
-    }
-    let extended = if key & EXTENDED != 0 { 0xe000 } else { 0 };
-    // SAFETY: plain numbers; the layout is the one of this thread.
-    let letter = unsafe {
-        let layout = Some(GetKeyboardLayout(0));
-        let virtual_key =
-            MapVirtualKeyExW(u32::from(key & 0x7f) | extended, MAPVK_VSC_TO_VK_EX, layout);
-        // The high bit is an accent waiting for its letter.
-        MapVirtualKeyExW(virtual_key, MAPVK_VK_TO_CHAR, layout) & 0xffff
-    };
-    match char::from_u32(letter) {
-        Some(letter) if letter > ' ' => letter.to_uppercase().collect(),
-        _ => format!("{key:X}"),
-    }
-}
-
 /// The makers' numbers of the keyboards and the mice on this PC, each once.
 pub fn vendors() -> Vec<u16> {
     let size = size_of::<RAWINPUTDEVICELIST>() as u32;
@@ -621,9 +600,5 @@ mod tests {
             assert!((least..=most).contains(&value));
         }
         println!("{:x?}", vendors());
-        let letters: Vec<String> = [0x10, 0x1a, 0x27, 0x28, 0x29, 0x2b, 0x56, 0x120, 0x39]
-            .map(label)
-            .into();
-        println!("{letters:?}");
     }
 }

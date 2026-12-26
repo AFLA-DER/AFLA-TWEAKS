@@ -42,6 +42,25 @@ pub const LOST: Both = [
     "Prova fermata: un'altra finestra è passata davanti. Quello che hai provato è ancora qui.",
     "Test stopped: another window came to the front. What you tried is still here.",
 ];
+pub const BOARD: Both = ["La tua tastiera", "Your keyboard"];
+pub const BOARD_TEXT: Both = [
+    "La lingua segue quella in uso in Windows. Grandezza e forma dell'Invio Windows non le conosce: sceglile tu.",
+    "The language follows the one in use in Windows. Windows doesn't know the size or the shape of Enter: choose them yourself.",
+];
+pub const LAYOUT: Both = ["Lingua dei tasti", "Key language"];
+/// "{name}": the layout in use in Windows.
+pub const AUTOMATIC: Both = ["Automatica: {name}", "Automatic: {name}"];
+pub const LAYOUT_SEARCH: Both = ["Cerca una lingua", "Search for a language"];
+pub const LAYOUT_NONE: Both = ["Nessuna lingua trovata.", "No language found."];
+pub const SIZE: Both = ["Grandezza", "Size"];
+pub const SHAPE: Both = ["Tasto Invio", "Enter key"];
+/// Automatic, tall, wide.
+pub const SHAPES: [Both; 3] = [
+    ["Automatico", "Automatic"],
+    ["Alto (ISO)", "Tall (ISO)"],
+    ["Largo (ANSI)", "Wide (ANSI)"],
+];
+pub const SPACE: Both = ["Spazio", "Space"];
 pub const LAST_KEY: Both = ["Ultimo tasto", "Last key"];
 pub const TOGETHER_NOW: Both = ["Premuti adesso", "Down now"];
 pub const TOGETHER_MOST: Both = ["Massimo insieme", "Most together"];

@@ -5,6 +5,7 @@
 
 pub mod advice;
 pub mod backup;
+pub mod board;
 pub mod changelog;
 pub mod cleanup;
 pub mod core_temps;
@@ -29,6 +30,7 @@ pub mod log;
 pub mod look;
 pub mod memory;
 pub mod monitor;
+pub mod mouse;
 pub mod network;
 pub mod notifications;
 

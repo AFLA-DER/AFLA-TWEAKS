@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use afla_core::board::Board;
 use afla_core::input::{
-    BOARD, BOARD_WIDTH, Event, InputTab, Key, KeyTest, Macro, Macros, Maker, MouseTest, Setting,
-    Stroke, What, on_board, strokes, without_way_out,
+    Event, InputTab, Key, KeyTest, Macro, Macros, Maker, MouseTest, Setting, Stroke, What, strokes,
+    without_way_out,
 };
 use afla_core::log::LogTag;
 use afla_core::originals::Original;
@@ -28,6 +29,8 @@ use crate::settings_store::{self, change_with_original};
 use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::*;
+
+mod board;
 
 /// The page's values among the originals.
 pub const PREFIX: &str = "input/";
@@ -66,6 +69,7 @@ pub struct InputState {
     lost: bool,
     /// Tells a test from the ones before it.
     turn: u32,
+    letters: board::Letters,
     keys: KeyTest,
     last_key: Option<Key>,
     mouse: MouseTest,
@@ -84,13 +88,14 @@ pub struct InputState {
 impl InputState {
     /// Closes the question; false when it wasn't open.
     pub fn close_dialog(&mut self) -> bool {
-        self.ask.take().is_some()
+        self.ask.take().is_some() || self.letters.close()
     }
 
     /// Another page opens: nothing is heard any more.
     pub fn leave(&mut self) {
         self.hush();
         self.lost = false;
+        self.letters.close();
     }
 
     fn hush(&mut self) {
@@ -502,6 +507,7 @@ pub fn render(
             made_up(app, &what);
         }
     }
+    app.input.letters.follow(s.board);
     let pro = s.mode == UiMode::Pro;
     let tab = match s.input_tab {
         InputTab::Macros if !pro => InputTab::Keyboard,
@@ -525,7 +531,7 @@ pub fn render(
         h_flex().child(tabs).into_any_element(),
     ];
     match tab {
-        InputTab::Keyboard => blocks.push(keyboard(&app.input, ui, at, window, cx)),
+        InputTab::Keyboard => blocks.push(keyboard(&app.input, s.board, ui, at, window, cx)),
         InputTab::Mouse => blocks.push(mouse(&app.input, ui, at, cx)),
         InputTab::Adjust => {
             blocks.push(adjust(app, ui, at, cx));
@@ -534,6 +540,27 @@ pub fn render(
         InputTab::Macros => blocks.push(macros(&app.input, ui, at, cx)),
     }
     page("input", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+/// The top of a card: what it is about, whole at any text size.
+fn headline(
+    icon: IconName,
+    title: &'static str,
+    words: impl Into<SharedString>,
+    p: &Palette,
+) -> Div {
+    h_flex()
+        .gap_4()
+        .items_center()
+        .child(icon_badge(icon, p.accent, 40., p))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(section_title(title))
+                .child(body_text(words, p)),
+        )
 }
 
 /// What a test is, and its buttons.
@@ -633,6 +660,7 @@ fn tile(
 
 fn keyboard(
     state: &InputState,
+    chosen: Board,
     ui: &Ui,
     at: usize,
     window: &Window,
@@ -642,71 +670,24 @@ fn keyboard(
     let test = &state.keys;
     let on = state.hearing == Some(Hearing::Keys);
     let words = if on { text::KEYS_ON } else { text::KEYS_TEXT };
-    // The drawing keeps its proportions: its signs follow the window and not
-    // the text size, or they would not fit. The last key is written big below.
-    let sign = (f32::from(window.viewport_size().width) / 110.).clamp(8., 12.);
-    let rows = BOARD.iter().map(|row| {
-        h_flex().w_full().children(row.iter().map(|(key, width)| {
-            let cell = div()
-                .w(relative(width / BOARD_WIDTH))
-                .h(px(sign * 3.2))
-                .p(px(1.5));
-            if *key == 0 {
-                return cell;
-            }
-            let switch = test.keys.get(key);
-            let (back, edge, front) = if test.held.contains(key) {
-                (p.accent_fill, p.accent, p.on_accent)
-            } else if switch.is_some_and(|switch| switch.bounces > 0) {
-                (p.danger.opacity(0.18), p.danger, p.danger_text)
-            } else if switch.is_some() {
-                (p.green.opacity(0.18), p.green.opacity(0.6), p.green_text)
-            } else {
-                (p.track, p.border, p.muted)
-            };
-            cell.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .rounded(px(5.))
-                    .bg(back)
-                    .border_1()
-                    .border_color(edge)
-                    .text_color(front)
-                    .text_size(px(sign))
-                    .child(input::label(*key)),
-            )
-        }))
-    });
-    let board = v_flex().w_full().children(rows);
+    let rows = state.letters.rows(chosen);
+    let board = board::draw(&state.letters, &rows, test, window, &p);
     let others: Vec<Div> = test
         .keys
         .keys()
-        .filter(|key| !on_board(**key))
-        .map(|key| badge(input::label(*key), Tone::Neutral, &p))
+        .filter(|key| !afla_core::board::has(&rows, **key))
+        .map(|key| badge(state.letters.name(*key, at), Tone::Neutral, &p))
         .collect();
     let bounced: Vec<String> = test
         .bounces()
         .map(|(key, times)| {
-            let name = match input::label(key) {
-                name if name.is_empty() => format!("{key:X}"),
-                name => name,
-            };
+            let name = state.letters.name(key, at);
             format!("{name} × {times}")
         })
         .collect();
-    let last = state.last_key.map_or("–".to_string(), |key| {
-        let label = input::label(key);
-        // The space bar has no sign.
-        if label.is_empty() {
-            "␣".into()
-        } else {
-            label
-        }
-    });
+    let last = state
+        .last_key
+        .map_or("–".to_string(), |key| state.letters.name(key, at));
     let bad = !bounced.is_empty();
     let grid = fitting_grid("input-keys", 3, 220., cx)
         .gap_4()
@@ -746,6 +727,7 @@ fn keyboard(
     let used = !test.keys.is_empty();
     v_flex()
         .gap_4()
+        .child(board::choices(&state.letters, chosen, ui, at, window, cx))
         .child(
             card(&p)
                 .child(test_head(state, Hearing::Keys, words[at], used, ui, at, cx))
