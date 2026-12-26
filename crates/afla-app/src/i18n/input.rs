@@ -1,6 +1,7 @@
 //! Texts of the Keyboard and mouse page.
 
 use afla_core::input::Setting;
+use afla_core::key_lights::Value;
 use afla_core::macros::Problem;
 use afla_core::mouse::Dial;
 
@@ -582,3 +583,110 @@ pub const PORT_GROUP: Both = ["Gruppo di porte {n}", "Port group {n}"];
 pub const PORT_FREE_NONE: Both = ["Nessuna porta libera", "No free ports"];
 pub const PORT_FREE_ONE: Both = ["1 porta libera", "1 free port"];
 pub const PORT_FREE_MANY: Both = ["{n} porte libere", "{n} free ports"];
+
+pub const LIGHTS: Both = ["Luci della tastiera", "Keyboard lights"];
+pub const LIGHTS_TEXT: Both = [
+    "Quello che si può cambiare da qui, per ogni tastiera collegata.",
+    "What can be changed from here, for each connected keyboard.",
+];
+pub const LIGHTS_NONE: Both = [
+    "Nessuna tastiera collegata ha luci che l'app può cambiare. Funziona con le tastiere compatibili con VIA, con quelle dei portatili ASUS e con quelle che Windows gestisce da sé: le altre si cambiano dal programma del produttore.",
+    "No connected keyboard has lights the app can change. It works with keyboards that VIA supports, those of ASUS laptops and those Windows manages by itself: change the others in the maker's program.",
+];
+pub const LIGHTS_OPEN: Both = ["Apri le impostazioni", "Open settings"];
+pub const LIGHTS_WINDOWS: Both = [
+    "Le sue luci si cambiano dalle impostazioni di Windows, alla voce Illuminazione dinamica.",
+    "Its lights are changed in Windows' settings, under Dynamic Lighting.",
+];
+pub const LIGHTS_ASUS: Both = [
+    "La tastiera non dice a che livello è, quindi l'app non può ricordare quello di prima. Se hai aperto un programma ASUS o simile, può rimettere il suo.",
+    "The keyboard doesn't say which level it has, so the app can't remember the one from before. An open ASUS program or a similar one may put its own back.",
+];
+pub const LIGHTS_VIA: Both = [
+    "Le modifiche restano nella tastiera anche se la scolleghi. Nessuno ha ancora provato questi comandi con l'app: dopo ognuno l'app rilegge il valore.",
+    "Changes stay in the keyboard even if you unplug it. Nobody has tried these commands with the app yet: after each one the app reads the value again.",
+];
+pub const LIGHT_REFUSED: Both = [
+    "La tastiera non ha accettato il valore.",
+    "The keyboard didn't accept the value.",
+];
+pub const LIGHT_EFFECT_TEXT: Both = [
+    "La tastiera non dice i nomi, solo un numero. Di solito 0 spegne le luci.",
+    "The keyboard doesn't say the names, only a number. 0 usually turns the lights off.",
+];
+pub const ASUS_LEVELS: [Both; 4] = [
+    ["Spenta", "Off"],
+    ["Bassa", "Low"],
+    ["Media", "Medium"],
+    ["Alta", "High"],
+];
+
+pub fn light(value: Value) -> Both {
+    match value {
+        Value::Brightness => ["Luminosità", "Brightness"],
+        Value::Effect => ["Effetto", "Effect"],
+        Value::Speed => ["Velocità dell'effetto", "Effect speed"],
+        Value::Color => ["Colore", "Color"],
+    }
+}
+
+pub const SWITCHES: Both = ["Switch dei tasti", "Key switches"];
+pub const SWITCHES_TEXT: Both = [
+    "Windows non sa quali hai: sceglili tu e l'app ti dice cosa conta per loro.",
+    "Windows can't tell which ones you have: choose them and the app says what matters for them.",
+];
+/// In the order of `Switches`.
+pub const SWITCH_KINDS: [Both; 3] = [
+    ["Meccanici", "Mechanical"],
+    ["Magnetici", "Magnetic"],
+    ["A membrana o portatile", "Membrane or laptop"],
+];
+/// In the order of `Switches`: what matters for each kind.
+pub const SWITCH_WORDS: [&[(Both, Both)]; 3] = [
+    &[
+        (
+            ["Tasti che scrivono due volte", "Keys that type twice"],
+            [
+                "Il contatto si consuma. Prova i tasti qui sopra: se la casella Doppie pressioni ne segna qualcuno, pulisci o cambia quello switch.",
+                "The contact wears out. Test the keys above: if the Double presses box lists any, clean or replace that switch.",
+            ],
+        ),
+        (
+            ["Attesa del tasto", "Key debounce"],
+            [
+                "Alcune tastiere la fanno cambiare dal loro programma. Consigliato: il valore più basso che non fa scrivere due volte.",
+                "Some keyboards let you change it in their program. Suggested: the lowest value that doesn't type twice.",
+            ],
+        ),
+    ],
+    &[
+        (
+            ["Punto di attivazione", "Actuation point"],
+            [
+                "Quanto devi premere perché il tasto conti. Consigliato: 1–1,5 mm per scrivere, meno per i tasti di movimento nei giochi.",
+                "How far you press before the key counts. Suggested: 1–1.5 mm for typing, less for movement keys in games.",
+            ],
+        ),
+        (
+            ["Rilascio rapido", "Rapid trigger"],
+            [
+                "Il tasto si stacca appena lo alzi, senza tornare a un punto fisso. Utile nei giochi di mira, inutile per scrivere. Alcuni giochi vietano la funzione che preme due tasti opposti per te: controlla le loro regole.",
+                "The key lets go as soon as you lift it, with no fixed point to go back to. Useful in aiming games, useless for typing. Some games forbid the function that handles two opposite keys for you: check their rules.",
+            ],
+        ),
+        (
+            ["Dove si cambiano", "Where to change them"],
+            [
+                "Solo nel programma o nel sito del produttore. Ogni marca usa comandi suoi, spesso non pubblici, e un comando sbagliato può rovinare la calibrazione: per questo l'app non li manda.",
+                "Only in the maker's program or website. Each brand has its own commands, often not public, and a wrong one can spoil the calibration: that is why the app doesn't send them.",
+            ],
+        ),
+    ],
+    &[(
+        ["Tasti insieme", "Keys together"],
+        [
+            "Molte di queste tastiere sentono solo pochi tasti insieme. Prova qui sopra le combinazioni che usi nei giochi.",
+            "Many of these keyboards hear only a few keys together. Test above the combinations you use in games.",
+        ],
+    )],
+];

@@ -31,6 +31,7 @@ pub mod hid;
 pub mod input;
 pub mod install;
 pub mod installed;
+pub mod key_lights;
 pub mod layouts;
 pub mod leftovers;
 pub mod linux;

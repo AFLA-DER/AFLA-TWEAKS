@@ -61,6 +61,19 @@ pub struct Board {
     pub size: Size,
     /// `None`: the usual one for the layout.
     pub shape: Option<Shape>,
+    pub switches: Switches,
+}
+
+/// What is under the keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Switches {
+    #[default]
+    Mechanical,
+    /// Hall effect: the key says how far down it is.
+    Magnetic,
+    /// Rubber domes and laptops.
+    Other,
 }
 
 impl Board {

@@ -1073,6 +1073,7 @@ mod tests {
             input_tab: crate::input::InputTab::Mouse,
             battery_days: 7,
             board: crate::board::Board {
+                switches: crate::board::Switches::Magnetic,
                 layout: Some(0x0409),
                 size: crate::board::Size::NoNumbers,
                 shape: Some(crate::board::Shape::Ansi),

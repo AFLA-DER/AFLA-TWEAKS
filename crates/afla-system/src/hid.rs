@@ -203,6 +203,27 @@ impl Part {
         Ok(open_path(&self.path, 0)?)
     }
 
+    /// Whether it has a packet of settings with this number, made of plain
+    /// bytes, from what it says of itself.
+    pub fn has_feature(&self, id: u8) -> bool {
+        let Ok(open) = open_path(&self.path, 0) else {
+            return false;
+        };
+        let mut prepared = PHIDP_PREPARSED_DATA::default();
+        let mut buttons = vec![HIDP_BUTTON_CAPS::default(); 64];
+        let mut count = buttons.len() as u16;
+        // SAFETY: the list is as long as said; what Windows prepares is freed.
+        unsafe {
+            if !HidD_GetPreparsedData(open.0, &mut prepared) {
+                return false;
+            }
+            let read = HidP_GetButtonCaps(HidP_Feature, buttons.as_mut_ptr(), &mut count, prepared);
+            let _ = HidD_FreePreparsedData(prepared);
+            read == HIDP_STATUS_SUCCESS
+                && (buttons.iter().take(count.into())).any(|one| one.ReportID == id)
+        }
+    }
+
     pub fn talk(&self) -> Result<Talk, Trouble> {
         let open = Open(self.open_as(FILE_FLAG_OVERLAPPED)?);
         // SAFETY: a new event of ours, closed with the rest.
@@ -212,6 +233,16 @@ impl Part {
 }
 
 impl Open {
+    /// Sends a packet that has no answer.
+    pub fn tell(&self, report: &[u8]) -> Result<(), Trouble> {
+        // SAFETY: a whole buffer, with its size.
+        if unsafe { HidD_SetFeature(self.0, report.as_ptr().cast(), report.len() as u32) } {
+            Ok(())
+        } else {
+            Err(windows::core::Error::from_thread().into())
+        }
+    }
+
     /// Sends a packet and waits for its own answer, which `answer` knows.
     pub fn ask<const N: usize>(
         &self,

@@ -31,6 +31,7 @@ use crate::widgets::*;
 mod board;
 pub mod device;
 mod games;
+pub mod lights;
 mod macros;
 mod ports;
 
@@ -94,6 +95,7 @@ pub struct InputState {
     device: device::Device,
     games: games::Games,
     ports: ports::Ports,
+    lights: lights::Lights,
 }
 
 impl InputState {
@@ -111,6 +113,7 @@ impl InputState {
         // Read again the next time: the mouse has its own buttons for it.
         self.device.asked = false;
         self.ports.asked = false;
+        self.lights.asked = false;
     }
 
     fn hush(&mut self) {
@@ -447,6 +450,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             }
         }
         "device" => device::made_up(state, false, false),
+        "lights" => lights::made_up(state),
         "ports" => ports::made_up(state),
         "asleep" => device::made_up(state, true, false),
         "locked" => device::made_up(state, false, true),
@@ -581,7 +585,10 @@ pub fn render(
         h_flex().child(tabs).into_any_element(),
     ];
     match tab {
-        InputTab::Keyboard => blocks.push(keyboard(&app.input, s.board, ui, at, window, cx)),
+        InputTab::Keyboard => {
+            blocks.push(keyboard(&app.input, s.board, ui, at, window, cx));
+            blocks.push(lights::render(app, ui, at, cx).into_any_element());
+        }
         InputTab::Mouse => {
             let names = &app.input.names.mice;
             let names = connected(IconName::Mouse, text::DEVICE_MOUSE, names, at, &p);
