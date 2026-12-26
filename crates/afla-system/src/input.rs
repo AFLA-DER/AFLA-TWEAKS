@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use afla_core::input::{EXTENDED, Event, Key, Macro, PAUSE, Setting, Stroke, What, vendor};
+use afla_core::input::{EXTENDED, Event, Key, Macro, PAUSE, Setting, What, vendor};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -395,7 +395,7 @@ fn wait_for_shortcuts(macros: &[Macro], stop: &AtomicBool, say: &mpsc::Sender<(u
                 .iter()
                 .find(|one| usize::from(one.slot) == message.wParam.0)
             {
-                play(&one.strokes, stop);
+                play(one, stop);
             }
         }
     }
@@ -408,13 +408,14 @@ fn pressed_again() -> bool {
     unsafe { PeekMessageW(&mut message, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE) }.as_bool()
 }
 
-fn play(strokes: &[Stroke], stop: &AtomicBool) {
+fn play(one: &Macro, stop: &AtomicBool) {
     const SLICE: Duration = Duration::from_millis(20);
-    // Ctrl and Alt of the shortcut are still down: they would mix in.
+    // The keys of the shortcut are still down: they would mix in.
     let limit = Instant::now() + Duration::from_secs(2);
-    let modifiers = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
+    let own = VIRTUAL_KEY(VK_F1.0 + u16::from(one.slot) - 1);
+    let shortcut = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, own];
     // SAFETY: only asks whether these keys are down now.
-    while modifiers
+    while shortcut
         .iter()
         .any(|key| unsafe { GetAsyncKeyState(key.0.into()) } < 0)
     {
@@ -424,7 +425,7 @@ fn play(strokes: &[Stroke], stop: &AtomicBool) {
         std::thread::sleep(SLICE);
     }
     let mut held: Vec<Key> = Vec::new();
-    'all: for stroke in strokes {
+    'all: for stroke in &one.strokes {
         let until = Instant::now() + Duration::from_millis(stroke.wait_ms.into());
         loop {
             if stop.load(Ordering::Relaxed) || pressed_again() {

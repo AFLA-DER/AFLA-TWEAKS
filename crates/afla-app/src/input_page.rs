@@ -252,6 +252,8 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
     let state = &mut app.input;
     state.hearing = Some(hearing);
     state.lost = false;
+    state.keys.new_clock();
+    state.mouse.new_clock();
     state.turn += 1;
     let turn = state.turn;
     if hearing == Hearing::Macro {

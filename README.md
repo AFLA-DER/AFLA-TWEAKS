@@ -29,7 +29,7 @@ AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, fr
 
 You pick a mode the first time you open the app, and you can switch whenever you like in Settings › Appearance.
 
-**Base** is made for new users: simple pages, every option explained in plain words. **Pro** is for experts and shows every technical detail, such as the registry key and value under each tweak, plus three extra menus: Services, Scheduled tasks and Logs.
+**Base** is made for new users: simple pages, every option explained in plain words. **Pro** is for experts and shows every technical detail, such as the registry key and value under each tweak, plus four extra pages: Services, Scheduled tasks, Linux and Logs.
 
 <p align="center">
   <img src="assets/readme/en-base-vs-pro.svg" width="100%" alt="The Tweaks page in Base mode and in Pro mode, with a divider that moves between them. Pro shows more tweaks and the registry value under each one.">

@@ -111,6 +111,16 @@ impl KeyTest {
         }
     }
 
+    /// The clock starts again with every test: what was counted stays, the
+    /// times don't, or the first press would look like a double one.
+    pub fn new_clock(&mut self) {
+        self.held.clear();
+        self.esc = None;
+        for switch in self.keys.values_mut() {
+            switch.released = None;
+        }
+    }
+
     /// Esc is held alone long enough to leave the test.
     pub fn wants_out(&self, now: Duration) -> bool {
         self.held.len() == 1
@@ -174,6 +184,16 @@ pub struct MouseTest {
 }
 
 impl MouseTest {
+    /// As `KeyTest::new_clock`.
+    pub fn new_clock(&mut self) {
+        self.held = Default::default();
+        for switch in &mut self.buttons {
+            switch.released = None;
+        }
+        self.last_wheel = None;
+        self.rate.times.clear();
+    }
+
     pub fn hear(&mut self, event: Event) {
         match event.what {
             What::Button { button, down } if button < self.buttons.len() => {
@@ -654,6 +674,37 @@ impl Macros {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The second test starts from zero, before the times of the first one.
+    #[test]
+    fn a_second_test_does_not_mix_with_the_first() {
+        let at = |ms, what| Event {
+            at: Duration::from_millis(ms),
+            what,
+        };
+        let key = |down| What::Key { key: 0x1e, down };
+        let button = |down| What::Button { button: 0, down };
+        let mut keys = KeyTest::default();
+        let mut mouse = MouseTest::default();
+        for start in [20_000, 100] {
+            keys.new_clock();
+            mouse.new_clock();
+            keys.hear(at(start, key(true)));
+            keys.hear(at(start + 80, key(false)));
+            mouse.hear(at(start, button(true)));
+            mouse.hear(at(start + 80, button(false)));
+            mouse.hear(at(start, What::Wheel(if start == 100 { -1 } else { 1 })));
+            mouse.rate.now = None;
+            for ms in 0..1200 {
+                mouse.hear(at(start + ms, What::Move(1)));
+            }
+            let now = mouse.rate.now.unwrap();
+            assert!((950. ..1050.).contains(&now), "{now}");
+        }
+        assert_eq!((keys.keys[&0x1e].presses, keys.bounces().count()), (2, 0));
+        assert_eq!((mouse.buttons[0].presses, mouse.buttons[0].bounces), (2, 0));
+        assert_eq!((mouse.up, mouse.down, mouse.skips), (1, 1, 0));
+    }
 
     const A: Key = 0x1e;
     const B: Key = 0x30;

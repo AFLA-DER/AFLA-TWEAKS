@@ -29,7 +29,7 @@ AFLA TWEAKS è un'app per Windows 11 che ti mostra cosa sta facendo il PC, liber
 
 Scegli la modalità la prima volta che apri l'app, e la cambi quando vuoi in Impostazioni › Aspetto.
 
-**Base** è pensata per chi inizia: pagine semplici, ogni opzione spiegata con parole chiare. **Pro** è per gli esperti e mostra ogni dettaglio tecnico, come la chiave e il valore di registro sotto ogni tweak, e tre menu in più: Servizi, Attività pianificate e Log.
+**Base** è pensata per chi inizia: pagine semplici, ogni opzione spiegata con parole chiare. **Pro** è per gli esperti e mostra ogni dettaglio tecnico, come la chiave e il valore di registro sotto ogni tweak, e quattro pagine in più: Servizi, Attività pianificate, Linux e Log.
 
 <p align="center">
   <img src="assets/readme/it-base-vs-pro.svg" width="100%" alt="La pagina Tweak in modalità Base e in modalità Pro, con un divisore che scorre tra le due. Pro mostra più tweak e il valore di registro sotto ognuno.">
