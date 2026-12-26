@@ -419,6 +419,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::DiskTest => {
             "test dischi disco disk drive benchmark velocita speed lettura read scrittura write sequenziale sequential casuale random ssd nvme hdd chiavetta usb stick lento slow"
         }
+        Page::Input => {
+            "tastiera keyboard mouse puntatore pointer cursore cursor test prova tasti keys tasto rotto broken key ghosting rollover doppio clic double click rotella wheel scroll frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione ripetizione repeat macro macros logitech razer corsair steelseries asus"
+        }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker"
         }

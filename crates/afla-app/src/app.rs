@@ -398,6 +398,7 @@ pub struct AflaApp {
     pub(crate) repairs: crate::repairs_page::RepairsState,
     pub(crate) storage: crate::storage_page::StorageState,
     pub(crate) disk_test: crate::disk_test_page::DiskTestState,
+    pub(crate) input: crate::input_page::InputState,
     pub(crate) network: crate::network_page::NetworkState,
     pub(crate) linux: crate::linux_page::LinuxState,
     pub(crate) service_query: Entity<InputState>,
@@ -1173,6 +1174,7 @@ impl AflaApp {
             repairs: Default::default(),
             storage: Default::default(),
             disk_test: Default::default(),
+            input: Default::default(),
             network: Default::default(),
             linux: Default::default(),
             drivers: Default::default(),
@@ -1658,6 +1660,7 @@ impl AflaApp {
         if self.page == Page::Programs && page != Page::Programs {
             self.programs.clear_choices();
         }
+        self.input.leave();
         self.close_catalog(cx);
         if settings(cx).start_page == StartPage::Last && dev_start_page().is_none() {
             settings_store::save_last_page(page.id());
@@ -1716,6 +1719,10 @@ impl AflaApp {
             Page::Repairs => self.repairs.asked = false,
             Page::Storage => self.storage.asked = false,
             Page::DiskTest => self.disk_test.asked = false,
+            Page::Input => {
+                self.input.asked = false;
+                self.refresh_tweaks();
+            }
             Page::Network => self.network.asked = false,
             Page::Linux => self.linux.asked = false,
             Page::Downloads | Page::Settings => self.speed_draft = crate::schedule::file(cx).speed,
@@ -1750,6 +1757,7 @@ impl AflaApp {
             Page::Drivers => crate::drivers_page::dialog(self, window, ui, tr, &s, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             Page::Linux => crate::linux_page::dialog(self, ui, tr, s, cx),
+            Page::Input => crate::input_page::dialog(self, ui, tr, s, cx),
             _ => None,
         }
     }
@@ -2006,6 +2014,11 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.page == Page::Linux && self.linux.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Input && self.input.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2878,6 +2891,7 @@ impl Render for AflaApp {
         }
 
         self.window_width = f32::from(window.viewport_size().width);
+        crate::input_page::follow(self, s.mode);
         // A page hidden in Base mode falls back to the dashboard.
         if !self.page.visible_in(s.mode) {
             self.page = Page::Dashboard;
@@ -3096,6 +3110,7 @@ impl Render for AflaApp {
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, window, &ui, s, cx),
                 Page::DiskTest => crate::disk_test_page::render(self, &ui, s, cx),
+                Page::Input => crate::input_page::render(self, window, &ui, s, cx),
                 Page::Network => crate::network_page::render(self, &ui, tr, s, cx),
                 Page::Linux => crate::linux_page::render(self, window, &ui, tr, s, cx),
                 Page::Drivers => crate::drivers_page::render(self, &ui, tr, s, cx),

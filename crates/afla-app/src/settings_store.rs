@@ -173,7 +173,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 23] = [
+    const FILES: [&str; 24] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -190,6 +190,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "latest-drivers.json",
         "service-plan.json",
         "disk-tests.json",
+        "macros.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
@@ -916,6 +917,24 @@ pub fn save_disk_tests(saved: &afla_core::disk_test::Saved) {
     {
         eprintln!("Could not save the disk tests: {error}");
     }
+}
+
+fn macros_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("macros.json"))
+}
+
+/// The macros of the Keyboard and mouse page. They stay on this PC: neither
+/// the presets nor an export hold them.
+pub fn macros() -> afla_core::input::Macros {
+    read(macros_path())
+        .map(|text| afla_core::input::Macros::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_macros(all: &afla_core::input::Macros) -> Result<(), String> {
+    let path = macros_path().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&path, &text).map_err(|error| error.to_string())
 }
 
 /// Deletes the test file a power cut left on a drive.

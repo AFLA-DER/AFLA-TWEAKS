@@ -20,6 +20,7 @@ pub mod graphics;
 pub mod health;
 pub mod history;
 pub mod home;
+pub mod input;
 pub mod install_progress;
 pub mod leftovers;
 pub mod light;

@@ -23,6 +23,8 @@ pub enum Page {
     /// The monitors: their refresh rate and resolution.
     Hardware,
     Drivers,
+    /// Keyboard and mouse.
+    Input,
     Network,
     Diagnostics,
     Repairs,
@@ -55,7 +57,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 23] = [
+    pub const ALL: [Page; 24] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -72,6 +74,7 @@ impl Page {
         Page::DiskTest,
         Page::Hardware,
         Page::Drivers,
+        Page::Input,
         Page::Network,
         Page::Diagnostics,
         Page::Repairs,
@@ -102,6 +105,7 @@ impl Page {
             Page::Repairs => "repairs",
             Page::Hardware => "hardware",
             Page::Drivers => "drivers",
+            Page::Input => "input",
             Page::Backup => "backup",
             Page::Logs => "logs",
             Page::Roadmap => "roadmap",
@@ -117,7 +121,7 @@ impl Page {
             }
             Page::Programs | Page::Linux | Page::Downloads => Section::Programs,
             Page::Cleaner | Page::Storage | Page::DiskTest => Section::Disk,
-            Page::Hardware | Page::Drivers | Page::Network => Section::Devices,
+            Page::Hardware | Page::Drivers | Page::Input | Page::Network => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
             Page::Backup | Page::Logs | Page::Roadmap | Page::Settings => Section::App,
         }
@@ -144,6 +148,7 @@ impl Page {
             Page::Repairs => IconName::Wrench,
             Page::Hardware => IconName::Monitor,
             Page::Drivers => IconName::Microchip,
+            Page::Input => IconName::Keyboard,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
             Page::Roadmap => IconName::Map,
@@ -240,6 +245,10 @@ impl Page {
             Page::Drivers => (
                 ("Driver", "Versioni, aggiornamenti e installazione"),
                 ("Drivers", "Versions, updates and installation"),
+            ),
+            Page::Input => (
+                ("Tastiera e mouse", "Prove, velocità e macro"),
+                ("Keyboard and mouse", "Tests, speed and macros"),
             ),
             Page::Network => (
                 ("Rete", "Test di velocità, stabilità e DNS"),

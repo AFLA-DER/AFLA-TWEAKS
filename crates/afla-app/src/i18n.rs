@@ -14,6 +14,7 @@ pub mod disk_test;
 pub mod downloads;
 pub mod driver_parts;
 pub mod graphics;
+pub mod input;
 pub mod installer;
 pub mod legal;
 mod levels;

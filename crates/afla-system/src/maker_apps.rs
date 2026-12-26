@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use afla_core::drivers::Vendor;
+use afla_core::input::Maker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MakerApp {
@@ -73,6 +74,26 @@ pub fn find(app: MakerApp) -> Option<Opens> {
         return Some(Opens::Store(format!("{PANEL_FAMILY}!{PANEL_ENTRY}")));
     }
     let program = program_files()?.join(app.program());
+    program.is_file().then_some(Opens::Program(program))
+}
+
+/// Armoury Crate's package in the Store, without its version.
+const ARMOURY_FAMILY: &str = "B9ECED6F.ArmouryCrate_qmba6cd70vzyy";
+
+/// The same for the program of a keyboard's or a mouse's maker. The ones whose
+/// place isn't known here are looked for in Programs.
+pub fn find_input(maker: Maker) -> Option<Opens> {
+    let program = match maker {
+        Maker::Asus => {
+            return crate::installed::has_family(ARMOURY_FAMILY)
+                .then(|| Opens::Store(format!("{ARMOURY_FAMILY}!App")));
+        }
+        Maker::Corsair => r"Corsair\Corsair iCUE5 Software\iCUE.exe",
+        Maker::Logitech => r"LGHUB\lghub.exe",
+        Maker::SteelSeries => r"SteelSeries\GG\SteelSeriesGG.exe",
+        Maker::Microsoft | Maker::Razer => return None,
+    };
+    let program = program_files()?.join(program);
     program.is_file().then_some(Opens::Program(program))
 }
 

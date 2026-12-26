@@ -96,7 +96,7 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'storage', 'disk-test', 'optimize', 'power', 'personalize', 'network', 'programs', 'linux', 'downloads',
-    'diagnostics', 'repairs', 'hardware', 'drivers', 'backup', 'logs', 'roadmap', 'settings'
+    'diagnostics', 'repairs', 'hardware', 'drivers', 'input', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
     'data', 'news', 'about'
@@ -204,6 +204,16 @@ foreach ($state in 'results', 'running') {
     Add-Case "disk test, $state" $pro @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = $state }
 }
 Add-Case 'disk test, big text' $bigText @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = 'results' }
+# Keyboard and mouse (0.5.0) with made-up tests: nothing is heard, changed or played.
+foreach ($tab in 'mouse', 'adjust', 'macros') {
+    $data = New-DataFolder "pro-input-$tab" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
+    Add-Case "input, $tab" $data @{ AFLA_DEV_PAGE = 'input' }
+}
+foreach ($state in 'macros', 'draft', 'recording', 'delete', 'macro-on') {
+    Add-Case "input, macros, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
+}
+Add-Case 'input, keys' $pro @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
+Add-Case 'input, big text' $bigText @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
 foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }

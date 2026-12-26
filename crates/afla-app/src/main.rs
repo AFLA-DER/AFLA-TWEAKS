@@ -19,6 +19,7 @@ mod drivers_page;
 mod hardware_page;
 mod home;
 mod i18n;
+mod input_page;
 mod installer;
 mod leftovers;
 mod legal;

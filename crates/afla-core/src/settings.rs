@@ -753,6 +753,8 @@ pub struct Settings {
     pub storage: crate::storage::StorageView,
     /// Drive, file and repetitions of the Disk test page (since 0.5.0).
     pub disk_test: crate::disk_test::DiskTestView,
+    /// The part of the Keyboard and mouse page (since 0.5.0).
+    pub input_tab: crate::input::InputTab,
     /// How the Live monitor page was left (since 0.3.0).
     pub monitor: crate::monitor::MonitorView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
@@ -825,6 +827,7 @@ impl Default for Settings {
             diagnostics: Default::default(),
             storage: Default::default(),
             disk_test: Default::default(),
+            input_tab: Default::default(),
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
@@ -1058,6 +1061,7 @@ mod tests {
                 bits: true,
                 seconds: 300,
             },
+            input_tab: crate::input::InputTab::Mouse,
             disk_test: crate::disk_test::DiskTestView {
                 drive: Some('D'),
                 size_mib: 256,

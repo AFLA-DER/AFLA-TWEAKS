@@ -27,6 +27,7 @@ pub mod events;
 pub mod exe_info;
 pub mod file_clipboard;
 pub mod graphics;
+pub mod input;
 pub mod install;
 pub mod installed;
 pub mod leftovers;

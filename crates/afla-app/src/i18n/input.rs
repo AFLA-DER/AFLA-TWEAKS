@@ -1,0 +1,197 @@
+//! Texts of the Keyboard and mouse page.
+
+use afla_core::input::Setting;
+
+use super::Both;
+
+/// Simple, normal, technical.
+pub const SUBTITLE: [Both; 3] = [
+    [
+        "Prova tasti e mouse e regola la velocità del puntatore.",
+        "Try your keys and mouse, and set how fast the pointer moves.",
+    ],
+    [
+        "Trova i tasti rotti e i doppi clic involontari, misura il mouse e regola puntatore e tastiera.",
+        "Find broken keys and double clicks you didn't make, measure the mouse and set pointer and keyboard.",
+    ],
+    [
+        "Raw Input solo a finestra attiva e solo durante la prova; impostazioni con SystemParametersInfo.",
+        "Raw Input only while the window is active and only during a test; settings through SystemParametersInfo.",
+    ],
+];
+/// In the order of `InputTab`.
+pub const TABS: [Both; 4] = [
+    ["Tastiera", "Keyboard"],
+    ["Mouse", "Mouse"],
+    ["Regolazioni", "Settings"],
+    ["Macro", "Macros"],
+];
+pub const START: Both = ["Avvia la prova", "Start the test"];
+pub const STOP: Both = ["Ferma", "Stop"];
+pub const RESET: Both = ["Azzera", "Clear"];
+
+pub const KEYS_TEXT: Both = [
+    "Premi i tasti uno alla volta: si colorano quelli che funzionano. L'app ascolta solo durante la prova e solo con la sua finestra davanti. Non salva niente.",
+    "Press the keys one at a time: the ones that work light up. The app listens only during the test and only while its window is in front. Nothing is saved.",
+];
+pub const KEYS_ON: Both = [
+    "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova.",
+    "Listening. The app's shortcuts are resting. To leave press Stop, or hold Esc for a second and a half. The Win key opens Start and stops the test.",
+];
+pub const LOST: Both = [
+    "Prova fermata: un'altra finestra è passata davanti. Quello che hai provato è ancora qui.",
+    "Test stopped: another window came to the front. What you tried is still here.",
+];
+pub const LAST_KEY: Both = ["Ultimo tasto", "Last key"];
+pub const TOGETHER_NOW: Both = ["Premuti adesso", "Down now"];
+pub const TOGETHER_MOST: Both = ["Massimo insieme", "Most together"];
+pub const TOGETHER_TEXT: Both = [
+    "Molte tastiere ne leggono solo alcuni insieme: è normale.",
+    "Many keyboards read only a few together: that's normal.",
+];
+pub const TRIED: Both = ["Tasti provati", "Keys tried"];
+pub const OTHER_KEYS: Both = ["Altri tasti", "Other keys"];
+/// Two presses of one key less than 40 ms apart.
+pub const BOUNCES: Both = ["Doppie pressioni", "Double presses"];
+pub const BOUNCES_NONE: Both = ["Nessuna", "None"];
+pub const BOUNCES_TEXT: Both = [
+    "Lo stesso tasto due volte in meno di 40 millesimi di secondo: di solito è il tasto consumato, non il dito.",
+    "The same key twice within 40 thousandths of a second: usually it's a worn key, not your finger.",
+];
+
+pub const MOUSE_TEXT: Both = [
+    "Premi tutti i pulsanti, gira la rotella e muovi il mouse veloce in tondo per qualche secondo. Durante la prova rotella e pulsanti laterali non muovono la pagina.",
+    "Press every button, turn the wheel and move the mouse fast in circles for a few seconds. During the test the wheel and the side buttons don't move the page.",
+];
+/// 0 left … 4 forward, as in `What::Button`.
+pub const BUTTONS: [Both; 5] = [
+    ["Sinistro", "Left"],
+    ["Destro", "Right"],
+    ["Clic della rotella", "Wheel click"],
+    ["Laterale indietro", "Side, back"],
+    ["Laterale avanti", "Side, forward"],
+];
+/// "{n}".
+pub const DOUBLE: Both = [
+    "Doppi clic involontari: {n}",
+    "Double clicks you didn't make: {n}",
+];
+pub const DOUBLE_TEXT: Both = [
+    "Un doppio clic involontario è un secondo clic a meno di 40 millesimi di secondo dal primo: il pulsante è consumato. Prova con clic singoli e lenti.",
+    "A double click you didn't make is a second click within 40 thousandths of a second of the first: the button is worn. Try with slow single clicks.",
+];
+pub const WHEEL: Both = ["Rotella", "Wheel"];
+/// "{n}".
+pub const WHEEL_SKIPS: Both = ["Scatti all'indietro: {n}", "Steps backwards: {n}"];
+pub const RATE: Both = ["Frequenza del mouse", "Mouse polling rate"];
+/// "{n}": the highest measured.
+pub const RATE_BEST: Both = ["Massima {n} Hz", "Highest {n} Hz"];
+pub const RATE_TEXT: Both = [
+    "Quante volte al secondo il mouse dice dove si trova. Conta solo mentre lo muovi; il touchpad ha la sua.",
+    "How many times a second the mouse says where it is. It counts only while you move it; a touchpad has its own.",
+];
+
+pub fn setting(which: Setting) -> Both {
+    match which {
+        Setting::PointerSpeed => ["Velocità del puntatore", "Pointer speed"],
+        Setting::RepeatDelay => ["Attesa prima di ripetere", "Wait before repeating"],
+        Setting::RepeatSpeed => ["Velocità di ripetizione", "Repeat speed"],
+    }
+}
+
+pub fn setting_text(which: Setting) -> Both {
+    match which {
+        Setting::PointerSpeed => [
+            "10 è il valore di Windows. Con l'accelerazione spenta è anche quello più preciso.",
+            "10 is Windows' own value. With acceleration off it is also the most precise one.",
+        ],
+        Setting::RepeatDelay => [
+            "Quanto tieni premuto un tasto prima che inizi a ripetersi.",
+            "How long you hold a key before it starts to repeat.",
+        ],
+        Setting::RepeatSpeed => [
+            "Quante volte al secondo si ripete un tasto tenuto premuto.",
+            "How many times a second a held key repeats.",
+        ],
+    }
+}
+/// About how many times a second a held key repeats: "{n}".
+pub const A_SECOND: Both = ["circa {n} al secondo", "about {n} a second"];
+pub const POINTER: Both = ["Puntatore e tastiera", "Pointer and keyboard"];
+pub const POINTER_TEXT: Both = [
+    "Valgono subito e solo per il tuo account. L'app ricorda i valori di prima.",
+    "They apply at once and only to your account. The app remembers the values from before.",
+];
+pub const ACCELERATION: Both = ["Accelerazione del puntatore", "Pointer acceleration"];
+pub const ACCELERATION_TEXT: Both = [
+    "\"Precisione puntatore migliorata\" di Windows: più muovi veloce il mouse, più strada fa. Nei giochi di mira si tiene spenta. È la stessa voce di Ottimizzazione.",
+    "Windows' \"Enhance pointer precision\": the faster you move the mouse, the farther the pointer goes. For aiming games keep it off. It is the same item as in Optimization.",
+];
+pub const BACK: Both = ["Rimetti com'era", "Put it back"];
+pub const RESTORED: Both = [
+    "Puntatore e tastiera come prima",
+    "Pointer and keyboard as before",
+];
+pub const PLACE: Both = ["Tastiera e mouse", "Keyboard and mouse"];
+
+pub const MAKERS: Both = ["Il programma del produttore", "The maker's program"];
+pub const MAKERS_TEXT: Both = [
+    "DPI, luci, tasti da riassegnare e frequenza stanno nel mouse o nella tastiera: li cambia solo il programma di chi li ha fatti.",
+    "DPI, lights, remapped keys and polling rate live inside the mouse or the keyboard: only the program of who made them can change them.",
+];
+/// "{maker}".
+pub const MAKER_FOUND: Both = ["Dispositivo {maker} collegato", "{maker} device connected"];
+pub const MAKER_OPEN: Both = ["Apri", "Open"];
+pub const MAKER_SEARCH: Both = ["Cerca in Programmi", "Search in Programs"];
+pub const MAKER_UNKNOWN: Both = [
+    "Per gli altri dispositivi l'app non riconosce il produttore: cerca il programma sul suo sito, con il nome scritto sotto il mouse o la tastiera.",
+    "For the other devices the app doesn't recognize the maker: look for the program on its site, with the name written under the mouse or the keyboard.",
+];
+
+pub const MACROS_TEXT: Both = [
+    "Registri una serie di tasti e la ripeti con una combinazione. Funzionano solo mentre la finestra di AFLA TWEAKS è aperta, anche ridotta a icona, e non nei programmi avviati come amministratore.",
+    "Record a series of keys and play it again with a shortcut. They work only while the AFLA TWEAKS window is open, even minimized, and not in programs run as administrator.",
+];
+pub const MACROS_ON: Both = ["Macro attive", "Macros on"];
+pub const ANTICHEAT: Both = [
+    "Molti giochi online vietano le macro. Gli anti-cheat possono riconoscerle e bloccare il tuo account, anche per sempre. Tienile spente quando giochi.",
+    "Many online games forbid macros. Anti-cheats can recognize them and ban your account, even forever. Keep them off while you play.",
+];
+pub const ON_TITLE: Both = ["Attivare le macro?", "Turn macros on?"];
+pub const ON_YES: Both = ["Attiva", "Turn on"];
+pub const PASSWORDS: Both = [
+    "Non registrare password: i tasti di una macro restano salvati in chiaro sul PC.",
+    "Don't record passwords: a macro's keys are saved unprotected on the PC.",
+];
+pub const RECORD: Both = ["Registra una macro", "Record a macro"];
+pub const RECORDING: Both = ["Registro i tasti…", "Recording the keys…"];
+pub const RECORDING_TEXT: Both = [
+    "Scrivi quello che la macro deve ripetere. Per finire premi Ferma o tieni premuto Esc per un secondo e mezzo.",
+    "Type what the macro must repeat. To finish press Stop, or hold Esc for a second and a half.",
+];
+/// "{n}" keys, "{time}" seconds.
+pub const LENGTH: Both = ["{n} tasti in {time} s", "{n} keys in {time} s"];
+pub const SAVE: Both = ["Salva", "Save"];
+pub const DISCARD: Both = ["Scarta", "Discard"];
+/// "{keys}": the shortcut.
+pub const NEW: Both = ["Nuova macro: {keys}", "New macro: {keys}"];
+pub const NO_KEYS: Both = ["Nessun tasto registrato.", "No key was recorded."];
+pub const FULL: Both = [
+    "Hai già 11 macro, il massimo. Eliminane una per registrarne un'altra.",
+    "You already have 11 macros, the most there can be. Delete one to record another.",
+];
+pub const NONE: Both = ["Nessuna macro.", "No macros."];
+pub const DELETE: Both = ["Elimina", "Delete"];
+pub const DELETE_TITLE: Both = ["Eliminare la macro {keys}?", "Delete the macro {keys}?"];
+pub const DELETE_TEXT: Both = [
+    "I tasti registrati si cancellano e non si recuperano.",
+    "The recorded keys are deleted and can't be recovered.",
+];
+pub const TAKEN: Both = [
+    "Un altro programma usa già questa combinazione: qui non funziona.",
+    "Another program already uses this shortcut: it doesn't work here.",
+];
+pub const HOW_TO_STOP: Both = [
+    "Per interrompere una macro premi di nuovo la sua combinazione.",
+    "To interrupt a macro press its shortcut again.",
+];
