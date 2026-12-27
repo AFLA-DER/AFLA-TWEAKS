@@ -96,6 +96,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::Activity,
+                1,
+                t("Misura durante un'app", "Measure while using an app"),
+                t(
+                    "Monitor live misura il PC mentre giochi: parte quando apri l'app, dopo un'attesa o con una scorciatoia, dura quanto vuoi e si ferma da sola se il PC scalda o lavora troppo. Continua anche con la finestra chiusa e un avviso ti dice quando ha finito.",
+                    "Live monitor measures the PC while you play: it starts when you open the app, after a wait or with a shortcut, lasts as long as you want and stops by itself if the PC gets too hot or too busy. It goes on with the window closed too, and a notification tells you when it is done.",
+                ),
+            ),
+            new(
                 IconName::Gamepad2,
                 2,
                 t("Giochi di Epic", "Epic games"),
@@ -130,8 +139,8 @@ pub const HISTORY: &[Release] = &[
                 2,
                 t("Servizi su misura", "Tailored services"),
                 t(
-                    "In Pro, dalla pagina Servizi: spunti quello che usi, dal Wi-Fi alla stampa, e l'app disattiva i servizi di quello che non usi. Il resto parte solo quando serve, compresi i servizi degli altri programmi. Vedi l'elenco prima di applicare e li rimetti com'erano, tutti o uno alla volta.",
-                    "In Pro, from the Services page: you tick what you use, from Wi-Fi to printing, and the app disables the services of what you don't use. The rest starts only when needed, other programs' services included. You see the list before anything changes and can put them back, all or one at a time.",
+                    "In Pro, dalla pagina Servizi: spunti quello che usi, dal Wi-Fi alla stampa, e l'app disattiva i servizi di quello che non usi. Il resto parte solo quando serve; scegli tu quali app, come Wallpaper Engine, partono ancora da sole. Vedi l'elenco prima di applicare e li rimetti com'erano, tutti o uno alla volta.",
+                    "In Pro, from the Services page: you tick what you use, from Wi-Fi to printing, and the app disables the services of what you don't use. The rest starts only when needed; you choose which apps, such as Wallpaper Engine, still start by themselves. You see the list before anything changes and can put them back, all or one at a time.",
                 ),
             ),
             new(
@@ -139,8 +148,8 @@ pub const HISTORY: &[Release] = &[
                 3,
                 t("Linux dentro Windows", "Linux inside Windows"),
                 t(
-                    "In Pro, la pagina Linux dice se Windows è pronto, riattiva i servizi che mancano e installa le distribuzioni con i comandi di Microsoft. Ogni distribuzione ha la sua scheda, con anteprima, peso, RAM e sito. Apri quelle che hai con un clic e le togli solo dopo aver scritto il loro nome.",
-                    "In Pro, the Linux page says whether Windows is ready, turns on the services that are missing and installs the distributions with Microsoft's commands. Each distribution has its own sheet, with preview, size, RAM and site. You open the ones you have with a click and remove them only after typing their name.",
+                    "In Pro installi un vero Linux con i comandi di Microsoft e lo usi in una finestra, con la sua scrivania, i file e un browser. Nome utente e password li scegli nell'app, e decidi quanti processori e quanta RAM può usare. Lo togli solo dopo aver scritto il suo nome.",
+                    "In Pro you install a real Linux with Microsoft's commands and use it in a window, with its desktop, its files and a browser. You choose user name and password in the app, and decide how many processors and how much RAM it may use. You remove it only after typing its name.",
                 ),
             ),
             new(
@@ -155,10 +164,13 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::Keyboard,
                 1,
-                t("Tastiera e mouse", "Keyboard and mouse"),
                 t(
-                    "Provi tasti e mouse, regoli DPI e frequenza di alcuni mouse e gli dai un profilo per ogni gioco. Cambi le luci di alcune tastiere e gli switch magnetici tasto per tasto. In Pro crei macro con tasti, clic e trascinamenti, anche in una finestra dietro le altre; all'inizio sono spente. L'app ascolta i tasti solo durante la prova o la registrazione.",
-                    "You test keys and mouse, set DPI and polling rate of some mice and give them a profile for each game. You change the lights of some keyboards and magnetic switches key by key. In Pro you make macros with keys, clicks and drags, also in a window behind the others; they are off at first. The app hears the keys only during the test or the recording.",
+                    "Tastiera, Mouse, Macro e USB",
+                    "Keyboard, Mouse, Macros and USB",
+                ),
+                t(
+                    "Quattro pagine nuove nel menu Dispositivi. Clicchi un tasto o un pulsante sul disegno e scegli cosa fa, regoli DPI, luci e switch magnetici dei modelli compatibili e vedi cosa c'è in ogni porta USB. In Pro crei macro con tasti, clic e trascinamenti; all'inizio sono spente. I tasti che premi non vengono mai salvati, tranne quelli che registri in una macro.",
+                    "Four new pages in the Devices menu. You click a key or a button on the drawing and choose what it does, set DPI, lights and magnetic switches of the supported models and see what is in each USB port. In Pro you make macros with keys, clicks and drags; they are off at first. The keys you press are never saved, except those you record in a macro.",
                 ),
             ),
             new(

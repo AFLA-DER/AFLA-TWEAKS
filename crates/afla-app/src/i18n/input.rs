@@ -1252,8 +1252,8 @@ pub const SWITCH_WORDS: [&[(Both, Both)]; 3] = [
         (
             ["Quali si regolano da qui", "Which ones can be set here"],
             [
-                "Le tastiere HE di Keychron e Lemokey, collegate col cavo: il produttore pubblica i loro comandi. Compaiono qui sopra con tutti i tasti. Le altre marche usano comandi non pubblici, e uno sbagliato può rovinare la calibrazione: per quelle serve il loro programma o il loro sito.",
-                "Keychron and Lemokey HE keyboards, plugged in with the cable: their maker publishes the commands. They show up above with all their keys. Other brands use commands that aren't public, and a wrong one can spoil the calibration: those take their own program or website.",
+                "Le tastiere HE di Keychron e Lemokey, collegate col cavo: il produttore pubblica i loro comandi. Quando ne colleghi una compare la parte Attivazione. Le altre marche usano comandi non pubblici, e uno sbagliato può rovinare la calibrazione: per quelle serve il loro programma o il loro sito.",
+                "Keychron and Lemokey HE keyboards, plugged in with the cable: their maker publishes the commands. When you plug one in, the Actuation part shows up. Other brands use commands that aren't public, and a wrong one can spoil the calibration: those take their own program or website.",
             ],
         ),
     ],

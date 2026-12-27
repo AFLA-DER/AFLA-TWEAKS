@@ -44,8 +44,8 @@ pub const RELEASES: &[Release] = &[
         version: "0.5.0",
         date: None,
         title: text(
-            "Consigli nella Home, servizi su misura, Linux, test dei dischi, tastiera e mouse",
-            "Advice in Home, tailored services, Linux, disk test, keyboard and mouse",
+            "Consigli nella Home, Linux con la scrivania, tastiera e mouse, misura mentre giochi",
+            "Advice in Home, Linux with a desktop, keyboard and mouse, measuring while you play",
         ),
         changes: &[
             text(
@@ -57,6 +57,10 @@ pub const RELEASES: &[Release] = &[
                 "The modules in Live monitor's memory card: slots, speed and an estimate of the XMP or EXPO profile.",
             ),
             text(
+                "Misura durante un'app, in Monitor live: parte e si ferma da sola o con una scorciatoia, con i limiti che scegli.",
+                "Measure while using an app, in Live monitor: it starts and stops by itself or with a shortcut, with the limits you choose.",
+            ),
+            text(
                 "I giochi dell'Epic Games Launcher tra i programmi installati.",
                 "The Epic Games Launcher's games among the installed programs.",
             ),
@@ -65,20 +69,20 @@ pub const RELEASES: &[Release] = &[
                 "The programs catalog redone: 48 recommended, new categories and the open source tag.",
             ),
             text(
-                "Servizi su misura, in Pro: dici cosa usi, l'app disattiva il resto e mette su Manuale gli altri.",
-                "Tailored services, in Pro: say what you use, the app disables the rest and sets the others to Manual.",
+                "Servizi su misura, in Pro: dici cosa usi e quali app partono con il PC, l'app disattiva il resto.",
+                "Tailored services, in Pro: say what you use and which apps start with the PC, the app disables the rest.",
             ),
             text(
-                "Pagina Linux, in Pro: controlla se Windows è pronto, installa le distribuzioni e le toglie.",
-                "Linux page, in Pro: checks whether Windows is ready, installs distributions and removes them.",
+                "Pagina Linux, in Pro: installi una distribuzione, la usi in una finestra con la sua scrivania e scegli quanto PC può usare.",
+                "Linux page, in Pro: install a distribution, use it in a window with its desktop and choose how much of the PC it may use.",
             ),
             text(
                 "Test dei dischi: le stesse prove di CrystalDiskMark, con i risultati salvati per confrontarli.",
                 "Disk test: the same tests as CrystalDiskMark, with the results saved to compare them.",
             ),
             text(
-                "Tastiera e mouse: prove, impostazioni di alcuni mouse, profili per gioco, porte USB e, in Pro, macro.",
-                "Keyboard and mouse: tests, settings of some mice, profiles for each game, USB ports and, in Pro, macros.",
+                "Pagine Tastiera, Mouse, Macro e USB: tasti e pulsanti da cambiare, prove, luci, switch magnetici e profili per gioco.",
+                "Keyboard, Mouse, Macros and USB pages: keys and buttons to change, tests, lights, magnetic switches and profiles for each game.",
             ),
             text(
                 "Modalità daltonico nella pagina Schermo: filtro, intensità e rinforzo dei colori. E il carattere OpenDyslexic.",
@@ -452,7 +456,7 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Advice in Home, tailored services, Linux, disk test, keyboard and mouse"
+            "Advice in Home, Linux with a desktop, keyboard and mouse, measuring while you play"
         );
         assert_eq!(older().len(), 6);
     }
