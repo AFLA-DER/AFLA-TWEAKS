@@ -2093,26 +2093,24 @@ fn components(
                     .child(div().text_xs().text_color(p.muted).child(name))
             }),
     );
-    // "Star it on GitHub": as it is today (no address yet) and lit.
-    let stars = h_flex()
-        .gap_4()
-        .items_center()
-        .child(star_button(
-            "catalog-star-today",
-            tr.star_label,
-            crate::links::GITHUB,
-            tr.soon,
-            ui,
-            cx,
-        ))
-        .child(star_button(
-            "catalog-star-lit",
-            tr.star_label,
-            Some("https://github.com"),
-            tr.soon,
-            &lit(ui, "catalog-star-lit"),
-            cx,
-        ));
+    // "Star it on GitHub", resting and lit.
+    let stars = h_flex().gap_4().items_center().children(
+        [
+            ("catalog-star", ui.clone()),
+            ("catalog-star-lit", lit(ui, "catalog-star-lit")),
+        ]
+        .map(|(key, ui)| {
+            star_button(
+                key,
+                tr.star_label,
+                tr.star_remove,
+                "https://github.com",
+                Box::new(|_, _, _| {}),
+                &ui,
+                cx,
+            )
+        }),
+    );
 
     // A short list that scrolls, to show the scrollbar.
     let list = v_flex()
@@ -2229,7 +2227,7 @@ fn components(
         ))
         .child(eyebrow(tr.catalog_star, p))
         .child(body_text(tr.catalog_star_note, p))
-        .child(proposed("star_button", stars.into_any_element()))
+        .child(group("star_button", stars.into_any_element()))
         .child(body_text(tr.catalog_to_build, p))
         .into_any_element()
 }

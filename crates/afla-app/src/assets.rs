@@ -15,6 +15,8 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 pub const DISCORD_ICON: &str = "brand/discord.svg";
+/// Lucide's star, full.
+pub const STAR_ICON: &str = "brand/star.svg";
 
 /// One of the marks in `assets/icons`, under the name the app draws it by.
 macro_rules! brand {
@@ -26,8 +28,9 @@ macro_rules! brand {
     };
 }
 
-const BRAND_ICONS: [(&str, &[u8]); 9] = [
+const BRAND_ICONS: [(&str, &[u8]); 10] = [
     brand!("discord"),
+    brand!("star"),
     brand!("ubuntu"),
     brand!("debian"),
     brand!("kalilinux"),

@@ -2551,61 +2551,79 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
         .child(canvas(|_, _, _| (), paint).size_full())
 }
 
-/// "Star it on GitHub" (proposal, the author's request of 1/12/2026): the
-/// look of a secondary button with the star in brand red, red glow under the
-/// mouse. Without its address yet (`links.rs`) it looks the same, does nothing
-/// and says so in its tooltip, like `link_button`.
+/// GitHub's own yellow for a star, and the ink on it: the same in both themes.
+const STAR: u32 = 0xE3B341;
+const STAR_INK: u32 = 0x1F1A0B;
+
+/// "Star it on GitHub" (the author's request of 27/12/2026): a yellow button
+/// with a full star, and the X that takes it away for good.
 pub fn star_button<T: HoverHost>(
     key: &'static str,
     label: &'static str,
-    url: Option<&'static str>,
-    not_ready: &'static str,
+    remove: &'static str,
+    url: &'static str,
+    on_remove: ClickHandler,
     ui: &Ui,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let p = ui.p;
-    let rest = Rest {
-        bg: p.raised,
-        border: p.border_strong,
-        shadow: Vec::new(),
-    };
+    let star: Hsla = rgb(STAR).into();
+    let ink: Hsla = rgb(STAR_INK).into();
     let element = h_flex()
         .id(key)
-        .flex_shrink_0()
+        .role(Role::Button)
+        .aria_label(label)
+        .min_w_0()
+        .h(size_px(40.))
+        .pl(size_px(14.))
+        .pr(size_px(6.))
         .gap_2()
         .items_center()
-        .h(size_px(34.))
-        .px_4()
-        .rounded(px(R_CONTROL))
+        .rounded(px(R_TILE))
         .border_1()
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text)
+        .text_color(ink)
+        .cursor_pointer()
+        .on_click(move |_, _, cx| cx.open_url(url))
         .child(
-            Icon::new(IconName::Star)
-                .size(size_px(15.))
-                .text_color(p.accent),
+            svg()
+                .path(crate::assets::STAR_ICON)
+                .flex_shrink_0()
+                .size(size_px(16.))
+                .text_color(ink),
         )
-        .child(label);
-    match url {
-        Some(url) => glow(
-            element
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(url)),
-            key,
-            GlowKind::Control,
-            rest,
-            ui,
-            cx,
-        ),
-        None => element
-            .bg(rest.bg)
-            .border_color(rest.border)
-            .safe_tooltip(cx, move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(not_ready).build(window, cx)
-            })
-            .into_any_element(),
-    }
+        .child(div().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .id(id2(key, "remove"))
+                .role(Role::Button)
+                .aria_label(remove)
+                .flex_shrink_0()
+                .size(size_px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(R_CONTROL))
+                .hover(move |x| x.bg(ink.opacity(0.14)))
+                .safe_tooltip(cx, move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(remove).build(window, cx)
+                })
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_remove(event, window, cx);
+                })
+                .child(
+                    Icon::new(IconName::X)
+                        .size(size_px(14.))
+                        .text_color(ink.opacity(0.75)),
+                ),
+        );
+    let rest = Rest {
+        bg: star,
+        border: star,
+        shadow: Vec::new(),
+    };
+    glow(element, key, GlowKind::CardIn(star), rest, ui, cx)
 }
 
 // ---------------------------------------------------------------- Gauges

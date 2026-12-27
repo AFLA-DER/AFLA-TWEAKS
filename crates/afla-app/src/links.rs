@@ -14,8 +14,7 @@ pub const DONATE: Option<&str> = Some("https://ko-fi.com/aflatweaks");
 pub const DISCORD: Option<&str> = Some("https://discord.gg/q7MpSYSnTU");
 /// The project website.
 pub const WEBSITE: Option<&str> = None;
-/// The project on GitHub, for "Star it on GitHub" (proposal in the design
-/// catalog).
+/// The project on GitHub, for "Star it on GitHub" on the home page.
 pub const GITHUB: Option<&str> = Some("https://github.com/AFLA-DER/AFLA-TWEAKS");
 /// How to use the emergency kit when Windows doesn't start: the READMEs'
 /// section, in the app's two languages.

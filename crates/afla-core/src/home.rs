@@ -28,6 +28,8 @@ pub struct HomeOptions {
     pub discord: bool,
     /// After a minute on the home page, the Discord button offers help.
     pub help_hint: bool,
+    /// "Star it on GitHub", bottom left; its X turns it off.
+    pub star: bool,
     /// The donation heart, bottom left.
     pub donate: bool,
     /// After a short while on the home page, the heart asks for support.
@@ -45,6 +47,7 @@ impl Default for HomeOptions {
             night_notice: true,
             discord: true,
             help_hint: true,
+            star: true,
             donate: true,
             support_hint: true,
         }

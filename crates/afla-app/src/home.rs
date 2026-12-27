@@ -458,6 +458,22 @@ pub fn render(
             .child(donate_button(asking, ui, tr, cx))
             .into_any_element()
     });
+    // Not together with the request for support: one question at a time.
+    let star = links::GITHUB
+        .filter(|_| options.star && !asking)
+        .map(|url| {
+            crate::widgets::star_button(
+                "home-star",
+                tr.star_label,
+                tr.star_remove,
+                url,
+                Box::new(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    settings_store::update(cx, |s| s.home.star = false);
+                })),
+                ui,
+                cx,
+            )
+        });
     let discord = options.discord.then(|| {
         div()
             .child(discord_button(data.help_hint, ui, tr, cx))
@@ -484,6 +500,7 @@ pub fn render(
             .gap_3()
             .when_some(donate, |row, donate| row.child(donate))
             .when_some(support, |row, support| row.child(support))
+            .when_some(star, |row, star| row.child(star))
             .child(div().flex_1())
             .when_some(hint, |row, hint| row.child(hint))
             .child(customize)

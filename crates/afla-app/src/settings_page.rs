@@ -665,6 +665,11 @@ pub(crate) fn home_section(
             ),
         ),
         (
+            tr.home_opt_star,
+            tr.home_opt_star_desc,
+            toggle("home-opt-star", o.star, |s| s.home.star = !s.home.star, cx),
+        ),
+        (
             tr.home_opt_donate,
             tr.home_opt_donate_desc,
             toggle(

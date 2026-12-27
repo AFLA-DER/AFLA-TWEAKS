@@ -8,6 +8,8 @@ Lucide (the icon set of gpui-kit) has no brand marks, so the community links use
 The app draws them in one color (the text color of the button), like every other icon.
 
 
+- `star.svg`: Lucide's own star (ISC), filled, for "Star it on GitHub" on the home page.
+
 The language links of the README use two flags, drawn for this project from the official colors:
 
 - `flag-gb.svg` (United Kingdom, for English) and `flag-it.svg` (Italy, for Italian). Flags are not covered by copyright.
