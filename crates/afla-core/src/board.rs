@@ -61,19 +61,79 @@ pub struct Board {
     pub size: Size,
     /// `None`: the usual one for the layout.
     pub shape: Option<Shape>,
-    pub switches: Switches,
+    /// `None`: what the app can tell by itself.
+    pub kind: Option<Switches>,
 }
 
 /// What is under the keys.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Switches {
-    #[default]
     Mechanical,
     /// Hall effect: the key says how far down it is.
     Magnetic,
     /// Rubber domes and laptops.
     Other,
+}
+
+impl Switches {
+    /// What the keyboards are, by the names they give themselves; `None` when
+    /// they don't tell. The one of a laptop has no name worth a look.
+    pub fn told(names: &[String], laptop: bool) -> Option<Self> {
+        /// Makers and models with magnetic switches only.
+        const MAGNETIC: [&str; 12] = [
+            "wooting",
+            "drunkdeer",
+            "apex pro",
+            "huntsman v3",
+            "analog",
+            "hall effect",
+            "magnetic",
+            "rapid trigger",
+            "hfx",
+            "tmr",
+            "falcata",
+            "melgeek made68",
+        ];
+        const MECHANICAL: [&str; 9] = [
+            "mechanical",
+            "keychron",
+            "ducky",
+            "filco",
+            "varmilo",
+            "leopold",
+            "akko",
+            "vulcan",
+            "blackwidow",
+        ];
+        const OTHER: [&str; 4] = ["membrane", "k120", "k380", "mx keys"];
+        let of = |name: &String| {
+            let low = name.to_lowercase();
+            let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
+            // "K2 HE", "60HE": the usual mark of the Hall effect.
+            let marked = (low.split(|letter: char| !letter.is_alphanumeric())).any(|word| {
+                let number = word.strip_suffix("he");
+                number.is_some_and(|number| number.chars().all(|one| one.is_ascii_digit()))
+            });
+            if marked || has(&MAGNETIC) {
+                Some(Self::Magnetic)
+            } else if has(&MECHANICAL) {
+                Some(Self::Mechanical)
+            } else {
+                has(&OTHER).then_some(Self::Other)
+            }
+        };
+        let mut others = names.iter().filter(|name| !of_laptop(name)).peekable();
+        match others.peek() {
+            None => laptop.then_some(Self::Other),
+            Some(_) => others.find_map(of),
+        }
+    }
+}
+
+/// The keyboard of a laptop that says a name: the chip under it, not a model.
+pub fn of_laptop(name: &str) -> bool {
+    ["n-key device", "ite device"].contains(&name.to_lowercase().as_str())
 }
 
 impl Board {
@@ -92,6 +152,32 @@ pub type Row = Vec<(Key, f32)>;
 /// The Fn key of a small keyboard, which keeps it for itself: Windows never
 /// hears it.
 pub const FN: Key = 0x7ff;
+
+/// The keys a rectangle touches, by two opposite corners of it: how many keys
+/// from the left and how many rows from the top.
+pub fn touched(rows: &[Row], from: (f32, f32), to: (f32, f32)) -> Vec<Key> {
+    let (left, right) = (from.0.min(to.0), from.0.max(to.0));
+    let (top, bottom) = (from.1.min(to.1), from.1.max(to.1));
+    let mut all = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let mut x = 0.;
+        for (key, width) in row {
+            let (start, end) = (x, x + width);
+            x = end;
+            let at = at as f32;
+            let (first, last) = match cap(*key, *width) {
+                Cap::Plain => (at, at + 1.),
+                Cap::Tall => (at, at + 2.),
+                Cap::Enter => (at - 1., at + 1.),
+            };
+            let inside = left < end && right > start && top < last && bottom > first;
+            if *key != 0 && inside {
+                all.push(*key);
+            }
+        }
+    }
+    all
+}
 
 /// How a key is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +332,40 @@ pub fn has(rows: &[Row], key: Key) -> bool {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_keyboard_tells_its_switches_by_its_name() {
+        let told = |name: &str| Switches::told(&[name.into()], true);
+        for name in [
+            "Keychron K2 HE",
+            "DrunkDeer A75",
+            "NuPhy Field75 HE",
+            "60HE+",
+        ] {
+            assert_eq!(told(name), Some(Switches::Magnetic), "{name}");
+        }
+        assert_eq!(told("Keychron K8 Pro"), Some(Switches::Mechanical));
+        assert_eq!(told("Logitech K120"), Some(Switches::Other));
+        // Nothing in the name says it: the user does.
+        assert_eq!(told("The USB Keyboard"), None);
+        assert_eq!(Switches::told(&[], true), Some(Switches::Other));
+        assert_eq!(told("N-KEY Device"), Some(Switches::Other));
+        assert_eq!(Switches::told(&[], false), None);
+    }
+
+    #[test]
+    fn a_rectangle_touches_keys() {
+        let rows = rows(Size::Sixty, Shape::Iso);
+        let whole = touched(&rows, (0., 0.), (99., 9.));
+        let keys = rows.iter().flatten().filter(|(key, _)| *key != 0);
+        assert_eq!(whole.len(), keys.count());
+        // Tab is one and a half wide: Q W E, and A S D under them.
+        let moves = touched(&rows, (4.2, 2.8), (1.9, 1.3));
+        assert_eq!(moves, [0x10, 0x11, 0x12, 0x1e, 0x1f, 0x20]);
+        // The European Enter starts in the row above its own.
+        let enter = touched(&rows, (14.5, 1.2), (14.6, 1.4));
+        assert_eq!(enter, [0x1c]);
+    }
 
     #[test]
     fn every_keyboard_is_even_and_has_each_key_once() {

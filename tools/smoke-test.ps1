@@ -225,13 +225,14 @@ foreach ($state in 'remap', 'device', 'asleep', 'locked') {
 Add-Case 'keyboard, remap' $pro @{ AFLA_DEV_PAGE = 'keyboard'; AFLA_DEV_INPUT = 'remap' }
 Add-Case 'usb, ports' $pro @{ AFLA_DEV_PAGE = 'usb'; AFLA_DEV_INPUT = 'ports' }
 # Each state with its page and the view it is in.
-foreach ($row in 'lights keyboard lights', 'switches keyboard depth', 'steps keyboard depth', 'pad keyboard depth', 'pair keyboard depth', 'keys keyboard test', 'mouse mouse test', 'games mouse games', 'pick mouse games') {
+foreach ($row in 'lights keyboard lights', 'switches keyboard depth', 'steps keyboard depth', 'pad keyboard depth', 'pair keyboard depth', 'keys keyboard keys', 'mouse mouse settings', 'games mouse games', 'pick mouse games') {
     $state, $page, $view = $row.Split(' ')
     $data = New-DataFolder "pro-$page-$state" "{`"mode`": `"pro`", `"intro`": false, `"${page}_view`": `"$view`"}"
     Add-Case "$page, $state" $data @{ AFLA_DEV_PAGE = $page; AFLA_DEV_INPUT = $state }
 }
 $inside = New-DataFolder 'pro-keyboard-inside' '{"mode": "pro", "intro": false, "keyboard_view": "keys", "keys_inside": true}'
 Add-Case 'keyboard, wired' $inside @{ AFLA_DEV_PAGE = 'keyboard'; AFLA_DEV_INPUT = 'wired' }
+Add-Case 'keyboard, options' $pro @{ AFLA_DEV_PAGE = 'keyboard'; AFLA_DEV_OPTIONS = 'keyboard' }
 foreach ($page in 'keyboard', 'mouse', 'usb') {
     $state = @{ keyboard = 'remap'; mouse = 'device'; usb = 'ports' }[$page]
     Add-Case "$page, big text" $bigText @{ AFLA_DEV_PAGE = $page; AFLA_DEV_INPUT = $state }

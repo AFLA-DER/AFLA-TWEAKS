@@ -26,6 +26,7 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, Question, dev_env};
 use crate::i18n::{Both, Tr, input as text};
+use crate::page_options;
 use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::settings_store::{self, change_with_original};
@@ -43,11 +44,14 @@ pub mod lights;
 mod macros;
 pub mod magnetic;
 mod mouse;
+mod opposites;
 pub mod picker;
 mod places;
 mod ports;
 pub mod reel;
 mod wired;
+
+pub use keyboard::options as keyboard_options;
 
 /// The settings of Windows among the originals.
 const PREFIX: &str = "input/";
@@ -96,6 +100,8 @@ pub struct InputState {
     /// While a test hears the keys, they do their own work.
     rest: Option<afla_system::remap::Rest>,
     keys_of: keys::Keys,
+    /// The test of the page shows, in place of its parts.
+    testing: bool,
     /// The last test ended because another window came to the front.
     lost: bool,
     /// Tells a test from the ones before it.
@@ -138,6 +144,7 @@ impl InputState {
     pub fn leave(&mut self) {
         self.hush();
         self.watching = None;
+        self.testing = false;
         self.lost = false;
         self.keys_of.leave();
         self.letters.close();
@@ -514,6 +521,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
     };
     match what {
         "keys" => {
+            state.testing = true;
             state.hearing = Some(Hearing::Keys);
             for key in (0x02..0x0c).chain(0x10..0x1a).chain([0x120]) {
                 state.keys.hear(press(key, true, 300));
@@ -552,6 +560,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             games::made_up(state);
         }
         "mouse" => {
+            state.testing = true;
             device::made_up(state, false, false);
             state.hearing = Some(Hearing::Mouse);
             let mut hear = |ms, what| {
@@ -687,12 +696,12 @@ pub fn render(
         reel::forget(cx);
     };
     let views = match page {
+        _ if app.input.testing => Some(leave_test(page, ui, at, cx)),
         Page::Keyboard => {
             let views = [
                 (KeyboardView::Keys, IconName::Keyboard),
                 (KeyboardView::Depth, IconName::ArrowDownToLine),
                 (KeyboardView::Lights, IconName::Lightbulb),
-                (KeyboardView::Test, IconName::Activity),
             ];
             let views = (views.into_iter().zip(text::KEYBOARD_VIEWS))
                 .filter(|((view, _), _)| {
@@ -717,7 +726,6 @@ pub fn render(
             let views = [
                 (MouseView::Settings, IconName::SlidersHorizontal),
                 (MouseView::Games, IconName::Gamepad2),
-                (MouseView::Test, IconName::Activity),
             ];
             let views = (views.into_iter().zip(text::MOUSE_VIEWS))
                 .map(|((view, icon), name)| (view, name[at].into(), icon))
@@ -738,8 +746,17 @@ pub fn render(
         _ => None,
     };
     let back = reel::back_button(ui, at, cx);
+    let tests = matches!(page, Page::Keyboard | Page::Mouse) && !app.input.testing;
+    let tests = tests.then(|| test_button(page, ui, at, cx));
     let title = page.info(s.language, s.mode).title;
-    let mut blocks = vec![page_header(title, s.explain.pick(subtitle)[at], &p).into_any_element()];
+    let subtitle = s.explain.pick(subtitle)[at];
+    let head = if page == Page::Keyboard {
+        let options = page_options::PageOptions::Keyboard;
+        page_options::header(title, subtitle, options, ui, crate::i18n::tr(cx), cx)
+    } else {
+        page_header(title, subtitle, &p)
+    };
+    let mut blocks = vec![head.into_any_element()];
     if views.is_some() || back.is_some() {
         blocks.push(
             h_flex()
@@ -748,7 +765,7 @@ pub fn render(
                 .items_center()
                 .justify_between()
                 .children(views)
-                .children(back)
+                .child(h_flex().gap_3().children(back).children(tests))
                 .into_any_element(),
         );
     }
@@ -759,6 +776,57 @@ pub fn render(
         _ => ports::render(app, ui, at, cx),
     });
     crate::widgets::page(page.id(), Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+/// The button that opens the test of the page, which starts at once.
+fn test_button(page: Page, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    let (hearing, name) = match page {
+        Page::Keyboard => (Hearing::Keys, text::TRY_KEYBOARD),
+        _ => (Hearing::Mouse, text::TRY_MOUSE),
+    };
+    button(
+        "input-test",
+        name[at],
+        Some(IconName::Play),
+        ButtonKind::Primary,
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.input.keys_of.leave();
+            this.input.testing = true;
+            start(this, hearing, window, cx);
+            cx.notify();
+        }),
+        ui,
+        cx,
+    )
+}
+
+/// Back from the test to the parts of the page.
+fn leave_test(page: Page, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    let name = match page {
+        Page::Keyboard => text::BACK_KEYBOARD,
+        _ => text::BACK_MOUSE,
+    };
+    button(
+        "input-test-leave",
+        name[at],
+        Some(IconName::ArrowLeft),
+        ButtonKind::Secondary,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.input.leave();
+            cx.notify();
+        }),
+        ui,
+        cx,
+    )
+}
+
+/// The names some devices give themselves; `other` when they don't.
+fn joined<N: AsRef<str>>(names: &[N], other: &str) -> String {
+    if names.is_empty() {
+        return other.into();
+    }
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+    names.join(" · ")
 }
 
 /// Where the control of a setting goes.
@@ -1145,67 +1213,58 @@ fn acceleration(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
     ))
 }
 
-fn makers(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+fn makers(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
     let p = ui.p;
-    let rows: Vec<Div> = state
-        .makers
-        .iter()
-        .map(|(maker, opens)| {
-            let maker = *maker;
-            let action = if let Some(opens) = opens.clone() {
-                small_button(
-                    format!("input-open-{}", maker.name()),
-                    text::MAKER_OPEN[at],
-                    Some(IconName::ExternalLink),
-                    ButtonKind::Secondary,
-                    cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        let opens = opens.clone();
-                        let job = move || maker_apps::open(&opens);
-                        in_background(job, None, maker.program().into(), |_, _| {}, cx);
-                    }),
-                    ui,
-                    cx,
-                )
-            } else {
-                small_button(
-                    format!("input-search-{}", maker.name()),
-                    text::MAKER_SEARCH[at],
-                    Some(IconName::Search),
-                    ButtonKind::Secondary,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        settings_store::save_view(cx, |s| {
-                            s.programs.startup_view = false;
-                            s.programs.installed_view = false;
-                        });
-                        this.navigate(Page::Programs, cx);
-                        this.program_query.update(cx, |query, cx| {
-                            query.set_value(maker.program(), window, cx);
-                        });
-                        crate::programs_page::search(this, maker.program().into(), true, cx);
-                    }),
-                    ui,
-                    cx,
-                )
-            };
-            h_flex()
-                .gap_4()
-                .items_center()
-                .child(row_text(
-                    maker.program(),
-                    text::MAKER_FOUND[at].replace("{maker}", maker.name()),
-                    &p,
-                ))
-                .child(action)
-        })
-        .collect();
-    card(&p)
-        .child(headline(
-            IconName::Package,
-            text::MAKERS[at],
-            text::MAKERS_TEXT[at],
-            &p,
-        ))
-        .children(rows)
-        .child(body_text(text::MAKER_UNKNOWN[at], &p))
-        .into_any_element()
+    if state.makers.is_empty() {
+        return None;
+    }
+    let programs = state.makers.iter().map(|(maker, opens)| {
+        let maker = *maker;
+        let (id, icon, name): (_, _, ClickHandler) = match opens.clone() {
+            Some(opens) => (
+                format!("input-open-{}", maker.name()),
+                IconName::ExternalLink,
+                Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    let opens = opens.clone();
+                    let job = move || maker_apps::open(&opens);
+                    in_background(job, None, maker.program().into(), |_, _| {}, cx);
+                })),
+            ),
+            None => (
+                format!("input-search-{}", maker.name()),
+                IconName::Search,
+                Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    settings_store::save_view(cx, |s| {
+                        s.programs.startup_view = false;
+                        s.programs.installed_view = false;
+                    });
+                    this.navigate(Page::Programs, cx);
+                    this.program_query.update(cx, |query, cx| {
+                        query.set_value(maker.program(), window, cx);
+                    });
+                    crate::programs_page::search(this, maker.program().into(), true, cx);
+                })),
+            ),
+        };
+        small_button(
+            id,
+            maker.program(),
+            Some(icon),
+            ButtonKind::Ghost,
+            name,
+            ui,
+            cx,
+        )
+    });
+    let programs: Vec<_> = programs.collect();
+    let whole = h_flex()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .text_color(p.muted)
+        .child(text::MAKERS[at])
+        .children(programs);
+    Some(whole.into_any_element())
 }

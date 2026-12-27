@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::input::{ESC, Key};
-use crate::macros::{Button, Trigger};
+use crate::macros::{Button, HELD_WITH, Trigger};
+use crate::magnetic::{Pair, Wins};
 
 /// The left Ctrl, Shift, Alt and Win.
 const HELD: [Key; 4] = [0x1d, 0x2a, 0x38, 0x15b];
@@ -68,6 +69,11 @@ impl Keys {
         self.held().next().is_some()
     }
 
+    /// Ctrl or the like: it is there to be held with others.
+    pub fn holds(self) -> bool {
+        HELD_WITH.contains(&self.key)
+    }
+
     /// Its keys by name, as "Ctrl + Shift + A".
     pub fn title(self, name: impl Fn(Key) -> String) -> String {
         let all: Vec<String> = self.held().chain([self.key]).map(name).collect();
@@ -89,12 +95,38 @@ impl Does {
     }
 }
 
+/// At which moment of its press a key does something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum When {
+    #[default]
+    Pressed,
+    /// Down for longer than `Remaps::hold_ms`.
+    Held,
+    /// When it goes up, besides the rest.
+    Released,
+}
+
+impl When {
+    pub const ALL: [When; 3] = [When::Pressed, When::Held, When::Released];
+}
+
+/// How long a key stays down to be held, in thousandths of a second.
+pub const HOLD_MS: std::ops::RangeInclusive<u16> = 100..=500;
+
+/// Who can win between two keys that only say if they are down.
+pub const WINS: [Wins; 4] = [Wins::Last, Wins::First, Wins::Second, Wins::Neither];
+
 /// What the user changed, for every keyboard and mouse together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Remaps {
     pub on: bool,
     pub keys: BTreeMap<Key, Does>,
+    pub held: BTreeMap<Key, Does>,
+    pub released: BTreeMap<Key, Does>,
+    pub hold_ms: u16,
+    /// Keys that are never down together.
+    pub opposites: Vec<Pair<Key>>,
     pub buttons: BTreeMap<Button, Does>,
 }
 
@@ -103,6 +135,10 @@ impl Default for Remaps {
         Self {
             on: true,
             keys: BTreeMap::new(),
+            held: BTreeMap::new(),
+            released: BTreeMap::new(),
+            hold_ms: 200,
+            opposites: Vec::new(),
             buttons: BTreeMap::new(),
         }
     }
@@ -112,22 +148,64 @@ impl Remaps {
     /// Without what no hand could take back: the left button always clicks.
     pub fn from_json(text: &str) -> Self {
         let mut all: Self = serde_json::from_str(text).unwrap_or_default();
-        all.keys.retain(|key, does| *key != 0 && does.is_real());
+        for keys in [&mut all.keys, &mut all.held, &mut all.released] {
+            keys.retain(|key, does| *key != 0 && does.is_real());
+        }
+        all.hold_ms = all.hold_ms.clamp(*HOLD_MS.start(), *HOLD_MS.end());
+        for pair in std::mem::take(&mut all.opposites) {
+            all.add_opposites(pair);
+        }
         all.buttons
             .retain(|button, does| *button != Button::Left && does.is_real());
         all
     }
 
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty() && self.buttons.is_empty()
+        !self.changes_keys() && self.buttons.is_empty()
+    }
+
+    pub fn changes_keys(&self) -> bool {
+        [&self.keys, &self.held, &self.released]
+            .into_iter()
+            .any(|keys| !keys.is_empty())
+            || !self.opposites.is_empty()
+    }
+
+    /// The keys that do something else at that moment.
+    pub fn at(&self, when: When) -> &BTreeMap<Key, Does> {
+        match when {
+            When::Pressed => &self.keys,
+            When::Held => &self.held,
+            When::Released => &self.released,
+        }
     }
 
     /// `None`, or its own work: as if it had never been changed.
-    pub fn set_key(&mut self, key: Key, does: Option<Does>) {
-        match does.filter(|does| does.is_real() && *does != Does::Keys(Keys::alone(key))) {
-            Some(does) => self.keys.insert(key, does),
-            None => self.keys.remove(&key),
+    pub fn set_key(&mut self, when: When, key: Key, does: Option<Does>) {
+        let (keys, own) = match when {
+            When::Pressed => (&mut self.keys, Does::Keys(Keys::alone(key))),
+            When::Held => (&mut self.held, Does::Keys(Keys::default())),
+            When::Released => (&mut self.released, Does::Nothing),
         };
+        match does.filter(|does| does.is_real() && *does != own) {
+            Some(does) => keys.insert(key, does),
+            None => keys.remove(&key),
+        };
+    }
+
+    /// The pair a key is in.
+    pub fn opposite(&self, key: Key) -> Option<Pair<Key>> {
+        (self.opposites.iter().copied()).find(|pair| pair.keys.contains(&key))
+    }
+
+    /// A key is in one pair at most: the new one takes it from the others.
+    pub fn add_opposites(&mut self, pair: Pair<Key>) {
+        let [one, other] = pair.keys;
+        if one == other || one == 0 || other == 0 || !WINS.contains(&pair.wins) {
+            return;
+        }
+        (self.opposites).retain(|old| !old.keys.iter().any(|key| pair.keys.contains(key)));
+        self.opposites.push(pair);
     }
 
     pub fn set_button(&mut self, button: Button, does: Option<Does>) {
@@ -147,20 +225,48 @@ mod tests {
     #[test]
     fn a_key_with_its_own_work_is_not_changed() {
         let mut all = Remaps::default();
-        all.set_key(0x3a, Some(Does::Keys(Keys::alone(0x1d))));
-        all.set_key(0x1e, Some(Does::Keys(Keys::alone(0x1e))));
-        all.set_key(0x1f, Some(Does::Keys(Keys::default())));
+        let down = When::Pressed;
+        all.set_key(down, 0x3a, Some(Does::Keys(Keys::alone(0x1d))));
+        all.set_key(down, 0x1e, Some(Does::Keys(Keys::alone(0x1e))));
+        all.set_key(down, 0x1f, Some(Does::Keys(Keys::default())));
         assert_eq!(all.keys.len(), 1);
         // With another key held it is something else.
         let copy = Does::Keys(Keys {
             ctrl: true,
             ..Keys::alone(0x2e)
         });
-        all.set_key(0x2e, Some(copy));
+        all.set_key(down, 0x2e, Some(copy));
         assert_eq!(all.keys.len(), 2);
-        all.set_key(0x3a, None);
-        all.set_key(0x2e, None);
+        all.set_key(down, 0x3a, None);
+        all.set_key(down, 0x2e, None);
         assert!(all.is_empty());
+        // Nothing more when it goes up is as always; nothing when it is held
+        // isn't.
+        all.set_key(When::Released, 0x3a, Some(Does::Nothing));
+        assert!(all.is_empty());
+        all.set_key(When::Held, 0x3a, Some(Does::Nothing));
+        assert!(all.changes_keys());
+    }
+
+    #[test]
+    fn a_key_is_in_one_pair() {
+        let pair = |one, other, wins| Pair {
+            keys: [one, other],
+            wins,
+        };
+        let mut all = Remaps::default();
+        all.add_opposites(pair(0x1e, 0x20, Wins::Last));
+        all.add_opposites(pair(0x11, 0x1f, Wins::Neither));
+        all.add_opposites(pair(0x1e, 0x1f, Wins::First));
+        assert_eq!(all.opposites, [pair(0x1e, 0x1f, Wins::First)]);
+        assert_eq!(all.opposite(0x20), None);
+        // No key says how deep it is here.
+        all.add_opposites(pair(0x11, 0x20, Wins::Deeper));
+        all.add_opposites(pair(0x11, 0x11, Wins::Last));
+        assert_eq!(all.opposites.len(), 1);
+        let text = serde_json::to_string(&all).unwrap();
+        assert_eq!(Remaps::from_json(&text), all);
+        assert_eq!(Remaps::from_json(r#"{"hold_ms":9}"#).hold_ms, 100);
     }
 
     #[test]

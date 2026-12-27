@@ -61,6 +61,8 @@ pub enum Target {
     Linux(Limit, bool),
     /// A number of the measurement made while an app is open.
     Measure(Number),
+    /// How long a key stays down to be held.
+    Hold,
 }
 
 /// A number of a macro; the ones of a step, by its place.
@@ -107,6 +109,10 @@ pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<Afl
         }
         Target::Measure(number) => {
             app_measure::set(app, *number, value, false, cx);
+            Told::Done
+        }
+        Target::Hold => {
+            keys::set_hold(app, value, cx);
             Told::Done
         }
         Target::Linux(limit, dialog) => {
@@ -163,8 +169,8 @@ pub enum Back {
     Glow(AsusGlow),
     /// What it is about, the keys and the pairs as they were.
     Switches(String, Vec<(Place, Acts)>, Option<Vec<Pair>>),
-    /// A key inside a keyboard: its layer, its place and what it meant.
-    Wired(u8, Place, u16),
+    /// Keys inside a keyboard and what they meant.
+    Wired(Vec<wired::Coded>),
     Inside(Inside, u32),
     /// What the colors of the keys do, and the colors.
     Colors(Kind, Vec<Color>),
@@ -278,7 +284,7 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         Back::Light(id, light, value) => lights::set(app, &id, light, value, cx),
         Back::Glow(glow) => lights::glow(glow, None, cx),
         Back::Switches(what, keys, pairs) => magnetic::put(app, &what, keys, pairs, None, cx),
-        Back::Wired(layer, place, code) => wired::put(app, layer, place, code, cx),
+        Back::Wired(keys) => wired::put(app, keys, cx),
         Back::Inside(which, value) => wired::set_inside(app, which, value, cx),
         Back::Colors(kind, colors) => key_colors::put(app, kind, colors, None, cx),
         Back::Profile(place, dial, value) => {

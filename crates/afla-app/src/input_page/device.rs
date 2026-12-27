@@ -327,7 +327,7 @@ pub fn again(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
 pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
     let device = &state.device;
     let plain = |words: String| Said {
-        name: keyboard::name(&state.names.mice, text::YOUR_MOUSE[at]),
+        name: joined(&state.names.mice, text::YOUR_MOUSE[at]),
         words,
         facts: None,
         warning: None,

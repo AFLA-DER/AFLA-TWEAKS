@@ -8,7 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
-use crate::i18n::{Tr, settings as settings_text, transfer as text};
+use crate::i18n::{Tr, input as input_text, settings as settings_text, transfer as text};
 use crate::pages::Page;
 use crate::theme::Palette;
 use crate::widgets::{
@@ -23,15 +23,17 @@ pub enum PageOptions {
     Cleanup,
     Downloads,
     Backup,
+    Keyboard,
 }
 
 impl PageOptions {
-    const ALL: [PageOptions; 5] = [
+    const ALL: [PageOptions; 6] = [
         PageOptions::Home,
         PageOptions::Monitor,
         PageOptions::Cleanup,
         PageOptions::Downloads,
         PageOptions::Backup,
+        PageOptions::Keyboard,
     ];
 
     pub fn page(self) -> Page {
@@ -41,6 +43,7 @@ impl PageOptions {
             PageOptions::Cleanup => Page::Cleaner,
             PageOptions::Downloads => Page::Downloads,
             PageOptions::Backup => Page::Backup,
+            PageOptions::Keyboard => Page::Keyboard,
         }
     }
 
@@ -67,6 +70,7 @@ impl PageOptions {
             PageOptions::Cleanup => (settings_text::CLEAN_ON[at], text::CLEANUP_OPTIONS[at]),
             PageOptions::Downloads => (text::OPTIONS[at], tr.tab_downloads),
             PageOptions::Backup => (text::OPTIONS[at], tr.tab_backup),
+            PageOptions::Keyboard => (text::OPTIONS[at], input_text::BOARD[at]),
         }
     }
 
@@ -77,6 +81,7 @@ impl PageOptions {
             PageOptions::Cleanup => settings_text::TAB_CLEANUP_TEXT[tr.at()],
             PageOptions::Downloads => tr.downloads_desc,
             PageOptions::Backup => tr.backup_tab_desc,
+            PageOptions::Keyboard => input_text::BOARD_TEXT[tr.at()],
         }
     }
 }
@@ -113,6 +118,7 @@ pub fn header(
 
 pub fn dialog(
     app: &AflaApp,
+    window: &Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -140,6 +146,10 @@ pub fn dialog(
         PageOptions::Backup => vec![(
             crate::settings_page::backup_section(ui, tr, s, cx),
             "settings-backup",
+        )],
+        PageOptions::Keyboard => vec![(
+            crate::input_page::keyboard_options(app, &s, ui, window, cx),
+            "settings-keyboard",
         )],
     };
     let highlight = app.highlight.clone();

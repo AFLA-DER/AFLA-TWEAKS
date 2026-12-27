@@ -1664,6 +1664,7 @@ impl AflaApp {
         cx: &mut Context<Self>,
     ) {
         self.page_options = Some(options);
+        self.input.close_dialog();
         self.options_scroll = ScrollHandle::new();
         self.highlight = None;
         self.hover.clear();
@@ -3277,7 +3278,7 @@ impl Render for AflaApp {
         // Before the first install or update: the license terms (Programs).
         let install_terms = crate::programs_page::terms_dialog(self, &ui, tr, cx);
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
-        let page_options = crate::page_options::dialog(self, &ui, tr, s, cx);
+        let page_options = crate::page_options::dialog(self, window, &ui, tr, s, cx);
         let details = crate::details::dialog(&ui, tr, cx);
         let look_large = crate::personalize_page::large(self, window, &ui, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);

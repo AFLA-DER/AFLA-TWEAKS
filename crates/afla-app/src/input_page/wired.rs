@@ -193,12 +193,14 @@ pub fn trouble(trouble: Trouble, at: usize) -> String {
     }
 }
 
-/// Gives a key of the keyboard that shows something to do; none for what it
-/// always did.
+/// A key of a layer, and the code of what it does.
+pub type Coded = (u8, Place, u16);
+
+/// Gives some keys of the keyboard that shows something to do; none for what
+/// they always did.
 pub fn set(
     app: &mut AflaApp,
-    layer: u8,
-    place: Place,
+    keys: &[(u8, Place)],
     means: Option<Means>,
     cx: &mut Context<AflaApp>,
 ) {
@@ -206,54 +208,55 @@ pub fn set(
         return;
     };
     let codes = one.board.keymap.codes;
-    let code = match means {
-        None => one.was.get(&(layer, place)).copied(),
-        Some(means) => codes.code_of(means),
-    };
-    match code {
-        Some(code) => {
-            put(app, layer, place, code, cx);
-        }
-        None if means.is_some() => {
-            let words = text::KEY_UNKNOWN[crate::i18n::at(cx)];
-            settings_store::show_notice(cx, words.into(), false);
-        }
-        None => {}
+    let code = means.map(|means| codes.code_of(means));
+    if code == Some(None) {
+        let words = text::KEY_UNKNOWN[crate::i18n::at(cx)];
+        settings_store::show_notice(cx, words.into(), false);
+        return;
     }
+    let coded = keys.iter().filter_map(|(layer, place)| {
+        let was = || one.was.get(&(*layer, *place)).copied();
+        Some((*layer, *place, code.flatten().or_else(was)?))
+    });
+    let coded = coded.collect();
+    put(app, coded, cx);
 }
 
-pub fn put(
-    app: &mut AflaApp,
-    layer: u8,
-    place: Place,
-    code: u16,
-    cx: &mut Context<AflaApp>,
-) -> Told {
+pub fn put(app: &mut AflaApp, mut keys: Vec<Coded>, cx: &mut Context<AflaApp>) -> Told {
     let at = crate::i18n::at(cx);
     let state = &app.input.wired;
-    let name = state.title(&app.input.letters, layer, place, at);
-    let Some((one, before)) =
-        (state.one()).and_then(|one| Some((one, one.board.keymap.at(layer, place)?)))
-    else {
+    let Some(one) = state.one() else {
         return Told::Done;
     };
     if state.busy {
         return Told::Busy;
     }
-    if before == code {
-        return Told::Done;
-    }
+    let map = &one.board.keymap;
+    keys.retain(|(layer, place, code)| map.at(*layer, *place).is_some_and(|now| now != *code));
+    let before: Vec<Coded> = (keys.iter())
+        .filter_map(|(layer, place, _)| Some((*layer, *place, map.at(*layer, *place)?)))
+        .collect();
+    let title = match keys[..] {
+        [] => return Told::Done,
+        [(layer, place, _)] => {
+            let name = state.title(&app.input.letters, layer, place, at);
+            text::THE_KEY[at].replace("{key}", &name)
+        }
+        _ => text::KEYS_CHOSEN[at].replace("{n}", &keys.len().to_string()),
+    };
     let id = one.board.id.clone();
-    let title = text::THE_KEY[at].replace("{key}", &name);
-    reel::remember(title.clone(), None, Back::Wired(layer, place, before), cx);
+    reel::remember(title.clone(), None, Back::Wired(before.clone()), cx);
     app.input.wired.busy = true;
-    let (row, column) = place;
-    let key = format!("{PREFIX}{id}/{layer}.{row}.{column}");
     let number = |code: u16| Some(Original::Number(code.into()));
     let job = move || {
-        change_with_original(&key, number(before), number(code), || {
-            via::change(&id, layer, place, code).map_err(|error| trouble(error, at))
-        })
+        for ((layer, place, code), (_, _, before)) in keys.into_iter().zip(before) {
+            let (row, column) = place;
+            let key = format!("{PREFIX}{id}/{layer}.{row}.{column}");
+            change_with_original(&key, number(before), number(code), || {
+                via::change(&id, layer, place, code).map_err(|error| trouble(error, at))
+            })?;
+        }
+        Ok(())
     };
     in_background(job, None, title, read, cx);
     Told::Sent
@@ -407,7 +410,7 @@ pub fn render(
     s: &Settings,
     ui: &Ui,
     at: usize,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let p = ui.p;
@@ -434,12 +437,13 @@ pub fn render(
         });
         line(text::KEYS_LAYER[at], CHOICES, chooser, &p)
     });
-    let chosen = state.keys_of.chosen;
+    let chosen = &state.keys_of.chosen;
     let find =
         |wanted: Key| (one.seats.iter()).find_map(|(at, key)| (*key == wanted).then_some(*at));
     let click = |place: Place, cx: &mut Context<AflaApp>| -> OnClick {
-        Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            keys::choose(this, Of::Wired(layer, place), cx);
+        Rc::new(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            let adds = board::adds(event.modifiers());
+            keys::choose(this, Of::Wired(layer, place), adds, cx);
         }))
     };
     let drawing = board::draw(&state.letters, &rows, window, at, &p, |key| {
@@ -455,7 +459,7 @@ pub fn render(
             on_click: Some(click(place, cx)),
             ..Skin::plain(key, &p)
         };
-        if chosen == Some(Of::Wired(layer, place)) {
+        if chosen.contains(&Of::Wired(layer, place)) {
             skin.chosen(&p)
         } else {
             skin
@@ -468,13 +472,13 @@ pub fn render(
         &state.letters,
         &rows,
         places,
-        |place| chosen == Some(Of::Wired(layer, place)),
+        |place| chosen.contains(&Of::Wired(layer, place)),
         |place, cx| click(place, cx),
         ui,
         at,
         cx,
     );
-    let chosen = chosen.filter(|of| matches!(of, Of::Wired(..)));
+    let panel = keys::panel(app, ui, at, window, cx);
     let where_ = self::places(app, s, ui, at, cx);
     Some(
         card(&p)
@@ -486,12 +490,22 @@ pub fn render(
                 &p,
             ))
             .child(v_flex().gap_3().children(where_).children(chooser))
-            .child(drawing)
+            .child(board::sweeps(drawing, rows, sweep, cx))
             .children(others)
-            .children(chosen.map(|of| keys::panel(app, of, ui, at, cx)))
+            .children(panel)
             .when(state.wired.busy, |card| card.opacity(0.85))
             .into_any_element(),
     )
+}
+
+/// The keys of a rectangle on the drawing, in the layer that shows.
+fn sweep(app: &mut AflaApp, keys: Vec<Key>, adds: bool, cx: &mut Context<AflaApp>) {
+    let state = &app.input.wired;
+    let layer = state.layer();
+    let seats = state.one().into_iter().flat_map(|one| &one.seats);
+    let these = seats.filter(|(_, key)| keys.contains(key));
+    let these: Vec<Of> = these.map(|(place, _)| Of::Wired(layer, *place)).collect();
+    keys::choose_many(app, these, adds, cx);
 }
 
 /// The keys the drawing doesn't have: the knob, one with a sign of its own and
@@ -705,7 +719,7 @@ pub fn made_up(state: &mut InputState) {
         }],
         ..Default::default()
     };
-    state.keys_of.chosen = Some(Of::Wired(2, chosen));
+    state.keys_of.chosen = [Of::Wired(2, chosen)].into();
 }
 
 #[cfg(test)]

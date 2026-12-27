@@ -4,13 +4,14 @@
 use std::collections::BTreeSet;
 
 use afla_core::keymap::{Means, Place};
-use afla_core::remap::{Does, Keys as Pressed, MEDIA, Remaps, SPECIAL};
+use afla_core::magnetic::Pair;
+use afla_core::remap::{Does, HOLD_MS, Keys as Pressed, MEDIA, Remaps, SPECIAL, WINS, When};
 
-use super::reel::{self, Back};
+use super::reel::{self, Back, Look, Target};
 use super::*;
 
 /// What is being changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Of {
     Key(Key),
     Button(Button),
@@ -23,31 +24,55 @@ pub enum Of {
 #[derive(Default)]
 pub struct Keys {
     pub all: Remaps,
-    pub chosen: Option<Of>,
+    pub chosen: BTreeSet<Of>,
+    /// The moment of the press being changed, for the keys.
+    when: When,
     /// Something else is wanted for the chosen one, still to say what.
     picking: bool,
 }
 
 impl Keys {
     pub fn leave(&mut self) {
-        self.chosen = None;
+        self.chosen.clear();
         self.picking = false;
     }
 
-    pub fn does(&self, of: Of) -> Option<Does> {
+    /// What it does at `when`: a button only has the moment it is pressed.
+    pub fn does(&self, of: Of, when: When) -> Option<Does> {
         match of {
-            Of::Key(key) => self.all.keys.get(&key).copied(),
+            Of::Key(key) => self.all.at(when).get(&key).copied(),
             Of::Button(button) => self.all.buttons.get(&button).copied(),
             Of::Wired(..) | Of::Step(_) => None,
         }
     }
 }
 
-/// Chooses a key or a button, or leaves the one chosen.
-pub fn choose(app: &mut AflaApp, of: Of, cx: &mut Context<AflaApp>) {
+/// Chooses a key or a button, or leaves the one chosen; `adds` keeps the
+/// others.
+pub fn choose(app: &mut AflaApp, of: Of, adds: bool, cx: &mut Context<AflaApp>) {
+    let chosen = &app.input.keys_of.chosen;
+    let was = chosen.contains(&of) && (adds || chosen.len() == 1);
+    if was {
+        hush(app);
+        app.input.keys_of.chosen.remove(&of);
+        cx.notify();
+    } else {
+        choose_many(app, [of], adds, cx);
+    }
+}
+
+pub fn choose_many(
+    app: &mut AflaApp,
+    all: impl IntoIterator<Item = Of>,
+    adds: bool,
+    cx: &mut Context<AflaApp>,
+) {
     hush(app);
-    let keys = &mut app.input.keys_of;
-    keys.chosen = (keys.chosen != Some(of)).then_some(of);
+    let chosen = &mut app.input.keys_of.chosen;
+    if !adds {
+        chosen.clear();
+    }
+    chosen.extend(all);
     cx.notify();
 }
 
@@ -80,15 +105,78 @@ pub fn put(app: &mut AflaApp, all: Remaps, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
-fn set(app: &mut AflaApp, of: Of, does: Option<Does>, cx: &mut Context<AflaApp>) {
+fn set(
+    app: &mut AflaApp,
+    these: &BTreeSet<Of>,
+    when: When,
+    does: Option<Does>,
+    cx: &mut Context<AflaApp>,
+) {
     hush(app);
-    match of {
-        Of::Key(key) => edit(app, |all| all.set_key(key, does), cx),
-        Of::Button(button) => edit(app, |all| all.set_button(button, does), cx),
-        Of::Wired(layer, place) => wired::set(app, layer, place, does.map(Means::Does), cx),
-        Of::Step(slot) => magnetic::set_pressed(app, slot, does, cx),
+    let wired = these.iter().filter_map(|of| match of {
+        Of::Wired(layer, place) => Some((*layer, *place)),
+        _ => None,
+    });
+    let wired: Vec<_> = wired.collect();
+    if !wired.is_empty() {
+        wired::set(app, &wired, does.map(Means::Does), cx);
+    } else if let Some(Of::Step(slot)) = these.first() {
+        magnetic::set_pressed(app, *slot, does, cx);
+    } else {
+        let turn = |all: &mut Remaps| {
+            for of in these {
+                match of {
+                    Of::Key(key) => all.set_key(when, *key, does),
+                    Of::Button(button) => all.set_button(*button, does),
+                    Of::Wired(..) | Of::Step(_) => {}
+                }
+            }
+        };
+        edit(app, turn, cx);
     }
     cx.notify();
+}
+
+/// The same for all the chosen ones, at the moment that shows.
+fn set_chosen(app: &mut AflaApp, does: Option<Does>, cx: &mut Context<AflaApp>) {
+    let keys = &app.input.keys_of;
+    let (these, when) = (keys.chosen.clone(), keys.when);
+    set(app, &these, when, does, cx);
+}
+
+/// How long a key stays down to be held.
+pub fn set_hold(app: &mut AflaApp, ms: u32, cx: &mut Context<AflaApp>) {
+    edit(app, |all| all.hold_ms = ms as u16, cx);
+}
+
+/// Two keys that are never down together, and who wins.
+pub fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    let state = &app.input;
+    let chosen = state.keys_of.chosen.iter().filter_map(|of| match of {
+        Of::Key(key) => Some(*key),
+        _ => None,
+    });
+    opposites::card_of(
+        opposites::Pairs {
+            all: state.keys_of.all.opposites.clone(),
+            chosen: chosen.collect(),
+            ways: &WINS,
+            name: &|key| state.letters.name(*key, at),
+            put: |this, pairs: Vec<Pair<Key>>, cx| {
+                let turn = |all: &mut Remaps| {
+                    all.opposites.clear();
+                    pairs.into_iter().for_each(|pair| all.add_opposites(pair));
+                };
+                edit(this, turn, cx);
+                cx.notify();
+            },
+            pick: |this, keys, cx| choose_many(this, keys.map(Of::Key), false, cx),
+        },
+        ui,
+        at,
+        cx,
+    )
+    .into_any_element()
 }
 
 /// A key heard while one is wanted; true when it is enough.
@@ -99,16 +187,16 @@ pub fn hear(
     held: &BTreeSet<Key>,
     cx: &mut Context<AflaApp>,
 ) -> bool {
-    let Some(of) = app.input.keys_of.chosen else {
+    if app.input.keys_of.chosen.is_empty() {
         return true;
-    };
+    }
     if key == afla_core::input::ESC {
         app.input.keys_of.picking = false;
         return true;
     }
     match Pressed::heard(key, down, held) {
         Some(keys) => {
-            set(app, of, Some(Does::Keys(keys)), cx);
+            set_chosen(app, Some(Does::Keys(keys)), cx);
             true
         }
         None => false,
@@ -140,25 +228,45 @@ pub fn note(letters: &board::Letters, does: Does, at: usize) -> String {
     }
 }
 
-/// What the chosen key or button does, and all that it can do instead.
-pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// What the chosen keys or the chosen button do, and all that they can do
+/// instead. More than one says what the first does.
+pub fn panel(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
     let p = ui.p;
     let state = &app.input;
     let letters = &state.letters;
+    let chosen = &state.keys_of.chosen;
+    let of = *chosen.first()?;
+    // Only Windows tells a tap from a key held down.
+    let is_key = matches!(of, Of::Key(_));
+    let when = if is_key {
+        state.keys_of.when
+    } else {
+        When::Pressed
+    };
     // Inside a keyboard a key can also do what Windows knows nothing of.
-    let inside = match of {
-        Of::Wired(layer, place) => state.wired.means(layer, place),
+    let inside_of = |of: &Of| match of {
+        Of::Wired(layer, place) => state.wired.means(*layer, *place),
         _ => None,
     };
+    let inside = inside_of(&of);
+    let each = |one: &Of| (inside_of(one), state.keys_of.does(*one, when));
+    let mixed = chosen.iter().any(|one| each(one) != each(&of));
     let does = match inside {
         Some((Means::Does(does), false)) => Some(does),
         Some(_) => None,
-        None => state.keys_of.does(of),
+        None => state.keys_of.does(of, when),
     };
     let own = inside.map_or(does.is_none(), |(_, own)| own);
     let listens = state.hearing == Some(Hearing::Remap);
     let picking = state.keys_of.picking || listens;
     let title = match of {
+        _ if chosen.len() > 1 => text::KEYS_CHOSEN[at].replace("{n}", &chosen.len().to_string()),
         Of::Key(key) => text::THE_KEY[at].replace("{key}", &letters.name(key, at)),
         Of::Button(button) => text::click_of(button)[at].into(),
         Of::Wired(layer, place) => {
@@ -168,15 +276,18 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
         Of::Step(_) => String::new(),
     };
     let words = match (does, inside) {
+        _ if mixed => text::DOES_MANY[at].into(),
         (Some(Does::Nothing), _) => text::DOES_NOTHING[at].into(),
         (Some(does), _) => text::DOES_THIS[at].replace("{what}", &name(letters, does, at)),
         (None, Some((means, false))) => {
             text::DOES_THIS[at].replace("{what}", &wired::name(state, means, at))
         }
-        (None, _) => text::DOES_OWN[at].into(),
+        (None, _) => text::DOES_OWN[when as usize][at].into(),
     };
     let now = match does {
         _ if picking => 1,
+        // None of the ways is the one of all of them.
+        _ if mixed => usize::MAX,
         _ if own => 0,
         Some(Does::Nothing) => 2,
         _ => 1,
@@ -185,34 +296,43 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
     let ways = text::DOES
         .into_iter()
         .enumerate()
-        .map(|(way, name)| (way, name[at].into()))
+        // Going up it does nothing, if it isn't told what.
+        .filter(|(way, _)| when != When::Released || *way != 2)
+        .map(|(way, name)| match (when, way) {
+            (When::Released, 0) => (way, text::NOTHING[at].into()),
+            _ => (way, name[at].into()),
+        })
         .collect();
     let ways = segmented("keys-does", ways, now, ui, cx, move |way, cx| {
         this.update(cx, |this, cx| match way {
-            0 => set(this, of, None, cx),
-            2 => set(this, of, Some(Does::Nothing), cx),
+            0 => set_chosen(this, None, cx),
+            2 => set_chosen(this, Some(Does::Nothing), cx),
             _ => {
                 this.input.keys_of.picking = true;
                 cx.notify();
             }
         });
     });
-    let head = h_flex()
-        .flex_wrap()
-        .gap_4()
-        .items_center()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(size_px(180.))
-                .gap_1()
-                .child(section_title(title))
-                .child(body_text(words, &p)),
-        )
-        .child(ways);
-    let whole = v_flex().gap_4().child(head);
+    let head = h_flex().flex_wrap().gap_4().items_center().child(
+        v_flex()
+            .flex_1()
+            .min_w(size_px(180.))
+            .gap_1()
+            .child(section_title(title))
+            .child(body_text(words, &p)),
+    );
+    // The moment comes before what is done then.
+    let whole = v_flex().gap_4();
+    let whole = if is_key {
+        whole
+            .child(head)
+            .child(moment(app, when, ui, at, window, cx))
+            .child(line(text::WHAT_IT_DOES[at], CHOICES, ways, &p))
+    } else {
+        whole.child(head.child(ways))
+    };
     if now != 1 {
-        return whole;
+        return Some(whole);
     }
     let keys = match does {
         Some(Does::Keys(keys)) => Some(keys),
@@ -250,7 +370,7 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
             name,
             None,
             ButtonKind::Choice(on),
-            cx.listener(move |this, _: &ClickEvent, _, cx| set(this, of, Some(to), cx)),
+            cx.listener(move |this, _: &ClickEvent, _, cx| set_chosen(this, Some(to), cx)),
             ui,
             cx,
         )
@@ -304,7 +424,7 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
                 name,
                 None,
                 ButtonKind::Choice(does == Some(to)),
-                cx.listener(move |this, _: &ClickEvent, _, cx| set(this, of, Some(to), cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| set_chosen(this, Some(to), cx)),
                 ui,
                 cx,
             )
@@ -320,7 +440,7 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
                 text::button(button)[at],
                 None,
                 ButtonKind::Choice(does == Some(to)),
-                cx.listener(move |this, _: &ClickEvent, _, cx| set(this, of, Some(to), cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| set_chosen(this, Some(to), cx)),
                 ui,
                 cx,
             )
@@ -332,9 +452,11 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
     };
     let only_here: Vec<_> = (only_here.into_iter().enumerate())
         .map(|(way, means)| {
-            let Of::Wired(layer, place) = of else {
-                return div().into_any_element();
-            };
+            let wired = chosen.iter().filter_map(|of| match of {
+                Of::Wired(layer, place) => Some((*layer, *place)),
+                _ => None,
+            });
+            let wired: Vec<_> = wired.collect();
             small_button(
                 format!("keys-only-here-{way}"),
                 wired::name(state, means, at),
@@ -342,7 +464,7 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
                 ButtonKind::Choice(!own && inside.is_some_and(|(now, _)| now == means)),
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     hush(this);
-                    wired::set(this, layer, place, Some(means), cx);
+                    wired::set(this, &wired, Some(means), cx);
                     cx.notify();
                 }),
                 ui,
@@ -350,14 +472,61 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
             )
         })
         .collect();
-    whole
+    let whole = whole
         .child(line(text::NEW_KEY[at], BUTTON, press, &p))
         .children(held)
         .child(line(text::SPECIAL_KEYS[at], CHIPS, chips(special), &p))
         .child(line(text::A_CLICK[at], CHIPS, chips(clicks), &p))
         .when(!only_here.is_empty(), |whole| {
             whole.child(line(text::ONLY_HERE[at], CHIPS, chips(only_here), &p))
-        })
+        });
+    Some(whole)
+}
+
+/// The moment of the press to change and, for a key held down, after how long
+/// it is one.
+fn moment(
+    app: &AflaApp,
+    when: When,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let this = cx.entity();
+    let moments = (When::ALL.into_iter())
+        .zip(text::MOMENTS.map(|name| name[at].into()))
+        .collect();
+    let moments = segmented("keys-when", moments, when, ui, cx, move |when, cx| {
+        this.update(cx, |this, cx| {
+            hush(this);
+            this.input.keys_of.when = when;
+            cx.notify();
+        });
+    });
+    let hold = (when == When::Held).then(|| {
+        let look = Look {
+            name: text::HOLD_MS[at],
+            values: HOLD_MS.step_by(50).map(u32::from).collect(),
+            now: app.input.keys_of.all.hold_ms.into(),
+            exact: false,
+            show: &|ms| format!("{ms} ms"),
+        };
+        let reel = reel::render(Target::Hold, look, ui, at, window, cx);
+        line(text::HOLD_MS[at], BUTTON, reel, &p)
+    });
+    // Windows only hears a key when it counts and when it doesn't any more.
+    let deeper = if app.input.magnetic.is_there() {
+        text::DEEPER_THERE
+    } else {
+        text::DEEPER
+    };
+    v_flex()
+        .gap_3()
+        .child(line(text::MOMENT[at], CHOICES, moments, &p))
+        .children(hold)
+        .child(div().text_xs().text_color(p.muted).child(deeper[at]))
 }
 
 fn chips(all: Vec<AnyElement>) -> Div {
@@ -428,16 +597,31 @@ pub fn changed(
     let p = ui.p;
     let (letters, all) = (&state.letters, &state.keys_of.all);
     let to = |does: &Does| name(letters, *does, at);
-    let rows: Vec<(Of, String, String)> = match what {
+    let down = When::Pressed;
+    let rows: Vec<(Of, When, String, String)> = match what {
         Changed::Buttons => (all.buttons.iter())
-            .map(|(one, does)| (Of::Button(*one), text::click_of(*one)[at].into(), to(does)))
+            .map(|(one, does)| {
+                let name = text::click_of(*one)[at].into();
+                (Of::Button(*one), down, name, to(does))
+            })
             .collect(),
-        Changed::Keys => (all.keys.iter())
-            .map(|(one, does)| (Of::Key(*one), key_name(letters, *one, at), to(does)))
+        Changed::Keys => (When::ALL.into_iter())
+            .flat_map(|when| all.at(when).iter().map(move |one| (when, one)))
+            .map(|(when, (key, does))| {
+                let mut name = key_name(letters, *key, at);
+                if when != down {
+                    let moment = text::MOMENTS[when as usize][at].to_lowercase();
+                    name = format!("{name} ({moment})");
+                }
+                (Of::Key(*key), when, name, to(does))
+            })
             .collect(),
-        Changed::Inside => wired::changed(state, at),
+        Changed::Inside => (wired::changed(state, at).into_iter())
+            .map(|(of, from, to)| (of, down, from, to))
+            .collect(),
     };
-    if rows.is_empty() {
+    // The switch also rests the opposite keys, which have a list of their own.
+    if rows.is_empty() && (what != Changed::Keys || all.opposites.is_empty()) {
         return None;
     }
     let inside = what == Changed::Inside;
@@ -451,10 +635,11 @@ pub fn changed(
             cx,
         )
     });
-    let rows = rows.into_iter().map(|(of, from, to)| {
-        let remove: ClickHandler =
-            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| set(this, of, None, cx)));
-        let id = format!("keys-back-{of:?}");
+    let rows = rows.into_iter().map(|(of, when, from, to)| {
+        let remove: ClickHandler = Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            set(this, &[of].into(), when, None, cx);
+        }));
+        let id = format!("keys-back-{of:?}-{when:?}");
         changed_row(id, from, to, text::BACK[at], remove, ui, cx)
     });
     let rows = h_flex()
@@ -491,13 +676,24 @@ pub fn changed(
 /// Development builds only: keys that do something else, never saved.
 pub fn made_up(state: &mut InputState, of: Of) {
     let all = &mut state.keys_of.all;
-    all.set_key(0x3a, Some(Does::Keys(Pressed::alone(0x1d))));
-    all.set_key(0x15b, Some(Does::Nothing));
-    all.set_key(0x46, Some(Does::Keys(Pressed::alone(MEDIA[3]))));
+    let down = When::Pressed;
+    all.set_key(
+        down,
+        0x3a,
+        Some(Does::Keys(Pressed::alone(afla_core::input::ESC))),
+    );
+    all.set_key(When::Held, 0x3a, Some(Does::Keys(Pressed::alone(0x1d))));
+    all.set_key(down, 0x15b, Some(Does::Nothing));
+    all.set_key(down, 0x46, Some(Does::Keys(Pressed::alone(MEDIA[3]))));
+    all.add_opposites(Pair {
+        keys: [0x1e, 0x20],
+        wins: afla_core::magnetic::Wins::Last,
+    });
     let copy = Pressed {
         ctrl: true,
         ..Pressed::alone(0x2e)
     };
     all.set_button(Button::Back, Some(Does::Keys(copy)));
-    state.keys_of.chosen = Some(of);
+    state.keys_of.chosen = [of].into();
+    state.keys_of.when = When::Held;
 }

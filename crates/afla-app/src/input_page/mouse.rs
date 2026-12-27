@@ -1,6 +1,8 @@
 //! The Mouse page: its drawing, what each button does, its settings, its
 //! profiles and its test.
 
+use afla_core::remap::When;
+
 use super::keys::Of;
 use super::*;
 
@@ -13,9 +15,10 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> Vec<AnyElement> {
     match s.mouse_view {
+        _ if app.input.testing => test(app, ui, at, cx),
         MouseView::Settings => {
             device::follow(app, cx);
-            let mut blocks = vec![buttons(app, ui, at, cx)];
+            let mut blocks = vec![buttons(app, ui, at, window, cx)];
             blocks.extend(keys::changed(
                 &app.input,
                 keys::Changed::Buttons,
@@ -26,24 +29,29 @@ pub fn render(
             blocks.extend(device::settings(app, ui, at, window, cx));
             blocks.push(windows(app, false, ui, at, window, cx));
             blocks.extend(device::charge(app, s.battery_days, ui, at, cx));
-            blocks.push(makers(&app.input, ui, at, cx));
+            blocks.extend(makers(&app.input, ui, at, cx));
             blocks
         }
         MouseView::Games => vec![games::render(app, ui, at, window, cx)],
-        MouseView::Test => test(app, ui, at, cx),
     }
 }
 
 /// The mouse to click on, and what the chosen button does.
-fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+fn buttons(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
     let p = ui.p;
     let state = &app.input;
     let on = state.keys_of.all.on;
     let drawing = drawn(
         |button| {
             let of = Of::Button(button);
-            let does = state.keys_of.does(of).filter(|_| on);
-            let chosen = state.keys_of.chosen == Some(of);
+            let does = state.keys_of.does(of, When::Pressed).filter(|_| on);
+            let chosen = state.keys_of.chosen.contains(&of);
             let colors = if chosen {
                 Some((p.accent_fill, p.accent, p.on_accent))
             } else {
@@ -64,10 +72,9 @@ fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyE
         at,
         cx,
     );
-    let chosen = (state.keys_of.chosen).filter(|of| matches!(of, Of::Button(_)));
     let told = device::told(state, at, &p);
-    let side = match chosen {
-        Some(of) => keys::panel(app, of, ui, at, cx),
+    let side = match keys::panel(app, ui, at, window, cx) {
+        Some(panel) => panel,
         None => v_flex()
             .gap_4()
             .children(told.facts)
@@ -152,7 +159,7 @@ fn drawn(
             );
         let name = if part.clicks {
             let choose = cx.listener(move |this, _: &ClickEvent, _, cx| {
-                keys::choose(this, Of::Button(button), cx);
+                keys::choose(this, Of::Button(button), false, cx);
             });
             let content = content.role(Role::Button).on_click(choose);
             choice_card(key, part.chosen, content, ui, cx)

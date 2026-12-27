@@ -1093,7 +1093,7 @@ mod tests {
             }),
             saved_colors: crate::hsv::Saved::default().keep(Rgb([0x12, 0x34, 0xAB])),
             board: crate::board::Board {
-                switches: crate::board::Switches::Magnetic,
+                kind: Some(crate::board::Switches::Magnetic),
                 layout: Some(0x0409),
                 size: crate::board::Size::NoNumbers,
                 shape: Some(crate::board::Shape::Ansi),

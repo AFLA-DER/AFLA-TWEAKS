@@ -3,6 +3,10 @@
 
 use std::rc::Rc;
 
+use afla_core::remap::When;
+
+use afla_core::board::Switches;
+
 use super::board::Skin;
 use super::keys::Of;
 use super::*;
@@ -16,6 +20,7 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> Vec<AnyElement> {
     match shown(app, s) {
+        _ if app.input.testing => test(&app.input, s.board, ui, at, window, cx),
         KeyboardView::Keys => {
             let inside = (s.keys_inside)
                 .then(|| wired::render(app, s, ui, at, window, cx))
@@ -27,21 +32,21 @@ pub fn render(
             };
             let mut blocks = vec![inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx))];
             blocks.extend(keys::changed(&app.input, what, ui, at, cx));
+            if what == keys::Changed::Keys {
+                blocks.push(keys::opposite(app, ui, at, cx));
+            }
             blocks.push(windows(app, true, ui, at, window, cx));
             blocks.extend(wired::inside(app, ui, at, window, cx));
-            let letters = &app.input.letters;
-            blocks.push(board::choices(letters, s.board, ui, at, window, cx).into_any_element());
-            blocks.push(makers(&app.input, ui, at, cx));
+            blocks.extend(makers(&app.input, ui, at, cx));
             blocks
         }
         KeyboardView::Depth => magnetic::render(app, ui, at, window, cx),
         KeyboardView::Lights => {
             let mut blocks = vec![lights::render(app, s, ui, at, window, cx).into_any_element()];
             blocks.extend(key_colors::render(app, s, ui, at, window, cx));
-            blocks.push(makers(&app.input, ui, at, cx));
+            blocks.extend(makers(&app.input, ui, at, cx));
             blocks
         }
-        KeyboardView::Test => test(&app.input, s.board, ui, at, window, cx),
     }
 }
 
@@ -59,7 +64,7 @@ fn keys(
     s: &Settings,
     ui: &Ui,
     at: usize,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
@@ -72,43 +77,78 @@ fn keys(
             return Skin::away(&p);
         }
         let of = Of::Key(key);
-        let does = state.keys_of.does(of).filter(|_| on);
-        let color = p.accent_text;
+        // What it does pressed or, after some dots, held or let go of.
+        let notes = When::ALL.into_iter().filter(|_| on).find_map(|when| {
+            let does = state.keys_of.does(of, when)?;
+            let dots = if when == When::Pressed { "" } else { "…" };
+            Some(format!("{dots}{}", keys::note(&state.letters, does, at)))
+        });
         let skin = Skin {
-            note: does.map(|does| (keys::note(&state.letters, does, at), color)),
-            on_click: Some(Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                keys::choose(this, of, cx);
-            }))),
+            note: notes.map(|note| (note, p.accent_text)),
+            on_click: Some(Rc::new(cx.listener(
+                move |this, event: &ClickEvent, _, cx| {
+                    keys::choose(this, of, board::adds(event.modifiers()), cx);
+                },
+            ))),
             ..Skin::plain(key, &p)
         };
-        if state.keys_of.chosen == Some(of) {
+        if state.keys_of.chosen.contains(&of) {
             skin.chosen(&p)
         } else {
             skin
         }
     });
-    let chosen = (state.keys_of.chosen).filter(|of| matches!(of, Of::Key(_)));
+    let panel = keys::panel(app, ui, at, window, cx);
     let places = wired::places(app, s, ui, at, cx);
     card(&p)
         .gap_5()
         .child(headline(
             IconName::Keyboard,
-            name(&state.names.keyboards, text::BOARD[at]),
+            name(&state.names.keyboards, at),
             text::KEYS_HINT[at],
             &p,
         ))
         .children(places)
-        .child(drawing)
-        .children(chosen.map(|of| keys::panel(app, of, ui, at, cx)))
+        .child(board::sweeps(drawing, rows, sweep, cx))
+        .children(panel)
         .into_any_element()
 }
 
-/// The names the devices give themselves; `other` when they don't.
-pub fn name(names: &[String], other: &str) -> String {
-    match names {
-        [] => other.into(),
-        names => names.join(" · "),
-    }
+/// The keys of a rectangle on the drawing.
+fn sweep(app: &mut AflaApp, keys: Vec<Key>, adds: bool, cx: &mut Context<AflaApp>) {
+    let keys = keys.into_iter().filter(|key| *key != afla_core::board::FN);
+    keys::choose_many(app, keys.map(Of::Key), adds, cx);
+}
+
+/// The names the keyboards give themselves, except the one of a laptop.
+fn name(names: &[String], at: usize) -> String {
+    let names = names
+        .iter()
+        .map(|name| match afla_core::board::of_laptop(name) {
+            true => text::BOARD_LAPTOP[at],
+            false => name,
+        });
+    joined(&names.collect::<Vec<_>>(), text::BOARD[at])
+}
+
+/// What the page's options hold: how the keyboard is made.
+pub fn options(
+    app: &AflaApp,
+    s: &Settings,
+    ui: &Ui,
+    window: &Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let told = if app.input.magnetic.is_there() {
+        Some(Switches::Magnetic)
+    } else {
+        Switches::told(
+            &app.input.names.keyboards,
+            afla_system::power::has_battery(),
+        )
+    };
+    let at = s.language as usize;
+    board::choices(&app.input.letters, s.board, told, ui, at, window, cx)
 }
 
 fn test(

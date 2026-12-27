@@ -67,23 +67,23 @@ pub const USB_SUBTITLE: [Both; 3] = [
     ],
 ];
 /// In the order of `KeyboardView`.
-pub const KEYBOARD_VIEWS: [Both; 4] = [
+pub const KEYBOARD_VIEWS: [Both; 3] = [
     ["Tasti", "Keys"],
     ["Attivazione", "Actuation"],
     ["Luci", "Lights"],
-    ["Prova", "Test"],
 ];
 /// In the order of `MouseView`.
-pub const MOUSE_VIEWS: [Both; 3] = [
-    ["Regolazioni", "Settings"],
-    ["Profili", "Profiles"],
-    ["Prova", "Test"],
-];
+pub const MOUSE_VIEWS: [Both; 2] = [["Regolazioni", "Settings"], ["Profili", "Profiles"]];
+/// The buttons that open the test of a page, and the ones that leave it.
+pub const TRY_KEYBOARD: Both = ["Prova la tastiera", "Test the keyboard"];
+pub const TRY_MOUSE: Both = ["Prova il mouse", "Test the mouse"];
+pub const BACK_KEYBOARD: Both = ["Torna alla tastiera", "Back to the keyboard"];
+pub const BACK_MOUSE: Both = ["Torna al mouse", "Back to the mouse"];
 pub const MACROS: Both = ["Macro", "Macros"];
 
 pub const KEYS_HINT: Both = [
-    "Clicca un tasto per scegliere cosa fa.",
-    "Click a key to choose what it does.",
+    "Clicca un tasto per scegliere cosa fa, o trascina un riquadro sul disegno per cambiarne tanti insieme.",
+    "Click a key to choose what it does, or drag a rectangle over the drawing to change many together.",
 ];
 pub const BUTTONS_HINT: Both = [
     "Clicca un pulsante del disegno per scegliere cosa fa. Il sinistro resta un clic.",
@@ -94,10 +94,37 @@ pub const THE_KEY: Both = ["Tasto {key}", "{key} key"];
 /// As always, another key, nothing.
 pub const DOES: [Both; 3] = [
     ["Come sempre", "As always"],
-    ["Un'altra cosa", "Something else"],
-    ["Niente", "Nothing"],
+    ["Rimappa", "Remap"],
+    ["Disattiva", "Turn off"],
 ];
-pub const DOES_OWN: Both = ["Fa il suo lavoro", "Does its own work"];
+/// In the order of `When`: what a key does without changes.
+pub const DOES_OWN: [Both; 3] = [
+    ["Fa il suo lavoro", "Does its own work"],
+    ["Resta premuto, come sempre", "Stays down, as always"],
+    ["Non succede altro", "Nothing more happens"],
+];
+pub const DOES_MANY: Both = [
+    "Fanno cose diverse: quello che scegli vale per tutti.",
+    "They do different things: what you choose goes for all.",
+];
+pub const NOTHING: Both = ["Niente", "Nothing"];
+pub const WHAT_IT_DOES: Both = ["Cosa fa", "What it does"];
+pub const MOMENT: Both = ["Quando", "When"];
+/// In the order of `When`.
+pub const MOMENTS: [Both; 3] = [
+    ["Premuto", "Pressed"],
+    ["Tenuto premuto", "Held down"],
+    ["Rilasciato", "Released"],
+];
+pub const HOLD_MS: Both = ["Dopo", "After"];
+pub const DEEPER: Both = [
+    "A metà corsa e fino in fondo: solo con switch magnetici.",
+    "Halfway and all the way down: only with magnetic switches.",
+];
+pub const DEEPER_THERE: Both = [
+    "A metà corsa e fino in fondo: scegli Più azioni nella parte Attivazione.",
+    "Halfway and all the way down: choose Several actions in the Actuation part.",
+];
 pub const DOES_NOTHING: Both = ["Non fa niente", "Does nothing"];
 /// "{what}".
 pub const DOES_THIS: Both = ["Diventa {what}", "Becomes {what}"];
@@ -151,8 +178,8 @@ pub const KEYS_WHERE: Both = ["Dove", "Where"];
 pub const KEYS_LAYER: Both = ["Quando premi", "When you press"];
 pub const KEYS_INSIDE: Both = ["Tasti nella tastiera", "Keys in the keyboard"];
 pub const WIRED_TEXT: Both = [
-    "Clicca un tasto per scegliere cosa fa. Resta nella tastiera: vale su ogni PC e nei giochi, anche senza l'app. I comandi sono pubblici, ma nessuno li ha ancora provati con l'app su una tastiera vera: dopo ogni modifica l'app rilegge il tasto.",
-    "Click a key to choose what it does. It stays in the keyboard: it works on every PC and in games, also without the app. The commands are public, but nobody has tried them with the app on a real keyboard yet: after each change the app reads the key again.",
+    "Clicca un tasto, o trascina un riquadro, per scegliere cosa fa. Resta nella tastiera: vale su ogni PC e nei giochi, anche senza l'app. I comandi sono pubblici, ma nessuno li ha ancora provati con l'app su una tastiera vera: dopo ogni modifica l'app rilegge il tasto.",
+    "Click a key, or drag a rectangle, to choose what it does. It stays in the keyboard: it works on every PC and in games, also without the app. The commands are public, but nobody has tried them with the app on a real keyboard yet: after each change the app reads the key again.",
 ];
 /// The key alone, and the key with Fn held.
 pub const LAYER_ALONE: Both = ["Il tasto da solo", "The key alone"];
@@ -262,6 +289,7 @@ pub const BOARD_TEXT: Both = [
     "Windows non sa com'è fatta: scegli tu, e il disegno la segue.",
     "Windows can't tell what it's like: choose, and the drawing follows.",
 ];
+pub const BOARD_LAPTOP: Both = ["Tastiera del portatile", "Laptop keyboard"];
 pub const LAYOUT: Both = ["Lingua dei tasti", "Key language"];
 /// "{name}": the layout in use in Windows.
 pub const AUTOMATIC: Both = ["Automatica: {name}", "Automatic: {name}"];
@@ -384,19 +412,7 @@ pub const ACCELERATION_TEXT: Both = [
 pub const BACK: Both = ["Rimetti com'era", "Put it back"];
 pub const RESTORED: Both = ["Valori di prima rimessi", "Values from before put back"];
 
-pub const MAKERS: Both = ["Il programma del produttore", "The maker's program"];
-pub const MAKERS_TEXT: Both = [
-    "Serve per quello che l'app non può cambiare, come le luci di molti dispositivi.",
-    "You need it for what the app can't change, such as the lights of many devices.",
-];
-/// "{maker}".
-pub const MAKER_FOUND: Both = ["Dispositivo {maker} collegato", "{maker} device connected"];
-pub const MAKER_OPEN: Both = ["Apri", "Open"];
-pub const MAKER_SEARCH: Both = ["Cerca in Programmi", "Search in Programs"];
-pub const MAKER_UNKNOWN: Both = [
-    "Per gli altri dispositivi l'app non riconosce il produttore: cerca il programma sul suo sito, con il nome scritto sotto il mouse o la tastiera.",
-    "For the other devices the app doesn't recognize the maker: look for the program on its site, with the name written under the mouse or the keyboard.",
-];
+pub const MAKERS: Both = ["Programma del produttore:", "The maker's program:"];
 
 pub const MACROS_TEXT: Both = [
     "Tasti, clic, trascinamenti e rotella che si ripetono da soli, ovunque, in un programma o in una finestra. Funzionano mentre AFLA TWEAKS è aperta, anche ridotta a icona.",
@@ -1003,8 +1019,8 @@ pub const PICKS: [Both; 3] = [
     ["Nessuno", "None"],
 ];
 pub const SWITCHES_PICK: Both = [
-    "Scegli almeno un tasto sul disegno.",
-    "Choose at least one key on the drawing.",
+    "Scegli almeno un tasto sul disegno: cliccalo, o trascina un riquadro per prenderne tanti.",
+    "Choose at least one key on the drawing: click it, or drag a rectangle to take many.",
 ];
 /// "{row}" and "{column}": a key the drawing doesn't have.
 pub const KEY_AT: Both = ["Fila {row}, tasto {column}", "Row {row}, key {column}"];
@@ -1155,6 +1171,7 @@ pub const OPPOSITES_PICK: Both = [
     "Scegli due tasti sul disegno.",
     "Choose two keys on the drawing.",
 ];
+pub const OPPOSITES_SIDEWAYS: Both = ["Scegli A e D", "Choose A and D"];
 pub const WINS_BOTH: Both = ["Valgono tutti e due", "Both count"];
 /// In the order of `Wins::ALL`; "{first}" and "{second}": the keys.
 pub const WINS: [Both; 6] = [
@@ -1205,6 +1222,13 @@ pub const MAGNETIC_GONE: Both = [
 ];
 
 pub const SWITCHES: Both = ["Switch", "Switches"];
+pub const SWITCHES_TOLD: Both = ["Automatici", "Automatic"];
+/// "{kind}": one of `SWITCH_KINDS`.
+pub const SWITCHES_FOUND: Both = ["Riconosciuti: {kind}.", "Recognized: {kind}."];
+pub const SWITCHES_UNKNOWN: Both = [
+    "Questa tastiera non dice che switch ha: sceglili tu.",
+    "This keyboard doesn't say which switches it has: choose them yourself.",
+];
 /// In the order of `Switches`.
 pub const SWITCH_KINDS: [Both; 3] = [
     ["Meccanici", "Mechanical"],

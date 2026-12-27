@@ -203,7 +203,7 @@ pub struct Trigger {
 }
 
 /// Ctrl, Alt, Shift and Win, on both sides.
-const HELD_WITH: [Key; 8] = [0x1d, 0x11d, 0x38, 0x138, 0x2a, 0x36, 0x15b, 0x15c];
+pub(crate) const HELD_WITH: [Key; 8] = [0x1d, 0x11d, 0x38, 0x138, 0x2a, 0x36, 0x15b, 0x15c];
 /// A button of the mouse that starts a macro, among the keys: the wheel's, and
 /// the two at the side.
 pub const STARTING_BUTTONS: [(Key, Button); 3] = [

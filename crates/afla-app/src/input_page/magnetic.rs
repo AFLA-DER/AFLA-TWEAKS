@@ -16,7 +16,7 @@ use afla_system::magnetic::{self as keys_of, Keyboard};
 
 use super::board::Skin;
 use super::device::{millimeters, tenths};
-use super::keys::{Of, changed_row};
+use super::keys::Of;
 use super::reel::{self, Back, Look, Target, Told};
 use super::wired::trouble;
 use super::*;
@@ -120,12 +120,6 @@ impl Magnetic {
         map.and_then(|map| map.at(map.base, place))
             .filter(|code| *code <= MOST_CODE)
             .unwrap_or(0)
-    }
-
-    /// The pair of these two keys, in the order it has.
-    fn pair(&self, one: Place, other: Place) -> Option<Pair> {
-        let pairs = self.now.iter().flat_map(|now| &now.pairs);
-        (pairs.copied()).find(|pair| pair.keys.contains(&one) && pair.keys.contains(&other))
     }
 }
 
@@ -526,7 +520,7 @@ pub fn render(
                 .child(line(text::PROFILE[at], CHOICES, profiles, &p).flex_1())
                 .child(picks.h(size_px(CHOICES))),
         )
-        .child(drawing)
+        .child(board::sweeps(drawing, rows, sweep, cx))
         .children(others)
         .child(save)
         .when(busy, |card| card.opacity(0.85));
@@ -542,8 +536,19 @@ pub fn render(
             .child(special(app, first, ui, at, window, cx))
             .into_any_element(),
     });
-    blocks.push(opposites(app, ui, at, cx).into_any_element());
+    blocks.push(opposite(app, ui, at, cx).into_any_element());
     blocks
+}
+
+/// The keys of a rectangle on the drawing.
+fn sweep(app: &mut AflaApp, keys: Vec<Key>, adds: bool, cx: &mut Context<AflaApp>) {
+    let state = &mut app.input.magnetic;
+    let before = std::mem::take(&mut state.chosen);
+    state.choose(|key| key.is_some_and(|key| keys.contains(&key)));
+    if adds {
+        state.chosen.extend(before);
+    }
+    cx.notify();
 }
 
 /// Whether a place with this key is one of those.
@@ -774,7 +779,7 @@ fn steps_of(
     for slot in 0..PRESSED {
         let code = steps.keys[slot];
         let listens =
-            state.hearing == Some(Hearing::Remap) && state.keys_of.chosen == Some(Of::Step(slot));
+            state.hearing == Some(Hearing::Remap) && state.keys_of.chosen.contains(&Of::Step(slot));
         let name = match state.magnetic.now.as_ref().map(|now| now.keymap.codes) {
             _ if listens => text::STEP_LISTENING[at].into(),
             Some(codes) if code != 0 => match codes.means(code) {
@@ -796,7 +801,7 @@ fn steps_of(
                 if listens {
                     stop(this, cx);
                 } else {
-                    this.input.keys_of.chosen = Some(Of::Step(slot));
+                    this.input.keys_of.chosen = [Of::Step(slot)].into();
                     start(this, Hearing::Remap, window, cx);
                 }
             }),
@@ -944,102 +949,30 @@ fn pad(app: &AflaApp, now: u8, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
 }
 
 /// Two keys that can't be down together, as the ones that go left and right.
-fn opposites(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
+fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let state = &app.input.magnetic;
     let letters = &app.input.letters;
-    let name =
-        |place: &Place| wired::place_name(letters, state.seats.get(place).copied(), *place, at);
     let all = state.now.iter().flat_map(|now| &now.pairs);
-    let all: Vec<Pair> = all.copied().collect();
-    let wins = |pair: &Pair, wins: Wins| {
-        let [first, second] = pair.keys.each_ref().map(name);
-        let place = Wins::ALL.iter().position(|one| *one == wins).unwrap_or(0);
-        (text::WINS[place][at])
-            .replace("{first}", &first)
-            .replace("{second}", &second)
-    };
-    let chosen: Vec<Place> = state.chosen.iter().copied().collect();
-    let two = match chosen[..] {
-        [one, other] => Some(state.pair(one, other).map_or(
-            (
-                Pair {
-                    keys: [one, other],
-                    wins: Wins::Last,
-                },
-                false,
-            ),
-            |pair| (pair, true),
-        )),
-        _ => None,
-    };
-    let chooser = two.map(|(pair, has)| {
-        let ways = [None].into_iter().chain(Wins::ALL.map(Some));
-        let ways: Vec<_> = ways
-            .enumerate()
-            .map(|(place, way)| {
-                let words = way.map_or(text::WINS_BOTH[at].into(), |way| wins(&pair, way));
-                let on = way == has.then_some(pair.wins);
-                let mut others = all.clone();
-                others.retain(|one| *one != pair || !has);
-                others.extend(way.map(|wins| Pair { wins, ..pair }));
-                small_button(
-                    format!("pair-{place}"),
-                    words,
-                    None,
-                    ButtonKind::Choice(on),
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let what = text::OPPOSITES[at];
-                        put(this, what, Vec::new(), Some(others.clone()), None, cx);
-                    }),
-                    ui,
-                    cx,
-                )
-            })
-            .collect();
-        let [first, second] = pair.keys.each_ref().map(name);
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{first} + {second}")),
-            )
-            .child(h_flex().flex_wrap().gap_2().children(ways))
-    });
-    let rows: Vec<_> = all
-        .iter()
-        .map(|pair| {
-            let [first, second] = pair.keys.each_ref().map(name);
-            let mut others = all.clone();
-            others.retain(|one| one != pair);
-            let remove: ClickHandler = Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let what = text::OPPOSITES[at];
-                put(this, what, Vec::new(), Some(others.clone()), None, cx);
-            }));
-            changed_row(
-                format!("pair-remove-{:?}", pair.keys),
-                format!("{first} + {second}"),
-                wins(pair, pair.wins),
-                text::PAIR_REMOVE[at],
-                remove,
-                ui,
-                cx,
-            )
-        })
-        .collect();
-    card(&p)
-        .gap_4()
-        .child(headline(
-            IconName::ArrowLeftRight,
-            text::OPPOSITES[at],
-            text::OPPOSITES_TEXT[at],
-            &p,
-        ))
-        .child(chooser.unwrap_or_else(|| body_text(text::OPPOSITES_PICK[at], &p)))
-        .when(!rows.is_empty(), |card| {
-            card.child(h_flex().flex_wrap().gap_2().children(rows))
-        })
+    opposites::card_of(
+        opposites::Pairs {
+            all: all.copied().collect(),
+            chosen: state.chosen.iter().copied().collect(),
+            ways: &Wins::ALL,
+            name: &|place| wired::place_name(letters, state.seats.get(place).copied(), *place, at),
+            put: |this, pairs, cx| {
+                let what = text::OPPOSITES[crate::i18n::at(cx)];
+                put(this, what, Vec::new(), Some(pairs), None, cx);
+            },
+            pick: |this, keys, cx| {
+                let wanted = |key: Option<Key>| key.is_some_and(|key| keys.contains(&key));
+                this.input.magnetic.choose(wanted);
+                cx.notify();
+            },
+        },
+        ui,
+        at,
+        cx,
+    )
 }
 
 /// A switch seen from the side: its whole way down and where it acts.
@@ -1244,12 +1177,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pair_is_found_from_either_key() {
+    fn a_key_knows_what_it_types() {
         let one = there();
-        let [first, second] = one.now.as_ref().expect("a keyboard").pairs[0].keys;
-        assert!(one.pair(first, second).is_some());
-        assert!(one.pair(second, first).is_some());
-        assert!(one.pair(first, (0, 0)).is_none());
         // Caps types itself, and what only the keyboard knows is no key.
         let caps = one.seats.iter().find(|(_, key)| **key == 0x3a);
         assert_eq!(caps.map(|(place, _)| one.types(*place)), Some(0x39));

@@ -1,10 +1,11 @@
 //! The keyboard as the page draws it: its language, its size and the shape of
 //! its Enter key.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use afla_core::board::{Board, Cap, FN, Row, Shape, Size, Switches, cap, rows, width};
+use afla_core::board::{Board, Cap, FN, Row, Shape, Size, Switches, cap, rows, touched, width};
 use afla_core::input::{Key, KeyTest, Switch as Tried, italian_sign, sign};
 use afla_system::layouts::{self, Layout};
 use gpui_kit::component::input::InputState as Field;
@@ -27,6 +28,10 @@ pub struct Letters {
     /// The search of the open list.
     query: Option<Entity<Field>>,
     scroll: UniformListScrollHandle,
+    /// Where the keys of the drawing are.
+    area: Rc<Cell<Bounds<Pixels>>>,
+    /// The rectangle being dragged over them: where it started and where it is.
+    sweep: Option<[Point<Pixels>; 2]>,
 }
 
 impl Letters {
@@ -92,32 +97,37 @@ fn save(cx: &mut App, change: impl FnOnce(&mut Board)) {
     settings_store::save_view(cx, |s| change(&mut s.board));
 }
 
-/// What the keyboard is like: Windows only knows its language.
+/// What the keyboard is like: Windows only knows its language, and `told` is
+/// what the keyboard says of its switches.
 pub fn choices(
     letters: &Letters,
     board: Board,
+    told: Option<Switches>,
     ui: &Ui,
     at: usize,
     window: &Window,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let kinds = [Switches::Mechanical, Switches::Magnetic, Switches::Other]
-        .into_iter()
-        .zip(text::SWITCH_KINDS.map(|name| name[at].into()))
-        .collect();
-    let kinds = segmented(
-        "input-switches",
-        kinds,
-        board.switches,
-        ui,
-        cx,
-        |kind, cx| {
-            save(cx, |board| board.switches = kind);
-        },
-    );
-    let words = text::SWITCH_WORDS[board.switches as usize].iter();
-    let words = words.map(|(name, words)| {
+    let kinds = [Switches::Mechanical, Switches::Magnetic, Switches::Other];
+    let kinds = [None].into_iter().chain(kinds.map(Some));
+    let names = [text::SWITCHES_TOLD].into_iter().chain(text::SWITCH_KINDS);
+    let kinds = kinds.zip(names.map(|name| name[at].into())).collect();
+    let kinds = segmented("input-switches", kinds, board.kind, ui, cx, |kind, cx| {
+        save(cx, |board| board.kind = kind);
+    });
+    // What the app found, or that the user has to say it.
+    let found = board.kind.is_none().then(|| match told {
+        Some(kind) => text::SWITCHES_FOUND[at].replace(
+            "{kind}",
+            &text::SWITCH_KINDS[kind as usize][at].to_lowercase(),
+        ),
+        None => text::SWITCHES_UNKNOWN[at].into(),
+    });
+    let words = (board.kind.or(told))
+        .map(|kind| text::SWITCH_WORDS[kind as usize])
+        .unwrap_or_default();
+    let words = words.iter().map(|(name, words)| {
         v_flex()
             .gap_1()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
@@ -167,17 +177,12 @@ pub fn choices(
         .as_ref()
         .map(|query| list(letters, query, automatic, board, ui, at, window, cx));
     card(&p)
-        .child(headline(
-            IconName::Keyboard,
-            text::BOARD[at],
-            text::BOARD_TEXT[at],
-            &p,
-        ))
         .child(line(text::LAYOUT[at], CHIPS, language, &p))
         .children(list)
         .child(line(text::SIZE[at], CHOICES, sizes, &p))
         .child(line(text::SHAPE[at], CHOICES, shapes, &p))
         .child(line(text::SWITCHES[at], CHOICES, kinds, &p))
+        .children(found.map(|found| body_text(found, &p)))
         .children(words)
 }
 
@@ -351,6 +356,22 @@ pub fn draw(
             one(cell, *key, shape, name, label, sign, skin(*key), p)
         }))
     });
+    let area = letters.area.clone();
+    let origin = area.get().origin;
+    let sweep = letters.sweep.filter(is_dragged).map(|sweep| {
+        let sweep = Bounds::from_corners(sweep[0].min(&sweep[1]), sweep[0].max(&sweep[1]));
+        div()
+            .absolute()
+            .left(sweep.left() - origin.x)
+            .top(sweep.top() - origin.y)
+            .w(sweep.size.width)
+            .h(sweep.size.height)
+            .rounded(px(4.))
+            .border_1()
+            .border_color(p.accent)
+            .bg(p.accent.opacity(0.18))
+    });
+    let measure = canvas(move |bounds, _, _| area.set(bounds), |_, _, _, _| {});
     div()
         .w(relative(wide * scale / WIDEST))
         .mx_auto()
@@ -360,7 +381,83 @@ pub fn draw(
         .border_1()
         .border_color(p.border_strong)
         .shadow(p.card_shadow())
-        .child(v_flex().w_full().children(lines))
+        .child(
+            v_flex()
+                .relative()
+                .w_full()
+                .children(lines)
+                .child(measure.absolute().size_full())
+                .children(sweep),
+        )
+}
+
+/// Far enough from where it started not to be a click.
+fn is_dragged([from, to]: &[Point<Pixels>; 2]) -> bool {
+    (*to - *from).magnitude() > 5.
+}
+
+/// What to do with the keys of a rectangle; true to add them to the ones
+/// already chosen.
+pub type Pick = fn(&mut AflaApp, Vec<Key>, bool, &mut Context<AflaApp>);
+
+/// Whether a click or a drag adds to what is chosen, as in a list of files.
+pub fn adds(modifiers: Modifiers) -> bool {
+    modifiers.control || modifiers.shift
+}
+
+/// The drawing, whose keys are also chosen by dragging a rectangle over them.
+pub fn sweeps(
+    drawing: Div,
+    rows: Vec<Row>,
+    pick: Pick,
+    cx: &mut Context<AflaApp>,
+) -> Stateful<Div> {
+    let rows = Rc::new(rows);
+    let end = move |this: &mut AflaApp,
+                    event: &MouseUpEvent,
+                    _: &mut Window,
+                    cx: &mut Context<AflaApp>| {
+        let letters = &mut this.input.letters;
+        let Some(sweep) = letters.sweep.take().filter(is_dragged) else {
+            return;
+        };
+        cx.notify();
+        let area = letters.area.get();
+        let unit = area.size.width / width(&rows);
+        let row = area.size.height / rows.len() as f32;
+        let place = |at: Point<Pixels>| ((at.x - area.left()) / unit, (at.y - area.top()) / row);
+        let [from, to] = sweep.map(place);
+        let keys = touched(&rows, from, to);
+        // Inside one key it is still a click, which the key hears.
+        let (x, y) = from;
+        if keys.is_empty() || keys == touched(&rows, from, (x + 0.01, y + 0.01)) {
+            return;
+        }
+        pick(this, keys, adds(event.modifiers), cx);
+    };
+    div()
+        .id("board-sweep")
+        .child(drawing)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.input.letters.sweep = Some([event.position; 2]);
+            }),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            let sweep = &mut this.input.letters.sweep;
+            if event.pressed_button != Some(MouseButton::Left) {
+                // It ended out of the window.
+                if sweep.take().is_some() {
+                    cx.notify();
+                }
+            } else if let Some([_, to]) = sweep {
+                *to = event.position;
+                cx.notify();
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(end.clone()))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(end))
 }
 
 /// A key: its side, its top and its sign. The European Enter is made of two

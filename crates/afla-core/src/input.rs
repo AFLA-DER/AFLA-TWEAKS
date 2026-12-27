@@ -540,11 +540,11 @@ impl Names {
 pub enum KeyboardView {
     /// What each key does, and how.
     #[default]
+    #[serde(alias = "test")]
     Keys,
     /// How deep each key acts, for magnetic switches.
     Depth,
     Lights,
-    Test,
 }
 
 /// The part of the Mouse page on screen.
@@ -552,10 +552,10 @@ pub enum KeyboardView {
 #[serde(rename_all = "snake_case")]
 pub enum MouseView {
     #[default]
+    #[serde(alias = "test")]
     Settings,
     /// What the mouse does in each game.
     Games,
-    Test,
 }
 
 #[cfg(test)]

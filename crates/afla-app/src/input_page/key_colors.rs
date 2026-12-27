@@ -239,13 +239,26 @@ pub fn render(
                 .child(show),
             )
             .child(picks)
-            .child(drawing)
+            .child(board::sweeps(drawing, rows, sweep, cx))
             .children(others)
             .child(line(text::EACH_CHOSEN[at], CHIPS, side, &p))
             .child(line(text::EACH_KIND[at], CHOICES, kinds, &p))
             .when(each.busy, |card| card.opacity(0.85))
             .into_any_element(),
     )
+}
+
+/// The keys of a rectangle on the drawing.
+fn sweep(app: &mut AflaApp, keys: Vec<Key>, adds: bool, cx: &mut Context<AflaApp>) {
+    let each = &mut app.input.each;
+    let lit = each.now.iter().flat_map(|now| now.lights.keys());
+    let wanted = lit.filter(|place| each.seats.get(place).is_some_and(|key| keys.contains(key)));
+    let wanted: BTreeSet<Place> = wanted.copied().collect();
+    if !adds {
+        each.chosen.clear();
+    }
+    each.chosen.extend(wanted);
+    cx.notify();
 }
 
 /// The keyboard shows these colors, in place of the effect it has now.

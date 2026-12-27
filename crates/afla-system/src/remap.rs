@@ -4,13 +4,14 @@
 //! asked nothing.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use afla_core::input::{EXTENDED, Key, PAUSE};
 use afla_core::macros::Button;
-use afla_core::remap::{Does, Remaps};
+use afla_core::magnetic::Wins;
+use afla_core::remap::{Does, Keys, Remaps, When};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
@@ -52,6 +53,12 @@ struct Now {
     all: Remaps,
     /// The ones held down, with the keys sent for each: to let go of them.
     held: BTreeMap<From, Vec<Sent>>,
+    /// The keys down that may still be a tap or be held, and since when.
+    waits: BTreeMap<Key, Instant>,
+    /// The keys down that have an opposite one.
+    fingers: BTreeSet<Key>,
+    /// Windows' timer for the ones that wait; 0 for none.
+    timer: usize,
 }
 
 thread_local! {
@@ -143,7 +150,11 @@ fn run(file: &Path) {
             // SAFETY: one handle that lives, and this thread's own messages.
             let what = unsafe {
                 let what = MsgWaitForMultipleObjects(Some(&[news]), false, wait, QS_ALLINPUT);
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {}
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    if message.message == WM_TIMER {
+                        time_is_over();
+                    }
+                }
                 what.0
             };
             // The news, or the time is over.
@@ -160,7 +171,7 @@ struct Hooks(Vec<HHOOK>);
 
 impl Hooks {
     fn over(all: Remaps) -> Self {
-        let (keys, buttons) = (!all.keys.is_empty(), !all.buttons.is_empty());
+        let (keys, buttons) = (all.changes_keys(), !all.buttons.is_empty());
         NOW.with_borrow_mut(|now| now.all = all);
         let mut hooks = Vec::new();
         // SAFETY: the procedures live as long as the program, and the hooks
@@ -185,8 +196,13 @@ impl Drop for Hooks {
             let _ = unsafe { UnhookWindowsHookEx(*hook) };
         }
         // What is still down would stay so.
-        let held = NOW.with_borrow_mut(|now| std::mem::take(&mut now.held));
+        let held = NOW.with_borrow_mut(|now| {
+            now.waits.clear();
+            now.fingers.clear();
+            std::mem::take(&mut now.held)
+        });
         held.into_values().for_each(|sent| give(&let_go(&sent)));
+        follow_time();
     }
 }
 
@@ -250,7 +266,7 @@ fn button(kind: u32, about: u32) -> Option<(Button, bool)> {
 fn key(one: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     if one.scanCode == WITH_ALTGR {
         // It is a part of AltGr, and does what AltGr does.
-        return NOW.with_borrow(|now| now.all.keys.contains_key(&ALTGR));
+        return NOW.with_borrow(|now| now.is_mine(From::Key(ALTGR)));
     }
     let extended = one.flags.contains(LLKHF_EXTENDED);
     place(one.scanCode, extended, one.vkCode).is_some_and(|key| go(From::Key(key), down))
@@ -280,19 +296,60 @@ fn place(code: u32, extended: bool, virtual_key: u32) -> Option<Key> {
 }
 
 fn go(from: From, down: bool) -> bool {
-    let sent = NOW.with_borrow_mut(|now| {
-        let changed = match from {
-            From::Key(key) => now.all.keys.contains_key(&key),
-            From::Button(button) => now.all.buttons.contains_key(&button),
+    let (sent, stops) = NOW.with_borrow_mut(|now| {
+        // Another key says what the ones that wait are.
+        let sent = if down && !now.waits.is_empty() {
+            settle(now, from, Instant::now(), is_down)
+        } else {
+            Vec::new()
         };
         // What is held is let go of anywhere.
-        let mine = changed && (now.held.contains_key(&from) || !front_is_elevated());
-        mine.then(|| turn(now, from, down, is_down)).flatten()
+        let mine = now.is_mine(from) && (now.has(from) || !front_is_elevated());
+        let own = mine
+            .then(|| press(now, from, down, Instant::now(), is_down))
+            .flatten();
+        let stops = own.is_some();
+        ([sent, own.unwrap_or_default()].concat(), stops)
     });
-    if let Some(sent) = &sent {
-        give(sent);
-    }
-    sent.is_some()
+    give(&sent);
+    follow_time();
+    stops
+}
+
+/// A key has been down long enough to be held.
+fn time_is_over() {
+    let sent = NOW.with_borrow_mut(|now| {
+        if now.waits.is_empty() || !front_is_elevated() {
+            return held_enough(now, Instant::now(), is_down);
+        }
+        now.waits.clear();
+        Vec::new()
+    });
+    give(&sent);
+    follow_time();
+}
+
+/// The timer rings when the first of the keys that wait is held, and rests
+/// without any.
+fn follow_time() {
+    NOW.with_borrow_mut(|now| {
+        let hold = now.hold();
+        let next = (now.waits.values().min()).map(|since| hold.saturating_sub(since.elapsed()));
+        // SAFETY: a timer of this thread, without a window or a procedure.
+        unsafe {
+            match next {
+                Some(left) => {
+                    let left = left.as_millis() as u32 + 1;
+                    now.timer = SetTimer(None, now.timer, left, None);
+                }
+                None if now.timer != 0 => {
+                    let _ = KillTimer(None, now.timer);
+                    now.timer = 0;
+                }
+                None => {}
+            }
+        }
+    });
 }
 
 /// The icon by the clock can run as administrator, and this file is the
@@ -313,17 +370,197 @@ fn is_down(key: Key) -> bool {
     }
 }
 
+impl Now {
+    /// It does something else, at one moment or another.
+    fn is_mine(&self, from: From) -> bool {
+        match from {
+            From::Key(key) => {
+                (When::ALL.iter()).any(|when| self.all.at(*when).contains_key(&key))
+                    || self.all.opposite(key).is_some()
+            }
+            From::Button(button) => self.all.buttons.contains_key(&button),
+        }
+    }
+
+    /// It is down, and this knows it.
+    fn has(&self, from: From) -> bool {
+        self.held.contains_key(&from)
+            || matches!(from, From::Key(key)
+                if self.waits.contains_key(&key) || self.fingers.contains(&key))
+    }
+
+    /// What it does when it goes down: its own work, for one that is changed
+    /// only at another moment.
+    fn does(&self, from: From) -> Option<Does> {
+        match from {
+            From::Key(key) => (self.all.keys.get(&key).copied())
+                .or_else(|| self.is_mine(from).then(|| Does::Keys(Keys::alone(key)))),
+            From::Button(button) => self.all.buttons.get(&button).copied(),
+        }
+    }
+
+    fn hold(&self) -> Duration {
+        Duration::from_millis(self.all.hold_ms.into())
+    }
+}
+
 /// What to send in place of a key or a button; `None` lets it go by.
+fn press(
+    now: &mut Now,
+    from: From,
+    down: bool,
+    time: Instant,
+    is_down: impl Fn(Key) -> bool,
+) -> Option<Vec<Sent>> {
+    let From::Key(key) = from else {
+        return turn(now, from, down, is_down);
+    };
+    if let Some(pair) = now.all.opposite(key) {
+        let [first, second] = pair.keys;
+        let other = if key == first { second } else { first };
+        return opposite(now, key, other, key == first, pair.wins, down, is_down);
+    }
+    if now.all.held.contains_key(&key) && !now.held.contains_key(&from) {
+        if down {
+            now.waits.entry(key).or_insert(time);
+            return Some(Vec::new());
+        }
+        // It was down before this began, or it was only a tap.
+        now.waits.remove(&key)?;
+        let mut sent = turn(now, from, true, is_down).unwrap_or_default();
+        sent.extend(up(now, key).unwrap_or_default());
+        return Some(sent);
+    }
+    if down {
+        turn(now, from, true, is_down)
+    } else {
+        up(now, key)
+    }
+}
+
+/// A key goes up: what it pressed goes up, then comes what it does now.
+fn up(now: &mut Now, key: Key) -> Option<Vec<Sent>> {
+    let mut sent = let_go(&now.held.remove(&From::Key(key))?);
+    if let Some(does) = now.all.released.get(&key) {
+        let tap = pressed_by(*does, |_| false);
+        let after = let_go(&tap);
+        sent.extend(tap.into_iter().chain(after));
+    }
+    Some(sent)
+}
+
+/// One of two keys that are never down together.
+fn opposite(
+    now: &mut Now,
+    key: Key,
+    other: Key,
+    is_first: bool,
+    wins: Wins,
+    down: bool,
+    is_down: impl Fn(Key) -> bool,
+) -> Option<Vec<Sent>> {
+    let (from, rival) = (From::Key(key), From::Key(other));
+    if !down {
+        if !now.fingers.remove(&key) {
+            return None;
+        }
+        let mut sent = up(now, key).unwrap_or_default();
+        // The other finger is still there: its key comes back.
+        if now.fingers.contains(&other) && !now.held.contains_key(&rival) {
+            sent.extend(turn(now, rival, true, is_down).unwrap_or_default());
+        }
+        return Some(sent);
+    }
+    if !now.fingers.insert(key) {
+        // It repeats, if it counts.
+        let counts = now.held.contains_key(&from);
+        return Some(if counts {
+            turn(now, from, true, is_down).unwrap_or_default()
+        } else {
+            Vec::new()
+        });
+    }
+    let (goes, stays) = if !now.fingers.contains(&other) {
+        (true, true)
+    } else {
+        match wins {
+            Wins::First => (is_first, !is_first),
+            Wins::Second => (!is_first, is_first),
+            Wins::Neither => (false, false),
+            _ => (true, false),
+        }
+    };
+    let mut sent = Vec::new();
+    if !stays {
+        sent.extend(let_go(&now.held.remove(&rival).unwrap_or_default()));
+    }
+    if goes {
+        sent.extend(turn(now, from, true, is_down).unwrap_or_default());
+    }
+    Some(sent)
+}
+
+/// Another key goes down while some still wait. One that would hold Ctrl or
+/// the like is held from now, and changes the new key; any other was a quick
+/// tap, before it.
+fn settle(now: &mut Now, new: From, time: Instant, is_down: impl Fn(Key) -> bool) -> Vec<Sent> {
+    let mut sent = held_enough(now, time, &is_down);
+    let others: Vec<Key> = (now.waits.keys().copied())
+        .filter(|key| From::Key(*key) != new)
+        .collect();
+    for key in others {
+        now.waits.remove(&key);
+        let holds = matches!(now.all.held.get(&key), Some(Does::Keys(keys)) if keys.holds());
+        if holds {
+            sent.extend(hold(now, key, &is_down));
+        } else {
+            sent.extend(turn(now, From::Key(key), true, &is_down).unwrap_or_default());
+        }
+    }
+    sent
+}
+
+/// The keys that waited long enough do what they do when they are held.
+fn held_enough(now: &mut Now, time: Instant, is_down: impl Fn(Key) -> bool) -> Vec<Sent> {
+    let long = now.hold();
+    let ready: Vec<Key> = (now.waits.iter())
+        .filter(|(_, since)| time.saturating_duration_since(**since) >= long)
+        .map(|(key, _)| *key)
+        .collect();
+    let sent = ready.into_iter().map(|key| {
+        now.waits.remove(&key);
+        hold(now, key, &is_down)
+    });
+    sent.flatten().collect()
+}
+
+fn hold(now: &mut Now, key: Key, is_down: impl Fn(Key) -> bool) -> Vec<Sent> {
+    let does = now.all.held.get(&key).copied();
+    let sent = does.map_or_else(Vec::new, |does| pressed_by(does, is_down));
+    now.held.insert(From::Key(key), sent.clone());
+    sent
+}
+
+/// The keys that go down for this; the ones already down are the user's, who
+/// lets go of them.
+fn pressed_by(does: Does, is_down: impl Fn(Key) -> bool) -> Vec<Sent> {
+    match does {
+        Does::Nothing => Vec::new(),
+        Does::Click(button) => vec![Sent::Button(button, true)],
+        Does::Keys(keys) => (keys.held().filter(|key| !is_down(*key)))
+            .chain([keys.key])
+            .map(|key| Sent::Key(key, true))
+            .collect(),
+    }
+}
+
+/// The same for one that does a single thing, or has only its own work.
 fn turn(now: &mut Now, from: From, down: bool, is_down: impl Fn(Key) -> bool) -> Option<Vec<Sent>> {
     if !down {
         // One that was down before this began goes by.
         return now.held.remove(&from).map(|sent| let_go(&sent));
     }
-    let does = match from {
-        From::Key(key) => now.all.keys.get(&key),
-        From::Button(button) => now.all.buttons.get(&button),
-    };
-    let does = *does?;
+    let does = now.does(from)?;
     if let Some(sent) = now.held.get(&from) {
         // It repeats: only the last key does, not the ones held with it.
         let last = sent.last().copied();
@@ -331,15 +568,7 @@ fn turn(now: &mut Now, from: From, down: bool, is_down: impl Fn(Key) -> bool) ->
             last.filter(|sent| matches!(sent, Sent::Key(..))),
         ));
     }
-    let sent: Vec<Sent> = match does {
-        Does::Nothing => Vec::new(),
-        Does::Click(button) => vec![Sent::Button(button, true)],
-        // The ones already down are the user's, who lets go of them.
-        Does::Keys(keys) => (keys.held().filter(|key| !is_down(*key)))
-            .chain([keys.key])
-            .map(|key| Sent::Key(key, true))
-            .collect(),
-    };
+    let sent = pressed_by(does, is_down);
     now.held.insert(from, sent.clone());
     Some(sent)
 }
@@ -379,7 +608,7 @@ fn give(sent: &[Sent]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use afla_core::remap::Keys;
+    use afla_core::magnetic::Pair;
 
     fn now(change: impl FnOnce(&mut Remaps)) -> Now {
         let mut now = Now::default();
@@ -389,7 +618,8 @@ mod tests {
 
     #[test]
     fn a_key_goes_down_and_up_as_another() {
-        let mut now = now(|all| all.set_key(0x3a, Some(Does::Keys(Keys::alone(0x1d)))));
+        let mut now =
+            now(|all| all.set_key(When::Pressed, 0x3a, Some(Does::Keys(Keys::alone(0x1d)))));
         let caps = From::Key(0x3a);
         let up = |_| false;
         // Let go of a key pressed before: it is Windows' business.
@@ -433,8 +663,8 @@ mod tests {
     #[test]
     fn a_key_turned_off_and_one_that_clicks() {
         let mut now = now(|all| {
-            all.set_key(0x15b, Some(Does::Nothing));
-            all.set_key(0x46, Some(Does::Click(Button::Middle)));
+            all.set_key(When::Pressed, 0x15b, Some(Does::Nothing));
+            all.set_key(When::Pressed, 0x46, Some(Does::Click(Button::Middle)));
         });
         let up = |_| false;
         for down in [true, true, false] {
@@ -446,6 +676,114 @@ mod tests {
         // A button held down doesn't press itself again.
         assert_eq!(turn(&mut now, lock, true, up), Some(vec![]));
         assert_eq!(turn(&mut now, lock, false, up), click(false));
+    }
+
+    /// What goes out when these keys go down or up, so many thousandths of a
+    /// second after the first one: "+1e -1e".
+    fn story(now: &mut Now, events: &[(u64, Key, bool)]) -> String {
+        let start = Instant::now();
+        let mut all = Vec::new();
+        for (ms, key, down) in events {
+            let time = start + Duration::from_millis(*ms);
+            all.extend(held_enough(now, time, |_| false));
+            let from = From::Key(*key);
+            if *down {
+                all.extend(settle(now, from, time, |_| false));
+            }
+            match press(now, from, *down, time, |_| false) {
+                Some(sent) => all.extend(sent),
+                // It goes by as it is.
+                None => all.push(Sent::Key(*key, *down)),
+            }
+        }
+        let one = |sent: &Sent| match sent {
+            Sent::Key(key, down) => format!("{}{key:x}", if *down { '+' } else { '-' }),
+            Sent::Button(button, down) => format!("{button:?} {down}"),
+        };
+        all.iter().map(one).collect::<Vec<_>>().join(" ")
+    }
+
+    const CAPS: Key = 0x3a;
+
+    #[test]
+    fn a_tap_is_one_thing_and_a_held_key_another() {
+        let mut now = now(|all| {
+            all.set_key(When::Pressed, CAPS, Some(Does::Keys(Keys::alone(0x01))));
+            all.set_key(When::Held, CAPS, Some(Does::Keys(Keys::alone(0x1d))));
+        });
+        // A tap, with what Windows repeats left out.
+        let tap = [(0, CAPS, true), (50, CAPS, true), (90, CAPS, false)];
+        assert_eq!(story(&mut now, &tap), "+1 -1");
+        // Held, then with C: the time decides.
+        let held = [
+            (0, CAPS, true),
+            (300, 0x2e, true),
+            (350, 0x2e, false),
+            (400, CAPS, false),
+        ];
+        assert_eq!(story(&mut now, &held), "+1d +2e -2e -1d");
+        // C right after: Ctrl holds from now, without waiting.
+        let quick = [
+            (0, CAPS, true),
+            (60, 0x2e, true),
+            (90, 0x2e, false),
+            (120, CAPS, false),
+        ];
+        assert_eq!(story(&mut now, &quick), "+1d +2e -2e -1d");
+        assert!(now.held.is_empty() && now.waits.is_empty());
+    }
+
+    #[test]
+    fn typing_fast_keeps_the_order_of_the_letters() {
+        // A held for long is F1; it is A for who types.
+        let mut now = now(|all| {
+            all.set_key(When::Held, 0x1e, Some(Does::Keys(Keys::alone(0x3b))));
+        });
+        let fast = [
+            (0, 0x1e, true),
+            (40, 0x1f, true),
+            (80, 0x1e, false),
+            (100, 0x1f, false),
+        ];
+        assert_eq!(story(&mut now, &fast), "+1e +1f -1e -1f");
+    }
+
+    #[test]
+    fn a_key_does_something_when_it_goes_up() {
+        let mut now = now(|all| {
+            all.set_key(When::Released, 0x2a, Some(Does::Keys(Keys::alone(0x2e))));
+        });
+        let one = [(0, 0x2a, true), (500, 0x2a, false)];
+        assert_eq!(story(&mut now, &one), "+2a -2a +2e -2e");
+        // One that was down before this began goes by.
+        assert_eq!(story(&mut now, &[(0, 0x2a, false)]), "-2a");
+    }
+
+    #[test]
+    fn opposite_keys_are_never_down_together() {
+        const A: Key = 0x1e;
+        const D: Key = 0x20;
+        let of = |wins| {
+            now(|all| {
+                all.add_opposites(Pair { keys: [A, D], wins });
+            })
+        };
+        // D while A is down, then D up with A still there.
+        let both = [
+            (0, A, true),
+            (100, D, true),
+            (150, D, true),
+            (200, D, false),
+            (300, A, false),
+        ];
+        for (wins, sent) in [
+            (Wins::Last, "+1e -1e +20 +20 -20 +1e -1e"),
+            (Wins::First, "+1e -1e"),
+            (Wins::Second, "+1e -1e +20 +20 -20 +1e -1e"),
+            (Wins::Neither, "+1e -1e +1e -1e"),
+        ] {
+            assert_eq!(story(&mut of(wins), &both), sent, "{wins:?}");
+        }
     }
 
     #[test]

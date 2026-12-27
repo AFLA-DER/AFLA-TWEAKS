@@ -258,7 +258,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
     let one = match state.running {
         // The test of now has the page for itself, unless one is compared.
         Some(_) => drive.map(|(drive, _)| Shown::now(drive, s.disk_test, state.step, at)),
-        None => shown.map(|report| Shown::saved(report)),
+        None => shown.map(Shown::saved),
     };
     if let Some(one) = one {
         let other = state.against.and_then(|when| state.saved.at(when));
@@ -574,7 +574,8 @@ fn results(one: &Shown, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                         .child(s.explain.pick(what)[at]),
                 )
                 .children(pause.map(|slowest| {
-                    let words = text::PAUSE[usize::from(measure.writes())][at].replace("{speed}", &speed(slowest));
+                    let words = text::PAUSE[usize::from(measure.writes())][at]
+                        .replace("{speed}", &speed(slowest));
                     div().text_xs().child(words)
                 })),
         );

@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::board::Size;
 use crate::key_lights::{Report, echoed, report};
 pub use crate::keymap::Place;
@@ -291,7 +293,8 @@ impl Acts {
 }
 
 /// What happens when two keys are down together.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Wins {
     Deeper = 1,
     /// Both, when both are all the way down.
@@ -317,9 +320,10 @@ impl Wins {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Pair {
-    pub keys: [Place; 2],
+/// Two keys, by their places in the keyboard or as Windows knows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Pair<K = Place> {
+    pub keys: [K; 2],
     pub wins: Wins,
 }
 
