@@ -148,8 +148,8 @@ pub const HISTORY: &[Release] = &[
                 0,
                 t("Test dei dischi", "Disk test"),
                 t(
-                    "Misuri lettura e scrittura di un disco, con file grandi e piccoli. Scegli grandezza e ripetizioni; l'app dice prima quanto scrive e cancella il file di prova anche se la fermi. I risultati restano, per confrontarli.",
-                    "You measure how fast a drive reads and writes, with big and small files. You choose size and repetitions; the app says first how much it writes, and deletes the test file even if you stop it. The results stay, so you can compare them.",
+                    "Misuri lettura e scrittura di un disco con le stesse prove di CrystalDiskMark, così i numeri si confrontano. Scegli grandezza e ripetizioni; l'app dice prima quanto scrive e cancella il file di prova anche se la fermi. I risultati restano, per confrontarli.",
+                    "You measure how fast a drive reads and writes with the same tests as CrystalDiskMark, so the numbers can be compared. You choose size and repetitions; the app says first how much it writes, and deletes the test file even if you stop it. The results stay, so you can compare them.",
                 ),
             ),
             new(

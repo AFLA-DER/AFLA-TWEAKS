@@ -73,8 +73,8 @@ pub const RELEASES: &[Release] = &[
                 "Linux page, in Pro: checks whether Windows is ready, installs distributions and removes them.",
             ),
             text(
-                "Test dei dischi: lettura e scrittura con file grandi e piccoli, risultati da confrontare.",
-                "Disk test: reading and writing with big and small files, results to compare.",
+                "Test dei dischi: le stesse prove di CrystalDiskMark, con i risultati salvati per confrontarli.",
+                "Disk test: the same tests as CrystalDiskMark, with the results saved to compare them.",
             ),
             text(
                 "Tastiera e mouse: prove, impostazioni di alcuni mouse, profili per gioco, porte USB e, in Pro, macro.",

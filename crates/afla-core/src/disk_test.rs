@@ -11,8 +11,10 @@ pub const SIZES: [u32; 3] = [256, 1024, 2048];
 pub const REPEATS: [u8; 3] = [1, 3, 5];
 /// What stays free on the drive while the test file is there.
 pub const SPARE: u64 = 1024 * MIB;
-/// The most a random write puts on the drive: enough to measure, little wear.
-pub const RANDOM_WRITE: u64 = 256 * MIB;
+/// The most a measure writes on the drive: enough for a steady number also on
+/// the quickest ones, far less than as much as fits in its time.
+const MOST_WRITE: u64 = 2048 * MIB;
+const MOST_RANDOM_WRITE: u64 = 512 * MIB;
 /// Results kept in all, the newest first.
 const KEPT: usize = 40;
 
@@ -63,7 +65,7 @@ impl DiskTestView {
         let each: u64 = Measure::ALL
             .into_iter()
             .filter(|measure| measure.writes())
-            .map(|measure| measure.most_bytes(self.bytes()))
+            .map(Measure::most_bytes)
             .sum();
         self.bytes() + each * u64::from(self.repeats)
     }
@@ -78,11 +80,16 @@ impl DiskTestView {
     }
 }
 
-/// One of the numbers of the test, in the order they are taken.
+/// One of the numbers of the test: the same four pairs CrystalDiskMark takes,
+/// with the same blocks and requests, so that the numbers can be compared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Measure {
+    /// Big blocks, some asked for at once.
     Read,
     Write,
+    /// Big blocks, one after the other.
+    PlainRead,
+    PlainWrite,
     /// Small blocks, many asked for at once.
     RandomRead,
     RandomWrite,
@@ -92,24 +99,40 @@ pub enum Measure {
 }
 
 impl Measure {
-    pub const ALL: [Measure; 6] = [
+    /// In the order they are shown and kept.
+    pub const ALL: [Measure; 8] = [
         Measure::Read,
         Measure::Write,
+        Measure::PlainRead,
+        Measure::PlainWrite,
         Measure::RandomRead,
         Measure::RandomWrite,
         Measure::SingleRead,
         Measure::SingleWrite,
     ];
 
+    /// In the order they are taken: after many writes an SSD tidies up and also
+    /// reads slowly, so all the reads come first.
+    pub fn in_turn() -> impl Iterator<Item = (usize, Measure)> {
+        let of = |writes| {
+            let all = Self::ALL.into_iter().enumerate();
+            all.filter(move |(_, measure)| measure.writes() == writes)
+        };
+        of(false).chain(of(true))
+    }
+
     pub fn writes(self) -> bool {
         matches!(
             self,
-            Measure::Write | Measure::RandomWrite | Measure::SingleWrite
+            Measure::Write | Measure::PlainWrite | Measure::RandomWrite | Measure::SingleWrite
         )
     }
 
     pub fn random(self) -> bool {
-        !matches!(self, Measure::Read | Measure::Write)
+        matches!(
+            self,
+            Measure::RandomRead | Measure::RandomWrite | Measure::SingleRead | Measure::SingleWrite
+        )
     }
 
     /// Bytes of a block.
@@ -122,36 +145,32 @@ impl Measure {
         match self {
             Measure::Read | Measure::Write => 8,
             Measure::RandomRead | Measure::RandomWrite => 32,
-            Measure::SingleRead | Measure::SingleWrite => 1,
+            _ => 1,
         }
     }
 
     /// Reading does not wear a drive: only the time stops it.
-    pub fn most_bytes(self, file: u64) -> u64 {
-        match self {
-            Measure::Write => file,
-            Measure::RandomWrite | Measure::SingleWrite => file.min(RANDOM_WRITE),
-            _ => u64::MAX,
+    pub fn most_bytes(self) -> u64 {
+        match (self.writes(), self.random()) {
+            (false, _) => u64::MAX,
+            (true, false) => MOST_WRITE,
+            (true, true) => MOST_RANDOM_WRITE,
         }
     }
 }
 
 /// MB/s (millions of bytes) of every `Measure`, in the order of `ALL`.
-pub type Speeds = [f32; 6];
+pub type Speeds = [f32; 8];
 
 /// The blocks a second of a speed, for the random measures.
 pub fn blocks_per_second(speed: f32, measure: Measure) -> f32 {
     speed * 1_000_000. / measure.block() as f32
 }
 
-/// The middle value of every measure over the repetitions: one slow or lucky
-/// round does not change it.
-pub fn median(rounds: &[Speeds]) -> Speeds {
-    std::array::from_fn(|at| {
-        let mut values: Vec<f32> = rounds.iter().map(|round| round[at]).collect();
-        values.sort_by(f32::total_cmp);
-        values.get(values.len() / 2).copied().unwrap_or(0.)
-    })
+/// The best round of a measure, as the other programs count: what else the PC
+/// was doing only makes a round slower.
+pub fn best(rounds: impl IntoIterator<Item = f32>) -> f32 {
+    rounds.into_iter().fold(0., f32::max)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -186,7 +205,15 @@ pub struct Saved {
     /// The test file of a test that is running, or that a power cut left.
     pub pending: Option<PathBuf>,
     /// The newest first.
+    #[serde(deserialize_with = "readable")]
     pub reports: Vec<Report>,
+}
+
+/// Leaves out the results of a test made otherwise, with other measures.
+fn readable<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Report>, D::Error> {
+    let reports = Vec::<serde_json::Value>::deserialize(from)?;
+    let read = reports.into_iter().map(serde_json::from_value);
+    Ok(read.filter_map(Result::ok).collect())
 }
 
 impl Saved {
@@ -222,22 +249,22 @@ mod tests {
             total: 500,
             size_mib,
             repeats: 1,
-            speeds: [read, 0., 0., 0., 0., 0.],
+            speeds: [read, 0., 0., 0., 0., 0., 0., 0.],
         }
     }
 
     #[test]
     fn the_most_written_is_known_before_the_test() {
         let view = DiskTestView::default();
-        // 1 GB once, then 1 GB and twice 256 MB for each of the three rounds.
-        assert_eq!(view.written(), (1024 + 3 * (1024 + 512)) * MIB);
-        assert_eq!(view.steps(), 19);
+        // The file once, then twice 2 GB and twice 512 MB in each round.
+        assert_eq!(view.written(), (1 + 3 * 5) * 1024 * MIB);
+        assert_eq!(view.steps(), 25);
         let small = DiskTestView {
             size_mib: 256,
             repeats: 1,
             ..view
         };
-        assert_eq!(small.written(), 1024 * MIB);
+        assert_eq!(small.written(), (256 + 5 * 1024) * MIB);
     }
 
     #[test]
@@ -265,11 +292,26 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_round_counts() {
-        let round = |value: f32| [value; 6];
-        assert_eq!(median(&[round(900.), round(10.), round(500.)]), [500.; 6]);
-        assert_eq!(median(&[round(7.)]), [7.; 6]);
-        assert_eq!(median(&[]), [0.; 6]);
+    fn the_best_round_counts() {
+        assert_eq!(best([900., 10., 500.]), 900.);
+        assert_eq!(best([]), 0.);
+    }
+
+    #[test]
+    fn all_the_reads_come_before_the_writes() {
+        let turn: Vec<usize> = Measure::in_turn().map(|(at, _)| at).collect();
+        assert_eq!(turn, [0, 2, 4, 6, 1, 3, 5, 7]);
+    }
+
+    #[test]
+    fn results_of_an_older_test_are_left_out() {
+        let mut saved = Saved::default();
+        saved.add(report(1, 'C', 1024, 100.));
+        let mut json = serde_json::to_value(&saved).unwrap();
+        let mut old = json["reports"][0].clone();
+        old["speeds"] = serde_json::json!([1., 2., 3., 4., 5., 6.]);
+        json["reports"].as_array_mut().unwrap().push(old);
+        assert_eq!(serde_json::from_value::<Saved>(json).unwrap(), saved);
     }
 
     #[test]

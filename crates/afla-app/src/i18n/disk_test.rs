@@ -9,12 +9,12 @@ pub const SUBTITLE: [Both; 3] = [
         "See how fast a drive is. Your files are not touched.",
     ],
     [
-        "Misura la velocità di lettura e scrittura di un disco con un solo file temporaneo, cancellato alla fine.",
-        "Measures how fast a drive reads and writes with a single temporary file, deleted at the end.",
+        "Misura quanto è veloce un disco con le stesse prove di CrystalDiskMark e un solo file temporaneo, cancellato alla fine.",
+        "Measures how fast a drive is with the same tests as CrystalDiskMark and a single temporary file, deleted at the end.",
     ],
     [
-        "Letture e scritture senza la cache di Windows (NO_BUFFERING, WRITE_THROUGH) su un solo file temporaneo, cancellato alla chiusura.",
-        "Reads and writes without Windows' cache (NO_BUFFERING, WRITE_THROUGH) on a single temporary file, deleted on close.",
+        "Le prove predefinite di CrystalDiskMark, senza la cache di Windows (NO_BUFFERING), su un solo file temporaneo cancellato alla chiusura. Conta il giro migliore.",
+        "CrystalDiskMark's default tests, without Windows' cache (NO_BUFFERING), on a single temporary file deleted on close. The best round counts.",
     ],
 ];
 pub const DRIVE: Both = ["Disco", "Drive"];
@@ -50,7 +50,7 @@ pub const BUSY: Both = [
 ];
 
 /// In the order of `Measure::ALL`: name, then what it means.
-pub const MEASURES: [(Both, [Both; 3]); 6] = [
+pub const MEASURES: [(Both, [Both; 3]); 8] = [
     (
         ["Lettura", "Read"],
         [
@@ -63,8 +63,8 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "Big files read in order: videos, copies, loading games.",
             ],
             [
-                "Sequenziale, blocchi da 1 MB, 8 richieste insieme.",
-                "Sequential, 1 MB blocks, 8 requests at once.",
+                "SEQ1M Q8T1: sequenziale, blocchi da 1 MB, 8 richieste insieme.",
+                "SEQ1M Q8T1: sequential, 1 MB blocks, 8 requests at once.",
             ],
         ],
     ),
@@ -77,8 +77,45 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "Big files written in order: copies, downloads, recordings.",
             ],
             [
-                "Sequenziale, blocchi da 1 MB, 8 richieste insieme.",
-                "Sequential, 1 MB blocks, 8 requests at once.",
+                "SEQ1M Q8T1: sequenziale, blocchi da 1 MB, 8 richieste insieme.",
+                "SEQ1M Q8T1: sequential, 1 MB blocks, 8 requests at once.",
+            ],
+        ],
+    ),
+    (
+        ["Lettura, un blocco alla volta", "Read, one block at a time"],
+        [
+            [
+                "Un programma comune che apre un file grande.",
+                "An ordinary program opening a big file.",
+            ],
+            [
+                "Un file grande letto un pezzo dopo l'altro, come fanno molti programmi.",
+                "A big file read piece after piece, as many programs do.",
+            ],
+            [
+                "SEQ1M Q1T1: sequenziale, blocchi da 1 MB, una richiesta alla volta.",
+                "SEQ1M Q1T1: sequential, 1 MB blocks, one request at a time.",
+            ],
+        ],
+    ),
+    (
+        [
+            "Scrittura, un blocco alla volta",
+            "Write, one block at a time",
+        ],
+        [
+            [
+                "Un programma comune che salva un file grande.",
+                "An ordinary program saving a big file.",
+            ],
+            [
+                "Un file grande scritto un pezzo dopo l'altro, come fanno molti programmi.",
+                "A big file written piece after piece, as many programs do.",
+            ],
+            [
+                "SEQ1M Q1T1: sequenziale, blocchi da 1 MB, una richiesta alla volta.",
+                "SEQ1M Q1T1: sequential, 1 MB blocks, one request at a time.",
             ],
         ],
     ),
@@ -94,8 +131,8 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "Many small reads at once, as when Windows is very busy.",
             ],
             [
-                "Casuale, blocchi da 4 KB, 32 richieste insieme.",
-                "Random, 4 KB blocks, 32 requests at once.",
+                "RND4K Q32T1: casuale, blocchi da 4 KB, 32 richieste insieme.",
+                "RND4K Q32T1: random, 4 KB blocks, 32 requests at once.",
             ],
         ],
     ),
@@ -111,8 +148,8 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "Many small writes at once, as during an installation.",
             ],
             [
-                "Casuale, blocchi da 4 KB, 32 richieste insieme.",
-                "Random, 4 KB blocks, 32 requests at once.",
+                "RND4K Q32T1: casuale, blocchi da 4 KB, 32 richieste insieme.",
+                "RND4K Q32T1: random, 4 KB blocks, 32 requests at once.",
             ],
         ],
     ),
@@ -131,8 +168,8 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "One small read at a time: it matters when Windows and programs start.",
             ],
             [
-                "Casuale, blocchi da 4 KB, una richiesta alla volta.",
-                "Random, 4 KB blocks, one request at a time.",
+                "RND4K Q1T1: casuale, blocchi da 4 KB, una richiesta alla volta.",
+                "RND4K Q1T1: random, 4 KB blocks, one request at a time.",
             ],
         ],
     ),
@@ -151,8 +188,8 @@ pub const MEASURES: [(Both, [Both; 3]); 6] = [
                 "One small write at a time: documents, settings, databases.",
             ],
             [
-                "Casuale, blocchi da 4 KB, una richiesta alla volta.",
-                "Random, 4 KB blocks, one request at a time.",
+                "RND4K Q1T1: casuale, blocchi da 4 KB, una richiesta alla volta.",
+                "RND4K Q1T1: random, 4 KB blocks, one request at a time.",
             ],
         ],
     ),

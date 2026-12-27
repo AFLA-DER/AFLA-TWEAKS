@@ -1,18 +1,21 @@
-//! The speed of a drive, measured on one temporary file. Windows' cache is
-//! left out (`FILE_FLAG_NO_BUFFERING`), so the drive answers and not the
-//! memory. The file goes away when its handle closes, however that happens.
+//! The speed of a drive, measured on one temporary file the way
+//! CrystalDiskMark does (its DiskSpd with `-S -W0`): Windows' cache is left out
+//! (`FILE_FLAG_NO_BUFFERING`), so the drive answers and not the memory, while
+//! the drive's own cache works as always: with `FILE_FLAG_WRITE_THROUGH` the
+//! writes gave numbers of their own, that no other program shows. The file goes
+//! away when its handle closes, however that happens.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use afla_core::disk_test::{DiskTestView, MIB, Measure, Speeds, median};
+use afla_core::disk_test::{DiskTestView, MIB, Measure, Speeds, best};
 use windows::Win32::Foundation::{ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateFileW, DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_NO_BUFFERING,
-    FILE_FLAG_OVERLAPPED, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_NONE, ReadFile, WriteFile,
+    FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, ReadFile, WriteFile,
 };
 use windows::Win32::System::IO::{
     CancelIoEx, CreateIoCompletionPort, GetQueuedCompletionStatus, OVERLAPPED,
@@ -20,12 +23,16 @@ use windows::Win32::System::IO::{
 use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
 };
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
 use windows::core::{Error, HSTRING, Owned};
 
 /// Only a file with this name is ever deleted by `sweep`.
 const NAME: &str = "afla-tweaks-disk-test.tmp";
 /// The longest a measure lasts.
-const TIME: Duration = Duration::from_secs(4);
+const TIME: Duration = Duration::from_secs(3);
+/// What an SSD gets to put in order what it was just given, before the next
+/// measure: without it, that one pays for the writes of this one.
+const REST: Duration = Duration::from_secs(3);
 /// How often a drive that doesn't answer lets the user stop.
 const WAIT_MS: u32 = 200;
 
@@ -59,7 +66,7 @@ pub fn sweep(path: &Path) -> bool {
 /// Where the test is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {
-    /// 0 while the file is written, then one for every measure of every round.
+    /// 0 while the file is written, then one for every round of every measure.
     pub at: usize,
     /// None: the file is being written.
     pub measure: Option<Measure>,
@@ -67,7 +74,8 @@ pub struct Step {
     pub filled: u8,
 }
 
-/// Runs the whole test on `path`. `None`: stopped by the user.
+/// Runs the whole test on `path`, on a thread of its own: it stays tied to the
+/// first core. `None`: stopped by the user.
 pub fn run(
     path: &Path,
     view: DiskTestView,
@@ -83,6 +91,7 @@ fn test(
     stop: &AtomicBool,
     step: impl Fn(Step),
 ) -> windows::core::Result<Option<Speeds>> {
+    stay_on_one_core();
     // Declared first, so that the memory outlives the file.
     let mut memory = Memory::new(Measure::Read.depth() * MIB as usize)?;
     memory.randomize()?;
@@ -109,32 +118,57 @@ fn test(
     if file.measure(&memory, &fill, stop, filling)?.is_none() {
         return Ok(None);
     }
-    let mut rounds = Vec::new();
-    for round in 0..usize::from(view.repeats) {
-        let mut speeds = Speeds::default();
-        for (at, measure) in Measure::ALL.into_iter().enumerate() {
+    let mut speeds = Speeds::default();
+    let rounds = usize::from(view.repeats);
+    for (turn, (at, measure)) in Measure::in_turn().enumerate() {
+        let tell = |round| {
             step(Step {
-                at: 1 + round * Measure::ALL.len() + at,
+                at: 1 + turn * rounds + round,
                 measure: Some(measure),
                 filled: 100,
             });
-            let job = Job {
-                write: measure.writes(),
-                random: measure.random(),
-                block: measure.block(),
-                depth: measure.depth(),
-                size,
-                most: measure.most_bytes(size),
-                time: Some(TIME),
-            };
+        };
+        tell(0);
+        if !rest(stop) {
+            return Ok(None);
+        }
+        let job = Job {
+            write: measure.writes(),
+            random: measure.random(),
+            block: measure.block(),
+            depth: measure.depth(),
+            size,
+            most: measure.most_bytes(),
+            time: Some(TIME),
+        };
+        let mut found = Vec::new();
+        for round in 0..rounds {
+            tell(round);
             match file.measure(&memory, &job, stop, |_| {})? {
-                Some(speed) => speeds[at] = speed,
+                Some(speed) => found.push(speed),
                 None => return Ok(None),
             }
         }
-        rounds.push(speeds);
+        speeds[at] = best(found);
     }
-    Ok(Some(median(&rounds)))
+    Ok(Some(speeds))
+}
+
+/// As DiskSpd does: a thread that wakes up on a core of its own every time
+/// waits some 17 µs more for each small block, a fifth of the whole. Without it
+/// the numbers are only a little lower, so a refusal is no reason to stop.
+fn stay_on_one_core() {
+    // SAFETY: both only concern the calling thread.
+    unsafe { SetThreadAffinityMask(GetCurrentThread(), 1) };
+}
+
+/// Waits `REST`; false when the user stops the test meanwhile.
+fn rest(stop: &AtomicBool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < REST && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(u64::from(WAIT_MS)));
+    }
+    !stop.load(Ordering::Relaxed)
 }
 
 /// Memory aligned to a page, as a file without a cache wants it.
@@ -204,10 +238,7 @@ impl TestFile {
                 FILE_SHARE_NONE,
                 None,
                 CREATE_NEW,
-                FILE_FLAG_NO_BUFFERING
-                    | FILE_FLAG_WRITE_THROUGH
-                    | FILE_FLAG_OVERLAPPED
-                    | FILE_FLAG_DELETE_ON_CLOSE,
+                FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED | FILE_FLAG_DELETE_ON_CLOSE,
                 None,
             )?);
             let port = Owned::new(CreateIoCompletionPort(*file, None, 0, 1)?);
@@ -373,7 +404,7 @@ mod tests {
         }
     }
 
-    /// Writes 1 GB at most on the drive of the temporary folder.
+    /// Writes about 5 GB at most on the drive of the temporary folder.
     #[test]
     #[ignore = "writes on the real drive"]
     fn measures_and_leaves_nothing() {
