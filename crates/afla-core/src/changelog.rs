@@ -88,6 +88,10 @@ pub const RELEASES: &[Release] = &[
                 "Filtri e ricerca in Diagnostica › Affidabilità.",
                 "Filters and search in Diagnostics › Reliability.",
             ),
+            text(
+                "Node.js, il JDK di Java e gli altri programmi installati per tutti gli utenti ora si disinstallano.",
+                "Node.js, Java's JDK and the other programs installed for every user can now be uninstalled.",
+            ),
         ],
     },
     Release {

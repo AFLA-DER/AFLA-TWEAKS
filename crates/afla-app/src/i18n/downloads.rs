@@ -44,6 +44,13 @@ pub const SPEED_PRO: Both = [
     "Il limite di velocità cambia un'impostazione di Windows e chiede l'amministratore: è in modalità Pro.",
     "The speed limit changes a Windows setting and needs an administrator: it is in Pro mode.",
 ];
+/// Done from another window of the app.
+pub const UNINSTALLED: Both = ["Programma disinstallato", "Program uninstalled"];
+/// Why a program did not go: Windows asked, the user said no.
+pub const NOT_ALLOWED: Both = [
+    "senza il permesso di amministratore non si può disinstallare",
+    "it can't be uninstalled without the administrator's permission",
+];
 pub const CANCELLED: Both = ["{name}: download annullato", "{name}: download cancelled"];
 pub const OPEN_PAGE: Both = ["Apri Download", "Open Downloads"];
 pub const OPEN: Both = ["Apri", "Open"];

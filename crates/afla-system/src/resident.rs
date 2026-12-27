@@ -550,6 +550,22 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             working_on(None);
             (body, false)
         }
+        // Only the code of a program Windows Installer has for all the users.
+        Some("program_uninstall") => {
+            let code = request.get("code").and_then(|code| code.as_str());
+            working_on(Some("program"));
+            let result = crate::msi::Product::installed(code.unwrap_or_default())
+                .ok_or_else(|| "unknown program".to_string())
+                .and_then(|product| product.remove());
+            working_on(None);
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         Some("hello") => (
             serde_json::json!({
                 "ok": true,
@@ -641,6 +657,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "driver_settings_undo" => "settings".into(),
         "card_turn_on" => "graphics card".into(),
         "driver_package_remove" => "driver file".into(),
+        "program_uninstall" => "program".into(),
         "core_temps_prepare" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {

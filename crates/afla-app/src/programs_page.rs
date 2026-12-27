@@ -24,6 +24,7 @@ use afla_core::winget::{
 };
 use afla_system::advice;
 use afla_system::maker_apps::MakerApp;
+use afla_system::msi::Product;
 use afla_system::profile_inspector;
 use afla_system::winget::WingetError;
 use gpui_kit::assets::IconName;
@@ -39,6 +40,7 @@ use crate::downloads::{self, Download, DownloadState};
 use crate::i18n::Tr;
 use crate::pages::Page;
 use crate::programs_bar::{LaterDraft, ProgramsPopup};
+use crate::resident_link::TweakError;
 use crate::settings_store::{self, data_dir, settings};
 use crate::switch::switch;
 use crate::theme::Palette;
@@ -569,9 +571,18 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             } else {
                 false
             };
+            // With its windows, Windows Installer asks for the administrator.
+            let product = if kind == InstallKind::Uninstall && silent {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                cx.background_executor()
+                    .spawn(async move { crate::leftovers::product_of(&id, &name) })
+                    .await
+            } else {
+                None
+            };
             let stopped = stop.clone();
             let folder = job.folder.clone();
-            let task = cx.background_executor().spawn(async move {
+            let install = async move {
                 let started = Instant::now();
                 // Without it, an update would move it to WinGet's own folder.
                 let folder = if kind == InstallKind::Update && id == profile_inspector::ID {
@@ -585,7 +596,7 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                         live.read(event, started.elapsed().as_secs_f64());
                     }
                 })
-            });
+            };
             // The panel follows what WinGet shows, five times a second.
             let watch_id = job.id.clone();
             let watch = progress.clone();
@@ -600,7 +611,12 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     });
                 }
             });
-            let mut result = task.await;
+            // What Windows Installer says of a program is so: no second look.
+            let listed = listed && product.is_none();
+            let mut result = match product {
+                Some(product) => remove_product(product, cx).await,
+                None => cx.background_executor().spawn(install).await,
+            };
             drop(watcher);
             // The user stopped the download: not an error, nothing installed.
             if stopped.load(std::sync::atomic::Ordering::Relaxed) && result.is_err() {
@@ -719,6 +735,32 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Removes a program Windows Installer put in for all the users: the resident
+/// does it when it is there, otherwise Windows asks for the administrator.
+async fn remove_product(product: Product, cx: &mut AsyncApp) -> Result<(), WingetError> {
+    let job = cx.update(|cx| {
+        crate::resident_link::ready(cx).then(|| crate::resident_link::uninstall(cx, &product))
+    });
+    if let Some(job) = job {
+        match (job.answer.await).unwrap_or(Err(TweakError::NoResident)) {
+            Ok(_) => return Ok(()),
+            Err(TweakError::Failed(error)) => return Err(WingetError::Failed(error)),
+            // Without the administrator, or busy for long.
+            Err(_) => {}
+        }
+    }
+    let asked = (cx.background_executor())
+        .spawn(async move { product.remove_asking() })
+        .await;
+    match asked.map_err(WingetError::Failed)? {
+        true => Ok(()),
+        false => {
+            let said = cx.update(|cx| crate::i18n::downloads::NOT_ALLOWED[crate::i18n::at(cx)]);
+            Err(WingetError::Failed(said.into()))
+        }
+    }
 }
 
 /// One program done: its line in the panel and in the log (Install tag).

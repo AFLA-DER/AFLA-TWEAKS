@@ -180,6 +180,13 @@ pub fn windows_entry<'a>(
         .or_else(|| entry_for(name, installed))
 }
 
+/// The code of the program `id` (WinGet's id) called `name`, when Windows
+/// Installer put it in for all the users.
+pub fn product_of(id: &str, name: &str) -> Option<afla_system::msi::Product> {
+    let installed = afla_system::installed::every_entry();
+    afla_system::msi::Product::of(&windows_entry(id, name, &installed)?.arp_id)
+}
+
 /// Whether Windows still lists the program `id` (WinGet's id) called
 /// `name`: its own entry for "ARP\…" ids, its package for "MSIX\…", an
 /// entry of the same name for WinGet's ids.

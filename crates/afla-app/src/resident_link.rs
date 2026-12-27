@@ -406,6 +406,12 @@ pub fn undo_driver_settings(cx: &App) -> Long {
     send_long(cx, "driver_settings_undo", serde_json::json!({}))
 }
 
+/// Removes a program Windows Installer put in for all the users.
+pub fn uninstall(cx: &App, product: &afla_system::msi::Product) -> Long {
+    let fields = serde_json::json!({ "code": product.code() });
+    send_long(cx, "program_uninstall", fields)
+}
+
 /// Turns on again a graphics card that is off (`Device::id`).
 pub fn turn_card_on(cx: &App, card: &str) -> Long {
     send_long(cx, "card_turn_on", serde_json::json!({ "card": card }))
@@ -785,6 +791,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         "drivers_install" | "maker_install" | "driver_clean_restart" | "driver_settings_undo" => {
             crate::i18n::tools::tools(cx).drivers.elsewhere.to_string()
         }
+        "program_uninstall" => crate::i18n::downloads::UNINSTALLED[language as usize].to_string(),
         "card_turn_on" => crate::i18n::graphics::TURN_ON[language as usize].to_string(),
         "driver_package_remove" => {
             crate::i18n::graphics::KEPT_ELSEWHERE[language as usize].to_string()

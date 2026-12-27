@@ -143,9 +143,14 @@ pub fn only_copy() -> bool {
 /// and waits for it; an exit code other than 0, or a refusal, is an error.
 pub(crate) use imp::run_elevated;
 
+/// The same, for who tells the exit codes apart; `None`: the user said no.
+pub(crate) use imp::elevated;
+
 #[cfg(windows)]
 mod imp {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError,
+    };
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW,
     };
@@ -156,7 +161,7 @@ mod imp {
         SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    use windows::core::{HSTRING, PCWSTR};
+    use windows::core::{Error, HSTRING, PCWSTR};
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -188,6 +193,19 @@ mod imp {
     }
 
     pub fn run_elevated(program: &str, parameters: &str) -> Result<(), String> {
+        match elevated(program, parameters)? {
+            Some(0) => Ok(()),
+            Some(code) => {
+                let name = std::path::Path::new(program)
+                    .file_stem()
+                    .unwrap_or_default();
+                Err(format!("{}: 0x{code:08X}", name.to_string_lossy()))
+            }
+            None => Err(Error::from(ERROR_CANCELLED).message()),
+        }
+    }
+
+    pub fn elevated(program: &str, parameters: &str) -> Result<Option<u32>, String> {
         let (verb, file, params) = (
             HSTRING::from("runas"),
             HSTRING::from(program),
@@ -204,22 +222,18 @@ mod imp {
         };
         // SAFETY: the strings outlive the call; the process handle is waited on, then closed.
         unsafe {
-            ShellExecuteExW(&mut info).map_err(|error| error.message())?;
+            if let Err(error) = ShellExecuteExW(&mut info) {
+                let no = error.code() == ERROR_CANCELLED.to_hresult();
+                return if no { Ok(None) } else { Err(error.message()) };
+            }
             if info.hProcess.is_invalid() {
-                return Ok(());
+                return Ok(Some(0));
             }
             WaitForSingleObject(info.hProcess, INFINITE);
             let mut code = 1;
             let _ = GetExitCodeProcess(info.hProcess, &mut code);
             let _ = CloseHandle(info.hProcess);
-            if code == 0 {
-                Ok(())
-            } else {
-                let name = std::path::Path::new(program)
-                    .file_stem()
-                    .unwrap_or_default();
-                Err(format!("{}: 0x{code:08X}", name.to_string_lossy()))
-            }
+            Ok(Some(code))
         }
     }
 
@@ -242,6 +256,10 @@ mod imp {
     }
 
     pub fn run_elevated(_program: &str, _parameters: &str) -> Result<(), String> {
+        Err("Windows only".to_string())
+    }
+
+    pub fn elevated(_program: &str, _parameters: &str) -> Result<Option<u32>, String> {
         Err("Windows only".to_string())
     }
 
