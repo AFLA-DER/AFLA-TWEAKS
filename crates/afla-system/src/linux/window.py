@@ -29,6 +29,7 @@ headerbar button { min-width: 46px; min-height: 40px; padding: 0; margin: 0; bor
   -gtk-icon-shadow: none; color: TEXT; }
 headerbar button:hover { background: alpha(TEXT, 0.1); }
 headerbar button.window-close:hover { background: #c42b1c; color: #ffffff; }
+.hint { background: BACK; }
 .hint label { padding: 10px 18px; font-size: 13px; color: TEXT; }
 """
 
@@ -57,7 +58,16 @@ screen.get_style_context().add_class("screen")
 # The screen inside only fits in a window with the display's own colors.
 plain = x11.XVisualIDFromVisual(pointer(x11.XDefaultVisual(host, 0)))
 screen.set_visual(GdkX11.X11Screen.lookup_visual(Gdk.Screen.get_default(), plain))
-window.add(screen)
+# How to leave the full screen, for a moment: the bar with the button is away.
+# Not a window of its own, which would take the keys.
+hint = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=24)
+hint.get_style_context().add_class("hint")
+hint.add(Gtk.Label(label=leave_words, visible=True))
+hint.set_no_show_all(True)
+over = Gtk.Overlay()
+over.add(screen)
+over.add_overlay(hint)
+window.add(over)
 
 try:
     image = Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(logo, 18, 18))
@@ -94,12 +104,21 @@ was_whole = False
 full = False
 
 
+def place():
+    # `get_position` takes away a frame that WSL declares and doesn't draw: the
+    # window would come back higher and more to the left each time.
+    x, y = window.get_position()
+    _, left, top = window.get_window().get_origin()
+    frame = window.get_window().get_root_origin()
+    return (x + left - frame.x, y + top - frame.y) + tuple(window.get_size())
+
+
 def whole(on):
     """As large as the monitor and back. WSL's own way puts it in the wrong place."""
     global before
     classes = window.get_style_context()
     if on:
-        before = before or window.get_position() + window.get_size()
+        before = before or place()
         classes.add_class("whole")
         x, y, wide, high = work_area()
         rect = (x, y, wide, high - bar.get_preferred_height()[1])
@@ -117,28 +136,23 @@ def full_screen():
     full = not full
     if full:
         was_whole = before is not None
-        before = before or window.get_position() + window.get_size()
+        before = before or place()
         window.get_style_context().add_class("whole")
         bar.hide()
         rect = monitor().get_geometry()
         window.move(rect.x, rect.y)
         window.resize(rect.width, rect.height)
         window.set_keep_above(True)
-        hint(rect)
+        hint.show()
+        # Over the screen inside, which is a window of the display's.
+        hint.get_window().ensure_native()
+        hint.get_window().raise_()
+        GLib.timeout_add(3500, hint.hide)
     else:
+        hint.hide()
         window.set_keep_above(False)
         bar.show()
         whole(was_whole)
-
-
-def hint(rect):
-    """How to leave, for a moment: the bar with the button is away."""
-    one = Gtk.Window(type=Gtk.WindowType.POPUP)
-    one.get_style_context().add_class("hint")
-    one.add(Gtk.Label(label=leave_words))
-    one.show_all()
-    one.move(rect.x + (rect.width - one.get_size()[0]) // 2, rect.y + 24)
-    GLib.timeout_add(3500, one.destroy)
 
 
 def symbol(what):
