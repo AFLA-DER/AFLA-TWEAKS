@@ -42,7 +42,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.5.0",
-        date: None,
+        date: Some("2026-12-28"),
         title: text(
             "Consigli nella Home, Linux con la scrivania, tastiera e mouse, misura mentre giochi",
             "Advice in Home, Linux with a desktop, keyboard and mouse, measuring while you play",
@@ -87,6 +87,14 @@ pub const RELEASES: &[Release] = &[
             text(
                 "Modalità daltonico nella pagina Schermo: filtro, intensità e rinforzo dei colori. E il carattere OpenDyslexic.",
                 "Color blind mode in the Display page: filter, intensity and color boost. And the OpenDyslexic font.",
+            ),
+            text(
+                "Energia: i piani AFLA-PERFORMANCE, AFLA-BALANCED e AFLA-ECO, che non spengono lo schermo e non sospendono il PC.",
+                "Power: the plans AFLA-PERFORMANCE, AFLA-BALANCED and AFLA-ECO, which never turn off the screen or put the PC to sleep.",
+            ),
+            text(
+                "Driver: scegli quale versione del driver NVIDIA o AMD installare, anche una più vecchia.",
+                "Drivers: choose which version of the NVIDIA or AMD driver to install, an older one too.",
             ),
             text(
                 "Filtri e ricerca in Diagnostica › Affidabilità.",
