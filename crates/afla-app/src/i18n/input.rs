@@ -320,10 +320,6 @@ pub const WHEEL_SKIPS: Both = ["Scatti all'indietro: {n}", "Steps backwards: {n}
 pub const RATE: Both = ["Frequenza del mouse", "Mouse polling rate"];
 /// "{n}": the highest measured.
 pub const RATE_BEST: Both = ["Massima {n} Hz", "Highest {n} Hz"];
-pub const RATE_TEXT: Both = [
-    "Quante volte al secondo il mouse dice dove si trova. Conta solo mentre lo muovi; il touchpad ha la sua.",
-    "How many times a second the mouse says where it is. It counts only while you move it; a touchpad has its own.",
-];
 
 pub fn setting(which: Setting) -> Both {
     match which {
@@ -656,7 +652,6 @@ pub const NEVER: Both = ["Mai", "Never"];
 
 pub const YOUR_MOUSE: Both = ["Il tuo mouse", "Your mouse"];
 
-pub const PACE: Both = ["Misuratore", "Meter"];
 /// "{n}": the top of the chart.
 pub const PACE_CHART: Both = [
     "Ultimi 6 secondi. La cima del grafico è {n} Hz.",
@@ -669,13 +664,13 @@ pub const PACE_USUAL: Both = ["Tra un segnale e l'altro", "Between two signals"]
 pub const PACE_WORST: Both = ["Attesa più lunga: {n} ms", "Longest wait: {n} ms"];
 pub const PACE_MISSING: Both = ["Segnali persi", "Missing signals"];
 pub const PACE_MISSING_TEXT: Both = [
-    "Conta solo se muovi il mouse veloce: da fermo o piano manda meno segnali.",
-    "It counts only while you move the mouse fast: slow or still, it sends fewer.",
+    "Conta solo se muovi il mouse veloce.",
+    "It counts only while you move the mouse fast.",
 ];
 pub const DELAY: Both = ["Ritardo del segnale", "Signal delay"];
 pub const DELAY_TEXT: Both = [
-    "Quanto aspetta in media un movimento prima di partire verso il PC.",
-    "How long a movement waits on average before it leaves for the PC.",
+    "L'attesa media prima di partire verso il PC.",
+    "The usual wait before it leaves for the PC.",
 ];
 pub const DELAY_WHOLE: Both = [
     "Il ritardo completo, dal clic allo schermo, un programma da solo non lo può misurare: serve uno strumento con un sensore di luce.",
@@ -727,10 +722,6 @@ pub const MOUSE_SETTINGS_TEXT: Both = [
 ];
 pub const RATE_SHORT: Both = ["Frequenza", "Polling rate"];
 pub const DPI_USUAL: Both = ["Più usati", "Most used"];
-pub const UNREADABLE: Both = [
-    "Questo mouse non dice com'è impostato, quindi l'app non lo tocca.",
-    "This mouse doesn't say how it is set, so the app leaves it alone.",
-];
 
 pub const DPI_TITLE: Both = ["DPI", "DPI"];
 pub const DPI_TEXT: Both = [
@@ -773,7 +764,8 @@ pub fn dial(which: Dial) -> Both {
         Dial::AngleSnap => ["Linee dritte", "Angle snapping"],
         Dial::MotionSync => ["Movimento sincronizzato", "Motion sync"],
         Dial::Ripple => ["Riduzione del tremolio", "Ripple control"],
-        Dial::Hyper => ["Sensore al massimo", "Sensor at full speed"],
+        Dial::Performance => ["Modalità prestazioni", "Performance mode"],
+        Dial::Hyper => ["Modalità Hyper", "Hyper mode"],
         Dial::Debounce => ["Attesa dei pulsanti", "Button debounce"],
         Dial::Sleep => ["Riposo", "Sleep"],
     }
@@ -802,9 +794,13 @@ pub fn dial_text(which: Dial) -> Both {
             "Leviga il movimento ad alti DPI, ma aggiunge ritardo. Serve solo se vedi il puntatore tremare.",
             "Smooths the movement at high DPI, but adds delay. You need it only if you see the pointer shake.",
         ],
+        Dial::Performance => [
+            "Il sensore legge sempre alla massima velocità: segue meglio i movimenti rapidi, ma consuma più batteria. Alcuni produttori la chiamano modalità competitiva o Hyper.",
+            "The sensor always reads at full speed: it follows quick movements better, but uses more battery. Some makers call it competitive or Hyper mode.",
+        ],
         Dial::Hyper => [
-            "Tiene il sensore sempre alla massima velocità e consuma più batteria.",
-            "Keeps the sensor always at full speed and uses more battery.",
+            "Un gradino sopra la modalità prestazioni: ancora più letture al secondo, e ancora più batteria.",
+            "A step above performance mode: even more readings a second, and even more battery.",
         ],
         Dial::Debounce => [
             "Quanto aspetta prima di accettare un altro clic. Più basso è più rapido; se la prova trova doppi clic involontari, alzalo.",

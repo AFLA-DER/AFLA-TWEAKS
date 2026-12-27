@@ -283,7 +283,8 @@ pub fn icon(dial: Dial) -> IconName {
         Dial::AngleSnap => IconName::Move,
         Dial::MotionSync => IconName::RefreshCw,
         Dial::Ripple => IconName::Activity,
-        Dial::Hyper => IconName::Rocket,
+        Dial::Performance => IconName::Rocket,
+        Dial::Hyper => IconName::Zap,
         Dial::Debounce => IconName::Timer,
         Dial::Sleep => IconName::Moon,
     }
@@ -408,14 +409,6 @@ pub fn settings(
         }
         let cell = match state.dials.get(&dial) {
             Some(now) => dial_cell(dial, *now, &state.rates, ui, at, window, cx),
-            None if dial == Dial::Hyper && state.most_stages > 1 => tuner(
-                icon(dial),
-                text::dial(dial)[at],
-                text::UNREADABLE[at],
-                Control::Beside(badge("–", Tone::Neutral, &p).into_any_element()),
-                None,
-                &p,
-            ),
             None => continue,
         };
         grid = grid.child(cell);
@@ -805,6 +798,7 @@ pub fn made_up(state: &mut InputState, asleep: bool, locked: bool) {
                     (Dial::AngleSnap, 1),
                     (Dial::MotionSync, 1),
                     (Dial::Ripple, 0),
+                    (Dial::Performance, 1),
                     (Dial::Debounce, 0),
                     (Dial::Sleep, 60),
                 ]

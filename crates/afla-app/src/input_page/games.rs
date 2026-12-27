@@ -4,17 +4,18 @@
 use super::picker::{self, For, Found};
 use super::reel::{self, Back, Look, Target};
 use super::*;
-use afla_core::mouse::{DPI, Dial, dpi_steps, rates};
+use afla_core::mouse::{DPI, Dial, State, dpi_steps, rates};
 use afla_core::mouse_profiles::{MOST_PROFILES, Profile, Profiles};
 
-/// What a profile can change besides the DPI.
-const DIALS: [Dial; 5] = [
-    Dial::Rate,
-    Dial::LiftOff,
-    Dial::MotionSync,
-    Dial::AngleSnap,
-    Dial::Debounce,
-];
+/// What a profile can change besides the DPI: all the mouse has, and what the
+/// profile already changes, for a mouse that isn't there now.
+fn dials(mouse: Option<&State>, one: &Profile) -> Vec<Dial> {
+    let has = |dial: &Dial| mouse.is_none_or(|mouse| mouse.dials.contains_key(dial));
+    (Dial::ALL.into_iter())
+        .filter(|dial| *dial != Dial::Stage)
+        .filter(|dial| has(dial) || one.dials.contains_key(dial))
+        .collect()
+}
 
 #[derive(Default)]
 pub struct Games {
@@ -124,16 +125,18 @@ pub fn render(
     let picker = picker::render(app, For::Profile, ui, at, window, cx);
     let no_mouse = !app.input.device.is_reading() && app.input.device.heard.is_none();
     let head = card(&p)
-        .child(headline(
-            IconName::Gamepad2,
-            text::GAMES[at],
-            text::GAMES_TEXT[at],
-            &p,
-        ))
+        .child(
+            headline(
+                IconName::Gamepad2,
+                text::GAMES[at],
+                text::GAMES_TEXT[at],
+                &p,
+            )
+            .children(pick),
+        )
         .when(no_mouse, |card| {
             card.child(attention(text::GAMES_NO_MOUSE[at], &p))
         })
-        .child(h_flex().children(pick))
         .children(picker);
     let none = list.is_empty();
     let rows: Vec<Div> = (list.into_iter().enumerate())
@@ -217,7 +220,8 @@ fn profile(
     }
     let mouse = (app.input.device.heard.as_ref()).and_then(|heard| heard.as_ref().ok());
     let mut card = card.gap_5();
-    for dial in std::iter::once(None).chain(DIALS.map(Some)) {
+    let dials = dials(mouse, &one).into_iter().map(Some);
+    for dial in std::iter::once(None).chain(dials) {
         let set_to = match dial {
             None => one.dpi,
             Some(dial) => one.dials.get(&dial).copied(),

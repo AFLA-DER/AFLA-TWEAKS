@@ -96,7 +96,10 @@ pub enum Dial {
     AngleSnap,
     MotionSync,
     Ripple,
-    /// The sensor at full speed; some mice take it without ever saying it.
+    /// The sensor reads as fast as it can: what makers call performance or
+    /// competitive mode.
+    Performance,
+    /// The step above, on the mice that have it.
     Hyper,
     /// Milliseconds.
     Debounce,
@@ -110,13 +113,14 @@ pub const NEVER: u16 = u16::MAX;
 pub const MOST_DEBOUNCE: u16 = 15;
 
 impl Dial {
-    pub const ALL: [Dial; 9] = [
+    pub const ALL: [Dial; 10] = [
         Dial::Rate,
         Dial::Stage,
         Dial::LiftOff,
         Dial::AngleSnap,
         Dial::MotionSync,
         Dial::Ripple,
+        Dial::Performance,
         Dial::Hyper,
         Dial::Debounce,
         Dial::Sleep,
@@ -131,6 +135,7 @@ impl Dial {
             Dial::AngleSnap => "angle-snap",
             Dial::MotionSync => "motion-sync",
             Dial::Ripple => "ripple",
+            Dial::Performance => "performance",
             Dial::Hyper => "hyper",
             Dial::Debounce => "debounce",
             Dial::Sleep => "sleep",
@@ -146,6 +151,7 @@ impl Dial {
             Dial::LiftOff => [2, 1, 0x08],
             Dial::MotionSync => [2, 1, 0x09],
             Dial::Ripple => [2, 1, 0x0a],
+            Dial::Performance => [2, 1, 0x13],
             Dial::Hyper => [2, 1, 0x0b],
             Dial::Debounce => [2, 0, 0x08],
             Dial::Sleep => [3, 0, 0x07],
@@ -172,7 +178,9 @@ impl Dial {
                 20 => 2,
                 _ => return None,
             },
-            Dial::AngleSnap | Dial::MotionSync | Dial::Ripple | Dial::Hyper if value < 2 => {
+            Dial::AngleSnap | Dial::MotionSync | Dial::Ripple | Dial::Performance | Dial::Hyper
+                if value < 2 =>
+            {
                 value as u8
             }
             Dial::Debounce if value <= MOST_DEBOUNCE => value as u8,
@@ -565,6 +573,7 @@ mod tests {
             (Dial::AngleSnap, vec![0, 1]),
             (Dial::MotionSync, vec![0, 1]),
             (Dial::Ripple, vec![0, 1]),
+            (Dial::Performance, vec![0, 1]),
             (Dial::Hyper, vec![0, 1]),
             (Dial::Debounce, vec![0, 15]),
             (Dial::Sleep, vec![10, 600, NEVER]),
@@ -591,6 +600,7 @@ mod tests {
             (Dial::Stage, 0),
             (Dial::Stage, 7),
             (Dial::LiftOff, 15),
+            (Dial::Performance, 2),
             (Dial::Hyper, 2),
             (Dial::Debounce, 16),
             (Dial::Sleep, 0),

@@ -342,23 +342,30 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
         cx,
     );
     let used = *test != MouseTest::default();
-    let wheel = text::WHEEL_SKIPS[at].replace("{n}", &test.skips.to_string());
     let turned = test.up + test.down > 0;
+    let skips = text::WHEEL_SKIPS[at].replace("{n}", &test.skips.to_string());
+    // In the empty corner of the drawing, under the names on its right.
     let wheel = v_flex()
+        .absolute()
+        .left(size_px(NAMES[4].1))
+        .top(size_px(172.))
+        .w(size_px(NAME_WIDE))
+        .px_3()
         .gap_1()
         .child(eyebrow(text::WHEEL[at], &p))
         .child(
             div()
-                .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(format!("↑ {}   ↓ {}", test.up, test.down)),
         )
         .when(turned, |one| {
             let bad = test.skips > 0;
             let color = if bad { p.danger_text } else { p.muted };
-            one.child(div().text_xs().text_color(color).child(wheel))
+            one.child(div().text_xs().text_color(color).child(skips))
         });
     let words = text::MOUSE_TEXT[at];
+    // One panel with everything: while it listens the wheel doesn't move the
+    // page, so nothing can wait further down.
     let hero = card(&p)
         .gap_5()
         .child(test_head(state, Hearing::Mouse, words, used, ui, at, cx))
@@ -366,25 +373,20 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
             h_flex()
                 .flex_wrap()
                 .gap_8()
-                .items_center()
-                .child(drawing)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w(size_px(260.))
-                        .gap_5()
-                        .child(wheel)
-                        .child(body_text(text::DOUBLE_TEXT[at], &p)),
-                ),
-        );
-    let mut blocks = vec![hero.into_any_element()];
-    blocks.extend(pace(state, ui, at, cx));
-    blocks
+                .items_start()
+                .child(drawing.child(wheel))
+                .child(pace(state, at, &p).flex_1().min_w(size_px(300.))),
+        )
+        .child(div().text_xs().text_color(p.muted).child(format!(
+            "{} {}",
+            text::DOUBLE_TEXT[at],
+            text::DELAY_WHOLE[at]
+        )));
+    vec![hero.into_any_element()]
 }
 
 /// How often the mouse really speaks, how even it is and the wait it adds.
-fn pace(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> [AnyElement; 2] {
-    let p = ui.p;
+fn pace(state: &InputState, at: usize, p: &Palette) -> Div {
     let rate = &state.mouse.rate;
     let pace = rate.pace();
     let number = |value: f32, digits: usize| {
@@ -399,58 +401,58 @@ fn pace(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> [A
     // What the mouse is set to, when the app can read it.
     let set = (state.device.heard.as_ref())
         .and_then(|heard| heard.as_ref().ok())
-        .and_then(|heard| heard.dials.get(&afla_core::mouse::Dial::Rate).copied());
-    let best = rate.best.map(|best| {
-        let best = text::RATE_BEST[at].replace("{n}", &number(best, 0));
-        match set {
-            Some(set) => format!(
-                "{best}. {}",
-                text::RATE_SET[at].replace("{n}", &set.to_string())
-            ),
-            None => best,
-        }
-    });
-    let tiles = fitting_grid("input-pace", 4, 200., cx)
-        .gap_4()
-        .child(tile(
+        .and_then(|heard| heard.dials.get(&afla_core::mouse::Dial::Rate).copied())
+        .map(|set| text::RATE_SET[at].replace("{n}", &set.to_string()));
+    let best = rate
+        .best
+        .map(|best| text::RATE_BEST[at].replace("{n}", &number(best, 0)));
+    let best = [best, set].into_iter().flatten().collect::<Vec<_>>();
+    let worst = pace.map(|pace| text::PACE_WORST[at].replace("{n}", &number(pace.worst, 1)));
+    let tiles = [
+        (
             text::RATE[at],
             rate.now
                 .map_or_else(none, |now| format!("{} Hz", number(now, 0))),
-            best.map(Into::into),
+            best.join(" · "),
             false,
-            &p,
-        ))
-        .child(tile(
+        ),
+        (
             text::PACE_USUAL[at],
             pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual, 2))),
-            pace.map(|pace| {
-                text::PACE_WORST[at]
-                    .replace("{n}", &number(pace.worst, 1))
-                    .into()
-            }),
+            worst.unwrap_or_default(),
             false,
-            &p,
-        ))
-        .child(tile(
+        ),
+        (
             text::PACE_MISSING[at],
             pace.map_or_else(none, |pace| format!("{}%", number(pace.missing, 1))),
-            Some(text::PACE_MISSING_TEXT[at].into()),
+            text::PACE_MISSING_TEXT[at].into(),
             pace.is_some_and(|pace| pace.missing >= 5.),
-            &p,
-        ))
-        .child(tile(
+        ),
+        (
             text::DELAY[at],
             // A movement waits on average half of the time between two signals.
             pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual / 2., 2))),
-            Some(text::DELAY_TEXT[at].into()),
+            text::DELAY_TEXT[at].into(),
             false,
-            &p,
-        ));
+        ),
+    ];
+    let tiles = tiles.map(|(name, value, note, bad)| {
+        v_flex()
+            .p_3()
+            .gap_1()
+            .rounded(px(R_TILE))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.background)
+            .child(div().text_xs().text_color(p.muted).child(name))
+            .child(section_title(value).when(bad, |value| value.text_color(p.danger_text)))
+            .child(div().text_xs().text_color(p.muted).child(note))
+    });
     let history = rate.history();
     let top = history.iter().copied().fold(125., f32::max);
     let bars = h_flex()
         .w_full()
-        .h(size_px(80.))
+        .h(size_px(48.))
         .items_end()
         .gap(px(2.))
         .border_b_1()
@@ -464,15 +466,9 @@ fn pace(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> [A
                 .bg(p.accent.opacity(0.75))
         }));
     let words = text::PACE_CHART[at].replace("{n}", &number(top, 0));
-    let chart = card(&p)
-        .child(headline(
-            IconName::Gauge,
-            text::PACE[at],
-            text::RATE_TEXT[at],
-            &p,
-        ))
+    v_flex()
+        .gap_3()
+        .child(div().grid().grid_cols(2).gap_3().children(tiles))
         .child(bars)
         .child(div().text_xs().text_color(p.muted).child(words))
-        .child(body_text(text::DELAY_WHOLE[at], &p));
-    [chart.into_any_element(), tiles.into_any_element()]
 }

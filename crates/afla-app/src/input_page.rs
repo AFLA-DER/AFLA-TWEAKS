@@ -343,6 +343,12 @@ pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Cont
     state.lost = false;
     state.keys.new_clock();
     state.mouse.new_clock();
+    if hearing == Hearing::Mouse {
+        // The panel of the test, under the title and the views: the wheel
+        // won't move the page any more.
+        app.page_scroll.scroll_to_top_of_item(2);
+    }
+    let state = &mut app.input;
     state.turn += 1;
     let turn = state.turn;
     if !matches!(hearing, Hearing::Keys | Hearing::Mouse) {
