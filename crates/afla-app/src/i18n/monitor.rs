@@ -151,16 +151,13 @@ pub fn part(part: Part) -> Both {
     }
 }
 
-pub const MODULES: Both = ["Moduli di memoria", "Memory modules"];
+pub const MODULES: Both = ["Moduli", "Modules"];
 /// "{used}": the slots with a module; "{slots}": all of them.
 pub const SLOTS: Both = [
-    "{used} slot occupati su {slots}. Lo dice il firmware del PC.",
-    "{used} of {slots} slots in use, says the PC's firmware.",
+    "{used} slot occupati su {slots}",
+    "{used} of {slots} slots in use",
 ];
-pub const SOLDERED: Both = [
-    "La memoria è saldata alla scheda madre: non si cambia.",
-    "The memory is soldered to the motherboard: it can't be changed.",
-];
+pub const SOLDERED: Both = ["saldati alla scheda madre", "soldered to the motherboard"];
 pub const SLOTS_UNKNOWN: Both = [
     "Il firmware di questo PC non elenca i moduli: non si può sapere quanti sono.",
     "This PC's firmware doesn't list the modules: there is no way to know how many there are.",

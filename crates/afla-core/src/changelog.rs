@@ -53,8 +53,8 @@ pub const RELEASES: &[Release] = &[
                 "Advice in Home: at most three things to fix, the most important first, with the right button.",
             ),
             text(
-                "Moduli di memoria in Monitor live: slot, velocità e una stima del profilo XMP o EXPO.",
-                "Memory modules in Live monitor: slots, speed and an estimate of the XMP or EXPO profile.",
+                "I moduli nella scheda della memoria di Monitor live: slot, velocità e una stima del profilo XMP o EXPO.",
+                "The modules in Live monitor's memory card: slots, speed and an estimate of the XMP or EXPO profile.",
             ),
             text(
                 "I giochi dell'Epic Games Launcher tra i programmi installati.",

@@ -230,7 +230,6 @@ pub fn render(
         }
         blocks.push(grid.into_any_element());
     }
-    blocks.push(modules_card(afla_system::memory::slots(), ui, at).into_any_element());
     let about = match &cores {
         Some(Ok(temps)) if temps.cores.is_empty() => match temps.table {
             Some(table) => {
@@ -570,7 +569,13 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
                 .gap_3()
                 .items_center()
                 .child(icon_badge(icon, color, 36., p))
-                .child(row_text(text::part(part)[at], name, p))
+                .child(match name.is_empty() {
+                    // Alone, the title stands in the middle of its icon.
+                    true => (div().flex_1())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text::part(part)[at]),
+                    false => row_text(text::part(part)[at], name, p),
+                })
                 .child(
                     div()
                         .text_size(text_px(24.))
@@ -587,41 +592,62 @@ fn part_card(part: Part, monitor: &Monitor, bits: bool, p: &Palette, at: usize) 
         .child(h_flex().flex_wrap().gap_x_5().gap_y_2().children(facts))
         .when(!temperatures.is_empty(), |card| {
             card.child(
-                v_flex()
-                    .gap_2()
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(p.border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.muted)
-                            .child(text::CORES_SHOWN[at]),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x_4()
-                            .gap_y_2()
-                            .children(temperatures),
-                    ),
+                section(text::CORES_SHOWN[at], None, p).child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_x_4()
+                        .gap_y_2()
+                        .children(temperatures),
+                ),
             )
+        })
+        .when(part == Part::Memory, |card| {
+            card.child(modules(afla_system::memory::slots(), p, at))
         })
 }
 
+/// A small part under a card's values: its name, what it says and its rows.
+fn section(name: &'static str, said: Option<String>, p: &Palette) -> Div {
+    v_flex()
+        .gap_2()
+        .pt_3()
+        .border_t_1()
+        .border_color(p.border)
+        .text_xs()
+        .child(
+            h_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.muted)
+                        .child(name),
+                )
+                .children(said.map(|said| div().text_color(p.dim).child(said))),
+        )
+}
+
 /// The memory's slots, what is in each and the guess on its profile.
-fn modules_card(slots: &[Slot], ui: &Ui, at: usize) -> Div {
-    let p = ui.p;
+fn modules(slots: &[Slot], p: &Palette, at: usize) -> Div {
     let modules = || slots.iter().filter_map(|slot| slot.module.as_ref());
-    let said = if slots.is_empty() {
-        text::SLOTS_UNKNOWN[at].to_string()
-    } else if modules().any(|module| module.soldered) {
+    if slots.is_empty() {
+        return section(text::MODULES[at], None, p)
+            .child(div().text_color(p.dim).child(text::SLOTS_UNKNOWN[at]));
+    }
+    let said = if modules().any(|module| module.soldered) {
         text::SOLDERED[at].to_string()
     } else {
         text::SLOTS[at]
             .replace("{used}", &modules().count().to_string())
             .replace("{slots}", &slots.len().to_string())
+    };
+    // The two lines of a row: what matters, and the detail under it.
+    let lines = |first: Div, second: String| {
+        v_flex()
+            .min_w_0()
+            .child(first.text_sm())
+            .child(div().truncate().text_color(p.dim).child(second))
     };
     let rows = slots.iter().enumerate().map(|(index, slot)| {
         // Many boards call them all alike: numbered here, with their names after.
@@ -637,67 +663,50 @@ fn modules_card(slots: &[Slot], ui: &Ui, at: usize) -> Div {
                     .unwrap_or_default();
                 let words = [&size, module.kind, &module.maker, &module.model];
                 let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
-                let unit = |speed: u32| format!("{speed} MT/s");
                 (
                     words.join(" · "),
-                    module.speed.map(|now| (unit(now), module.rated.map(unit))),
+                    module.speed.map(|now| (now, module.rated)),
                 )
             }
         };
-        list_row(&p)
-            .child(row_text(what, names.join(" · "), &p))
+        let empty = slot.module.is_none();
+        h_flex()
+            .gap_3()
+            .items_start()
+            .child(
+                lines(
+                    div()
+                        .truncate()
+                        .when(empty, |line| line.text_color(p.dim))
+                        .child(what),
+                    names.join(" · "),
+                )
+                .flex_1(),
+            )
             .children(speed.map(|(now, rated)| {
-                v_flex()
-                    .flex_shrink_0()
-                    .items_end()
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .font_weight(FontWeight::BOLD)
-                            .child(now),
-                    )
-                    .children(rated.map(|rated| {
-                        div()
-                            .text_xs()
-                            .text_color(p.muted)
-                            .child(text::RATED[at].replace("{speed}", &rated))
-                    }))
+                let unit = |speed: u32| format!("{speed} MT/s");
+                let rated = rated.map(|rated| text::RATED[at].replace("{speed}", &unit(rated)));
+                lines(
+                    div().font_family(MONO).child(unit(now)),
+                    rated.unwrap_or_default(),
+                )
+                .flex_shrink_0()
+                .items_end()
             }))
     });
     let profile = memory::profile(slots).map(|profile| {
         let [state, why] = text::profile(profile);
-        list_row(&p)
-            .items_start()
+        v_flex()
+            .gap_0p5()
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(text::PROFILE[at]),
-                    )
-                    .child(div().text_sm().text_color(p.muted).child(why[at])),
+                h_flex()
+                    .gap_3()
+                    .child(div().flex_1().text_sm().child(text::PROFILE[at]))
+                    .child(badge(state[at], Tone::Neutral, p)),
             )
-            .child(badge(state[at], Tone::Neutral, &p))
+            .child(div().text_color(p.dim).child(why[at]))
     });
-    card(&p)
-        .gap_0()
-        .child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .pb_3()
-                .child(icon_badge(IconName::MemoryStick, p.series.memory, 36., &p))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(section_title(text::MODULES[at]))
-                        .child(body_text(said, &p)),
-                ),
-        )
+    section(text::MODULES[at], Some(said), p)
         .children(rows)
         .children(profile)
 }
@@ -857,6 +866,9 @@ fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: 
                         },
                     )),
             );
+        }
+        if part == Part::Memory {
+            panel = panel.child(modules(afla_system::memory::slots(), &p, at));
         }
     }
     panel

@@ -91,8 +91,8 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Moduli di memoria", "Memory modules"),
                 t(
-                    "In Monitor live vedi ogni slot: capacità, tipo, marca e velocità, quanti sono liberi e se il profilo XMP o EXPO sembra spento.",
-                    "In Live monitor you see each slot: size, type, brand and speed, how many are free and whether the XMP or EXPO profile seems off.",
+                    "In Monitor live la scheda della memoria mostra ogni slot: capacità, tipo, marca e velocità, quanti sono liberi e se il profilo XMP o EXPO sembra spento.",
+                    "In Live monitor the memory card shows each slot: size, type, brand and speed, how many are free and whether the XMP or EXPO profile seems off.",
                 ),
             ),
             new(
