@@ -659,7 +659,7 @@ fn moved(place: Point, (corner, (width, height)): (Point, (i32, i32))) -> INPUT 
     })
 }
 
-fn pressed(button: Button, down: bool, exchanged: bool) -> INPUT {
+pub(crate) fn pressed(button: Button, down: bool, exchanged: bool) -> INPUT {
     // Windows exchanges what is sent, too: it is asked for the other one.
     let button = match button {
         Button::Left if exchanged => Button::Right,
@@ -680,7 +680,25 @@ fn pressed(button: Button, down: bool, exchanged: bool) -> INPUT {
     })
 }
 
-fn typed(key: Key, down: bool) -> INPUT {
+pub(crate) fn typed(key: Key, down: bool) -> INPUT {
+    if key == PAUSE {
+        // Its place is two keys together: Windows takes it by name.
+        let flags = if down {
+            Default::default()
+        } else {
+            KEYEVENTF_KEYUP
+        };
+        return INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_PAUSE,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+    }
     let mut flags = KEYEVENTF_SCANCODE;
     if key & EXTENDED != 0 {
         flags |= KEYEVENTF_EXTENDEDKEY;
@@ -701,7 +719,7 @@ fn typed(key: Key, down: bool) -> INPUT {
 }
 
 /// Windows refuses it when the PC is locked.
-fn send(input: INPUT) -> Result<(), Trouble> {
+pub(crate) fn send(input: INPUT) -> Result<(), Trouble> {
     // SAFETY: one whole structure of the size given.
     if unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } == 1 {
         Ok(())

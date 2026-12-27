@@ -393,6 +393,13 @@ fn name(device: HANDLE) -> Option<String> {
 pub fn read(setting: Setting) -> Result<u32, String> {
     let action = match setting {
         Setting::PointerSpeed => SPI_GETMOUSESPEED,
+        Setting::WheelLines => SPI_GETWHEELSCROLLLINES,
+        // SAFETY: only reads a number.
+        Setting::DoubleClick => return Ok(unsafe { GetDoubleClickTime() }),
+        // SAFETY: as above.
+        Setting::SwapButtons => {
+            return Ok(u32::from(unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0));
+        }
         Setting::RepeatDelay => SPI_GETKEYBOARDDELAY,
         Setting::RepeatSpeed => SPI_GETKEYBOARDSPEED,
     };
@@ -412,13 +419,15 @@ pub fn read(setting: Setting) -> Result<u32, String> {
 
 /// Changes a setting now and for the next times.
 pub fn write(setting: Setting, value: u32) -> Result<(), String> {
-    let (least, most) = setting.range();
-    if !(least..=most).contains(&value) {
+    if !setting.takes(value) {
         return Err(format!("{value}"));
     }
     // The speed of the pointer goes where the others have an address.
     let (action, number, place) = match setting {
         Setting::PointerSpeed => (SPI_SETMOUSESPEED, 0, Some(value as usize as *mut _)),
+        Setting::WheelLines => (SPI_SETWHEELSCROLLLINES, value, None),
+        Setting::DoubleClick => (SPI_SETDOUBLECLICKTIME, value, None),
+        Setting::SwapButtons => (SPI_SETMOUSEBUTTONSWAP, value, None),
         Setting::RepeatDelay => (SPI_SETKEYBOARDDELAY, value, None),
         Setting::RepeatSpeed => (SPI_SETKEYBOARDSPEED, value, None),
     };

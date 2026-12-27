@@ -145,6 +145,7 @@ pub enum Back {
     /// The macro being made, as it was.
     Draft(Macro),
     Macros(Macros),
+    Remaps(afla_core::remap::Remaps),
     Filter(Knob, u32),
 }
 
@@ -257,6 +258,10 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         }
         Back::Macros(all) => {
             macros::put(app, all, cx);
+            Told::Done
+        }
+        Back::Remaps(all) => {
+            keys::put(app, all, cx);
             Told::Done
         }
         Back::Filter(knob, value) => {

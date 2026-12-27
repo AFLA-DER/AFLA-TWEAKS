@@ -1732,7 +1732,7 @@ impl AflaApp {
             Page::Repairs => self.repairs.asked = false,
             Page::Storage => self.storage.asked = false,
             Page::DiskTest => self.disk_test.asked = false,
-            Page::Input => {
+            page if page.is_input() => {
                 self.input.asked = false;
                 self.read_again(false, cx);
             }
@@ -1769,7 +1769,7 @@ impl AflaApp {
             Page::Drivers => crate::drivers_page::dialog(self, window, ui, tr, &s, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
             Page::Linux => crate::linux_page::dialog(self, ui, tr, s, cx),
-            Page::Input => crate::input_page::dialog(self, ui, tr, s, cx),
+            page if page.is_input() => crate::input_page::dialog(self, ui, tr, s, cx),
             _ => None,
         }
     }
@@ -2060,7 +2060,7 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        if keys.key == "escape" && self.page == Page::Input && self.input.close_dialog() {
+        if keys.key == "escape" && self.page.is_input() && self.input.close_dialog() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -3152,7 +3152,9 @@ impl Render for AflaApp {
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, window, &ui, s, cx),
                 Page::DiskTest => crate::disk_test_page::render(self, &ui, s, cx),
-                Page::Input => crate::input_page::render(self, window, &ui, s, cx),
+                Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb => {
+                    crate::input_page::render(self, window, &ui, s, cx)
+                }
                 Page::Network => crate::network_page::render(self, &ui, tr, s, cx),
                 Page::Linux => crate::linux_page::render(self, window, &ui, tr, s, cx),
                 Page::Drivers => crate::drivers_page::render(self, &ui, tr, s, cx),

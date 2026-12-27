@@ -72,6 +72,12 @@ pub fn is_elevated() -> bool {
     imp::is_elevated()
 }
 
+/// Whether another program does; `None` when Windows doesn't say.
+#[cfg(windows)]
+pub fn is_other_elevated(pid: u32) -> Option<bool> {
+    imp::is_other_elevated(pid)
+}
+
 /// Starts the app again as administrator (Windows asks the user first).
 /// `Ok(true)`: the new copy is starting, close this one. `Ok(false)`: the user
 /// said no in Windows' prompt.
@@ -396,10 +402,20 @@ mod imp {
     }
 
     pub fn is_elevated() -> bool {
+        // SAFETY: a number that means this process, never to close.
+        elevated(unsafe { GetCurrentProcess() }).unwrap_or(false)
+    }
+
+    /// `None`: Windows doesn't say.
+    pub fn is_other_elevated(pid: u32) -> Option<bool> {
+        // SAFETY: the handle is closed when it is dropped.
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        elevated(Process(process).0)
+    }
+
+    fn elevated(process: HANDLE) -> Option<bool> {
         let mut token = HANDLE::default();
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
-            return false;
-        }
+        unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.ok()?;
         let token = Process(token);
         let mut elevation = TOKEN_ELEVATION::default();
         let mut size = 0u32;
@@ -412,7 +428,8 @@ mod imp {
                 &mut size,
             )
         };
-        read.is_ok() && elevation.TokenIsElevated != 0
+        read.ok()?;
+        Some(elevation.TokenIsElevated != 0)
     }
 
     pub fn open_file(path: &Path) -> Result<(), ProcessError> {

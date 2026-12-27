@@ -33,9 +33,47 @@ pub struct Port {
     pub every_us: Option<u32>,
 }
 
+/// What a device is for, besides keyboards and mice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Other,
+    Disk,
+    Sound,
+    Camera,
+    Bluetooth,
+    Network,
+    Printer,
+    Controller,
+}
+
+impl Kind {
+    /// From the names Windows gives to the classes of its parts.
+    pub fn from_classes(classes: &[String]) -> Self {
+        // A camera has a microphone too, and a headset some keys.
+        [
+            ("Camera", Kind::Camera),
+            ("Image", Kind::Camera),
+            ("DiskDrive", Kind::Disk),
+            ("CDROM", Kind::Disk),
+            ("Printer", Kind::Printer),
+            ("Bluetooth", Kind::Bluetooth),
+            ("Net", Kind::Network),
+            ("MEDIA", Kind::Sound),
+            ("AudioEndpoint", Kind::Sound),
+            ("XnaComposite", Kind::Controller),
+            ("XboxComposite", Kind::Controller),
+        ]
+        .into_iter()
+        .find(|(class, _)| classes.iter().any(|one| one.eq_ignore_ascii_case(class)))
+        .map_or(Kind::Other, |(_, kind)| kind)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Device {
     pub name: String,
+    pub kind: Kind,
     pub keyboard: bool,
     pub mouse: bool,
     pub speed: Speed,
@@ -148,6 +186,23 @@ pub fn place(chain: &[String]) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_is_what_its_most_telling_part_is() {
+        let kind = |classes: &[&str]| {
+            Kind::from_classes(
+                &classes
+                    .iter()
+                    .map(|one| one.to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(kind(&["USB", "MEDIA", "Camera"]), Kind::Camera);
+        assert_eq!(kind(&["MEDIA", "HIDClass", "Keyboard"]), Kind::Sound);
+        assert_eq!(kind(&["USB", "diskdrive"]), Kind::Disk);
+        assert_eq!(kind(&["HIDClass", "Mouse"]), Kind::Other);
+        assert_eq!(kind(&[]), Kind::Other);
+    }
 
     fn answer(speed: u8, hub: u8, status: u32, pipes: &[[u8; 7]]) -> Vec<u8> {
         let mut bytes = vec![0; 35];

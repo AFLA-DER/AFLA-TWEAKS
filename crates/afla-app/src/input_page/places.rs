@@ -153,10 +153,13 @@ fn release(app: &mut AflaApp, event: &MouseUpEvent, cx: &mut Context<AflaApp>) {
     let (from, to) = (view.place(from), view.place(event.position));
     // Not only a new step: the places of the chosen one.
     if draft.replacing {
-        draft.replacing = false;
         if let Some(chosen) = draft.chosen {
+            // A click for a drag: the page goes on asking for one.
+            let act = draft.one.strokes.get(chosen).map(|one| one.act);
+            draft.replacing = matches!(act, Some(Act::Drag { .. })) && !drags;
             macros::change(app, |one| replace(one, chosen, from, to, drags), cx);
         }
+        cx.notify();
         return;
     }
     if drags {
@@ -214,6 +217,29 @@ fn replace(one: &mut Macro, step: usize, from: Place, to: Place, drags: bool) {
     }
 }
 
+/// The line of a drag and its tip, which tells where it ends.
+fn arrow(from: Point<Pixels>, to: Point<Pixels>) -> [Option<Path>; 2] {
+    const TIP: f32 = 12.;
+    let way = to - from;
+    let long = f32::from(way.x).hypot(f32::from(way.y));
+    if long < 1. {
+        return [None, None];
+    }
+    let (x, y) = (f32::from(way.x) / long, f32::from(way.y) / long);
+    let tip = TIP.min(long);
+    let foot = to - point(px(x * tip), px(y * tip));
+    let side = point(px(-y * tip * 0.5), px(x * tip * 0.5));
+    let mut line = PathBuilder::stroke(px(2.5));
+    line.move_to(from);
+    line.line_to(foot);
+    let mut head = PathBuilder::fill();
+    head.move_to(to);
+    head.line_to(foot + side);
+    head.line_to(foot - side);
+    head.close();
+    [line.build().ok(), head.build().ok()]
+}
+
 /// The picture with the places of the steps on it.
 pub fn render(draft: &macros::Draft, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<Div> {
     let p = ui.p;
@@ -264,16 +290,15 @@ pub fn render(draft: &macros::Draft, ui: &Ui, at: usize, cx: &mut Context<AflaAp
             };
             let all = (lines.iter()).map(|(a, b, c, d)| (on(*a, *b), on(*c, *d)));
             for (from, to) in all.chain(now) {
-                let mut path = PathBuilder::stroke(px(2.));
-                path.move_to(from);
-                path.line_to(to);
-                if let Ok(path) = path.build() {
+                for path in arrow(from, to).into_iter().flatten() {
                     window.paint_path(path, color);
                 }
             }
         },
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full();
     let shape = view.size.0 as f32 / view.size.1.max(1) as f32;
     let picture = div()

@@ -1,11 +1,9 @@
-//! The keyboard's lights and its switches: what can be changed from here, and
-//! what each kind of switch is about.
+//! The keyboard's lights, as much as can be changed from here.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use afla_core::board::Switches;
 use afla_core::key_lights::{ASUS_LEVELS, AsusEffect, AsusGlow, AsusSpeed, Channel, Value};
 use afla_system::hid::Trouble;
 use afla_system::key_lights::{self, Kind, Light};
@@ -102,8 +100,31 @@ pub fn change_title(rest: &str, at: usize) -> String {
     format!("{}: {name}", text::LIGHTS[at])
 }
 
+/// The color a keyboard shows; `None` when it is off or has many.
+fn color_of(light: &Light, glow: Option<AsusGlow>) -> Option<Hsla> {
+    let (color, bright) = match &light.kind {
+        Kind::Via(_, now) => {
+            let part = now.get(&Value::Brightness).copied().unwrap_or(255);
+            (*now.get(&Value::Color)?, f32::from(part) / 255.)
+        }
+        Kind::Asus { effects: true } => {
+            let glow = glow.filter(|glow| glow.effect.has_color())?;
+            (glow.color, 1.)
+        }
+        _ => return None,
+    };
+    (bright > 0.).then(|| shade(color).opacity(0.25 + bright * 0.75))
+}
+
+/// A keyboard's hue and saturation, as a color of the screen.
+fn shade(color: u16) -> Hsla {
+    let [hue, saturation] = color.to_be_bytes().map(|one| f32::from(one) / 255.);
+    hsla(hue, saturation, 1. - saturation / 2., 1.)
+}
+
 pub fn render(
     app: &mut AflaApp,
+    s: &Settings,
     ui: &Ui,
     at: usize,
     window: &mut Window,
@@ -113,40 +134,36 @@ pub fn render(
     if !app.input.lights.asked {
         read(app, cx);
     }
-    let switches = settings_store::settings(cx).board.switches;
-    let kinds = [Switches::Mechanical, Switches::Magnetic, Switches::Other]
-        .into_iter()
-        .zip(text::SWITCH_KINDS.map(|name| name[at].into()))
-        .collect();
-    let kinds = segmented("input-switches", kinds, switches, ui, cx, |kind, cx| {
-        settings_store::save_view(cx, |s| s.board.switches = kind);
-    });
-    let words = text::SWITCH_WORDS[switches as usize];
-    let switches = card(&p)
-        .child(headline(
-            IconName::Keyboard,
-            text::SWITCHES[at],
-            text::SWITCHES_TEXT[at],
-            &p,
-        ))
-        .child(h_flex().child(kinds))
-        .children(words.iter().map(|(name, words)| {
-            v_flex()
-                .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
-                .child(body_text(words[at], &p))
-        }));
     let lights = &app.input.lights;
+    let words = if lights.list.is_empty() {
+        text::LIGHTS_NONE
+    } else {
+        text::LIGHTS_TEXT
+    };
     let mut shown = card(&p).gap_5().child(headline(
         IconName::Lightbulb,
         text::LIGHTS[at],
-        if lights.list.is_empty() {
-            text::LIGHTS_NONE[at]
-        } else {
-            text::LIGHTS_TEXT[at]
-        },
+        words[at],
         &p,
     ));
+    if let Some(first) = lights.list.first() {
+        let color = color_of(first, s.asus_glow);
+        let letters = &app.input.letters;
+        let rows = letters.rows(s.board);
+        shown = shown.child(board::draw(letters, &rows, window, at, &p, |key| {
+            let skin = board::Skin::plain(key, &p);
+            match color {
+                // The light comes from under the keys and through their signs.
+                Some(color) => board::Skin {
+                    top: skin.top.blend(color.opacity(color.a * 0.18)),
+                    side: skin.side.blend(color),
+                    sign: p.text.blend(color.opacity(color.a * 0.6)),
+                    ..skin
+                },
+                None => skin,
+            }
+        }));
+    }
     for light in &lights.list {
         let one = match &light.kind {
             Kind::Via(channel, now) => via(light, *channel, now, ui, at, window, cx),
@@ -167,18 +184,25 @@ pub fn render(
         // Two keyboards have the same choices: each under its own name.
         shown = shown.child(v_flex().id(SharedString::from(light.id.clone())).child(one));
     }
-    v_flex().gap_4().child(shown).child(switches)
+    shown
 }
 
 fn titled(light: &Light, words: &'static str, p: &Palette) -> Div {
     v_flex()
-        .gap_3()
+        .gap_4()
+        .pt_5()
+        .border_t_1()
+        .border_color(p.border)
         .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(light.name.clone()),
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(light.name.clone()),
+                )
+                .child(body_text(words, p)),
         )
-        .child(body_text(words, p))
 }
 
 /// Changes how the ASUS keyboard is lit. What it had before the first time is
@@ -239,7 +263,6 @@ fn colors(
     let p = ui.p;
     let dots = COLORS.into_iter().enumerate().map(|(place, color)| {
         let pick = pick.clone();
-        let [hue, saturation] = color.to_be_bytes().map(|one| f32::from(one) / 255.);
         // The ring stays apart from the color, or red would hide it.
         div()
             .id(SharedString::from(format!("lights-{id}-color-{place}")))
@@ -263,10 +286,10 @@ fn colors(
                     .rounded_full()
                     .border_1()
                     .border_color(p.border_strong)
-                    .bg(hsla(hue, saturation, 1. - saturation / 2., 1.)),
+                    .bg(shade(color)),
             )
     });
-    let dots = h_flex().flex_wrap().gap_3().children(dots);
+    let dots = h_flex().flex_wrap().gap_1().children(dots);
     let look = Look {
         name: text::SHADE[at],
         values: (0..=50).map(|step| (step * 5) << 8 | 0xff).collect(),
@@ -279,7 +302,6 @@ fn colors(
     };
     v_flex()
         .gap_3()
-        .items_end()
         .child(dots)
         .child(reel::render(target, look, ui, at, window, cx))
         .into_any_element()
@@ -320,15 +342,18 @@ fn asus(
             in_background(job, None, log, after, cx);
         });
     });
-    let row =
-        |icon, value, side: AnyElement| setting_row(icon, text::light(value)[at], "", side, &p);
-    let whole = titled(light, text::LIGHTS_ASUS[at], &p).gap_5().child(row(
+    let cell = |icon, value, side: AnyElement| {
+        let side = Control::Below(h_flex().child(side).into_any_element());
+        tuner(icon, text::light(value)[at], "", side, None, &p)
+    };
+    let whole = titled(light, text::LIGHTS_ASUS[at], &p);
+    let grid = tuners("lights-asus", cx).child(cell(
         IconName::Sun,
         Value::Brightness,
         levels.into_any_element(),
     ));
     if !effects {
-        return whole;
+        return whole.child(grid);
     }
     let last = settings_store::settings(cx).asus_glow;
     let now = last.unwrap_or_default();
@@ -367,14 +392,15 @@ fn asus(
         let color = last.map(|last| last.color);
         colors("asus", Target::Glow, color, pick, ui, at, window, cx)
     });
-    whole
-        .child(row(
+    let grid = grid
+        .child(cell(
             IconName::Sparkles,
             Value::Effect,
             effect.into_any_element(),
         ))
-        .children(shade.map(|side| row(IconName::Palette, Value::Color, side)))
-        .children(speed.map(|side| row(IconName::Gauge, Value::Speed, side.into_any_element())))
+        .children(shade.map(|side| cell(IconName::Palette, Value::Color, side)))
+        .children(speed.map(|side| cell(IconName::Gauge, Value::Speed, side.into_any_element())));
+    whole.child(grid)
 }
 
 fn via(
@@ -387,7 +413,7 @@ fn via(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let mut whole = titled(light, text::LIGHTS_VIA[at], &p).gap_5();
+    let mut grid = tuners("lights-via", cx);
     for (value, now) in now {
         let (value, now) = (*value, *now);
         let values: Option<Vec<u32>> = match value {
@@ -432,9 +458,9 @@ fn via(
             _ => "",
         };
         let name = text::light(value)[at];
-        whole = whole.child(setting_row(icon, name, words, side, &p));
+        grid = grid.child(tuner(icon, name, words, Control::Below(side), None, &p));
     }
-    whole
+    titled(light, text::LIGHTS_VIA[at], &p).child(grid)
 }
 
 /// Development builds only: keyboards that aren't there.

@@ -45,6 +45,7 @@ pub mod power;
 pub mod processes;
 pub mod profile;
 pub mod razer;
+pub mod remap;
 pub mod repairs;
 pub mod schedule;
 pub mod screens;

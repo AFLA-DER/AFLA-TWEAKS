@@ -1,0 +1,472 @@
+//! The Mouse page: its drawing, what each button does, its settings, its
+//! profiles and its test.
+
+use super::keys::Of;
+use super::*;
+
+pub fn render(
+    app: &mut AflaApp,
+    s: &Settings,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Vec<AnyElement> {
+    match s.mouse_view {
+        MouseView::Settings => {
+            device::follow(app, cx);
+            let mut blocks = vec![buttons(app, ui, at, cx)];
+            blocks.extend(keys::changed(&app.input, true, ui, at, cx));
+            blocks.extend(device::settings(app, ui, at, window, cx));
+            blocks.push(windows(app, false, ui, at, window, cx));
+            blocks.extend(device::charge(app, s.battery_days, ui, at, cx));
+            blocks.push(makers(&app.input, ui, at, cx));
+            blocks
+        }
+        MouseView::Games => vec![games::render(app, ui, at, window, cx)],
+        MouseView::Test => test(app, ui, at, cx),
+    }
+}
+
+/// The mouse to click on, and what the chosen button does.
+fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    let p = ui.p;
+    let state = &app.input;
+    let on = state.keys_of.all.on;
+    let drawing = drawn(
+        |button| {
+            let of = Of::Button(button);
+            let does = state.keys_of.does(of).filter(|_| on);
+            let chosen = state.keys_of.chosen == Some(of);
+            let colors = if chosen {
+                Some((p.accent_fill, p.accent, p.on_accent))
+            } else {
+                does.map(|_| (p.raised.blend(p.accent.opacity(0.22)), p.accent, p.text))
+            };
+            Part {
+                words: does.map_or(text::DOES[0][at].into(), |does| {
+                    keys::note(&state.letters, does, at).into()
+                }),
+                words_color: does.map_or(p.muted, |_| p.accent_text),
+                colors,
+                chosen,
+                // The left one always clicks: no hand could take it back.
+                clicks: button != Button::Left,
+            }
+        },
+        ui,
+        at,
+        cx,
+    );
+    let chosen = (state.keys_of.chosen).filter(|of| matches!(of, Of::Button(_)));
+    let told = device::told(state, at, &p);
+    let side = match chosen {
+        Some(of) => keys::panel(app, of, ui, at, cx),
+        None => v_flex()
+            .gap_4()
+            .children(told.facts)
+            .child(body_text(text::BUTTONS_HINT[at], &p)),
+    };
+    card(&p)
+        .gap_5()
+        .child(
+            headline(IconName::Mouse, told.name, told.words, &p).child(device::again(ui, at, cx)),
+        )
+        .children(told.warning.map(|words| attention(words, &p)))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_8()
+                // The drawing stays where it is, whatever is beside it.
+                .items_start()
+                .child(drawing)
+                .child(side.flex_1().min_w(size_px(300.))),
+        )
+        .into_any_element()
+}
+
+/// A button of the drawing.
+struct Part {
+    /// Under its name.
+    words: SharedString,
+    words_color: Hsla,
+    /// Its top, its edge and its sign; at rest without.
+    colors: Option<(Hsla, Hsla, Hsla)>,
+    chosen: bool,
+    /// A click on its name chooses it.
+    clicks: bool,
+}
+
+/// How big the drawing is, with the names beside the mouse.
+const WIDE: f32 = 440.;
+const TALL: f32 = 268.;
+/// Where the name of each button is, from its top left corner.
+const NAMES: [(Button, f32, f32); 5] = [
+    (Button::Left, 0., 36.),
+    (Button::Forward, 0., 98.),
+    (Button::Back, 0., 160.),
+    (Button::Middle, 312., 0.),
+    (Button::Right, 312., 98.),
+];
+const NAME_WIDE: f32 = 128.;
+const NAME_TALL: f32 = 48.;
+
+/// The mouse seen from above, with the name of each button beside it.
+fn drawn(
+    mut part: impl FnMut(Button) -> Part,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let parts = NAMES.map(|(button, left, top)| (button, left, top, part(button)));
+    let colors = Button::ALL.map(|button| {
+        let part = (parts.iter()).find(|(one, ..)| *one == button);
+        part.and_then(|(.., part)| part.colors)
+    });
+    let names = parts.map(|(button, left, top, part)| {
+        let key = format!("mouse-{button:?}");
+        let content = v_flex()
+            .id(SharedString::from(key.clone()))
+            .size_full()
+            .px_3()
+            .justify_center()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text::BUTTONS[button as usize][at]),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(part.words_color)
+                    .child(part.words),
+            );
+        let name = if part.clicks {
+            let choose = cx.listener(move |this, _: &ClickEvent, _, cx| {
+                keys::choose(this, Of::Button(button), cx);
+            });
+            let content = content.role(Role::Button).on_click(choose);
+            choice_card(key, part.chosen, content, ui, cx)
+        } else {
+            content
+                .rounded(px(R_TILE))
+                .border_1()
+                .border_color(part.colors.map_or(p.border, |(_, edge, _)| edge))
+                .into_any_element()
+        };
+        div()
+            .absolute()
+            .left(size_px(left))
+            .top(size_px(top))
+            .w(size_px(NAME_WIDE))
+            .h(size_px(NAME_TALL))
+            .child(name)
+    });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(size_px(WIDE))
+        .h(size_px(TALL))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |area, _, window, _| paint(area, colors, &p, window),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .children(names)
+}
+
+/// Its body, its buttons and the lines to their names.
+fn paint(
+    area: Bounds<Pixels>,
+    colors: [Option<(Hsla, Hsla, Hsla)>; 5],
+    p: &Palette,
+    window: &mut Window,
+) {
+    let one = area.size.width / WIDE;
+    let to = |x: f32, y: f32| area.origin + point(one * x, one * y);
+    let of =
+        |button: Button| colors[button as usize].unwrap_or((p.selected, p.border_strong, p.text));
+    // Both sides are the same: the right one is the left one in a mirror.
+    let shape =
+        |points: &[[(f32, f32); 3]], from: (f32, f32), flipped: bool, line: Option<Pixels>| {
+            let to = |(x, y): (f32, f32)| to(if flipped { WIDE - x } else { x }, y);
+            let mut path = line.map_or_else(PathBuilder::fill, PathBuilder::stroke);
+            path.move_to(to(from));
+            for [a, b, end] in points {
+                path.cubic_bezier_to(to(*end), to(*a), to(*b));
+            }
+            path.close();
+            path.build().ok()
+        };
+    // Straight sides are curves too, with their handles on the way.
+    let straight = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| [(ax, ay), (bx, by), (bx, by)];
+    let left = [
+        [(182., 40.), (162., 62.), (161., 100.)],
+        [(160., 124.), (167., 142.), (166., 164.)],
+        [(164., 222.), (186., 258.), (220., 258.)],
+    ];
+    let right = [
+        [(254., 258.), (276., 222.), (274., 164.)],
+        [(273., 142.), (280., 124.), (279., 100.)],
+        [(278., 62.), (258., 40.), (220., 40.)],
+    ];
+    let body: Vec<_> = left.into_iter().chain(right).collect();
+    // Its shadow on the table.
+    let table = Bounds::new(to(164., 60.), size(one * 112., one * 196.));
+    window.paint_drop_shadows(table, Corners::all(one * 56.), &p.card_shadow());
+    for (line, color) in [(None, p.raised), (Some(px(1.5)), p.border_strong)] {
+        if let Some(path) = shape(&body, (220., 40.), false, line) {
+            window.paint_path(path, color);
+        }
+    }
+    // The two big buttons, a hair inside the body.
+    let button = [
+        [(184., 43.), (165., 64.), (164., 101.)],
+        straight((164., 101.), (164., 122.)),
+        [(180., 133.), (202., 136.), (218.5, 136.)],
+        straight((218.5, 136.), (218.5, 42.5)),
+    ];
+    for (which, flipped) in [(Button::Left, false), (Button::Right, true)] {
+        let (top, edge, _) = of(which);
+        for (line, color) in [(None, top), (Some(px(1.)), edge)] {
+            if let Some(path) = shape(&button, (218.5, 42.5), flipped, line) {
+                window.paint_path(path, color);
+            }
+        }
+    }
+    let mut round = |x: f32, y: f32, wide: f32, tall: f32, color: Hsla, edge: Hsla| {
+        let area = Bounds::new(to(x, y), size(one * wide, one * tall));
+        let corners = Corners::all(one * (wide.min(tall) / 2.));
+        window.paint_quad(quad(area, corners, color, px(1.), edge, BorderStyle::Solid));
+    };
+    // The wheel in its slot.
+    let (wheel, edge, sign) = of(Button::Middle);
+    round(210., 56., 20., 60., p.background, p.border_strong);
+    round(213.5, 66., 13., 40., wheel, edge);
+    for ridge in 0..5 {
+        round(
+            216.5,
+            73. + ridge as f32 * 6.,
+            7.,
+            1.5,
+            sign.opacity(0.45),
+            sign.opacity(0.),
+        );
+    }
+    for (which, x, y) in [(Button::Forward, 157., 126.), (Button::Back, 159.5, 157.)] {
+        let (top, edge, _) = of(which);
+        round(x, y, 8., 28., top, edge);
+    }
+    // The lines from the names, each with its end on the button.
+    let ends: [(Button, &[(f32, f32)]); 5] = [
+        (Button::Left, &[(NAME_WIDE, 60.), (142., 60.), (188., 84.)]),
+        (
+            Button::Forward,
+            &[(NAME_WIDE, 122.), (142., 122.), (160., 138.)],
+        ),
+        (
+            Button::Back,
+            &[(NAME_WIDE, 184.), (142., 184.), (163., 172.)],
+        ),
+        (Button::Middle, &[(312., 24.), (220., 24.), (220., 62.)]),
+        (Button::Right, &[(312., 122.), (298., 122.), (252., 84.)]),
+    ];
+    for (which, way) in ends {
+        let color = colors[which as usize].map_or(p.dim, |(_, edge, _)| edge);
+        let mut line = PathBuilder::stroke(px(1.25));
+        for (step, (x, y)) in way.iter().enumerate() {
+            if step == 0 {
+                line.move_to(to(*x, *y));
+            } else {
+                line.line_to(to(*x, *y));
+            }
+        }
+        if let Ok(line) = line.build() {
+            window.paint_path(line, color);
+        }
+        if let Some((x, y)) = way.last() {
+            let dot = Bounds::new(to(x - 3., y - 3.), size(one * 6., one * 6.));
+            window.paint_quad(quad(
+                dot,
+                Corners::all(one * 3.),
+                color,
+                px(1.),
+                p.surface,
+                BorderStyle::Solid,
+            ));
+        }
+    }
+}
+
+fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<AnyElement> {
+    let p = ui.p;
+    let state = &app.input;
+    let test = &state.mouse;
+    let drawing = drawn(
+        |button| {
+            let which = button as usize;
+            let switch = &test.buttons[which];
+            let mut words = match switch.presses {
+                1 => text::HEARD_ONE[at].into(),
+                n => text::HEARD_MANY[at].replace("{n}", &n.to_string()),
+            };
+            let bad = switch.bounces > 0;
+            if bad {
+                let double = text::DOUBLE[at].replace("{n}", &switch.bounces.to_string());
+                words = format!("{words} · {double}");
+            }
+            Part {
+                words: words.into(),
+                words_color: if bad { p.danger_text } else { p.muted },
+                colors: board::marks(test.held[which], Some(switch), &p),
+                chosen: false,
+                clicks: false,
+            }
+        },
+        ui,
+        at,
+        cx,
+    );
+    let used = *test != MouseTest::default();
+    let wheel = text::WHEEL_SKIPS[at].replace("{n}", &test.skips.to_string());
+    let turned = test.up + test.down > 0;
+    let wheel = v_flex()
+        .gap_1()
+        .child(eyebrow(text::WHEEL[at], &p))
+        .child(
+            div()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("↑ {}   ↓ {}", test.up, test.down)),
+        )
+        .when(turned, |one| {
+            let bad = test.skips > 0;
+            let color = if bad { p.danger_text } else { p.muted };
+            one.child(div().text_xs().text_color(color).child(wheel))
+        });
+    let words = text::MOUSE_TEXT[at];
+    let hero = card(&p)
+        .gap_5()
+        .child(test_head(state, Hearing::Mouse, words, used, ui, at, cx))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_8()
+                .items_center()
+                .child(drawing)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w(size_px(260.))
+                        .gap_5()
+                        .child(wheel)
+                        .child(body_text(text::DOUBLE_TEXT[at], &p)),
+                ),
+        );
+    let mut blocks = vec![hero.into_any_element()];
+    blocks.extend(pace(state, ui, at, cx));
+    blocks
+}
+
+/// How often the mouse really speaks, how even it is and the wait it adds.
+fn pace(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> [AnyElement; 2] {
+    let p = ui.p;
+    let rate = &state.mouse.rate;
+    let pace = rate.pace();
+    let number = |value: f32, digits: usize| {
+        let number = format!("{value:.digits$}");
+        if at == 0 {
+            number.replace('.', ",")
+        } else {
+            number
+        }
+    };
+    let none = || "–".to_string();
+    // What the mouse is set to, when the app can read it.
+    let set = (state.device.heard.as_ref())
+        .and_then(|heard| heard.as_ref().ok())
+        .and_then(|heard| heard.dials.get(&afla_core::mouse::Dial::Rate).copied());
+    let best = rate.best.map(|best| {
+        let best = text::RATE_BEST[at].replace("{n}", &number(best, 0));
+        match set {
+            Some(set) => format!(
+                "{best}. {}",
+                text::RATE_SET[at].replace("{n}", &set.to_string())
+            ),
+            None => best,
+        }
+    });
+    let tiles = fitting_grid("input-pace", 4, 200., cx)
+        .gap_4()
+        .child(tile(
+            text::RATE[at],
+            rate.now
+                .map_or_else(none, |now| format!("{} Hz", number(now, 0))),
+            best.map(Into::into),
+            false,
+            &p,
+        ))
+        .child(tile(
+            text::PACE_USUAL[at],
+            pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual, 2))),
+            pace.map(|pace| {
+                text::PACE_WORST[at]
+                    .replace("{n}", &number(pace.worst, 1))
+                    .into()
+            }),
+            false,
+            &p,
+        ))
+        .child(tile(
+            text::PACE_MISSING[at],
+            pace.map_or_else(none, |pace| format!("{}%", number(pace.missing, 1))),
+            Some(text::PACE_MISSING_TEXT[at].into()),
+            pace.is_some_and(|pace| pace.missing >= 5.),
+            &p,
+        ))
+        .child(tile(
+            text::DELAY[at],
+            // A movement waits on average half of the time between two signals.
+            pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual / 2., 2))),
+            Some(text::DELAY_TEXT[at].into()),
+            false,
+            &p,
+        ));
+    let history = rate.history();
+    let top = history.iter().copied().fold(125., f32::max);
+    let bars = h_flex()
+        .w_full()
+        .h(size_px(80.))
+        .items_end()
+        .gap(px(2.))
+        .border_b_1()
+        .border_color(p.border)
+        .children(history.map(|value| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(relative(value / top))
+                .rounded_t(px(2.))
+                .bg(p.accent.opacity(0.75))
+        }));
+    let words = text::PACE_CHART[at].replace("{n}", &number(top, 0));
+    let chart = card(&p)
+        .child(headline(
+            IconName::Gauge,
+            text::PACE[at],
+            text::RATE_TEXT[at],
+            &p,
+        ))
+        .child(bars)
+        .child(div().text_xs().text_color(p.muted).child(words))
+        .child(body_text(text::DELAY_WHOLE[at], &p));
+    [chart.into_any_element(), tiles.into_any_element()]
+}

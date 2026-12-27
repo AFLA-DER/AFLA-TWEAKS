@@ -1,4 +1,4 @@
-//! The macros of the Keyboard and mouse page: recording, changing and the
+//! The Macros page: recording, changing and the
 //! list. `afla_system::macro_player` plays them.
 
 use afla_core::macros::{
@@ -272,7 +272,7 @@ pub fn delete(app: &mut AflaApp, at: usize, cx: &mut Context<AflaApp>) {
 }
 
 fn remember(app: &AflaApp, cx: &mut App) {
-    let what = text::TABS[InputTab::Macros as usize][crate::i18n::at(cx)];
+    let what = text::MACROS[crate::i18n::at(cx)];
     reel::remember(what, None, Back::Macros(app.input.macros.clone()), cx);
 }
 

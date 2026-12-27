@@ -1,4 +1,4 @@
-//! The Keyboard and mouse page: what the tests count, how the keyboard is
+//! The Keyboard and Mouse pages: what the tests count, how the keyboard is
 //! drawn and what a macro holds. Listening, settings and playing are in
 //! `afla_system::input`.
 
@@ -297,8 +297,25 @@ impl MouseTest {
     }
 }
 
-/// The sign on a key that writes no character, the same in every language;
-/// `None` for the others.
+/// The signs that Italian keyboards have in their own language.
+pub fn italian_sign(key: Key) -> Option<&'static str> {
+    Some(match key {
+        0x1c | 0x11c => "Invio",
+        0x3a => "Bloc Maiusc",
+        0x2a | 0x36 => "Maiusc",
+        0x137 => "Stamp",
+        0x46 => "Scorr",
+        PAUSE => "Pausa",
+        0x153 => "Canc",
+        0x14f => "Fine",
+        0x149 => "Pag ↑",
+        0x151 => "Pag ↓",
+        _ => return None,
+    })
+}
+
+/// The sign on a key that writes no character, as on most keyboards; `None`
+/// for the others.
 pub fn sign(key: Key) -> Option<&'static str> {
     const F: [&str; 10] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10"];
     Some(match key {
@@ -354,31 +371,60 @@ pub fn sign(key: Key) -> Option<&'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Setting {
     PointerSpeed,
+    /// How far one notch of the wheel goes, in lines.
+    WheelLines,
+    /// How close two clicks must be, in milliseconds.
+    DoubleClick,
+    /// 1 when the left and the right button are exchanged.
+    SwapButtons,
     /// How soon a key held down starts to repeat; 0 is the soonest.
     RepeatDelay,
     RepeatSpeed,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 3] = [
+    /// `WheelLines` when a notch goes a whole screen.
+    pub const WHOLE_SCREEN: u32 = u32::MAX;
+
+    pub const ALL: [Setting; 6] = [
         Setting::PointerSpeed,
+        Setting::WheelLines,
+        Setting::DoubleClick,
+        Setting::SwapButtons,
         Setting::RepeatDelay,
         Setting::RepeatSpeed,
     ];
+
+    /// The keyboard's; the others are of the mouse.
+    pub fn is_of_keys(self) -> bool {
+        matches!(self, Setting::RepeatDelay | Setting::RepeatSpeed)
+    }
 
     /// The values Windows takes.
     pub fn range(self) -> (u32, u32) {
         match self {
             Setting::PointerSpeed => (1, 20),
+            Setting::WheelLines => (1, 20),
+            Setting::DoubleClick => (200, 900),
+            Setting::SwapButtons => (0, 1),
             Setting::RepeatDelay => (0, 3),
             Setting::RepeatSpeed => (0, 31),
         }
+    }
+
+    pub fn takes(self, value: u32) -> bool {
+        let (least, most) = self.range();
+        (least..=most).contains(&value)
+            || self == Setting::WheelLines && value == Self::WHOLE_SCREEN
     }
 
     /// Its place among the originals.
     pub fn key(self) -> &'static str {
         match self {
             Setting::PointerSpeed => "input/pointer-speed",
+            Setting::WheelLines => "input/wheel-lines",
+            Setting::DoubleClick => "input/double-click",
+            Setting::SwapButtons => "input/swap-buttons",
             Setting::RepeatDelay => "input/repeat-delay",
             Setting::RepeatSpeed => "input/repeat-speed",
         }
@@ -488,20 +534,28 @@ impl Names {
     }
 }
 
-/// The part of the page on screen.
+/// The part of the Keyboard page on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum InputTab {
+pub enum KeyboardView {
+    /// What each key does, and how.
     #[default]
-    Keyboard,
-    Mouse,
+    Keys,
+    /// How deep each key acts, for magnetic switches.
+    Depth,
+    Lights,
+    Test,
+}
+
+/// The part of the Mouse page on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseView {
+    #[default]
+    Settings,
     /// What the mouse does in each game.
     Games,
-    /// Which USB port each device is in.
-    Ports,
-    Adjust,
-    /// Only in Pro.
-    Macros,
+    Test,
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! many together.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,6 +10,7 @@ use afla_core::magnetic::{LEAST, MOST, Mode, Place, Switch, TRAVEL, from_text, t
 use afla_system::hid::Trouble;
 use afla_system::magnetic::{self as keys_of, Keyboard, Wired};
 
+use super::board::Skin;
 use super::device::{millimeters, tenths};
 use super::reel::{self, Back, Look, Target, Told};
 use super::*;
@@ -62,6 +64,11 @@ fn values(keyboard: &Keyboard) -> Vec<(Place, Switch)> {
 }
 
 impl Magnetic {
+    /// There is a keyboard this app can set.
+    pub fn is_there(&self) -> bool {
+        self.now.is_some()
+    }
+
     /// The keys being changed.
     fn those(&self) -> impl Iterator<Item = &Wired> {
         (self.now.iter())
@@ -86,6 +93,13 @@ impl Magnetic {
     fn choose(&mut self, which: impl Fn(&Wired) -> bool) {
         let keys = self.now.iter().flat_map(|keyboard| &keyboard.keys);
         self.chosen = (keys.filter(|key| which(key)).map(|key| key.place)).collect();
+    }
+}
+
+/// Reads the keyboard the first time the page needs it.
+pub fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if !app.input.magnetic.asked {
+        read(app, cx);
     }
 }
 
@@ -234,9 +248,6 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
     let p = ui.p;
-    if !app.input.magnetic.asked {
-        read(app, cx);
-    }
     let state = &app.input.magnetic;
     let keyboard = state.now.as_ref()?;
     let board = Board {
@@ -255,40 +266,27 @@ pub fn render(
             cx.notify();
         }
     };
-    let drawing = board::draw(&app.input.letters, &rows, window, |key, cap, sign| {
+    let drawing = board::draw(&app.input.letters, &rows, window, at, &p, |key| {
         let Some(wired) = find(key) else {
             // This keyboard doesn't have it.
-            return (cap.text_color(p.muted.opacity(0.4)))
-                .border_color(p.border.opacity(0.4))
-                .into_any_element();
+            return Skin::away(&p);
         };
         let real = wired.switch.real(whole);
-        let chosen = state.chosen.contains(&wired.place);
-        let (back, edge, front, number) = if chosen {
-            (p.accent_fill, p.accent, p.on_accent, p.on_accent)
-        } else if real.mode == Mode::Rapid {
-            (p.track, p.border, p.text, p.green_text)
+        let color = if real.mode == Mode::Rapid {
+            p.green_text
         } else {
-            (p.track, p.border, p.text, p.muted)
+            p.muted
         };
-        cap.id(("switch", usize::from(key)))
-            .role(Role::Button)
-            .aria_label(app.input.letters.name(key, at))
-            .flex_col()
-            .bg(back)
-            .border_color(edge)
-            .text_color(front)
-            .cursor_pointer()
-            .hover(|cap| cap.border_color(p.accent))
-            .on_click(cx.listener(toggle(wired.place)))
-            .child(
-                div()
-                    .text_size(px(sign * 0.85))
-                    .line_height(px(sign))
-                    .text_color(number)
-                    .child(tenths(real.depth.into(), at)),
-            )
-            .into_any_element()
+        let skin = Skin {
+            note: Some((tenths(real.depth.into(), at), color)),
+            on_click: Some(Rc::new(cx.listener(toggle(wired.place)))),
+            ..Skin::plain(key, &p)
+        };
+        if state.chosen.contains(&wired.place) {
+            skin.chosen(&p)
+        } else {
+            skin
+        }
     });
     // Fn, the knob and the like: only their place is known.
     let others: Vec<AnyElement> = (keyboard.keys.iter())
@@ -404,7 +402,7 @@ fn controls(
 ) -> Div {
     let p = ui.p;
     let rapid = first.mode == Mode::Rapid;
-    let mut turn = |part: Part, icon: IconName, words: &'static str, cx: &mut Context<AflaApp>| {
+    let mut turn = |part: Part, icon: IconName, words: Both, cx: &mut Context<AflaApp>| {
         let name = text::switch_part(part)[at];
         let look = Look {
             name,
@@ -414,18 +412,24 @@ fn controls(
             show: &|value| millimeters(value, at),
         };
         let side = reel::render(Target::Switch(part), look, ui, at, window, cx);
-        setting_row(icon, name, words, side.into_any_element(), &p)
+        let side = Control::Below(side.into_any_element());
+        tuner(icon, name, words[at], side, None, &p)
     };
-    let mut rows = vec![turn(
-        Part::Depth,
-        IconName::ArrowDown,
-        text::DEPTH_TEXT[at],
-        cx,
-    )];
+    let mut rows = vec![turn(Part::Depth, IconName::ArrowDown, text::DEPTH_TEXT, cx)];
     let (press, release) = if rapid {
         (
-            Some(turn(Part::Press, IconName::ChevronDown, "", cx)),
-            Some(turn(Part::Release, IconName::ChevronUp, "", cx)),
+            Some(turn(
+                Part::Press,
+                IconName::ChevronDown,
+                text::PRESS_TEXT,
+                cx,
+            )),
+            Some(turn(
+                Part::Release,
+                IconName::ChevronUp,
+                text::RELEASE_TEXT,
+                cx,
+            )),
         )
     } else {
         (None, None)
@@ -441,11 +445,12 @@ fn controls(
         ui,
         cx,
     );
-    rows.push(setting_row(
+    rows.push(tuner(
         IconName::Zap,
         text::RAPID[at],
         text::RAPID_TEXT[at],
-        switch,
+        Control::Beside(switch),
+        None,
         &p,
     ));
     rows.extend(press.into_iter().chain(release));
@@ -457,11 +462,10 @@ fn controls(
         .items_start()
         .child(drawn(shown, at, &p))
         .child(
-            v_flex()
+            div()
                 .flex_1()
-                .min_w(size_px(260.))
-                .gap_5()
-                .children(rows),
+                .min_w(size_px(300.))
+                .child(tuners("switches", cx).children(rows)),
         )
 }
 

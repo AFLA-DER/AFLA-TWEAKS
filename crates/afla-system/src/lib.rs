@@ -50,6 +50,7 @@ pub mod profile_inspector;
 pub mod program_window;
 pub mod protected;
 pub mod recovery;
+pub mod remap;
 pub mod repairs;
 pub mod resident;
 pub mod schedule;

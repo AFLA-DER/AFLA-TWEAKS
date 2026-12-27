@@ -22,10 +22,14 @@ pub enum Page {
     DiskTest,
     /// The monitors: their refresh rate and resolution.
     Hardware,
-    Drivers,
-    /// Keyboard and mouse.
-    Input,
+    Keyboard,
+    Mouse,
+    /// Keys and clicks that repeat by themselves.
+    Macros,
+    /// Which port each USB device is in.
+    Usb,
     Network,
+    Drivers,
     Diagnostics,
     Repairs,
     Backup,
@@ -57,7 +61,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 24] = [
+    pub const ALL: [Page; 27] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -73,9 +77,12 @@ impl Page {
         Page::Storage,
         Page::DiskTest,
         Page::Hardware,
-        Page::Drivers,
-        Page::Input,
+        Page::Keyboard,
+        Page::Mouse,
+        Page::Macros,
+        Page::Usb,
         Page::Network,
+        Page::Drivers,
         Page::Diagnostics,
         Page::Repairs,
         Page::Backup,
@@ -105,7 +112,10 @@ impl Page {
             Page::Repairs => "repairs",
             Page::Hardware => "hardware",
             Page::Drivers => "drivers",
-            Page::Input => "input",
+            Page::Keyboard => "keyboard",
+            Page::Mouse => "mouse",
+            Page::Macros => "macros",
+            Page::Usb => "usb",
             Page::Backup => "backup",
             Page::Logs => "logs",
             Page::Roadmap => "roadmap",
@@ -121,7 +131,13 @@ impl Page {
             }
             Page::Programs | Page::Linux | Page::Downloads => Section::Programs,
             Page::Cleaner | Page::Storage | Page::DiskTest => Section::Disk,
-            Page::Hardware | Page::Drivers | Page::Input | Page::Network => Section::Devices,
+            Page::Hardware
+            | Page::Keyboard
+            | Page::Mouse
+            | Page::Macros
+            | Page::Usb
+            | Page::Network
+            | Page::Drivers => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
             Page::Backup | Page::Logs | Page::Roadmap | Page::Settings => Section::App,
         }
@@ -148,7 +164,10 @@ impl Page {
             Page::Repairs => IconName::Wrench,
             Page::Hardware => IconName::Monitor,
             Page::Drivers => IconName::Microchip,
-            Page::Input => IconName::Keyboard,
+            Page::Keyboard => IconName::Keyboard,
+            Page::Mouse => IconName::Mouse,
+            Page::Macros => IconName::Repeat,
+            Page::Usb => IconName::Usb,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
             Page::Roadmap => IconName::Map,
@@ -156,12 +175,21 @@ impl Page {
         }
     }
 
-    /// Shown only in Pro: what changes the system with the administrator, and
-    /// the technical log.
+    /// Shown only in Pro: what changes the system with the administrator, the
+    /// macros and the technical log.
     pub fn pro_only(self) -> bool {
         matches!(
             self,
-            Page::Services | Page::Tasks | Page::Linux | Page::Logs
+            Page::Services | Page::Tasks | Page::Linux | Page::Macros | Page::Logs
+        )
+    }
+
+    /// The pages of the keyboard, the mouse, the macros and the USB ports,
+    /// which share what is read of the devices.
+    pub fn is_input(self) -> bool {
+        matches!(
+            self,
+            Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb
         )
     }
 
@@ -246,9 +274,21 @@ impl Page {
                 ("Driver", "Versioni, aggiornamenti e installazione"),
                 ("Drivers", "Versions, updates and installation"),
             ),
-            Page::Input => (
-                ("Tastiera e mouse", "Prove, velocità e macro"),
-                ("Keyboard and mouse", "Tests, speed and macros"),
+            Page::Keyboard => (
+                ("Tastiera", "Cosa fa ogni tasto, luci e prova"),
+                ("Keyboard", "What each key does, lights and test"),
+            ),
+            Page::Mouse => (
+                ("Mouse", "DPI, pulsanti, profili e prova"),
+                ("Mouse", "DPI, buttons, profiles and test"),
+            ),
+            Page::Macros => (
+                ("Macro", "Tasti e clic che si ripetono da soli"),
+                ("Macros", "Keys and clicks that repeat by themselves"),
+            ),
+            Page::Usb => (
+                ("USB", "Dove sono collegati i dispositivi"),
+                ("USB", "Where your devices are plugged in"),
             ),
             Page::Network => (
                 ("Rete", "Test di velocità, stabilità e DNS"),

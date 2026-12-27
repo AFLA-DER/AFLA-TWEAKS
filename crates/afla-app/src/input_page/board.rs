@@ -2,9 +2,10 @@
 //! its Enter key.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use afla_core::board::{Board, Row, Shape, Size, rows, width};
-use afla_core::input::{Key, KeyTest, Switch as Tried, sign};
+use afla_core::board::{Board, Cap, FN, Row, Shape, Size, Switches, cap, rows, width};
+use afla_core::input::{Key, KeyTest, Switch as Tried, italian_sign, sign};
 use afla_system::layouts::{self, Layout};
 use gpui_kit::component::input::InputState as Field;
 
@@ -46,7 +47,13 @@ impl Letters {
 
     /// What is on a key; its number for one without a sign.
     pub fn label(&self, key: Key) -> String {
-        match sign(key) {
+        if key == FN {
+            return "Fn".into();
+        }
+        /// Italian, whatever the country.
+        const ITALIAN: u32 = 0x10;
+        let italian = self.of.is_some_and(|of| of & 0x3ff == ITALIAN);
+        match (italian.then(|| italian_sign(key)).flatten()).or(sign(key)) {
             Some(sign) => sign.into(),
             None => (self.keys.get(&key).cloned()).unwrap_or_else(|| format!("{key:X}")),
         }
@@ -90,14 +97,27 @@ pub fn choices(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let line = |name: &'static str, side: AnyElement| {
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .child(div().w(size_px(150.)).text_sm().child(name))
-            .child(side)
-    };
+    let kinds = [Switches::Mechanical, Switches::Magnetic, Switches::Other]
+        .into_iter()
+        .zip(text::SWITCH_KINDS.map(|name| name[at].into()))
+        .collect();
+    let kinds = segmented(
+        "input-switches",
+        kinds,
+        board.switches,
+        ui,
+        cx,
+        |kind, cx| {
+            save(cx, |board| board.switches = kind);
+        },
+    );
+    let words = text::SWITCH_WORDS[board.switches as usize].iter();
+    let words = words.map(|(name, words)| {
+        v_flex()
+            .gap_1()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
+            .child(body_text(words[at], &p))
+    });
     let sizes = Size::ALL
         .map(|size| (size, format!("{}%", size.percent()).into()))
         .to_vec();
@@ -148,10 +168,12 @@ pub fn choices(
             text::BOARD_TEXT[at],
             &p,
         ))
-        .child(line(text::LAYOUT[at], language))
+        .child(line(text::LAYOUT[at], CHIPS, language, &p))
         .children(list)
-        .child(line(text::SIZE[at], sizes.into_any_element()))
-        .child(line(text::SHAPE[at], shapes.into_any_element()))
+        .child(line(text::SIZE[at], CHOICES, sizes, &p))
+        .child(line(text::SHAPE[at], CHOICES, shapes, &p))
+        .child(line(text::SWITCHES[at], CHOICES, kinds, &p))
+        .children(words)
 }
 
 #[expect(clippy::too_many_arguments, reason = "one part of `choices`")]
@@ -225,68 +247,228 @@ fn list(
         })
 }
 
-/// The drawing. `look` finishes a key from its number, its cap with the sign on
-/// it and how big the sign is.
+/// One for the two pieces of the European Enter.
+pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// How a key looks and what a click on it does.
+pub struct Skin {
+    /// The top of the key.
+    pub top: Hsla,
+    /// What shows around the top, darker as the side of a real key.
+    pub side: Hsla,
+    pub sign: Hsla,
+    /// One more word under its sign, with its color.
+    pub note: Option<(String, Hsla)>,
+    pub on_click: Option<OnClick>,
+}
+
+impl Skin {
+    /// A key at rest: the ones that write are lighter than the others.
+    pub fn plain(key: Key, p: &Palette) -> Self {
+        let writes = sign(key).is_none_or(|sign| sign.len() < 2) && key != FN;
+        let light = if p.is_dark { p.selected } else { p.surface };
+        Self {
+            top: if writes { light } else { p.raised },
+            side: p.border,
+            sign: if writes { p.text } else { p.muted },
+            note: None,
+            on_click: None,
+        }
+    }
+
+    /// A key that can't be chosen here.
+    pub fn away(p: &Palette) -> Self {
+        Self {
+            top: p.surface,
+            side: p.border.opacity(0.5),
+            sign: p.muted.opacity(0.45),
+            note: None,
+            on_click: None,
+        }
+    }
+
+    pub fn chosen(self, p: &Palette) -> Self {
+        Self {
+            top: p.accent_fill,
+            side: p.accent,
+            sign: p.on_accent,
+            note: self.note.map(|(note, _)| (note, p.on_accent)),
+            on_click: self.on_click,
+        }
+    }
+}
+
+/// The drawing of the keyboard in its case.
 pub fn draw(
     letters: &Letters,
     rows: &[Row],
     window: &Window,
-    mut look: impl FnMut(Key, Div, f32) -> AnyElement,
+    at: usize,
+    p: &Palette,
+    mut skin: impl FnMut(Key) -> Skin,
 ) -> Div {
-    /// How many keys wide the widest one is: every size is drawn to scale.
+    /// How many keys wide the widest one is.
     const WIDEST: f32 = 23.;
+    /// A small keyboard is drawn a little bigger.
+    const BIGGER: f32 = 1.25;
     // The drawing keeps its proportions: its signs follow the window and not
-    // the text size, or they would not fit. The last key is written big below.
-    let sign = (f32::from(window.viewport_size().width) / 110.).clamp(8., 12.);
+    // the text size, or they would not fit.
     let wide = width(rows);
-    v_flex()
-        .w(relative(wide / WIDEST))
-        .mx_auto()
-        .children(rows.iter().map(|row| {
-            let mut line = h_flex().w_full();
-            for (key, width) in row {
-                let cell = div().w(relative(width / wide)).h(px(sign * 3.2)).p(px(1.5));
-                line = line.child(if *key == 0 {
-                    cell
-                } else {
-                    let cap = div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .overflow_hidden()
-                        .rounded(px(5.))
-                        .border_1()
-                        .text_size(px(sign))
-                        .child(letters.label(*key));
-                    cell.child(look(*key, cap, sign))
-                });
+    let scale = (WIDEST / wide).min(BIGGER);
+    let sign = (f32::from(window.viewport_size().width) / 110.).clamp(8., 12.) * scale;
+    let lines = rows.iter().map(|row| {
+        h_flex().w_full().children(row.iter().map(|(key, width)| {
+            let cell = div()
+                .relative()
+                .flex_shrink_0()
+                .w(relative(width / wide))
+                .h(px(sign * 3.4));
+            if *key == 0 {
+                return cell;
             }
-            line
+            let shape = cap(*key, *width);
+            let name = letters.name(*key, at);
+            // A long sign gets smaller, or it would touch the edges.
+            let label = letters.label(*key);
+            let room = width * 3.2 - 0.7;
+            let fit = (room / (label.chars().count() as f32 * 0.56)).clamp(0.7, 1.);
+            let label = div().text_size(px(sign * fit)).child(label);
+            one(cell, *key, shape, name, label, sign, skin(*key), p)
         }))
+    });
+    div()
+        .w(relative(wide * scale / WIDEST))
+        .mx_auto()
+        .p(px(sign * 0.75))
+        .rounded(px(sign * 1.3))
+        .bg(p.background)
+        .border_1()
+        .border_color(p.border_strong)
+        .shadow(p.card_shadow())
+        .child(v_flex().w_full().children(lines))
+}
+
+/// A key: its side, its top and its sign. The European Enter is made of two
+/// pieces, one over the other.
+#[expect(clippy::too_many_arguments, reason = "one part of `draw`")]
+fn one(
+    cell: Div,
+    key: Key,
+    shape: Cap,
+    name: String,
+    label: Div,
+    sign: f32,
+    skin: Skin,
+    p: &Palette,
+) -> Div {
+    /// Around the key and, as a real one, more under its top.
+    const GAP: f32 = 1.5;
+    const RIM: f32 = 1.;
+    const FOOT: f32 = 3.;
+    // Each piece: its left and its width in keys of this width, its top and
+    // its height in rows.
+    let pieces: &[(f32, f32, f32, f32)] = match shape {
+        Cap::Plain => &[(0., 1., 0., 1.)],
+        Cap::Tall => &[(0., 1., 0., 2.)],
+        Cap::Enter => &[(-0.2, 1.2, -1., 1.), (0., 1., -1., 2.)],
+    };
+    let row = sign * 3.4;
+    let place = |(left, width, top, rows): (f32, f32, f32, f32)| {
+        div()
+            .absolute()
+            .left(relative(left))
+            .w(relative(width))
+            .top(px(top * row))
+            .h(px(rows * row))
+            .p(px(GAP))
+    };
+    let group = SharedString::from(format!("key-{key:x}"));
+    let clicks = skin.on_click.is_some();
+    let side = |piece| {
+        place(piece).child(
+            div()
+                .size_full()
+                .rounded(px(6.))
+                .bg(skin.side)
+                .when(clicks, |side| {
+                    side.group_hover(group.clone(), |side| side.bg(p.accent))
+                }),
+        )
+    };
+    let top = |piece| {
+        place(piece).child(
+            div()
+                .size_full()
+                .p(px(RIM))
+                .pb(px(FOOT))
+                .child(div().size_full().rounded(px(5.)).bg(skin.top)),
+        )
+    };
+    let words = place(pieces[0])
+        .pb(px(FOOT))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .line_height(px(sign * 1.25))
+        .text_color(skin.sign)
+        .child(label)
+        .children(skin.note.map(|(note, color)| {
+            div()
+                .max_w_full()
+                .px(px(2.))
+                .text_size(px(sign * 0.82))
+                .line_height(px(sign))
+                .truncate()
+                .text_color(color)
+                .child(note)
+        }));
+    let hits = (skin.on_click.iter())
+        .flat_map(|click| pieces.iter().enumerate().map(move |piece| (click, piece)))
+        .map(|(click, (at, piece))| {
+            let click = click.clone();
+            place(*piece)
+                .id((group.clone(), at))
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .cursor_pointer()
+                .on_click(move |event, window, cx| click(event, window, cx))
+        });
+    cell.group(group.clone())
+        .children(pieces.iter().copied().map(side))
+        .children(pieces.iter().copied().map(top))
+        .child(words)
+        .children(hits)
 }
 
 /// The colors of a key or a button in a test: what is behind, its edge and its
 /// sign.
-pub fn marks(held: bool, tried: Option<&Tried>, p: &Palette) -> (Hsla, Hsla, Hsla) {
+pub fn marks(held: bool, tried: Option<&Tried>, p: &Palette) -> Option<(Hsla, Hsla, Hsla)> {
+    let over = |color: Hsla, part| p.raised.blend(color.opacity(part));
     if held {
-        (p.accent_fill, p.accent, p.on_accent)
+        Some((p.accent_fill, p.accent, p.on_accent))
     } else if tried.is_some_and(|tried| tried.bounces > 0) {
-        (p.danger.opacity(0.18), p.danger, p.danger_text)
+        Some((over(p.danger, 0.2), p.danger, p.danger_text))
     } else if tried.is_some_and(|tried| tried.presses > 0) {
-        (p.green.opacity(0.18), p.green.opacity(0.6), p.green_text)
+        Some((over(p.green, 0.2), over(p.green, 0.6), p.green_text))
     } else {
-        (p.track, p.border, p.muted)
+        None
     }
 }
 
 /// The keys tried, in their colors.
-pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key, Div, f32) -> AnyElement {
-    move |key, cap, _| {
-        let (back, edge, front) = marks(test.held.contains(&key), test.keys.get(&key), &p);
-        cap.bg(back)
-            .border_color(edge)
-            .text_color(front)
-            .into_any_element()
+pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key) -> Skin {
+    move |key| {
+        let skin = Skin::plain(key, &p);
+        match marks(test.held.contains(&key), test.keys.get(&key), &p) {
+            Some((top, side, sign)) => Skin {
+                top,
+                side,
+                sign,
+                ..skin
+            },
+            None => skin,
+        }
     }
 }

@@ -2,7 +2,7 @@
 //! they already know, and no device is woken.
 
 use afla_core::input::Names;
-use afla_core::usb::{Controller, Device, Speed, place, port};
+use afla_core::usb::{Controller, Device, Kind, Speed, place, port};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Properties::*;
 use windows::Win32::Devices::Usb::*;
@@ -104,6 +104,7 @@ fn walk(path: &[u16], hub: u32, hubs: usize, built_in: bool, into: &mut Controll
         let (fast, able) = superspeed(&open, *index);
         into.devices.push(Device {
             name: title,
+            kind: Kind::from_classes(&kinds),
             keyboard,
             mouse,
             speed: if fast { Speed::Super } else { port.speed },

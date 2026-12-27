@@ -942,7 +942,7 @@ fn macros_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("macros.json"))
 }
 
-/// The macros of the Keyboard and mouse page. They stay on this PC: neither
+/// The macros of the Macros page. They stay on this PC: neither
 /// the presets nor an export hold them.
 pub fn macros() -> afla_core::macros::Macros {
     read(macros_path())
@@ -954,6 +954,22 @@ pub fn save_macros(all: &afla_core::macros::Macros) -> Result<(), String> {
     let path = macros_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
+}
+
+/// The keys and buttons that do something else. `afla_system::remap` reads the
+/// same file.
+pub fn remaps() -> afla_core::remap::Remaps {
+    read(data_dir().map(|dir| dir.join(afla_system::remap::FILE)))
+        .map(|text| afla_core::remap::Remaps::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_remaps(all: &afla_core::remap::Remaps) -> Result<(), String> {
+    let folder = data_dir().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&folder.join(afla_system::remap::FILE), &text).map_err(|error| error.to_string())?;
+    afla_system::remap::look_again();
+    Ok(())
 }
 
 fn mouse_file(name: &str) -> Option<String> {

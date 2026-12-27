@@ -28,7 +28,7 @@ fn edit(app: &mut AflaApp, change: impl FnOnce(&mut Profiles), cx: &mut Context<
     let before = all.clone();
     change(&mut all);
     if all != before {
-        let what = text::TABS[2][crate::i18n::at(cx)];
+        let what = text::MOUSE_VIEWS[MouseView::Games as usize][crate::i18n::at(cx)];
         // The places may be of other profiles now.
         reel::forget_if(cx, |target| matches!(target, Target::Profile(..)));
         reel::remember(what, None, Back::Profiles(before), cx);

@@ -1185,6 +1185,17 @@ pub fn headline(
     words: impl Into<SharedString>,
     p: &Palette,
 ) -> Div {
+    headline_in(icon, p.accent, title, words, p)
+}
+
+/// The same with its icon in another color, as green for what is fine.
+pub fn headline_in(
+    icon: IconName,
+    color: Hsla,
+    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    p: &Palette,
+) -> Div {
     let words: SharedString = words.into();
     h_flex().flex_wrap().gap_4().items_center().child(
         h_flex()
@@ -1192,7 +1203,7 @@ pub fn headline(
             .min_w(size_px(260.))
             .gap_4()
             .items_center()
-            .child(icon_badge(icon, p.accent, 40., p))
+            .child(icon_badge(icon, color, 40., p))
             .child(
                 v_flex()
                     .flex_1()

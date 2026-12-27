@@ -297,12 +297,16 @@ fn tray_texts() -> TrayTexts {
     }
 }
 
-/// The mouse's profiles and its battery. Development builds never touch the
-/// mouse by themselves.
-fn watch_mouse() {
-    if !cfg!(debug_assertions)
-        && let Some(folder) = settings_store::data_dir()
-    {
+/// The mouse's profiles and its battery, and the keys and buttons that do
+/// something else. Development builds never touch the devices by themselves.
+fn watch_devices() {
+    let Some(folder) = settings_store::data_dir() else {
+        return;
+    };
+    if !cfg!(debug_assertions) || app::dev_env("AFLA_DEV_REMAP_SENT").is_some() {
+        afla_system::remap::start(folder.clone());
+    }
+    if !cfg!(debug_assertions) {
         afla_system::mouse_watch::start(folder);
     }
 }
@@ -315,7 +319,7 @@ fn serve(
     single_click: bool,
     open_window: bool,
 ) -> i32 {
-    watch_mouse();
+    watch_devices();
     resident::serve_tray(ServeConfig {
         user_sid,
         replace,
@@ -738,7 +742,7 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     // Screenshot runs of a page go without it (Pro would ask Windows).
     if app::dev_start_page().is_none() {
         resident_link::init(cx);
-        watch_mouse();
+        watch_devices();
     }
     // Development builds only: AFLA_DEV_CRASH=1 crashes at once, to check that.
     if app::dev_env("AFLA_DEV_CRASH").is_some() {

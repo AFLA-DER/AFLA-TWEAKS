@@ -1,4 +1,4 @@
-//! Texts of the Keyboard and mouse page.
+//! Texts of the Keyboard, Mouse, Macros and USB pages.
 
 use afla_core::input::Setting;
 use afla_core::key_lights::Value;
@@ -8,30 +8,157 @@ use afla_core::mouse::Dial;
 use super::Both;
 use crate::input_page::magnetic::Part;
 
-/// Simple, normal, technical.
-pub const SUBTITLE: [Both; 3] = [
+/// Each page: simple, normal, technical.
+pub const KEYBOARD_SUBTITLE: [Both; 3] = [
     [
-        "Prova tasti e mouse, regolali e dai al mouse un profilo per ogni gioco.",
-        "Try your keys and mouse, set them up and give the mouse a profile for each game.",
+        "Scegli cosa fa ogni tasto, regola le luci e prova la tastiera.",
+        "Choose what each key does, set the lights and test your keyboard.",
     ],
     [
-        "Trova i tasti rotti e i doppi clic involontari, regola mouse e tastiera e scegli un profilo per ogni gioco.",
-        "Find broken keys and double clicks you didn't make, set up mouse and keyboard and choose a profile for each game.",
+        "Cambia i tasti uno per uno, regola le luci e trova quelli rotti o consumati.",
+        "Change the keys one by one, set the lights and find the broken or worn ones.",
     ],
     [
-        "Raw Input solo a finestra attiva e durante la prova; DPI e frequenza via HID, il resto con SystemParametersInfo.",
-        "Raw Input only while the window is active, during a test; DPI and polling rate over HID, the rest through SystemParametersInfo.",
+        "Tasti cambiati con WH_KEYBOARD_LL o dentro la tastiera via VIA; prova con Raw Input, solo a finestra attiva.",
+        "Keys changed with WH_KEYBOARD_LL or inside the keyboard over VIA; test with Raw Input, only while the window is active.",
     ],
 ];
-/// In the order of `InputTab`.
-pub const TABS: [Both; 6] = [
-    ["Tastiera", "Keyboard"],
-    ["Mouse", "Mouse"],
-    ["Profili", "Profiles"],
-    ["Porte USB", "USB ports"],
+pub const MOUSE_SUBTITLE: [Both; 3] = [
+    [
+        "Regola la velocità, scegli cosa fanno i pulsanti e prova il mouse.",
+        "Set the speed, choose what the buttons do and test your mouse.",
+    ],
+    [
+        "DPI, sensore, pulsanti e puntatore in una pagina sola, più un profilo per ogni gioco.",
+        "DPI, sensor, buttons and pointer on one page, plus a profile for each game.",
+    ],
+    [
+        "DPI e sensore via HID, puntatore con SystemParametersInfo, pulsanti con WH_MOUSE_LL.",
+        "DPI and sensor over HID, pointer through SystemParametersInfo, buttons with WH_MOUSE_LL.",
+    ],
+];
+pub const MACROS_SUBTITLE: [Both; 3] = [
+    [
+        "Tasti e clic che il PC ripete al posto tuo.",
+        "Keys and clicks the PC repeats for you.",
+    ],
+    [
+        "Tasti, clic, trascinamenti e rotella che si ripetono da soli, quando premi un tasto.",
+        "Keys, clicks, drags and wheel that repeat by themselves, when you press a key.",
+    ],
+    [
+        "Sequenze con SendInput o messaggi alla finestra, avviate con RegisterHotKey.",
+        "Sequences with SendInput or window messages, started with RegisterHotKey.",
+    ],
+];
+pub const USB_SUBTITLE: [Both; 3] = [
+    [
+        "Cosa è collegato al PC e cosa conviene spostare.",
+        "What is plugged into your PC and what is worth moving.",
+    ],
+    [
+        "Ogni dispositivo nella sua porta, quanto va veloce e se in un'altra andrebbe meglio.",
+        "Each device in its port, how fast it goes and whether another would be better.",
+    ],
+    [
+        "Porte lette dagli hub di Windows, senza svegliare i dispositivi: controller, velocità e bInterval.",
+        "Ports read from Windows' hubs without waking the devices: controller, speed and bInterval.",
+    ],
+];
+/// In the order of `KeyboardView`.
+pub const KEYBOARD_VIEWS: [Both; 4] = [
+    ["Tasti", "Keys"],
+    ["Attivazione", "Actuation"],
+    ["Luci", "Lights"],
+    ["Prova", "Test"],
+];
+/// In the order of `MouseView`.
+pub const MOUSE_VIEWS: [Both; 3] = [
     ["Regolazioni", "Settings"],
-    ["Macro", "Macros"],
+    ["Profili", "Profiles"],
+    ["Prova", "Test"],
 ];
+pub const MACROS: Both = ["Macro", "Macros"];
+
+pub const KEYS_HINT: Both = [
+    "Clicca un tasto per scegliere cosa fa.",
+    "Click a key to choose what it does.",
+];
+pub const BUTTONS_HINT: Both = [
+    "Clicca un pulsante del disegno per scegliere cosa fa. Il sinistro resta un clic.",
+    "Click a button of the drawing to choose what it does. The left one stays a click.",
+];
+/// "{key}".
+pub const THE_KEY: Both = ["Tasto {key}", "{key} key"];
+/// As always, another key, nothing.
+pub const DOES: [Both; 3] = [
+    ["Come sempre", "As always"],
+    ["Un'altra cosa", "Something else"],
+    ["Niente", "Nothing"],
+];
+pub const DOES_OWN: Both = ["Fa il suo lavoro", "Does its own work"];
+pub const DOES_NOTHING: Both = ["Non fa niente", "Does nothing"];
+/// "{what}".
+pub const DOES_THIS: Both = ["Diventa {what}", "Becomes {what}"];
+pub const OFF_SHORT: Both = ["spento", "off"];
+pub const PRESS_NEW: Both = ["Premi il nuovo tasto", "Press the new key"];
+pub const PRESS_LISTENING: Both = [
+    "Premi il tasto o la combinazione… Esc annulla",
+    "Press the key or the shortcut… Esc cancels",
+];
+pub const NEW_KEY: Both = ["Nuovo tasto", "New key"];
+pub const HELD_WITH: Both = ["Insieme a", "Together with"];
+/// Ctrl, Shift, Alt, Win.
+pub const HELD: [Both; 4] = [
+    ["Ctrl", "Ctrl"],
+    ["Maiusc", "Shift"],
+    ["Alt", "Alt"],
+    ["Win", "Win"],
+];
+pub const SPECIAL_KEYS: Both = ["Tasti speciali", "Special keys"];
+pub const A_CLICK: Both = ["Clic del mouse", "Mouse click"];
+/// Of the keyboard, of the mouse.
+pub const REMAPS: [Both; 2] = [
+    ["Tasti cambiati", "Changed keys"],
+    ["Pulsanti cambiati", "Changed buttons"],
+];
+pub const REMAPS_TEXT: [Both; 2] = [
+    [
+        "Valgono su ogni tastiera, finché l'app è aperta o accanto all'orologio.",
+        "They work on every keyboard, while the app is open or by the clock.",
+    ],
+    [
+        "Valgono su ogni mouse, finché l'app è aperta o accanto all'orologio.",
+        "They work on every mouse, while the app is open or by the clock.",
+    ],
+];
+pub const REMAPS_NOTE: Both = [
+    "Nei programmi avviati come amministratore tornano come prima. Alcuni giochi online non li ammettono: lì spegnili.",
+    "In programs run as administrator they go back to normal. Some online games don't allow them: turn them off there.",
+];
+
+/// The keys no drawing has, in the order of `remap::MEDIA`.
+pub const MEDIA: [Both; 8] = [
+    ["Volume +", "Volume up"],
+    ["Volume −", "Volume down"],
+    ["Muto", "Mute"],
+    ["Play / Pausa", "Play / Pause"],
+    ["Brano dopo", "Next track"],
+    ["Brano prima", "Previous track"],
+    ["Stop", "Stop"],
+    ["Calcolatrice", "Calculator"],
+];
+/// What a button does by itself.
+pub fn click_of(which: Button) -> Both {
+    match which {
+        Button::Left => ["Clic sinistro", "Left click"],
+        Button::Right => ["Clic destro", "Right click"],
+        Button::Middle => ["Clic della rotella", "Wheel click"],
+        Button::Back => ["Pulsante Indietro", "Back button"],
+        Button::Forward => ["Pulsante Avanti", "Forward button"],
+    }
+}
+
 pub const START: Both = ["Avvia la prova", "Start the test"];
 pub const STOP: Both = ["Ferma", "Stop"];
 pub const RESET: Both = ["Azzera", "Clear"];
@@ -50,8 +177,8 @@ pub const LOST: Both = [
 ];
 pub const BOARD: Both = ["La tua tastiera", "Your keyboard"];
 pub const BOARD_TEXT: Both = [
-    "La lingua segue quella in uso in Windows. Grandezza e forma dell'Invio Windows non le conosce: sceglile tu.",
-    "The language follows the one in use in Windows. Windows doesn't know the size or the shape of Enter: choose them yourself.",
+    "Windows non sa com'è fatta: scegli tu, e il disegno la segue.",
+    "Windows can't tell what it's like: choose, and the drawing follows.",
 ];
 pub const LAYOUT: Both = ["Lingua dei tasti", "Key language"];
 /// "{name}": the layout in use in Windows.
@@ -92,15 +219,15 @@ pub const MOUSE_TEXT: Both = [
 pub const BUTTONS: [Both; 5] = [
     ["Sinistro", "Left"],
     ["Destro", "Right"],
-    ["Clic della rotella", "Wheel click"],
-    ["Laterale indietro", "Side, back"],
-    ["Laterale avanti", "Side, forward"],
+    ["Rotella", "Wheel"],
+    ["Indietro", "Back"],
+    ["Avanti", "Forward"],
 ];
+/// "{n}": clicks heard.
+pub const HEARD_ONE: Both = ["1 clic", "1 click"];
+pub const HEARD_MANY: Both = ["{n} clic", "{n} clicks"];
 /// "{n}".
-pub const DOUBLE: Both = [
-    "Doppi clic involontari: {n}",
-    "Double clicks you didn't make: {n}",
-];
+pub const DOUBLE: Both = ["{n} doppi", "{n} double"];
 pub const DOUBLE_TEXT: Both = [
     "Un doppio clic involontario è un secondo clic a meno di 40 millesimi di secondo dal primo: il pulsante è consumato. Prova con clic singoli e lenti.",
     "A double click you didn't make is a second click within 40 thousandths of a second of the first: the button is worn. Try with slow single clicks.",
@@ -119,6 +246,9 @@ pub const RATE_TEXT: Both = [
 pub fn setting(which: Setting) -> Both {
     match which {
         Setting::PointerSpeed => ["Velocità del puntatore", "Pointer speed"],
+        Setting::WheelLines => ["Righe per scatto", "Lines per notch"],
+        Setting::DoubleClick => ["Tempo del doppio clic", "Double click time"],
+        Setting::SwapButtons => ["Scambia sinistro e destro", "Swap left and right"],
         Setting::RepeatDelay => ["Attesa prima di ripetere", "Wait before repeating"],
         Setting::RepeatSpeed => ["Velocità di ripetizione", "Repeat speed"],
     }
@@ -127,42 +257,59 @@ pub fn setting(which: Setting) -> Both {
 pub fn setting_text(which: Setting) -> Both {
     match which {
         Setting::PointerSpeed => [
-            "10 è il valore di Windows. Con l'accelerazione spenta è anche quello più preciso.",
-            "10 is Windows' own value. With acceleration off it is also the most precise one.",
+            "Con l'accelerazione spenta, 10 è il valore più preciso.",
+            "With acceleration off, 10 is the most precise value.",
+        ],
+        Setting::WheelLines => [
+            "Quanto scorre la pagina a ogni scatto della rotella.",
+            "How far the page scrolls at each notch of the wheel.",
+        ],
+        Setting::DoubleClick => [
+            "Quanto tempo hai tra un clic e l'altro. Alzalo se i doppi clic non ti riescono.",
+            "How long you have between the two clicks. Raise it if your double clicks don't work.",
+        ],
+        Setting::SwapButtons => [
+            "Per chi usa il mouse con la sinistra.",
+            "For those who use the mouse with their left hand.",
         ],
         Setting::RepeatDelay => [
-            "Quanto tieni premuto un tasto prima che inizi a ripetersi.",
-            "How long you hold a key before it starts to repeat.",
+            "Quanto lo tieni premuto prima che si ripeta.",
+            "How long you hold it before it repeats.",
         ],
         Setting::RepeatSpeed => [
-            "Quante volte al secondo si ripete un tasto tenuto premuto.",
-            "How many times a second a held key repeats.",
+            "Quante lettere scrive mentre lo tieni premuto.",
+            "How many letters it types while you hold it.",
         ],
     }
 }
 /// About how many times a second a held key repeats: "{n}".
 pub const A_SECOND: Both = ["~{n} al s", "~{n} per s"];
-pub const POINTER: Both = ["Puntatore e tastiera", "Pointer and keyboard"];
+/// "{n}": lines at each notch of the wheel.
+pub const LINES_ONE: Both = ["1 riga", "1 line"];
+pub const LINES_MANY: Both = ["{n} righe", "{n} lines"];
+pub const LINES_SCREEN: Both = ["1 schermata", "1 screen"];
+pub const POINTER: Both = ["Puntatore di Windows", "Windows pointer"];
 pub const POINTER_TEXT: Both = [
-    "Valgono subito e solo per il tuo account. L'app ricorda i valori di prima.",
-    "They apply at once and only to your account. The app remembers the values from before.",
+    "Valgono subito, per ogni mouse e per il touchpad.",
+    "They apply at once, to every mouse and to the touchpad.",
+];
+pub const REPEATING: Both = ["Ripetizione dei tasti", "Key repeat"];
+pub const REPEATING_TEXT: Both = [
+    "Quando tieni premuto un tasto. Vale subito, per ogni tastiera.",
+    "When you hold a key down. It applies at once, to every keyboard.",
 ];
 pub const ACCELERATION: Both = ["Accelerazione del puntatore", "Pointer acceleration"];
 pub const ACCELERATION_TEXT: Both = [
-    "\"Precisione puntatore migliorata\" di Windows: più muovi veloce il mouse, più strada fa. Nei giochi di mira si tiene spenta. È la stessa voce di Ottimizzazione.",
-    "Windows' \"Enhance pointer precision\": the faster you move the mouse, the farther the pointer goes. For aiming games keep it off. It is the same item as in Optimization.",
+    "Più muovi veloce il mouse, più strada fa. Per mirare è meglio spenta. È la stessa voce di Tweak.",
+    "The faster you move the mouse, the farther the pointer goes. Off is better for aiming. It's the same item as in Tweaks.",
 ];
 pub const BACK: Both = ["Rimetti com'era", "Put it back"];
-pub const RESTORED: Both = [
-    "Puntatore e tastiera come prima",
-    "Pointer and keyboard as before",
-];
-pub const PLACE: Both = ["Tastiera e mouse", "Keyboard and mouse"];
+pub const RESTORED: Both = ["Valori di prima rimessi", "Values from before put back"];
 
 pub const MAKERS: Both = ["Il programma del produttore", "The maker's program"];
 pub const MAKERS_TEXT: Both = [
-    "Per quello che l'app non può cambiare, come i tasti da riassegnare e le luci di molti dispositivi, serve il programma di chi li ha fatti.",
-    "What the app can't change, such as key remapping and the lights of many devices, takes the program of who made them.",
+    "Serve per quello che l'app non può cambiare, come le luci di molti dispositivi.",
+    "You need it for what the app can't change, such as the lights of many devices.",
 ];
 /// "{maker}".
 pub const MAKER_FOUND: Both = ["Dispositivo {maker} collegato", "{maker} device connected"];
@@ -419,14 +566,13 @@ pub const UNDO_ONE: Both = ["Annulla l'ultima modifica", "Undo the last change"]
 pub const TYPE_IT: Both = ["scrivi il valore", "type the value"];
 /// "{value}": what the app suggests.
 pub const ADVISED: Both = ["Consigliato: {value}", "Suggested: {value}"];
-pub const ADVISED_USE: Both = ["Usa questo", "Use it"];
+/// "{value}": what the app suggests, on the button that sets it.
+pub const ADVISED_USE: Both = ["Usa {value}, consigliato", "Use {value}, suggested"];
 pub const ON: Both = ["Attivo", "On"];
 pub const OFF: Both = ["Spento", "Off"];
 pub const NEVER: Both = ["Mai", "Never"];
 
-/// Names of the devices, as they give them.
-pub const DEVICE_MOUSE: Both = ["Mouse collegati", "Connected mice"];
-pub const DEVICE_KEYBOARD: Both = ["Tastiere collegate", "Connected keyboards"];
+pub const YOUR_MOUSE: Both = ["Il tuo mouse", "Your mouse"];
 
 pub const PACE: Both = ["Misuratore", "Meter"];
 /// "{n}": the top of the chart.
@@ -454,12 +600,11 @@ pub const DELAY_WHOLE: Both = [
     "The whole delay, from the click to the screen, can't be measured by a program alone: it takes a tool with a light sensor.",
 ];
 
-pub const MOUSE_INSIDE: Both = ["Impostazioni del mouse", "Mouse settings"];
 pub const READ_AGAIN: Both = ["Rileggi", "Read again"];
 pub const READING: Both = ["Leggo il mouse…", "Reading the mouse…"];
 pub const UNKNOWN_MOUSE: Both = [
-    "Con questo mouse l'app non sa ancora parlare: DPI, frequenza e luci si cambiano dal programma del produttore. Le prove qui sotto funzionano con tutti.",
-    "The app can't talk to this mouse yet: change DPI, polling rate and lights in the maker's program. The tests below work with every mouse.",
+    "DPI e luci di questo mouse si cambiano dal programma del produttore. Pulsanti, puntatore e prova funzionano con tutti.",
+    "Change this mouse's DPI and lights in the maker's program. Buttons, pointer and test work with every mouse.",
 ];
 pub const ASLEEP: Both = [
     "Il mouse dorme o è spento: muovilo e l'app lo rilegge da sola.",
@@ -494,6 +639,12 @@ pub const MOUSE_LOCKED: Both = [
 ];
 pub const MOUSE_RESTORED: Both = ["Mouse com'era prima", "Mouse as it was before"];
 pub const MOUSE_SETTINGS: Both = ["Sensore e pulsanti", "Sensor and buttons"];
+pub const MOUSE_SETTINGS_TEXT: Both = [
+    "Restano dentro il mouse, anche su un altro PC.",
+    "They stay inside the mouse, on another PC too.",
+];
+pub const RATE_SHORT: Both = ["Frequenza", "Polling rate"];
+pub const DPI_USUAL: Both = ["Più usati", "Most used"];
 pub const UNREADABLE: Both = [
     "Questo mouse non dice com'è impostato, quindi l'app non lo tocca.",
     "This mouse doesn't say how it is set, so the app leaves it alone.",
@@ -501,21 +652,24 @@ pub const UNREADABLE: Both = [
 
 pub const DPI_TITLE: Both = ["DPI", "DPI"];
 pub const DPI_TEXT: Both = [
-    "Quanta strada fa il puntatore quando muovi il mouse. Non c'è un valore giusto per tutti: molti giocatori stanno tra 800 e 1600. Gira la rotella sul numero, oppure cliccalo e scrivilo.",
-    "How far the pointer goes when you move the mouse. No value is right for everybody: many players stay between 800 and 1600. Turn the wheel over the number, or click it and type it.",
+    "Quanta strada fa il puntatore. Molti giocatori stanno tra 800 e 1600. Clicca il numero per scriverlo.",
+    "How far the pointer goes. Many players stay between 800 and 1600. Click the number to type it.",
 ];
-pub const STEPS: Both = ["Passi", "Steps"];
-pub const STEPS_TEXT: Both = [
-    "Il tasto DPI del mouse passa da uno all'altro.",
-    "The mouse's DPI button goes from one to the next.",
+pub const STEPS: Both = ["Livelli", "Levels"];
+/// For a mouse without lights, and for one with them.
+pub const STEPS_TEXT: [Both; 2] = [
+    [
+        "Il tasto DPI del mouse passa da un livello all'altro.",
+        "The mouse's DPI button goes from one level to the next.",
+    ],
+    [
+        "Il tasto DPI del mouse passa da un livello all'altro e ne mostra il colore per qualche secondo.",
+        "The mouse's DPI button goes from one level to the next and shows its color for a few seconds.",
+    ],
 ];
-pub const STEP_ADD: Both = ["Aggiungi un passo", "Add a step"];
-pub const STEP_LESS: Both = ["Togli l'ultimo", "Remove the last"];
-pub const DPI_COLORS: Both = ["Luce dei DPI", "DPI light"];
-pub const DPI_COLORS_TEXT: Both = [
-    "Il colore che il mouse mostra per qualche secondo quando cambi DPI. Clicca un passo e scegli il colore.",
-    "The color the mouse shows for a few seconds when you change the DPI. Click a step and choose its color.",
-];
+pub const STEP_ADD: Both = ["Aggiungi un livello", "Add a level"];
+pub const STEP_LESS: Both = ["Togli l'ultimo livello", "Remove the last level"];
+pub const DPI_COLORS: Both = ["Colore del livello", "Color of the level"];
 /// As the colors of the DPI light.
 pub const COLOR_NAMES: [Both; 9] = [
     ["Rosso", "Red"],
@@ -549,7 +703,7 @@ pub fn dial_text(which: Dial) -> Both {
             "Quante volte al secondo parla con il PC. Oltre 1000 Hz il ritardo cala di meno di mezzo millesimo di secondo, ma batteria e processore lavorano di più.",
             "How many times a second it speaks to the PC. Above 1000 Hz the delay drops by less than half a thousandth of a second, but battery and processor work more.",
         ],
-        Dial::Stage => STEPS_TEXT,
+        Dial::Stage => STEPS_TEXT[0],
         Dial::LiftOff => [
             "A che altezza dal tappetino smette di seguire il movimento. Bassa è meglio se alzi spesso il mouse; se perde colpi, alzala.",
             "How high above the pad it stops following. Low is better if you lift the mouse often; raise it if tracking skips.",
@@ -641,49 +795,41 @@ pub const GAME_NOW: Both = ["Attivo ora", "Active now"];
 pub const GAME_KEEP: Both = ["Resta com'è", "Stays as it is"];
 pub const GAME_DELETE: Both = ["Elimina il profilo", "Delete the profile"];
 
-pub const PORTS: Both = ["La porta giusta", "The right port"];
-pub const PORTS_TEXT: Both = [
-    "Dove sono collegati mouse, tastiera e gli altri dispositivi USB. Quelli Bluetooth e il touchpad qui non ci sono.",
-    "Where your mouse, keyboard and other USB devices are plugged in. Bluetooth ones and the touchpad aren't here.",
-];
 pub const PORTS_READING: Both = ["Guardo le porte…", "Looking at the ports…"];
-/// "{n}": free ports.
-pub const PORTS_FREE: Both = [
-    "Porte libere: {n}. Windows non sa dire dove si trovano sul PC: sposta il dispositivo e premi Rileggi per vedere dov'è finito. Un ricevitore senza fili lavora meglio vicino al mouse e lontano da dischi e chiavette USB 3, che disturbano il suo segnale.",
-    "Free ports: {n}. Windows can't say where they are on the PC: move the device and press Read again to see where it ended up. A wireless receiver works better close to the mouse and far from USB 3 drives and sticks, which disturb its signal.",
+pub const PORTS_FINE: Both = ["È tutto collegato bene", "Everything is plugged in well"];
+pub const PORTS_ONE_BETTER: Both = ["1 dispositivo può andare meglio", "1 device can do better"];
+/// "{n}": devices.
+pub const PORTS_MANY_BETTER: Both = [
+    "{n} dispositivi possono andare meglio",
+    "{n} devices can do better",
 ];
-pub const PORTS_NONE: Both = [
-    "Nessun mouse o tastiera USB collegati.",
-    "No USB mouse or keyboard connected.",
+pub const PORTS_DEVICE: Both = ["1 dispositivo", "1 device"];
+pub const PORTS_DEVICES: Both = ["{n} dispositivi", "{n} devices"];
+pub const PORTS_EMPTY: Both = [
+    "Nessun dispositivo USB collegato.",
+    "No USB devices connected.",
 ];
-pub const PORTS_ALL: Both = ["Tutte le porte", "All the ports"];
-pub const PLACE_PROCESSOR: Both = ["Processore", "Processor"];
-pub const PLACE_CHIPSET: Both = ["Chipset", "Chipset"];
-pub const PLACE_OTHER: Both = ["Chip a parte", "Separate chip"];
-pub const PORT_PC: Both = ["Processore", "Processor"];
+pub const PORTS_MOVE: Both = [
+    "Windows non sa dire dove si trova ogni porta sul PC: sposta il dispositivo e l'elenco si aggiorna da solo. Un ricevitore senza fili lavora meglio vicino al mouse e lontano da dischi e chiavette USB 3. Quelli collegati via Bluetooth e il touchpad qui non ci sono.",
+    "Windows can't say where each port is on the PC: move the device and the list updates by itself. A wireless receiver works better close to the mouse and far from USB 3 drives and sticks. Devices connected over Bluetooth and the touchpad aren't here.",
+];
+pub const PLACE_PROCESSOR: Both = ["Porte del processore", "Processor ports"];
+pub const PLACE_CHIPSET: Both = ["Porte del chipset", "Chipset ports"];
+pub const PLACE_OTHER: Both = ["Porte di un chip a parte", "Ports of a separate chip"];
 /// "{n}": hertz.
 pub const PORT_MOST: Both = ["fino a {n} Hz", "up to {n} Hz"];
-pub const PORT_BUILT_IN: Both = ["Dentro il PC", "Inside the PC"];
-pub const PORT_BUILT_IN_TEXT: Both = [
-    "È montato dentro il PC: non si può spostare.",
-    "It is built in the PC: it can't be moved.",
-];
-pub const PORT_FINE: Both = ["Va bene così", "Good as it is"];
-pub const PORT_FINE_TEXT: Both = [
-    "È collegato al PC senza hub in mezzo. Tra una porta del processore e una del chipset la differenza è troppo piccola per sentirla.",
-    "It is connected to the PC with no hub in between. The difference between a processor's port and a chipset's one is too small to feel.",
-];
-pub const PORT_BETTER: Both = ["Si può migliorare", "Can be better"];
+pub const PORT_BUILT_IN: Both = ["dentro il PC", "inside the PC"];
+/// "{n}": beside the drawing of the free ports.
+pub const PORT_FREE: Both = ["Libera", "Free"];
+pub const PORTS_FREE: Both = ["{n} libere", "{n} free"];
 pub const PORT_HUB_TEXT: Both = [
-    "Passa da un hub, che divide con gli altri dispositivi. Collegalo direttamente al PC, se hai una porta libera.",
-    "It goes through a hub, shared with other devices. Plug it straight into the PC if a port is free.",
+    "Passa da un hub, che divide con gli altri dispositivi. Collegalo direttamente al PC.",
+    "It goes through a hub, shared with other devices. Plug it straight into the PC.",
 ];
 pub const PORT_SLOWED_TEXT: Both = [
-    "È un dispositivo USB 3 in una porta più lenta, o con un cavo USB 2: spostalo in una porta USB 3.",
-    "It is a USB 3 device in a slower port, or on a USB 2 cable: move it to a USB 3 port.",
+    "È un dispositivo USB 3 in una porta più lenta, o con un cavo USB 2. Spostalo in una porta USB 3.",
+    "It is a USB 3 device in a slower port, or on a USB 2 cable. Move it to a USB 3 port.",
 ];
-/// "{n}": the group's number.
-pub const PORT_GROUP: Both = ["Gruppo di porte {n}", "Port group {n}"];
 pub const PORT_FREE_NONE: Both = ["Nessuna porta libera", "No free ports"];
 pub const PORT_FREE_ONE: Both = ["1 porta libera", "1 free port"];
 pub const PORT_FREE_MANY: Both = ["{n} porte libere", "{n} free ports"];
@@ -768,10 +914,18 @@ pub const KEY_AT: Both = ["Fila {row}, tasto {column}", "Row {row}, key {column}
 pub fn switch_part(part: Part) -> Both {
     match part {
         Part::Depth => ["Punto di attivazione", "Actuation point"],
-        Part::Press => ["Quanto riscende per scattare", "How far down to act again"],
-        Part::Release => ["Quanto risale per staccarsi", "How far up to let go"],
+        Part::Press => ["Sensibilità in giù", "Press sensitivity"],
+        Part::Release => ["Sensibilità in su", "Release sensitivity"],
     }
 }
+pub const PRESS_TEXT: Both = [
+    "Quanto deve riscendere per contare di nuovo.",
+    "How far down it goes to count again.",
+];
+pub const RELEASE_TEXT: Both = [
+    "Quanto deve risalire per staccarsi.",
+    "How far up it goes to let go.",
+];
 
 pub const DEPTH_TEXT: Both = [
     "Quanto premi prima che il tasto conti. Consigliato: 1–1,5 mm per scrivere, meno per muoverti nei giochi.",
@@ -798,12 +952,7 @@ pub const MAGNETIC_GONE: Both = [
     "The keyboard doesn't answer: check the cable and open the page again.",
 ];
 
-pub const SWITCHES: Both = ["Switch dei tasti", "Key switches"];
-
-pub const SWITCHES_TEXT: Both = [
-    "Windows non sa quali hai: sceglili tu e l'app ti dice cosa conta per loro.",
-    "Windows can't tell which ones you have: choose them and the app says what matters for them.",
-];
+pub const SWITCHES: Both = ["Switch", "Switches"];
 /// In the order of `Switches`.
 pub const SWITCH_KINDS: [Both; 3] = [
     ["Meccanici", "Mechanical"],
@@ -816,8 +965,8 @@ pub const SWITCH_WORDS: [&[(Both, Both)]; 3] = [
         (
             ["Tasti che scrivono due volte", "Keys that type twice"],
             [
-                "Il contatto si consuma. Prova i tasti qui sopra: se la casella Doppie pressioni ne segna qualcuno, pulisci o cambia quello switch.",
-                "The contact wears out. Test the keys above: if the Double presses box lists any, clean or replace that switch.",
+                "Il contatto si consuma. Fai la prova dei tasti: se la casella Doppie pressioni ne segna qualcuno, pulisci o cambia quello switch.",
+                "The contact wears out. Run the key test: if the Double presses box lists any, clean or replace that switch.",
             ],
         ),
         (
@@ -854,8 +1003,8 @@ pub const SWITCH_WORDS: [&[(Both, Both)]; 3] = [
     &[(
         ["Tasti insieme", "Keys together"],
         [
-            "Molte di queste tastiere sentono solo pochi tasti insieme. Prova qui sopra le combinazioni che usi nei giochi.",
-            "Many of these keyboards hear only a few keys together. Test above the combinations you use in games.",
+            "Molte di queste tastiere sentono solo pochi tasti insieme. Prova le combinazioni che usi nei giochi.",
+            "Many of these keyboards hear only a few keys together. Test the combinations you use in games.",
         ],
     )],
 ];

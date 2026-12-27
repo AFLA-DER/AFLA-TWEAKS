@@ -753,8 +753,10 @@ pub struct Settings {
     pub storage: crate::storage::StorageView,
     /// Drive, file and repetitions of the Disk test page (since 0.5.0).
     pub disk_test: crate::disk_test::DiskTestView,
-    /// The part of the Keyboard and mouse page (since 0.5.0).
-    pub input_tab: crate::input::InputTab,
+    /// The part of the Keyboard page (since 0.5.0).
+    pub keyboard_view: crate::input::KeyboardView,
+    /// The part of the Mouse page (since 0.5.0).
+    pub mouse_view: crate::input::MouseView,
     /// The keyboard that page draws (since 0.5.0).
     pub board: crate::board::Board,
     /// How the lights of an ASUS keyboard were set last: the keyboard never
@@ -834,7 +836,8 @@ impl Default for Settings {
             diagnostics: Default::default(),
             storage: Default::default(),
             disk_test: Default::default(),
-            input_tab: Default::default(),
+            keyboard_view: Default::default(),
+            mouse_view: Default::default(),
             board: Default::default(),
             asus_glow: None,
             battery_days: 1,
@@ -1074,7 +1077,8 @@ mod tests {
                 bits: true,
                 seconds: 300,
             },
-            input_tab: crate::input::InputTab::Mouse,
+            keyboard_view: crate::input::KeyboardView::Lights,
+            mouse_view: crate::input::MouseView::Games,
             battery_days: 7,
             asus_glow: Some(crate::key_lights::AsusGlow {
                 color: 0x55ff,

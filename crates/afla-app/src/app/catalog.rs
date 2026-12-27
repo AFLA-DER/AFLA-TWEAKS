@@ -33,11 +33,11 @@ use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
     choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, headline,
-    icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls, menu_row,
-    menu_row_pictured, menu_row_with, notice_banner, page, page_header, page_header_with, row_text,
-    scroll_frame, scroll_strip, search_box, section_title, segmented, segmented_with_counts,
-    segmented_with_flags, segmented_with_fonts, segmented_with_icons, size_px, small_button,
-    star_button, status_line, text_field, text_px, usage_bar,
+    headline_in, icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls,
+    menu_row, menu_row_pictured, menu_row_with, notice_banner, page, page_header, page_header_with,
+    row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
+    segmented_with_counts, segmented_with_flags, segmented_with_fonts, segmented_with_icons,
+    size_px, small_button, star_button, status_line, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1256,7 +1256,9 @@ const ICONS: &[IconName] = &[
     IconName::AppWindow,
     IconName::AppWindowMac,
     IconName::ArrowDown,
+    IconName::ArrowDownToLine,
     IconName::ArrowLeft,
+    IconName::ArrowLeftRight,
     IconName::ArrowRight,
     IconName::ArrowUp,
     IconName::ArrowUpDown,
@@ -1329,6 +1331,7 @@ const ICONS: &[IconName] = &[
     IconName::GripVertical,
     IconName::HardDrive,
     IconName::Hash,
+    IconName::Headphones,
     IconName::Heart,
     IconName::HeartPulse,
     IconName::Hourglass,
@@ -1371,6 +1374,7 @@ const ICONS: &[IconName] = &[
     IconName::Mouse,
     IconName::MouseLeft,
     IconName::MousePointer2,
+    IconName::MousePointerClick,
     IconName::MouseRight,
     IconName::Move,
     IconName::Network,
@@ -1448,6 +1452,7 @@ const ICONS: &[IconName] = &[
     IconName::UserRound,
     IconName::VideoOff,
     IconName::Volume2,
+    IconName::Webcam,
     IconName::Wifi,
     IconName::WifiOff,
     IconName::WindowClose,
@@ -1696,7 +1701,7 @@ fn components(
         cx,
         on_language,
     );
-    // The tabs of Keyboard and mouse.
+    // The views of the Keyboard and Mouse pages.
     let on_language = on_catalog(cx, |c, language| c.language = language);
     let icons = segmented_with_icons(
         "catalog-icons",
@@ -1821,6 +1826,13 @@ fn components(
         .w(size_px(520.))
         .child(headline(
             IconName::Package,
+            tr.catalog_title,
+            tr.catalog_sample,
+            p,
+        ))
+        .child(headline_in(
+            IconName::CircleCheck,
+            p.green,
             tr.catalog_title,
             tr.catalog_sample,
             p,

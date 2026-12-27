@@ -1,11 +1,13 @@
-//! Keyboard and mouse: tests of the keys and of the mouse, a few settings of
-//! Windows and, in Pro, simple macros. Keys are heard only during a test or a
+//! The pages of the keyboard, the mouse, the macros and the USB ports, which
+//! share what is read of the devices. Keys are heard only during a test or a
 //! recording, and only while the window is in front.
 
 use std::time::Duration;
 
 use afla_core::board::Board;
-use afla_core::input::{Event, InputTab, Key, KeyTest, Maker, MouseTest, Names, Setting, What};
+use afla_core::input::{
+    Event, Key, KeyTest, KeyboardView, Maker, MouseTest, MouseView, Names, Setting, What,
+};
 use afla_core::log::LogTag;
 use afla_core::macros::{
     Act, Button, Macro, Macros, Repeat, Stroke, Target, Trigger, Way, strokes, without_way_out,
@@ -34,16 +36,21 @@ use crate::widgets::*;
 mod board;
 pub mod device;
 mod games;
+mod keyboard;
+mod keys;
 pub mod lights;
 mod macros;
 pub mod magnetic;
+mod mouse;
 mod picker;
 mod places;
 mod ports;
 pub mod reel;
 
-/// The page's values among the originals.
-pub const PREFIX: &str = "input/";
+/// The settings of Windows among the originals.
+const PREFIX: &str = "input/";
+/// Everything these pages change that is among the originals.
+pub const PREFIXES: [&str; 4] = [PREFIX, device::PREFIX, lights::PREFIX, magnetic::PREFIX];
 /// How often the page follows a test.
 const TICK: Duration = Duration::from_millis(50);
 /// A recording ends by itself after this long.
@@ -59,6 +66,8 @@ pub enum Hearing {
     Trigger,
     /// A key to add to one.
     Step,
+    /// What another key does from now on.
+    Remap,
 }
 
 enum Ask {
@@ -72,6 +81,9 @@ pub struct InputState {
     /// The settings were read since the page opened.
     pub asked: bool,
     hearing: Option<Hearing>,
+    /// While a test hears the keys, they do their own work.
+    rest: Option<afla_system::remap::Rest>,
+    keys_of: keys::Keys,
     /// The last test ended because another window came to the front.
     lost: bool,
     /// Tells a test from the ones before it.
@@ -84,7 +96,6 @@ pub struct InputState {
     draft: Option<macros::Draft>,
     /// What Windows says.
     windows: Vec<(Setting, u32)>,
-    changed: bool,
     makers: Vec<(Maker, Option<Opens>)>,
     names: Names,
     macros: Macros,
@@ -114,6 +125,7 @@ impl InputState {
         self.hush();
         self.watching = None;
         self.lost = false;
+        self.keys_of.leave();
         self.letters.close();
         self.picker.close();
         // Read again the next time: the mouse has its own buttons for it.
@@ -127,6 +139,7 @@ impl InputState {
         if self.hearing.take().is_some() {
             input::hush();
         }
+        self.rest = None;
         self.keys.held.clear();
         self.mouse.held = Default::default();
     }
@@ -148,6 +161,7 @@ pub fn follow(app: &mut AflaApp, mode: UiMode) {
     if state.mode != Some(mode) {
         if state.mode.is_none() {
             state.macros = settings_store::macros();
+            state.keys_of.all = settings_store::remaps();
         }
         state.mode = Some(mode);
         state.play();
@@ -159,7 +173,6 @@ pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.input.asked = true;
     let task = cx.background_executor().spawn(async {
         let now = Setting::ALL.map(|setting| (setting, input::read(setting)));
-        let changed = settings_store::originals().under(PREFIX).next().is_some();
         let mut makers: Vec<Maker> = input::vendors()
             .into_iter()
             .filter_map(Maker::from_vendor)
@@ -169,16 +182,15 @@ pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             .into_iter()
             .map(|maker| (maker, maker_apps::find_input(maker)))
             .collect();
-        (now, changed, makers, afla_system::hid::names())
+        (now, makers, afla_system::hid::names())
     });
     cx.spawn(async move |this, cx| {
-        let (now, changed, makers, names) = task.await;
+        let (now, makers, names) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.input.windows = (now.into_iter())
                 .filter_map(|(setting, now)| Some((setting, now.ok()?)))
                 .collect();
             reel::settled(cx);
-            this.input.changed = changed;
             this.input.makers = makers;
             if dev_env("AFLA_DEV_INPUT").is_none() {
                 this.input.names = names;
@@ -195,8 +207,9 @@ fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp
         return reel::Told::Done;
     };
     let name = text::setting(setting)[crate::i18n::at(cx)];
-    let target = reel::Target::Windows(setting);
-    reel::remember(name, Some(target), reel::Back::Windows(setting, before), cx);
+    // A switch has no button of its own to go back.
+    let target = (setting != Setting::SwapButtons).then_some(reel::Target::Windows(setting));
+    reel::remember(name, target, reel::Back::Windows(setting, before), cx);
     let log = format!(
         "{}: {before} → {value}",
         text::setting(setting)[crate::i18n::at(cx)]
@@ -213,12 +226,15 @@ fn set(app: &mut AflaApp, setting: Setting, value: u32, cx: &mut Context<AflaApp
     reel::Told::Sent
 }
 
-/// Puts back one value the page changed, by its key in the originals.
-pub fn undo(key: &str) -> Result<(), String> {
-    let setting = Setting::ALL
+fn of_key(key: &str) -> Option<Setting> {
+    Setting::ALL
         .into_iter()
         .find(|setting| setting.key() == key)
-        .ok_or("unknown setting")?;
+}
+
+/// Puts back one setting of Windows, by its key in the originals.
+fn undo_setting(key: &str) -> Result<(), String> {
+    let setting = of_key(key).ok_or("unknown setting")?;
     let originals = settings_store::originals();
     let Some(Some(Original::Number(value))) = originals.get(key) else {
         return Err("no original".into());
@@ -227,24 +243,51 @@ pub fn undo(key: &str) -> Result<(), String> {
     settings_store::edit_originals(|all| all.forget(key))
 }
 
-/// What a changed value is called, from its key without `PREFIX`.
-pub fn change_title(rest: &str, at: usize) -> String {
-    Setting::ALL
-        .into_iter()
-        .find(|setting| setting.key().strip_prefix(PREFIX) == Some(rest))
-        .map_or(rest, |setting| text::setting(setting)[at])
-        .to_string()
+/// Puts back one value these pages changed, by its key in the originals;
+/// `None` for the key of another page.
+pub fn undo(key: &str, at: usize) -> Option<Result<(), String>> {
+    let prefix = PREFIXES.into_iter().find(|one| key.starts_with(one))?;
+    Some(match prefix {
+        device::PREFIX => device::undo(key, at),
+        lights::PREFIX => lights::undo(key, at),
+        magnetic::PREFIX => magnetic::undo(key, at),
+        _ => undo_setting(key),
+    })
 }
 
-fn restore(cx: &mut Context<AflaApp>) {
+/// The page a changed value is on and what it is called there, from its key
+/// without the `prefix`.
+pub fn change_title(prefix: &str, rest: &str, at: usize) -> (Page, String) {
+    match prefix {
+        device::PREFIX => (Page::Mouse, device::change_title(rest, at)),
+        lights::PREFIX => (Page::Keyboard, lights::change_title(rest, at)),
+        magnetic::PREFIX => (Page::Keyboard, magnetic::change_title(rest, at)),
+        _ => match of_key(&format!("{prefix}{rest}")) {
+            Some(setting) if setting.is_of_keys() => {
+                (Page::Keyboard, text::setting(setting)[at].into())
+            }
+            Some(setting) => (Page::Mouse, text::setting(setting)[at].into()),
+            None => (Page::Mouse, rest.into()),
+        },
+    }
+}
+
+/// The settings of the keyboard, or the ones of the mouse, that are not as
+/// they were.
+fn changed(of_keys: bool) -> Vec<Setting> {
+    let originals = settings_store::originals();
+    (Setting::ALL.into_iter())
+        .filter(|one| one.is_of_keys() == of_keys && originals.get(one.key()).is_some())
+        .collect()
+}
+
+fn restore(of_keys: bool, cx: &mut Context<AflaApp>) {
     let done = text::RESTORED[crate::i18n::at(cx)].to_string();
-    let job = || {
-        let originals = settings_store::originals();
-        let mut result = Ok(());
-        for (rest, _) in originals.under(PREFIX) {
-            result = result.and(undo(&format!("{PREFIX}{rest}")));
-        }
-        result
+    let job = move || {
+        // Every one is tried, whatever becomes of the ones before.
+        let all = changed(of_keys).into_iter();
+        let all: Vec<_> = all.map(|setting| undo_setting(setting.key())).collect();
+        all.into_iter().collect()
     };
     in_background(job, Some(done.clone()), done, open, cx);
 }
@@ -257,7 +300,7 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
     app.input.hush();
     let to = match hearing {
         Hearing::Mouse => Listen::Mouse,
-        Hearing::Keys | Hearing::Macro | Hearing::Trigger | Hearing::Step => Listen::Keyboard,
+        _ => Listen::Keyboard,
     };
     if let Err(error) = input::listen(handle, to) {
         settings_store::set_failure_in(cx, LogTag::App, error);
@@ -265,6 +308,7 @@ fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<
     }
     let state = &mut app.input;
     state.hearing = Some(hearing);
+    state.rest = afla_system::remap::Rest::start();
     state.lost = false;
     state.keys.new_clock();
     state.mouse.new_clock();
@@ -312,6 +356,12 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
                     done |= key == afla_core::input::ESC
                         || !done && macros::hear(app, hearing, key, &held, cx);
                 }
+            }
+            if app.input.hearing == Some(Hearing::Remap)
+                && let What::Key { key, down } = event.what
+            {
+                let held = app.input.keys.held.clone();
+                done |= done || keys::hear(app, key, down, &held, cx);
             }
             app.input.keys.hear(*event);
         }
@@ -411,6 +461,7 @@ pub fn dialog(
 /// Development builds only: AFLA_DEV_INPUT shows a page in use. Nothing is
 /// heard, changed or played.
 fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<AflaApp>) {
+    let page = app.page;
     let state = &mut app.input;
     let mut at = Duration::ZERO;
     state.names = Names {
@@ -439,6 +490,14 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             }
         }
         "device" => device::made_up(state, false, false),
+        "remap" => {
+            let of = match page {
+                Page::Mouse => keys::Of::Button(Button::Back),
+                _ => keys::Of::Key(0x3a),
+            };
+            device::made_up(state, false, false);
+            keys::made_up(state, of);
+        }
         "lights" => lights::made_up(state),
         "switches" => magnetic::made_up(state),
         "ports" => ports::made_up(state),
@@ -561,7 +620,7 @@ pub fn render(
 ) -> AnyElement {
     let p = ui.p;
     let at = s.language as usize;
-    let info = Page::Input.info(s.language, s.mode);
+    let page = app.page;
     if !app.input.asked {
         open(app, cx);
         if let Some(what) = dev_env("AFLA_DEV_INPUT") {
@@ -569,75 +628,175 @@ pub fn render(
         }
     }
     app.input.letters.follow(s.board);
-    let pro = s.mode == UiMode::Pro;
-    let tab = match s.input_tab {
-        InputTab::Macros if !pro => InputTab::Keyboard,
-        tab => tab,
-    };
-    let mut tabs = vec![
-        InputTab::Keyboard,
-        InputTab::Mouse,
-        InputTab::Games,
-        InputTab::Ports,
-        InputTab::Adjust,
-    ];
-    if pro {
-        tabs.push(InputTab::Macros);
+    if page == Page::Keyboard {
+        magnetic::follow(app, cx);
     }
-    let tabs = tabs
-        .into_iter()
-        .map(|tab| {
-            let icon = match tab {
-                InputTab::Keyboard => IconName::Keyboard,
-                InputTab::Mouse => IconName::Mouse,
-                InputTab::Games => IconName::Gamepad2,
-                InputTab::Ports => IconName::Usb,
-                InputTab::Adjust => IconName::SlidersHorizontal,
-                InputTab::Macros => IconName::Repeat,
-            };
-            (tab, text::TABS[tab as usize][at].into(), icon)
-        })
-        .collect();
+    let subtitle = match page {
+        Page::Keyboard => text::KEYBOARD_SUBTITLE,
+        Page::Mouse => text::MOUSE_SUBTITLE,
+        Page::Macros => text::MACROS_SUBTITLE,
+        _ => text::USB_SUBTITLE,
+    };
     let this = cx.entity();
-    let tabs = segmented_with_icons("input-tabs", tabs, tab, ui, cx, move |tab, cx| {
+    let turned = move |cx: &mut App| {
         this.update(cx, |this, _| this.input.leave());
         reel::forget(cx);
-        settings_store::save_view(cx, |s| s.input_tab = tab);
-    });
-    let mut blocks = vec![
-        page_header(info.title, s.explain.pick(text::SUBTITLE)[at], &p).into_any_element(),
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .justify_between()
-            .child(tabs)
-            .children(reel::back_button(ui, at, cx))
-            .into_any_element(),
-    ];
-    match tab {
-        InputTab::Keyboard => {
-            blocks.push(keyboard(&app.input, s.board, ui, at, window, cx));
-            let switches = magnetic::render(app, ui, at, window, cx);
-            blocks.extend(switches.map(IntoElement::into_any_element));
-            blocks.push(lights::render(app, ui, at, window, cx).into_any_element());
+    };
+    let views = match page {
+        Page::Keyboard => {
+            let views = [
+                (KeyboardView::Keys, IconName::Keyboard),
+                (KeyboardView::Depth, IconName::ArrowDownToLine),
+                (KeyboardView::Lights, IconName::Lightbulb),
+                (KeyboardView::Test, IconName::Activity),
+            ];
+            let views = (views.into_iter().zip(text::KEYBOARD_VIEWS))
+                .filter(|((view, _), _)| {
+                    *view != KeyboardView::Depth || app.input.magnetic.is_there()
+                })
+                .map(|((view, icon), name)| (view, name[at].into(), icon))
+                .collect();
+            let views = segmented_with_icons(
+                "keyboard-views",
+                views,
+                keyboard::shown(app, &s),
+                ui,
+                cx,
+                move |view, cx| {
+                    turned(cx);
+                    settings_store::save_view(cx, |s| s.keyboard_view = view);
+                },
+            );
+            Some(views.into_any_element())
         }
-        InputTab::Mouse => {
-            let names = &app.input.names.mice;
-            let names = connected(IconName::Mouse, text::DEVICE_MOUSE, names, at, &p);
-            blocks.extend(names.map(IntoElement::into_any_element));
-            blocks.push(device::render(app, s.battery_days, ui, at, window, cx));
-            blocks.push(mouse(&app.input, ui, at, cx));
+        Page::Mouse => {
+            let views = [
+                (MouseView::Settings, IconName::SlidersHorizontal),
+                (MouseView::Games, IconName::Gamepad2),
+                (MouseView::Test, IconName::Activity),
+            ];
+            let views = (views.into_iter().zip(text::MOUSE_VIEWS))
+                .map(|((view, icon), name)| (view, name[at].into(), icon))
+                .collect();
+            let views = segmented_with_icons(
+                "mouse-views",
+                views,
+                s.mouse_view,
+                ui,
+                cx,
+                move |view, cx| {
+                    turned(cx);
+                    settings_store::save_view(cx, |s| s.mouse_view = view);
+                },
+            );
+            Some(views.into_any_element())
         }
-        InputTab::Games => blocks.push(games::render(app, ui, at, window, cx)),
-        InputTab::Ports => blocks.push(ports::render(app, ui, at, cx)),
-        InputTab::Adjust => {
-            blocks.push(adjust(app, ui, at, window, cx));
-            blocks.push(makers(&app.input, ui, at, cx));
-        }
-        InputTab::Macros => blocks.push(macros::render(app, ui, at, window, cx)),
+        _ => None,
+    };
+    let back = reel::back_button(ui, at, cx);
+    let title = page.info(s.language, s.mode).title;
+    let mut blocks = vec![page_header(title, s.explain.pick(subtitle)[at], &p).into_any_element()];
+    if views.is_some() || back.is_some() {
+        blocks.push(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .justify_between()
+                .children(views)
+                .children(back)
+                .into_any_element(),
+        );
     }
-    page("input", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+    blocks.extend(match page {
+        Page::Keyboard => keyboard::render(app, &s, ui, at, window, cx),
+        Page::Mouse => mouse::render(app, &s, ui, at, window, cx),
+        Page::Macros => vec![macros::render(app, ui, at, window, cx)],
+        _ => ports::render(app, ui, at, cx),
+    });
+    crate::widgets::page(page.id(), Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+/// Where the control of a setting goes.
+enum Control {
+    /// Beside its name: a switch, or something as small.
+    Beside(AnyElement),
+    /// Under its name.
+    Below(AnyElement),
+}
+
+/// The grid of a panel's settings: two beside each other when there is room.
+fn tuners(id: &'static str, cx: &App) -> Div {
+    fitting_grid(id, 2, 340., cx).gap_x_8().gap_y_6()
+}
+
+/// A setting in a grid: its name, its control and, small, what it does.
+fn tuner(
+    icon: IconName,
+    name: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    control: Control,
+    advice: Option<AnyElement>,
+    p: &Palette,
+) -> Div {
+    let (beside, below) = match control {
+        Control::Beside(control) => (Some(control), None),
+        Control::Below(control) => (None, Some(control)),
+    };
+    let words: SharedString = words.into();
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .min_h(size_px(28.))
+                .gap_2()
+                .items_center()
+                .child(Icon::new(icon).size(size_px(16.)).text_color(p.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.into()),
+                )
+                .children(beside),
+        )
+        .children(below)
+        .when(!words.is_empty(), |one| {
+            one.child(div().text_xs().text_color(p.muted).child(words))
+        })
+        .children(advice)
+}
+
+/// How tall the rows of small buttons, of buttons and of joined choices are.
+const CHIPS: f32 = 28.;
+const BUTTON: f32 = 34.;
+const CHOICES: f32 = 42.;
+
+/// A choice on one line: its name and, beside, what to choose from; `tall` is
+/// the height of one row of it.
+fn line(name: &'static str, tall: f32, side: impl IntoElement, p: &Palette) -> Div {
+    let tall = size_px(tall);
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        // Beside the first line of what there is to choose from.
+        .items_start()
+        .child(
+            h_flex()
+                .w(size_px(120.))
+                .h(tall)
+                .text_sm()
+                .text_color(p.muted)
+                .child(name),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w(size_px(200.))
+                .min_h(tall)
+                .child(side),
+        )
 }
 
 /// A setting: its icon, its name, what it does and its control, which goes
@@ -667,7 +826,22 @@ fn setting_row(
     )
 }
 
-/// Whether a setting is as the app suggests, or the button to make it so.
+/// What the app suggests for a setting, green when it is so.
+fn suggested(done: bool, best: &str, at: usize, p: &Palette) -> AnyElement {
+    let color = if done { p.green_text } else { p.muted };
+    let words = text::ADVISED[at].replace("{value}", best);
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .when(done, |line| {
+            let mark = Icon::new(IconName::Check).size(size_px(13.));
+            line.child(mark.text_color(color))
+        })
+        .child(div().text_xs().text_color(color).child(words))
+        .into_any_element()
+}
+
+/// The same, with the button to make it so.
 fn advice(
     id: &str,
     done: bool,
@@ -676,43 +850,20 @@ fn advice(
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
-) -> Div {
-    let label = text::ADVISED[at].replace("{value}", &best);
-    h_flex()
-        .flex_wrap()
-        .gap_3()
-        .items_center()
-        // Under the name, past the icon.
-        .pl(size_px(36.))
-        .child(badge(
-            label,
-            if done { Tone::Success } else { Tone::Accent },
-            &ui.p,
-        ))
-        .children((!done).then(|| {
-            small_button(
-                format!("advice-{id}"),
-                text::ADVISED_USE[at],
-                Some(IconName::Check),
-                ButtonKind::Secondary,
-                cx.listener(move |this, _: &ClickEvent, _, cx| apply(this, cx)),
-                ui,
-                cx,
-            )
-        }))
-}
-
-/// The names of the connected devices, as they give them.
-fn connected(icon: IconName, title: Both, names: &[String], at: usize, p: &Palette) -> Option<Div> {
-    (!names.is_empty()).then(|| {
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .child(Icon::new(icon).size(size_px(18.)).text_color(p.accent))
-            .child(div().text_sm().text_color(p.muted).child(title[at]))
-            .children((names.iter()).map(|name| badge(name.clone(), Tone::Neutral, p)))
-    })
+) -> AnyElement {
+    if done {
+        return suggested(done, &best, at, &ui.p);
+    }
+    let button = small_button(
+        format!("advice-{id}"),
+        text::ADVISED_USE[at].replace("{value}", &best),
+        Some(IconName::Check),
+        ButtonKind::Secondary,
+        cx.listener(move |this, _: &ClickEvent, _, cx| apply(this, cx)),
+        ui,
+        cx,
+    );
+    h_flex().child(button).into_any_element()
 }
 
 /// What a test is, and its buttons.
@@ -810,333 +961,18 @@ fn tile(
         .children(note.map(|note| div().text_xs().text_color(p.muted).child(note)))
 }
 
-fn keyboard(
-    state: &InputState,
-    chosen: Board,
-    ui: &Ui,
-    at: usize,
-    window: &Window,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
-    let p = ui.p;
-    let test = &state.keys;
-    let on = state.hearing == Some(Hearing::Keys);
-    let words = if on { text::KEYS_ON } else { text::KEYS_TEXT };
-    let rows = state.letters.rows(chosen);
-    let board = board::draw(&state.letters, &rows, window, board::tried(test, p));
-    let others: Vec<Div> = test
-        .keys
-        .keys()
-        .filter(|key| !afla_core::board::has(&rows, **key))
-        .map(|key| badge(state.letters.name(*key, at), Tone::Neutral, &p))
-        .collect();
-    let bounced: Vec<String> = test
-        .bounces()
-        .map(|(key, times)| {
-            let name = state.letters.name(key, at);
-            format!("{name} × {times}")
-        })
-        .collect();
-    let last = state
-        .last_key
-        .map_or("–".to_string(), |key| state.letters.name(key, at));
-    let bad = !bounced.is_empty();
-    let grid = fitting_grid("input-keys", 3, 220., cx)
-        .gap_4()
-        .child(tile(
-            text::LAST_KEY[at],
-            last,
-            Some(format!("{}: {}", text::TRIED[at], test.keys.len()).into()),
-            false,
-            &p,
-        ))
-        .child(tile(
-            text::TOGETHER_MOST[at],
-            test.together.to_string(),
-            Some(
-                format!(
-                    "{}: {}. {}",
-                    text::TOGETHER_NOW[at],
-                    test.held.len(),
-                    text::TOGETHER_TEXT[at]
-                )
-                .into(),
-            ),
-            false,
-            &p,
-        ))
-        .child(tile(
-            text::BOUNCES[at],
-            if bad {
-                bounced.join(", ")
-            } else {
-                text::BOUNCES_NONE[at].to_string()
-            },
-            Some(text::BOUNCES_TEXT[at].into()),
-            bad,
-            &p,
-        ));
-    let used = !test.keys.is_empty();
-    v_flex()
-        .gap_4()
-        .children(connected(
-            IconName::Keyboard,
-            text::DEVICE_KEYBOARD,
-            &state.names.keyboards,
-            at,
-            &p,
-        ))
-        .child(board::choices(&state.letters, chosen, ui, at, window, cx))
-        .child(
-            card(&p)
-                .child(test_head(state, Hearing::Keys, words[at], used, ui, at, cx))
-                .child(board)
-                .when(!others.is_empty(), |card| {
-                    card.child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .items_center()
-                            .child(body_text(text::OTHER_KEYS[at], &p))
-                            .children(others),
-                    )
-                }),
-        )
-        .child(grid)
-        .into_any_element()
-}
-
-fn mouse(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
-    let p = ui.p;
-    let test = &state.mouse;
-    let mut grid = fitting_grid("input-mouse", 3, 220., cx).gap_4();
-    for (which, (name, switch)) in text::BUTTONS.iter().zip(test.buttons).enumerate() {
-        let bad = switch.bounces > 0;
-        let note = (switch.presses > 0)
-            .then(|| text::DOUBLE[at].replace("{n}", &switch.bounces.to_string()));
-        let tile = tile(
-            name[at],
-            switch.presses.to_string(),
-            note.map(Into::into),
-            bad,
-            &p,
-        );
-        grid = grid.child(tile.when(test.held[which], |tile| tile.border_color(p.accent)));
-    }
-    let turned = test.up + test.down > 0;
-    grid = grid.child(tile(
-        text::WHEEL[at],
-        format!("↑ {}   ↓ {}", test.up, test.down),
-        turned.then(|| {
-            text::WHEEL_SKIPS[at]
-                .replace("{n}", &test.skips.to_string())
-                .into()
-        }),
-        test.skips > 0,
-        &p,
-    ));
-    let used = *test != MouseTest::default();
-    v_flex()
-        .gap_4()
-        .child(
-            card(&p).child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_6()
-                    .items_center()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(size_px(260.))
-                            .gap_4()
-                            .child(test_head(
-                                state,
-                                Hearing::Mouse,
-                                text::MOUSE_TEXT[at],
-                                used,
-                                ui,
-                                at,
-                                cx,
-                            ))
-                            .child(body_text(text::DOUBLE_TEXT[at], &p)),
-                    )
-                    .child(mouse_drawn(test, &p)),
-            ),
-        )
-        .child(pace(state, ui, at, cx))
-        .child(grid)
-        .into_any_element()
-}
-
-/// The mouse seen from above: each button lights up as the test hears it.
-fn mouse_drawn(test: &MouseTest, p: &Palette) -> Div {
-    let part = |which: usize| {
-        let (back, edge, _) = board::marks(test.held[which], Some(&test.buttons[which]), p);
-        div().absolute().bg(back).border_1().border_color(edge)
-    };
-    let (half, tall) = (size_px(50.), size_px(64.));
-    let side = |which: usize, top: f32| {
-        part(which)
-            .left(size_px(0.))
-            .top(size_px(top))
-            .w(size_px(10.))
-            .h(size_px(24.))
-            .rounded(px(4.))
-    };
-    div()
-        .relative()
-        .flex_shrink_0()
-        .w(size_px(112.))
-        .h(size_px(164.))
-        .child(
-            div()
-                .absolute()
-                .left(size_px(6.))
-                .top_0()
-                .w(size_px(100.))
-                .h_full()
-                .rounded(size_px(48.))
-                .bg(p.background)
-                .border_1()
-                .border_color(p.border_strong),
-        )
-        .child(
-            part(0)
-                .left(size_px(6.))
-                .top_0()
-                .w(half)
-                .h(tall)
-                .rounded_tl(size_px(48.))
-                .rounded_br(px(4.)),
-        )
-        .child(
-            part(1)
-                .left(size_px(56.))
-                .top_0()
-                .w(half)
-                .h(tall)
-                .rounded_tr(size_px(48.))
-                .rounded_bl(px(4.)),
-        )
-        .child(
-            part(2)
-                .left(size_px(49.))
-                .top(size_px(18.))
-                .w(size_px(14.))
-                .h(size_px(32.))
-                .rounded_full(),
-        )
-        .child(side(4, 72.))
-        .child(side(3, 100.))
-}
-
-/// How often the mouse really speaks, how even it is and the wait it adds.
-fn pace(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let rate = &state.mouse.rate;
-    let pace = rate.pace();
-    let number = |value: f32, digits: usize| {
-        let number = format!("{value:.digits$}");
-        if at == 0 {
-            number.replace('.', ",")
-        } else {
-            number
-        }
-    };
-    let none = || "–".to_string();
-    // What the mouse is set to, when the app can read it.
-    let set = (state.device.heard.as_ref())
-        .and_then(|heard| heard.as_ref().ok())
-        .and_then(|heard| heard.dials.get(&afla_core::mouse::Dial::Rate).copied());
-    let best = rate.best.map(|best| {
-        let best = text::RATE_BEST[at].replace("{n}", &number(best, 0));
-        match set {
-            Some(set) => format!(
-                "{best}. {}",
-                text::RATE_SET[at].replace("{n}", &set.to_string())
-            ),
-            None => best,
-        }
-    });
-    let tiles = fitting_grid("input-pace", 4, 200., cx)
-        .gap_4()
-        .child(tile(
-            text::RATE[at],
-            rate.now
-                .map_or_else(none, |now| format!("{} Hz", number(now, 0))),
-            best.map(Into::into),
-            false,
-            &p,
-        ))
-        .child(tile(
-            text::PACE_USUAL[at],
-            pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual, 2))),
-            pace.map(|pace| {
-                text::PACE_WORST[at]
-                    .replace("{n}", &number(pace.worst, 1))
-                    .into()
-            }),
-            false,
-            &p,
-        ))
-        .child(tile(
-            text::PACE_MISSING[at],
-            pace.map_or_else(none, |pace| format!("{}%", number(pace.missing, 1))),
-            Some(text::PACE_MISSING_TEXT[at].into()),
-            pace.is_some_and(|pace| pace.missing >= 5.),
-            &p,
-        ))
-        .child(tile(
-            text::DELAY[at],
-            // A movement waits on average half of the time between two signals.
-            pace.map_or_else(none, |pace| format!("{} ms", number(pace.usual / 2., 2))),
-            Some(text::DELAY_TEXT[at].into()),
-            false,
-            &p,
-        ));
-    let history = rate.history();
-    let top = history.iter().copied().fold(125., f32::max);
-    let bars = h_flex()
-        .w_full()
-        .h(size_px(80.))
-        .items_end()
-        .gap(px(2.))
-        .border_b_1()
-        .border_color(p.border)
-        .children(history.map(|value| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .h(relative(value / top))
-                .rounded_t(px(2.))
-                .bg(p.accent.opacity(0.75))
-        }));
-    v_flex()
-        .gap_4()
-        .child(
-            card(&p)
-                .child(headline(
-                    IconName::Gauge,
-                    text::PACE[at],
-                    text::RATE_TEXT[at],
-                    &p,
-                ))
-                .child(bars)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(text::PACE_CHART[at].replace("{n}", &number(top, 0))),
-                )
-                .child(body_text(text::DELAY_WHOLE[at], &p)),
-        )
-        .child(tiles)
-}
-
 /// What a value means; about, for the keyboard: Windows gives only the ends.
 fn value(setting: Setting, now: u32, at: usize) -> String {
     match setting {
         Setting::PointerSpeed => format!("{now} / 20"),
+        Setting::WheelLines => match now {
+            1 => text::LINES_ONE[at].into(),
+            Setting::WHOLE_SCREEN => text::LINES_SCREEN[at].into(),
+            _ => text::LINES_MANY[at].replace("{n}", &now.to_string()),
+        },
+        Setting::DoubleClick => format!("{now} ms"),
+        Setting::SwapButtons if now == 0 => text::OFF[at].into(),
+        Setting::SwapButtons => text::ON[at].into(),
         Setting::RepeatDelay => format!("{} ms", (now + 1) * 250),
         Setting::RepeatSpeed => {
             let times = 2.5 + now as f32 * 27.5 / 31.;
@@ -1145,120 +981,123 @@ fn value(setting: Setting, now: u32, at: usize) -> String {
     }
 }
 
-fn adjust(
+/// The settings of Windows for the keyboard, or for the mouse.
+fn windows(
     app: &AflaApp,
+    of_keys: bool,
     ui: &Ui,
     at: usize,
     window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
-    let bars: Vec<Div> = (app.input.windows.iter())
-        .map(|(setting, now)| {
-            let (setting, now) = (*setting, *now);
-            let name = text::setting(setting)[at];
-            let (icon, best) = match setting {
-                // Every step of the mouse is one of the pointer.
-                Setting::PointerSpeed => (IconName::MousePointer2, Some(10)),
-                Setting::RepeatDelay => (IconName::Timer, None),
-                Setting::RepeatSpeed => (IconName::Repeat, None),
+    let rows = (app.input.windows.iter()).filter(|(setting, _)| setting.is_of_keys() == of_keys);
+    let mut grid = tuners(
+        if of_keys {
+            "windows-keys"
+        } else {
+            "windows-mouse"
+        },
+        cx,
+    );
+    for (setting, now) in rows {
+        let (setting, now) = (*setting, *now);
+        let (icon, best) = match setting {
+            // Every step of the mouse is one of the pointer.
+            Setting::PointerSpeed => (IconName::MousePointer2, Some(10)),
+            Setting::WheelLines => (IconName::ArrowUpDown, None),
+            Setting::DoubleClick => (IconName::MousePointerClick, None),
+            Setting::SwapButtons => (IconName::ArrowLeftRight, None),
+            Setting::RepeatDelay => (IconName::Timer, None),
+            Setting::RepeatSpeed => (IconName::Repeat, None),
+        };
+        let best = best.map(|best| {
+            let set = move |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+                set(this, setting, best, cx);
             };
-            let best = best.map(|best| {
-                advice(
-                    setting.key(),
-                    now == best,
-                    best.to_string(),
-                    move |this, cx| {
-                        set(this, setting, best, cx);
-                    },
-                    ui,
-                    at,
-                    cx,
-                )
-            });
+            let words = best.to_string();
+            advice(setting.key(), now == best, words, set, ui, at, cx)
+        });
+        let name = text::setting(setting)[at];
+        let control = if setting == Setting::SwapButtons {
+            let turn = move |this: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+                set(this, setting, 1 - now.min(1), cx);
+            };
+            Control::Beside(switch("input-swap", now != 0, turn, ui, cx))
+        } else {
             let (least, most) = setting.range();
+            let step = if setting == Setting::DoubleClick {
+                50
+            } else {
+                1
+            };
             let look = reel::Look {
                 name,
-                values: (least..=most).collect(),
+                values: (least..=most).step_by(step).collect(),
                 now,
                 exact: false,
                 show: &|now| value(setting, now, at),
             };
             let turned = reel::render(reel::Target::Windows(setting), look, ui, at, window, cx);
-            let words = text::setting_text(setting)[at];
-            setting_row(icon, name, words, turned.into_any_element(), &p).children(best)
-        })
-        .collect();
-    // The optimization turns the acceleration off.
-    let steady = (app.tweaks.iter())
-        .find(|(id, _)| *id == TweakId::PointerPrecision)
-        .and_then(|(_, state)| state.clone().ok());
-    let acceleration = steady.map(|steady| {
-        let turn = |this: &mut AflaApp, steady: bool, cx: &mut Context<AflaApp>| {
-            let id = TweakId::PointerPrecision;
-            settings_store::remember_hand_switch(cx, id, steady);
-            settings_store::set_tweak(cx, id, steady);
-            this.refresh_tweaks();
-            cx.notify();
+            Control::Below(turned.into_any_element())
         };
-        let toggle = switch(
-            "input-acceleration",
-            !steady,
-            move |this, _, cx| turn(this, !steady, cx),
-            ui,
-            cx,
-        );
-        let best = advice(
-            "acceleration",
-            steady,
-            text::OFF[at].into(),
-            move |this, cx| turn(this, true, cx),
-            ui,
-            at,
-            cx,
-        );
-        setting_row(
-            IconName::Activity,
-            text::ACCELERATION[at],
-            text::ACCELERATION_TEXT[at],
-            toggle,
-            &p,
-        )
-        .child(best)
-    });
-    let back = app.input.changed.then(|| {
+        let words = text::setting_text(setting)[at];
+        grid = grid.child(tuner(icon, name, words, control, best, &p));
+        if setting == Setting::PointerSpeed {
+            grid = grid.children(acceleration(app, ui, at, cx));
+        }
+    }
+    let back = (!changed(of_keys).is_empty()).then(|| {
         small_button(
             "input-restore",
             text::BACK[at],
             Some(IconName::RotateCcw),
             ButtonKind::Secondary,
-            cx.listener(|_, _: &ClickEvent, _, cx| restore(cx)),
+            cx.listener(move |_, _: &ClickEvent, _, cx| restore(of_keys, cx)),
             ui,
             cx,
         )
     });
+    let (icon, name, words) = if of_keys {
+        (IconName::Repeat, text::REPEATING, text::REPEATING_TEXT)
+    } else {
+        (IconName::MousePointer2, text::POINTER, text::POINTER_TEXT)
+    };
     card(&p)
         .gap_5()
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(
-                    headline(
-                        IconName::SlidersHorizontal,
-                        text::POINTER[at],
-                        text::POINTER_TEXT[at],
-                        &p,
-                    )
-                    .flex_1()
-                    .min_w(size_px(240.)),
-                )
-                .children(back),
-        )
-        .children(bars)
-        .children(acceleration)
+        .child(headline(icon, name[at], words[at], &p).children(back))
+        .child(grid)
         .into_any_element()
+}
+
+/// The optimization turns the acceleration off.
+fn acceleration(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<Div> {
+    let steady = (app.tweaks.iter())
+        .find(|(id, _)| *id == TweakId::PointerPrecision)
+        .and_then(|(_, state)| state.clone().ok())?;
+    let turn = |this: &mut AflaApp, steady: bool, cx: &mut Context<AflaApp>| {
+        let id = TweakId::PointerPrecision;
+        settings_store::remember_hand_switch(cx, id, steady);
+        settings_store::set_tweak(cx, id, steady);
+        this.refresh_tweaks();
+        cx.notify();
+    };
+    let toggle = switch(
+        "input-acceleration",
+        !steady,
+        move |this, _, cx| turn(this, !steady, cx),
+        ui,
+        cx,
+    );
+    let best = suggested(steady, &text::OFF[at].to_lowercase(), at, &ui.p);
+    Some(tuner(
+        IconName::Activity,
+        text::ACCELERATION[at],
+        text::ACCELERATION_TEXT[at],
+        Control::Beside(toggle),
+        Some(best),
+        &ui.p,
+    ))
 }
 
 fn makers(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {

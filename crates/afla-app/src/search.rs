@@ -419,8 +419,17 @@ fn page_keywords(page: Page) -> &'static str {
         Page::DiskTest => {
             "test dischi disco disk drive benchmark velocita speed lettura read scrittura write sequenziale sequential casuale random ssd nvme hdd chiavetta usb stick lento slow"
         }
-        Page::Input => {
-            "tastiera keyboard mouse puntatore pointer cursore cursor test prova tasti keys tasto rotto broken key ghosting rollover doppio clic double click rotella wheel scroll frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione ripetizione repeat macro macros logitech razer corsair steelseries asus attack shark batteria battery profili profiles gioco game porta usb port hub ricevitore receiver ritardo delay latenza latency luci lights led rgb switch meccanici mechanical magnetici magnetic hall effect attivazione actuation rilascio rapido rapid trigger keychron lemokey colore color autoclicker clicker trascinamento drag layout qwerty"
+        Page::Keyboard => {
+            "tastiera keyboard test prova tasti keys tasto rotto broken key ghosting rollover ripetizione repeat velocita speed riassegna rimappa remap reassign cambia tasto change key disattiva disable tasto windows win key blocco maiuscole caps lock multimediali media volume scorciatoia shortcut luci lights led rgb switch meccanici mechanical magnetici magnetic hall effect attivazione actuation rilascio rapido rapid trigger dks socd snap tap levetta stick gamepad controller fn keychron lemokey logitech razer corsair steelseries asus colore color layout qwerty lingua language"
+        }
+        Page::Mouse => {
+            "mouse puntatore pointer cursore cursor test prova doppio clic double click rotella wheel scroll righe lines frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione precision pulsanti buttons laterali side riassegna rimappa remap reassign mancino left handed scambia swap logitech razer corsair steelseries asus attack shark batteria battery profili profiles gioco game ritardo delay latenza latency sensore sensor distacco lift off debounce colore color"
+        }
+        Page::Macros => {
+            "macro macros autoclicker clicker clic automatici auto click trascinamento drag ripeti repeat registra record tasti keys mouse automatico automation scorciatoia shortcut"
+        }
+        Page::Usb => {
+            "usb porta porte port ports hub ricevitore receiver chiavetta stick dongle disco esterno external drive connettore connector chipset processore processor velocita speed lento slow dispositivi devices collegati connected"
         }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker"

@@ -39,8 +39,6 @@ pub struct Device {
     pub charges: Charges,
     /// The game or program whose profile the mouse has now.
     playing: Option<Applied>,
-    /// The DPI step whose color is being chosen.
-    coloring: Option<usize>,
 }
 
 impl Device {
@@ -96,7 +94,7 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         if asleep {
             cx.background_executor().timer(AGAIN).await;
             let _ = this.update(cx, |this, cx| {
-                if this.page == Page::Input && this.input.device.asked {
+                if this.page == Page::Mouse && this.input.device.asked {
                     read(this, cx);
                 }
             });
@@ -284,65 +282,106 @@ pub fn icon(dial: Dial) -> IconName {
     }
 }
 
-pub fn render(
-    app: &mut AflaApp,
-    days: u8,
-    ui: &Ui,
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
-    let p = ui.p;
+/// Reads the mouse the first time the page needs it.
+pub fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if !app.input.device.asked {
         read(app, cx);
     }
-    let device = &app.input.device;
-    let again = small_button(
+}
+
+/// What the page says first of the mouse.
+pub struct Said {
+    pub name: String,
+    pub words: String,
+    /// DPI, signals a second and battery.
+    pub facts: Option<Div>,
+    pub warning: Option<&'static str>,
+}
+
+/// The button that reads the mouse again.
+pub fn again(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    icon_button(
         "mouse-read",
+        IconName::RefreshCw,
         text::READ_AGAIN[at],
-        Some(IconName::RefreshCw),
-        ButtonKind::Ghost,
-        cx.listener(|this, _: &ClickEvent, _, cx| read(this, cx)),
+        30.,
+        ui.p.surface,
+        Some(Box::new(
+            cx.listener(|this, _: &ClickEvent, _, cx| read(this, cx)),
+        )),
         ui,
         cx,
-    );
-    let plain = |title: String, words: String| {
-        card(&p).child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(
-                    headline(IconName::Mouse, title, words, &p)
-                        .flex_1()
-                        .min_w(size_px(260.)),
-                )
-                .child(again),
-        )
+    )
+}
+
+pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
+    let device = &state.device;
+    let plain = |words: String| Said {
+        name: keyboard::name(&state.names.mice, text::YOUR_MOUSE[at]),
+        words,
+        facts: None,
+        warning: None,
     };
     let state = match &device.heard {
         Some(Ok(state)) => state,
-        Some(Err(error)) => {
-            let card = plain(text::MOUSE_INSIDE[at].into(), trouble(error.clone(), at));
-            return card.into_any_element();
-        }
-        None if device.reading => {
-            let card = plain(text::MOUSE_INSIDE[at].into(), text::READING[at].into());
-            return card.into_any_element();
-        }
-        None => {
-            let card = plain(
-                text::MOUSE_INSIDE[at].into(),
-                text::UNKNOWN_MOUSE[at].into(),
-            );
-            return card.into_any_element();
-        }
+        Some(Err(error)) => return plain(trouble(error.clone(), at)),
+        None if device.reading => return plain(text::READING[at].into()),
+        None => return plain(text::UNKNOWN_MOUSE[at].into()),
     };
     let way = if state.on_cable {
         text::ON_CABLE
     } else {
         text::ON_RECEIVER
     };
+    let words = match device.playing() {
+        Some(name) => text::PLAYING[at].replace("{name}", name),
+        None => way[at].into(),
+    };
+    let fact = |name: &str, value: String| {
+        v_flex()
+            .gap_1()
+            .child(eyebrow(name, p))
+            .child(section_title(value))
+    };
+    let dpi = (state.stage()).map(|stage| state.stages[stage][0].to_string());
+    let rate = state.dials.get(&Dial::Rate);
+    let rate = rate.map(|rate| dial_value(Dial::Rate, *rate, at));
+    let battery = state.battery.map(|battery| format!("{}%", battery.percent));
+    let facts = [
+        (text::DPI_TITLE[at], dpi),
+        (text::RATE_SHORT[at], rate),
+        (text::BATTERY[at], battery),
+    ];
+    let facts = (facts.into_iter()).filter_map(|(name, value)| Some(fact(name, value?)));
+    let warning = if state.locked {
+        Some(text::MOUSE_LOCKED[at])
+    } else {
+        (!state.tried).then_some(text::UNTRIED[at])
+    };
+    Said {
+        name: state.name.clone(),
+        words,
+        facts: Some(h_flex().flex_wrap().gap_8().children(facts)),
+        warning,
+    }
+}
+
+/// What the mouse keeps inside: its DPI, then all the rest.
+pub fn settings(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Vec<AnyElement> {
+    let p = ui.p;
+    let Some(Ok(state)) = &app.input.device.heard else {
+        return Vec::new();
+    };
+    // Only what it is set to, and the page has said it already.
+    if state.locked {
+        return Vec::new();
+    }
     let changed = settings_store::originals().under(PREFIX).next().is_some();
     let back = changed.then(|| {
         small_button(
@@ -355,70 +394,55 @@ pub fn render(
             cx,
         )
     });
-    let head = plain(state.name.clone(), way[at].into())
-        .when(!state.tried, |card| {
-            card.child(attention(text::UNTRIED[at], &p))
-        })
-        .children(
-            device
-                .playing()
-                .map(|name| body_text(text::PLAYING[at].replace("{name}", name), &p)),
-        )
-        .children(back.map(|back| h_flex().child(back)));
-    if state.locked {
-        // Only what it is set to.
-        let told = [
-            state.stage().map(|stage| {
-                let dpi = state.stages[stage][0].to_string();
-                (IconName::Crosshair, text::DPI_TITLE[at], dpi)
-            }),
-            state.dials.get(&Dial::Rate).map(|rate| {
-                let rate = dial_value(Dial::Rate, *rate, at);
-                (icon(Dial::Rate), text::dial(Dial::Rate)[at], rate)
-            }),
-        ];
-        let told = told.into_iter().flatten().map(|(icon, name, value)| {
-            let value = badge(value, Tone::Neutral, &p).into_any_element();
-            setting_row(icon, name, "", value, &p)
-        });
-        return v_flex()
-            .gap_4()
-            .child(head.child(attention(text::MOUSE_LOCKED[at], &p)))
-            .child(card(&p).gap_5().children(told))
-            .children((state.battery).map(|_| battery(device, state, days, ui, at, cx)))
-            .into_any_element();
-    }
-    let mut dials = card(&p).gap_5().child(headline(
-        IconName::SlidersHorizontal,
-        text::MOUSE_SETTINGS[at],
-        "",
-        &p,
-    ));
+    let mut grid = tuners("mouse-dials", cx);
     for dial in Dial::ALL {
         if dial == Dial::Stage {
             continue;
         }
-        let row = match state.dials.get(&dial) {
-            Some(now) => dial_row(dial, *now, &state.rates, ui, at, window, cx),
-            None if dial == Dial::Hyper && state.most_stages > 1 => setting_row(
+        let cell = match state.dials.get(&dial) {
+            Some(now) => dial_cell(dial, *now, &state.rates, ui, at, window, cx),
+            None if dial == Dial::Hyper && state.most_stages > 1 => tuner(
                 icon(dial),
                 text::dial(dial)[at],
                 text::UNREADABLE[at],
-                badge("–", Tone::Neutral, &p).into_any_element(),
+                Control::Beside(badge("–", Tone::Neutral, &p).into_any_element()),
+                None,
                 &p,
             ),
             None => continue,
         };
-        dials = dials.child(row);
+        grid = grid.child(cell);
     }
-    v_flex()
-        .gap_4()
-        .child(head)
-        .child(dpi(state, ui, at, window, cx))
-        .child(dials)
-        .children((state.colors.as_ref()).map(|colors| lights(device, state, colors, ui, at, cx)))
-        .children((state.battery).map(|_| battery(device, state, days, ui, at, cx)))
-        .into_any_element()
+    let dials = card(&p)
+        .gap_5()
+        .child(
+            headline(
+                IconName::SlidersHorizontal,
+                text::MOUSE_SETTINGS[at],
+                text::MOUSE_SETTINGS_TEXT[at],
+                &p,
+            )
+            .children(back),
+        )
+        .child(grid);
+    vec![
+        dpi(state, ui, at, window, cx).into_any_element(),
+        dials.into_any_element(),
+    ]
+}
+
+/// The battery and how it goes down, for a mouse that has one.
+pub fn charge(
+    app: &AflaApp,
+    days: u8,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let device = &app.input.device;
+    let state = device.heard.as_ref()?.as_ref().ok()?;
+    let _ = state.battery?;
+    Some(battery(device, state, days, ui, at, cx).into_any_element())
 }
 
 fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
@@ -457,82 +481,111 @@ fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<
             set_dpi(this, dpi, cx);
         });
     });
-    let steps = (state.stages.iter().enumerate())
-        .map(|(step, [x, _])| (step, format!("{}: {x}", step + 1).into()))
+    card(&p)
+        .gap_5()
+        .child(head.child(number))
+        .child(line(text::DPI_USUAL[at], CHOICES, presets, &p))
+        .when(state.most_stages > 1, |card| {
+            card.children(stages(state, stage, ui, at, cx))
+        })
+}
+
+/// The DPI values the mouse's own button goes through, and the light of the
+/// one in use.
+fn stages(state: &State, stage: usize, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Div> {
+    let p = ui.p;
+    let steps: Vec<_> = (state.stages.iter().enumerate())
+        .map(|(step, [x, _])| {
+            let key = format!("mouse-step-{step}");
+            let light = state.colors.map(|colors| dot(colors[step], 12., &p));
+            let content = h_flex()
+                .id(SharedString::from(key.clone()))
+                .role(Role::Button)
+                .h(size_px(38.))
+                .px_3()
+                .gap_2()
+                .children(light)
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(x.to_string()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    change(this, Change::Dial(Dial::Stage, step as u16 + 1), cx);
+                }));
+            choice_card(key, step == stage, content, ui, cx)
+        })
         .collect();
-    let this = cx.entity();
-    let steps = segmented("mouse-steps", steps, stage, ui, cx, move |step, cx| {
-        this.update(cx, |this, cx| {
-            change(this, Change::Dial(Dial::Stage, step as u16 + 1), cx);
-        });
-    });
-    let with = |id: &'static str, label, icon, stages: Vec<[u16; 2]>, cx: &mut Context<AflaApp>| {
-        small_button(
+    let mut with = |id: &'static str, icon, words: Both, stages: Vec<[u16; 2]>| {
+        icon_button(
             id,
-            label,
-            Some(icon),
-            ButtonKind::Secondary,
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
+            icon,
+            words[at],
+            30.,
+            p.surface,
+            Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 change(this, Change::Stages(stages.clone()), cx);
-            }),
+            }))),
             ui,
             cx,
         )
     };
     let add = (state.stages.len() < state.most_stages).then(|| {
         let mut stages = state.stages.clone();
-        stages.push([now, now]);
-        with(
-            "mouse-step-add",
-            text::STEP_ADD[at],
-            IconName::Plus,
-            stages,
-            cx,
-        )
+        stages.push(stages[stage]);
+        with("mouse-step-add", IconName::Plus, text::STEP_ADD, stages)
     });
     // The step in use can't be the one that goes.
     let remove = (stage + 1 < state.stages.len()).then(|| {
         let mut stages = state.stages.clone();
         stages.pop();
-        with(
-            "mouse-step-less",
-            text::STEP_LESS[at],
-            IconName::Minus,
-            stages,
-            cx,
-        )
+        with("mouse-step-less", IconName::Minus, text::STEP_LESS, stages)
     });
-    let steps = (state.most_stages > 1).then(|| {
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text::STEPS[at]),
-            )
-            .child(body_text(text::STEPS_TEXT[at], &p))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap_3()
-                    .items_center()
-                    .child(steps)
-                    .children(add)
-                    .children(remove),
-            )
-    });
-    card(&p)
-        .gap_5()
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(head.flex_1().min_w(size_px(260.)))
-                .child(number),
-        )
-        .child(h_flex().child(presets))
+    let steps = h_flex()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
         .children(steps)
+        .children(add)
+        .children(remove);
+    let mut rows = vec![line(text::STEPS[at], 38., steps, &p)];
+    if let Some(colors) = state.colors {
+        let palette = COLORS.into_iter().enumerate().map(|(index, color)| {
+            // The ring stays apart from the color, or red would hide it.
+            div()
+                .id(("mouse-palette", index))
+                .role(Role::Button)
+                .aria_label(text::COLOR_NAMES[index][at])
+                .p(size_px(2.))
+                .rounded_full()
+                .border_2()
+                .border_color(if colors[stage] == color {
+                    p.accent
+                } else {
+                    p.accent.opacity(0.)
+                })
+                .cursor_pointer()
+                .hover(|ring| ring.border_color(p.accent.opacity(0.6)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let mut colors = colors;
+                    colors[stage] = color;
+                    change(this, Change::Colors(colors), cx);
+                }))
+                .child(dot(color, 20., &p))
+        });
+        let palette = h_flex().flex_wrap().gap_2().children(palette);
+        rows.push(line(text::DPI_COLORS[at], CHIPS, palette, &p));
+    }
+    rows.push(body_text(
+        text::STEPS_TEXT[usize::from(state.colors.is_some())][at],
+        &p,
+    ));
+    rows
+}
+
+fn dot([r, g, b]: Color, wide: f32, p: &Palette) -> Div {
+    div()
+        .size(size_px(wide))
+        .rounded_full()
+        .border_1()
+        .border_color(p.border_strong)
+        .bg(rgb(u32::from_be_bytes([0, r, g, b])))
 }
 
 /// The values to choose from; empty for a switch.
@@ -546,7 +599,7 @@ pub fn choices(dial: Dial, rates: &[u16]) -> &[u16] {
     }
 }
 
-fn dial_row(
+fn dial_cell(
     dial: Dial,
     now: u16,
     rates: &[u16],
@@ -557,9 +610,9 @@ fn dial_row(
 ) -> Div {
     let p = ui.p;
     let values = choices(dial, rates);
-    let side = if values.is_empty() {
+    let control = if values.is_empty() {
         let on = now != 0;
-        switch(
+        Control::Beside(switch(
             dial.key(),
             on,
             move |this, _, cx| {
@@ -567,11 +620,16 @@ fn dial_row(
             },
             ui,
             cx,
-        )
+        ))
     } else {
-        dial_reel(Target::Dial(dial), dial, values, now, ui, at, window, cx).into_any_element()
+        let turned = dial_reel(Target::Dial(dial), dial, values, now, ui, at, window, cx);
+        Control::Below(turned.into_any_element())
     };
     let advice = dial.advised().map(|best| {
+        if values.is_empty() {
+            let words = dial_value(dial, best, at).to_lowercase();
+            return suggested(now == best, &words, at, &p);
+        }
         advice(
             dial.key(),
             now == best,
@@ -584,14 +642,14 @@ fn dial_row(
             cx,
         )
     });
-    setting_row(
+    tuner(
         icon(dial),
         text::dial(dial)[at],
         text::dial_text(dial)[at],
-        side,
+        control,
+        advice,
         &p,
     )
-    .children(advice)
 }
 
 /// The reel of a value with steps, for the mouse or for a profile.
@@ -614,77 +672,6 @@ pub fn dial_reel(
         show: &|value| dial_value(dial, value as u16, at),
     };
     reel::render(target, look, ui, at, window, cx)
-}
-
-/// The colors the mouse shows when the DPI changes.
-fn lights(
-    device: &Device,
-    state: &State,
-    colors: &[Color; MOST_STAGES],
-    ui: &Ui,
-    at: usize,
-    cx: &mut Context<AflaApp>,
-) -> Div {
-    let p = ui.p;
-    let dot = |[r, g, b]: Color| {
-        let color = rgb(u32::from_be_bytes([0, r, g, b]));
-        div()
-            .size(size_px(26.))
-            .rounded_full()
-            .border_2()
-            .border_color(p.border_strong)
-            .bg(color)
-    };
-    let steps = (colors.iter().zip(&state.stages).enumerate()).map(|(step, (color, [x, _]))| {
-        let chosen = device.coloring == Some(step);
-        v_flex()
-            .id(("mouse-color", step))
-            .role(Role::Button)
-            .aria_label(format!("{} {}", text::DPI_COLORS[at], step + 1))
-            .gap_1()
-            .p_2()
-            .items_center()
-            .cursor_pointer()
-            .rounded(px(R_CONTROL))
-            .border_1()
-            .border_color(if chosen { p.accent } else { p.border })
-            .hover(|step| step.bg(p.raised))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.input.device.coloring = (!chosen).then_some(step);
-                cx.notify();
-            }))
-            .child(dot(*color))
-            .child(div().text_xs().text_color(p.muted).child(x.to_string()))
-    });
-    let steps = h_flex().flex_wrap().gap_3().children(steps);
-    let palette = device.coloring.map(|step| {
-        let colors = *colors;
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .children(COLORS.into_iter().enumerate().map(|(index, color)| {
-                dot(color)
-                    .id(("mouse-palette", index))
-                    .role(Role::Button)
-                    .aria_label(text::COLOR_NAMES[index][at])
-                    .cursor_pointer()
-                    .hover(|dot| dot.border_color(p.accent))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let mut colors = colors;
-                        colors[step] = color;
-                        change(this, Change::Colors(colors), cx);
-                    }))
-            }))
-    });
-    card(&p)
-        .child(headline(
-            IconName::Palette,
-            text::DPI_COLORS[at],
-            text::DPI_COLORS_TEXT[at],
-            &p,
-        ))
-        .child(steps)
-        .children(palette)
 }
 
 fn battery(
@@ -838,7 +825,6 @@ pub fn made_up(state: &mut InputState, asleep: bool, locked: bool) {
             set: 1,
             changes: Vec::new(),
         }),
-        coloring: Some(1),
         ..Default::default()
     };
     if locked && let Some(Ok(mouse)) = &mut state.device.heard {

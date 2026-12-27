@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use crate::hid::Trouble;
 use crate::mouse_device::{self, Link};
@@ -31,7 +31,7 @@ pub fn start(folder: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("mouse watch".into())
         .spawn(move || {
-            wait_for_turn();
+            wait_for_turn(w!(r"Local\AFLA TWEAKS mouse"));
             Watch {
                 folder,
                 profiles: Profiles::default(),
@@ -45,12 +45,12 @@ pub fn start(folder: PathBuf) {
         });
 }
 
-/// Until no other process of the app watches.
-fn wait_for_turn() {
+/// Until no other process of the app does this work.
+pub(crate) fn wait_for_turn(name: PCWSTR) {
     loop {
         // SAFETY: the handle is kept until the process ends, and with it the turn.
         let mine = unsafe {
-            CreateMutexW(None, false, w!(r"Local\AFLA TWEAKS mouse")).is_ok_and(|mutex| {
+            CreateMutexW(None, false, name).is_ok_and(|mutex| {
                 let turn = WaitForSingleObject(mutex, 0);
                 let mine = turn == WAIT_OBJECT_0 || turn == WAIT_ABANDONED;
                 if !mine {

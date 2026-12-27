@@ -89,6 +89,28 @@ impl Board {
 /// The key and its width; key 0 is a gap.
 pub type Row = Vec<(Key, f32)>;
 
+/// The Fn key of a small keyboard, which keeps it for itself: Windows never
+/// hears it.
+pub const FN: Key = 0x7ff;
+
+/// How a key is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    Plain,
+    /// It goes on in the row below: the numbers' + and Enter.
+    Tall,
+    /// The European Enter: it starts in the row above, where it is wider.
+    Enter,
+}
+
+pub fn cap(key: Key, width: f32) -> Cap {
+    match key {
+        0x4e | 0x11c => Cap::Tall,
+        0x1c if width < 2. => Cap::Enter,
+        _ => Cap::Plain,
+    }
+}
+
 /// The rows from the top; all as wide as `width`.
 pub fn rows(size: Size, shape: Shape) -> Vec<Row> {
     let iso = shape == Shape::Iso;
@@ -137,8 +159,7 @@ pub fn rows(size: Size, shape: Shape) -> Vec<Row> {
     let mut last: Row = vec![(0x1d, 1.25), (0x15b, 1.25), (0x38, 1.25), (0x39, 6.25)];
     if squeezed {
         low.extend([(0x36, 1.75), (0x148, 1.)]);
-        // The gap is Fn: the keyboard keeps it for itself.
-        last.extend(ones(&[0x138, 0x11d, 0, 0x14b, 0x150, 0x14d]));
+        last.extend(ones(&[0x138, 0x11d, FN, 0x14b, 0x150, 0x14d]));
     } else {
         low.push((0x36, 2.75));
         last.extend([(0x138, 1.25), (0x15c, 1.25), (0x15d, 1.25), (0x11d, 1.25)]);
@@ -230,10 +251,10 @@ mod tests {
     fn every_keyboard_is_even_and_has_each_key_once() {
         for (size, keys, wide) in [
             (Size::Full, 105, 23.),
-            (Size::Compact, 100, 19.),
+            (Size::Compact, 101, 19.),
             (Size::NoNumbers, 88, 18.5),
-            (Size::SeventyFive, 84, 16.),
-            (Size::SixtyFive, 68, 16.),
+            (Size::SeventyFive, 85, 16.),
+            (Size::SixtyFive, 69, 16.),
             (Size::Sixty, 62, 15.),
         ] {
             for shape in [Shape::Iso, Shape::Ansi] {
@@ -254,6 +275,38 @@ mod tests {
                 let expected = keys - usize::from(shape == Shape::Ansi);
                 assert_eq!(all.len(), expected, "{size:?} {shape:?}");
                 assert_eq!(has(&rows, 0x56), shape == Shape::Iso);
+            }
+        }
+    }
+
+    /// What a key covers besides its own place is a gap.
+    #[test]
+    fn a_key_of_two_rows_has_room_for_both() {
+        let gap = |row: &Row, from: f32, to: f32| {
+            let mut left = 0.;
+            row.iter().any(|(key, width)| {
+                let here = left;
+                left += width;
+                *key == 0 && here <= from && to <= left
+            })
+        };
+        for size in Size::ALL {
+            for shape in [Shape::Iso, Shape::Ansi] {
+                let rows = rows(size, shape);
+                for (at, row) in rows.iter().enumerate() {
+                    let mut left = 0.;
+                    for (key, width) in row {
+                        let right = left + width;
+                        match cap(*key, *width) {
+                            Cap::Plain => {}
+                            Cap::Tall => assert!(gap(&rows[at + 1], left, right), "{size:?}"),
+                            Cap::Enter => {
+                                assert!(gap(&rows[at - 1], left - 0.25, right), "{size:?}");
+                            }
+                        }
+                        left = right;
+                    }
+                }
             }
         }
     }

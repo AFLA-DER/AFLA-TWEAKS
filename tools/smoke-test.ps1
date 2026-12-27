@@ -96,7 +96,8 @@ function Add-Case([string]$name, [string]$data, [hashtable]$vars) {
 }
 $pages = 'dashboard', 'monitor', 'processes', 'services', 'tasks', 'cleaner',
     'storage', 'disk-test', 'optimize', 'power', 'personalize', 'network', 'programs', 'linux', 'downloads',
-    'diagnostics', 'repairs', 'hardware', 'drivers', 'input', 'backup', 'logs', 'roadmap', 'settings'
+    'diagnostics', 'repairs', 'hardware', 'drivers',
+    'keyboard', 'mouse', 'macros', 'usb', 'backup', 'logs', 'roadmap', 'settings'
 foreach ($page in $pages) { Add-Case "page $page" $pro @{ AFLA_DEV_PAGE = $page } }
 $tabs = 'appearance', 'general', 'account', 'shortcuts', 'notifications', 'permissions',
     'data', 'news', 'about'
@@ -205,21 +206,29 @@ foreach ($state in 'results', 'running') {
     Add-Case "disk test, $state" $pro @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = $state }
 }
 Add-Case 'disk test, big text' $bigText @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = 'results' }
-# Keyboard and mouse (0.5.0) with made-up tests: nothing is heard, changed or played.
-foreach ($tab in 'mouse', 'adjust', 'macros') {
-    $data = New-DataFolder "pro-input-$tab" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
-    Add-Case "input, $tab" $data @{ AFLA_DEV_PAGE = 'input' }
+Add-Case 'color blind mode' $pro @{ AFLA_DEV_PAGE = 'hardware'; AFLA_DEV_FILTER = 'on' }
+# Keyboard, mouse, macros and USB (0.5.0) with made-up devices: nothing is heard, changed or played.
+foreach ($page in 'keyboard', 'mouse', 'macros', 'usb') {
+    Add-Case "$page, Base" $base @{ AFLA_DEV_PAGE = $page }
 }
 foreach ($state in 'macros', 'draft', 'macro-mouse', 'recording', 'trigger', 'delete', 'macro-on') {
-    Add-Case "input, macros, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
+    Add-Case "macros, $state" $pro @{ AFLA_DEV_PAGE = 'macros'; AFLA_DEV_INPUT = $state }
 }
-foreach ($state in 'device', 'asleep', 'locked', 'games', 'pick', 'ports', 'lights', 'switches') {
-    $tab = @{ device = 'mouse'; asleep = 'mouse'; locked = 'mouse'; games = 'games'; pick = 'games'; ports = 'ports'; lights = 'keyboard'; switches = 'keyboard' }[$state]
-    $data = New-DataFolder "pro-input-state-$state" "{`"mode`": `"pro`", `"intro`": false, `"input_tab`": `"$tab`"}"
-    Add-Case "input, $state" $data @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = $state }
+foreach ($state in 'remap', 'device', 'asleep', 'locked') {
+    Add-Case "mouse, $state" $pro @{ AFLA_DEV_PAGE = 'mouse'; AFLA_DEV_INPUT = $state }
 }
-Add-Case 'input, keys' $pro @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
-Add-Case 'input, big text' $bigText @{ AFLA_DEV_PAGE = 'input'; AFLA_DEV_INPUT = 'keys' }
+Add-Case 'keyboard, remap' $pro @{ AFLA_DEV_PAGE = 'keyboard'; AFLA_DEV_INPUT = 'remap' }
+Add-Case 'usb, ports' $pro @{ AFLA_DEV_PAGE = 'usb'; AFLA_DEV_INPUT = 'ports' }
+# Each state with its page and the view it is in.
+foreach ($row in 'lights keyboard lights', 'switches keyboard depth', 'keys keyboard test', 'mouse mouse test', 'games mouse games', 'pick mouse games') {
+    $state, $page, $view = $row.Split(' ')
+    $data = New-DataFolder "pro-$page-$state" "{`"mode`": `"pro`", `"intro`": false, `"${page}_view`": `"$view`"}"
+    Add-Case "$page, $state" $data @{ AFLA_DEV_PAGE = $page; AFLA_DEV_INPUT = $state }
+}
+foreach ($page in 'keyboard', 'mouse', 'usb') {
+    $state = @{ keyboard = 'remap'; mouse = 'device'; usb = 'ports' }[$page]
+    Add-Case "$page, big text" $bigText @{ AFLA_DEV_PAGE = $page; AFLA_DEV_INPUT = $state }
+}
 # New in 0.5.0: the advice with made-up facts, and the hints beside it.
 foreach ($pc in 'many', 'well', 'unread', 'ignored', 'wait', 'asus') {
     Add-Case "advice, $pc" $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_ADVICE = $pc }
