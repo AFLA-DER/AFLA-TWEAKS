@@ -130,6 +130,8 @@ pub fn plan_facts() -> afla_core::service_plan::Facts {
         }
     }
 
+    starting.extend(started_by_services());
+
     Facts {
         uses,
         online_by_wifi: crate::network::wifi_connected(),
@@ -142,6 +144,30 @@ pub fn plan_facts() -> afla_core::service_plan::Facts {
             .collect(),
         starting,
     }
+}
+
+/// The apps with a program open that their own service started: they need no
+/// startup entry (Wallpaper Engine with its high priority start).
+#[cfg(windows)]
+fn started_by_services() -> Vec<String> {
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let app = |process: &sysinfo::Process| {
+        afla_core::service_plan::app_folder(&process.exe()?.to_string_lossy())
+    };
+    // Services live in session 0, the user's programs in another one.
+    let service = |pid: sysinfo::Pid| crate::resident::session_of(pid.as_u32()) == Some(0);
+    system
+        .processes()
+        .iter()
+        .filter_map(|(pid, process)| {
+            let parent = process.parent().filter(|parent| service(*parent))?;
+            let own = app(process).filter(|_| !service(*pid))?;
+            (app(system.process(parent)?).as_ref() == Some(&own)).then_some(own)
+        })
+        .collect()
 }
 
 #[cfg(not(windows))]

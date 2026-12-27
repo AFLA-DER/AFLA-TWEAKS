@@ -80,10 +80,10 @@ pub(crate) fn reload(cx: &mut Context<AflaApp>) {
     });
     cx.spawn(async move |this, cx| {
         let (mut list, mut originals) = task.await;
-        // Development builds only: AFLA_DEV_SERVICE_PLAN=ask, changes or
-        // done opens its window.
+        // Development builds only: AFLA_DEV_SERVICE_PLAN=ask, apps, changes or
+        // done opens its window; apps and done with made up services.
         let step = crate::app::dev_env("AFLA_DEV_SERVICE_PLAN");
-        if step.as_deref() == Some("done") {
+        if matches!(step.as_deref(), Some("apps" | "done")) {
             plan::made_up(&mut list, &mut originals);
         }
         let _ = this.update(cx, |this, cx| {
@@ -91,7 +91,7 @@ pub(crate) fn reload(cx: &mut Context<AflaApp>) {
             if this.services.list.is_none() {
                 this.services.open = crate::app::dev_env("AFLA_DEV_SERVICE");
                 if let Some(step) = &step {
-                    plan::open(this, step != "ask", cx);
+                    plan::open(this, !matches!(step.as_str(), "ask" | "apps"), cx);
                 }
             }
             this.services.list = Some(list);

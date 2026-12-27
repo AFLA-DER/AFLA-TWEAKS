@@ -2,7 +2,7 @@
 //! list of what changes, seen before anything is done. The resident changes
 //! one service at a time, with the same requests as the rest of the page.
 
-use afla_core::service_plan::{Facts, Left, Row, Saved, State, Use, plan};
+use afla_core::service_plan::{Facts, Left, Row, Saved, State, Use, of_apps, plan};
 
 use super::*;
 use crate::i18n::{Both, service_plan as text};
@@ -42,9 +42,26 @@ pub(super) fn open(app: &mut AflaApp, changes: bool, cx: &mut Context<AflaApp>) 
     .detach();
 }
 
-/// Development builds only: two that were already changed from here, with the
-/// same names in the test folder's `service-plan.json`.
-pub(super) fn made_up(list: &mut [Service], originals: &mut HashMap<String, StartKind>) {
+/// Development builds only: three that were already changed from here, with
+/// the same names in the test folder's `service-plan.json`, and two of apps.
+pub(super) fn made_up(list: &mut Vec<Service>, originals: &mut HashMap<String, StartKind>) {
+    for (name, folder) in [
+        ("Wallpaper Engine Service", "wallpaper_engine"),
+        ("Launcher Update Service", "Launcher"),
+    ] {
+        list.push(Service {
+            name: name.into(),
+            title: name.into(),
+            description: String::new(),
+            start: StartKind::Automatic,
+            running: true,
+            windows: false,
+            company: folder.into(),
+            command: format!(r"C:\Program Files\{folder}\service.exe"),
+            account: String::new(),
+            needs: Vec::new(),
+        });
+    }
     for service in list {
         let start = match service.name.as_str() {
             "MapsBroker" => StartKind::Disabled,
@@ -181,7 +198,10 @@ pub(super) fn dialog(
             vec![body_text(tools(cx).services.reading, &p).into_any_element()],
             Vec::new(),
         ),
-        Some((_, facts)) if !window.changes => questions(window, facts, ui, &s, cx),
+        Some((list, facts)) if !window.changes => {
+            let apps = of_apps(list, &app.services.originals, facts, &window.saved);
+            questions(window, facts, &apps, ui, &s, cx)
+        }
         Some((list, facts)) => {
             let rows = plan(list, &app.services.originals, facts, &window.saved);
             changes(app, window, &rows, ui, at, cx)
@@ -256,6 +276,7 @@ type Parts = (Vec<AnyElement>, Vec<AnyElement>);
 fn questions(
     window: &Window,
     facts: &Facts,
+    apps: &[&Service],
     ui: &Ui,
     s: &Settings,
     cx: &mut Context<AflaApp>,
@@ -265,14 +286,10 @@ fn questions(
     let tiles = Use::ALL.into_iter().enumerate().map(|(place, use_)| {
         let on = facts.wants(&window.saved, use_);
         let [name, about] = text::question(use_);
-        line(name[at].into(), about[at].into(), &p)
+        tile(line(name[at].into(), about[at].into(), &p), &p)
             .id(("service-use", place))
             .role(Role::CheckBox)
             .aria_label(name[at])
-            .w(size_px(320.))
-            .flex_grow(1.)
-            .cursor_pointer()
-            .hover(|tile| tile.bg(p.raised))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 edit(this, cx, |saved| {
                     saved.uses.insert(use_, !on);
@@ -295,16 +312,48 @@ fn questions(
             }))
             .child(check_box(on, &p))
     });
-    let body = vec![
-        body_text(s.explain.pick(text::ASK)[at], &p).into_any_element(),
-        h_flex()
-            .flex_wrap()
-            .gap_x_4()
-            .gap_y_1()
-            .children(tiles)
-            // Keep the last row in its columns.
-            .children((0..2).map(|_| div().px_2().w(size_px(320.)).flex_grow(1.)))
+    let grid = || h_flex().flex_wrap().gap_x_4().gap_y_1();
+    // Keep the last row in its columns.
+    let rest = || (0..2).map(|_| div().px_2().w(size_px(TILE)).flex_grow(1.));
+    let mut body = vec![body_text(s.explain.pick(text::ASK)[at], &p).into_any_element()];
+    let uses = grid().children(tiles).children(rest());
+    if !apps.is_empty() {
+        let tiles = apps.iter().map(|service| {
+            let on = facts.starts(&window.saved, service);
+            let name = service.name.to_lowercase();
+            tile(described(service, at, &p), &p)
+                .id(SharedString::from(format!("service-app-{name}")))
+                .role(Role::CheckBox)
+                .aria_label(service.title.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    edit(this, cx, |saved| {
+                        // The change it makes comes with its tick.
+                        saved.flipped.remove(&name);
+                        saved.apps.insert(name.clone(), !on);
+                    })
+                }))
+                .child(check_box(on, &p))
+        });
+        body.push(
+            v_flex()
+                .gap_1()
+                .child(eyebrow(text::APPS[at], &p))
+                .child(body_text(text::APPS_NOTE[at], &p).text_xs())
+                .child(grid().children(tiles).children(rest()))
+                .into_any_element(),
+        );
+    }
+    body.push(
+        v_flex()
+            .gap_1()
+            // Alone, the questions need no name.
+            .when(!apps.is_empty(), |part| {
+                part.child(eyebrow(text::USES[at], &p))
+            })
+            .child(uses)
             .into_any_element(),
+    );
+    body.push(
         h_flex()
             .flex_wrap()
             .gap_3()
@@ -325,9 +374,21 @@ fn questions(
                 cx,
             ))
             .into_any_element(),
-    ];
+    );
     let next = step_button("service-plan-next", text::NEXT[at], true, ui, cx);
     (body, vec![next])
+}
+
+/// Width of a question; three stand side by side.
+const TILE: f32 = 320.;
+
+/// A line of the questions' grid, to tick.
+fn tile(line: Div, p: &Palette) -> Div {
+    let over = p.raised;
+    line.w(size_px(TILE))
+        .flex_grow(1.)
+        .cursor_pointer()
+        .hover(move |tile| tile.bg(over))
 }
 
 /// Goes to one of the two steps.
@@ -514,10 +575,12 @@ fn changes(
         .iter()
         .filter(|row| row.picked)
         .filter_map(|row| match row.state {
+            // Back to how it was: the original is put back, and forgotten.
             State::Change(kind) => Some((
                 row.service.name.clone(),
                 row.service.title.clone(),
-                Some(kind),
+                Some(kind)
+                    .filter(|kind| app.services.originals.get(&row.service.name) != Some(kind)),
             )),
             _ => None,
         })

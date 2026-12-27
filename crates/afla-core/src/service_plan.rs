@@ -383,6 +383,9 @@ const RULES: &[Rule] = &[
 pub struct Saved {
     /// Only the answers given: the others are what the PC says.
     pub uses: BTreeMap<Use, bool>,
+    /// The apps' services that keep starting with the PC, or not, when the
+    /// user said so; in lower case.
+    pub apps: BTreeMap<String, bool>,
     /// The services whose tick the user changed, in lower case.
     pub flipped: BTreeSet<String>,
     /// How each service was set from here, in lower case. A different start
@@ -407,6 +410,15 @@ impl Facts {
     pub fn wants(&self, saved: &Saved, use_: Use) -> bool {
         let found = self.uses.get(&use_).copied().unwrap_or(true);
         saved.uses.get(&use_).copied().unwrap_or(found)
+    }
+
+    /// Whether this app's service keeps starting with the PC: as the user
+    /// said, else when its app starts too.
+    pub fn starts(&self, saved: &Saved, service: &Service) -> bool {
+        let said = saved.apps.get(&service.name.to_lowercase()).copied();
+        said.unwrap_or_else(|| {
+            app_folder(&service.command).is_some_and(|app| self.starting.contains(&app))
+        })
     }
 
     /// Without it the PC would lose the Internet, or the company's sign-in.
@@ -489,7 +501,7 @@ pub fn plan<'a>(
                     of_windows(service, rule, wanted, original, mine)
                 }
                 None if service.windows => None,
-                None => of_others(service, facts, mine),
+                None => of_others(service, facts, saved, original, mine),
             }?;
             let state = match state {
                 State::Change(_) if facts.protected.contains(&name) => State::Left(Left::Protected),
@@ -498,12 +510,10 @@ pub fn plan<'a>(
                 state => state,
             };
             // Other parts of the hardware: only if the user says so.
-            let driver =
-                !service.windows && service.command.to_lowercase().contains(r"\driverstore\");
             Some(Row {
                 service,
                 state,
-                picked: driver == saved.flipped.contains(&name),
+                picked: of_a_driver(service) == saved.flipped.contains(&name),
             })
         })
         .collect();
@@ -537,14 +547,23 @@ fn of_windows(
 
 /// Another program's service: automatic only for the drivers' makers and for
 /// the apps the user lets start with the PC.
-fn of_others(service: &Service, facts: &Facts, mine: bool) -> Option<State> {
+fn of_others(
+    service: &Service,
+    facts: &Facts,
+    saved: &Saved,
+    original: Option<StartKind>,
+    mine: bool,
+) -> Option<State> {
+    let starts = facts.starts(saved, service);
     if mine {
-        return Some(State::Done);
+        // On manual from here before the user changed their answer.
+        let back =
+            original.filter(|kind| starts && automatic(*kind) && !same(*kind, service.start));
+        return Some(back.map_or(State::Done, State::Change));
     }
     if !automatic(service.start) {
         return None;
     }
-    let starts = app_folder(&service.command).is_some_and(|app| facts.starting.contains(&app));
     Some(if is_driver_maker(service) {
         State::Left(Left::Driver)
     } else if starts {
@@ -552,6 +571,38 @@ fn of_others(service: &Service, facts: &Facts, mine: bool) -> Option<State> {
     } else {
         State::Change(Manual)
     })
+}
+
+/// The apps' services that start with the PC, or did until they were changed
+/// from here, in the list's order: the user says which ones keep doing it.
+pub fn of_apps<'a>(
+    list: &'a [Service],
+    originals: &HashMap<String, StartKind>,
+    facts: &Facts,
+    saved: &Saved,
+) -> Vec<&'a Service> {
+    let ruled = |name: &str| {
+        let mut names = RULES.iter().flat_map(|rule| rule.names);
+        names.any(|one| one.eq_ignore_ascii_case(name))
+    };
+    list.iter()
+        .filter(|service| {
+            let name = service.name.to_lowercase();
+            let original = originals.get(&service.name).copied();
+            let mine = original.is_some() && saved.set.get(&name) == Some(&service.start);
+            let started = match original {
+                Some(original) => mine && automatic(original),
+                None => automatic(service.start),
+            };
+            let of_app = !service.windows && !is_driver_maker(service) && !of_a_driver(service);
+            started && of_app && !facts.protected.contains(&name) && !ruled(&service.name)
+        })
+        .collect()
+}
+
+/// A part of the hardware, whoever made it.
+fn of_a_driver(service: &Service) -> bool {
+    !service.windows && service.command.to_lowercase().contains(r"\driverstore\")
 }
 
 /// A service is not disabled while one that stays on needs it.
@@ -609,7 +660,7 @@ fn is_driver_maker(service: &Service) -> bool {
 }
 
 /// The app a program belongs to: the first folder with a name of its own,
-/// in lower case ("steam" for both of Steam's).
+/// in lower case ("steam" for both of Steam's, but not for what it installed).
 pub fn app_folder(command: &str) -> Option<String> {
     const SHARED: [&str; 10] = [
         "program files",
@@ -632,6 +683,11 @@ pub fn app_folder(command: &str) -> Option<String> {
     // The account's name comes after "Users".
     if folders.first() == Some(&"users") && folders.len() > 1 {
         folders.remove(1);
+    }
+    // A game or a program of Steam has its folder in Steam's.
+    if let Some(at) = folders.iter().position(|folder| *folder == "steamapps") {
+        folders.drain(..=at);
+        folders.retain(|folder| *folder != "common");
     }
     let own = folders
         .into_iter()
@@ -902,6 +958,45 @@ mod tests {
     }
 
     #[test]
+    fn the_user_says_which_apps_keep_starting() {
+        let engine = r"C:\Steam\steamapps\common\wallpaper_engine\service.exe";
+        let mut list = [other("Wallpaper", "", engine), service("Themes", Automatic)];
+        let facts = Facts::default();
+        let mut originals = HashMap::new();
+        let mut saved = Saved::default();
+        let asked = |list: &[Service], originals: &HashMap<String, StartKind>, saved: &Saved| {
+            let of_apps = of_apps(list, originals, &facts, saved);
+            of_apps
+                .iter()
+                .map(|one| one.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let state = |list: &[Service], originals: &HashMap<String, StartKind>, saved: &Saved| {
+            plan(list, originals, &facts, saved)[0].state.clone()
+        };
+        assert_eq!(asked(&list, &originals, &saved), ["Wallpaper"]);
+        assert_eq!(state(&list, &originals, &saved), State::Change(Manual));
+        saved.apps.insert("wallpaper".into(), true);
+        assert_eq!(
+            state(&list, &originals, &saved),
+            State::Left(Left::Starting)
+        );
+
+        // Put on manual from here, then the user wants it back.
+        saved.apps.clear();
+        saved.set.insert("wallpaper".into(), Manual);
+        originals.insert("Wallpaper".to_string(), Automatic);
+        list[0].start = Manual;
+        assert_eq!(asked(&list, &originals, &saved), ["Wallpaper"]);
+        assert_eq!(state(&list, &originals, &saved), State::Done);
+        saved.apps.insert("wallpaper".into(), true);
+        assert_eq!(state(&list, &originals, &saved), State::Change(Automatic));
+        // Changed on the Services page: their own choice, nothing to ask.
+        saved.set.clear();
+        assert!(asked(&list, &originals, &saved).is_empty());
+    }
+
+    #[test]
     fn an_unknown_service_of_windows_is_never_touched() {
         let list = [service("SomethingNew", Automatic)];
         assert_eq!(first(&list, &Facts::default(), &Saved::default()), None);
@@ -922,6 +1017,10 @@ mod tests {
         assert_eq!(
             app(r"C:\Users\Someone\AppData\Local\Discord\Update.exe"),
             Some("discord".into())
+        );
+        assert_eq!(
+            app(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"),
+            Some("wallpaper_engine".into())
         );
         assert_eq!(
             app(r"C:\Program Files\WindowsApps\Claude_1.2_x64__abc\app\c.exe"),

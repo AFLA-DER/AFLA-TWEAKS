@@ -192,6 +192,7 @@ foreach ($tab in 0..5) {
 }
 Add-Case 'legal notice' $pro @{ AFLA_DEV_PAGE = 'dashboard'; AFLA_DEV_LEGAL = '1' }
 Add-Case 'tailored services, questions' $pro @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
+Add-Case 'tailored services, apps' $pro @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'apps' }
 Add-Case 'tailored services, changes' $tailored @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'done' }
 Add-Case 'tailored services, big text' $bigText @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
 # Linux (0.5.0) with made-up states: no command runs.

@@ -20,6 +20,13 @@ pub const ASK: [Both; 3] = [
         "Unticked: Start = 4 (SERVICE_DISABLED). Ticked: Start = 3 (SERVICE_DEMAND_START) or unchanged. The first ticks come from the devices present, the network cards, the domain, Remote Desktop and how the services start now.",
     ],
 ];
+/// The apps' own services, and what their ticks mean.
+pub const APPS: Both = ["App che partono con il PC", "Apps that start with the PC"];
+pub const APPS_NOTE: Both = [
+    "Spunta quelle che devono partire da sole, come Wallpaper Engine: il loro servizio resta com'è. Quello delle altre va su Manuale.",
+    "Tick those that must start by themselves, such as Wallpaper Engine: their service stays as it is. That of the others goes to Manual.",
+];
+pub const USES: Both = ["Cosa usi", "What you use"];
 pub const DEFENDER: Both = [
     "Microsoft Defender non si spegne da qui: Windows protegge i suoi servizi. Si gestisce da Sicurezza di Windows e si mette da parte da solo se installi un altro antivirus.",
     "Microsoft Defender can't be turned off here: Windows protects its services. It is managed in Windows Security and steps aside by itself if you install another antivirus.",
@@ -284,6 +291,6 @@ pub fn left(why: &Left) -> Both {
         // The name of the one that needs it comes after.
         Left::Needed(_) => ["Serve a", "Needed by"],
         Left::Driver => ["Driver", "Driver"],
-        Left::Starting => ["L'app parte con il PC", "Its app starts with the PC"],
+        Left::Starting => ["Parte con il PC", "Starts with the PC"],
     }
 }
