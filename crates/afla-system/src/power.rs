@@ -2,7 +2,26 @@
 //! own words, and the changes the Power page asks for. Windows lets a normal
 //! account do all of it.
 
+use afla_core::power::{Suggested, Supply};
+
 pub use imp::{copy, delete, groups, plans, rename, set, use_plan};
+
+/// Gives `plan` the values of a suggested one. Not every PC has every setting,
+/// nor every choice of it. Those already right are written too, so the
+/// plan has them of its own.
+pub fn fill(plan: &str, which: Suggested) -> Result<(), String> {
+    let groups = groups(plan)?;
+    let settings: Vec<_> = groups.iter().flat_map(|group| &group.settings).collect();
+    for (group, id, values) in which.wanted() {
+        let there = (settings.iter()).find(|one| one.group == group && one.id == id);
+        for (supply, value) in Supply::BOTH.into_iter().zip(values) {
+            if there.is_some_and(|one| one.allows(value)) {
+                set(plan, group, id, supply, value)?;
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Whether this PC can run on a battery.
 pub fn has_battery() -> bool {
@@ -344,7 +363,7 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use afla_core::power::{FIRST, Suggested};
+    use afla_core::power::{BALANCED, FIRST, Suggested};
 
     /// What this PC says; it only reads.
     #[test]
@@ -377,12 +396,38 @@ mod tests {
         for (group, id) in FIRST {
             println!("{id}: {}", find(group, id).is_some());
         }
-        for plan in Suggested::ALL {
-            for (group, id, wanted) in plan.wanted() {
-                if let Some(setting) = find(group, id) {
-                    assert!(wanted.iter().all(|value| setting.allows(*value)), "{id}");
+    }
+
+    /// Makes each plan, reads it back and deletes it: the one in use stays.
+    #[test]
+    #[ignore = "makes three power plans on this PC and deletes them"]
+    fn the_suggested_plans_take_their_values() {
+        let before = super::plans().unwrap();
+        for which in Suggested::ALL {
+            let plan = super::copy(BALANCED, which.name()).unwrap();
+            let filled = super::fill(&plan, which);
+            let groups = super::groups(&plan);
+            let listed = super::plans().unwrap().iter().any(|one| one.id == plan);
+            super::delete(&plan).unwrap();
+            filled.unwrap();
+            assert!(
+                listed,
+                "{} is not on the list when not in use",
+                which.name()
+            );
+            let groups = groups.unwrap();
+            let settings: Vec<_> = groups.iter().flat_map(|group| &group.settings).collect();
+            println!("{}", which.name());
+            for (group, id, wanted) in which.wanted() {
+                match (settings.iter()).find(|one| one.group == group && one.id == id) {
+                    Some(one) => {
+                        println!("   {} = {:?}", one.name, one.now);
+                        assert_eq!(one.now, wanted, "{}", one.name);
+                    }
+                    None => println!("   not on this PC: {id}"),
                 }
             }
         }
+        assert_eq!(super::plans().unwrap(), before);
     }
 }

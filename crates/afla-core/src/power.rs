@@ -27,6 +27,30 @@ pub const DISK_OFF: &str = "6738e2c4-e8a5-4a42-b16a-e040e769756e";
 pub const PCIE: &str = "501a4d13-42af-4429-9fd1-a8218c268e20";
 pub const PCIE_SAVING: &str = "ee12f906-d277-404b-b6da-e5fa1a576df5";
 
+// Those Windows hides. The ones with a number are for the slower or faster
+// cores of a processor with more kinds.
+const PROCESSOR_MIN_1: &str = "893dee8e-2bef-41e0-89c6-b55d0929964d";
+const PROCESSOR_MIN_2: &str = "893dee8e-2bef-41e0-89c6-b55d0929964e";
+const PROCESSOR_MAX_1: &str = "bc5038f7-23e0-4960-96da-33abaf5935ed";
+const PROCESSOR_MAX_2: &str = "bc5038f7-23e0-4960-96da-33abaf5935ee";
+const BOOST_POLICY: &str = "45bcc044-d885-43e2-8605-ee0ec6e96b59";
+/// How much the processor prefers saving to speed: 0, not at all.
+const SAVING: &str = "36687f9e-e3a5-4dbf-b1dc-15eb381c6863";
+const SAVING_1: &str = "36687f9e-e3a5-4dbf-b1dc-15eb381c6864";
+const SAVING_2: &str = "36687f9e-e3a5-4dbf-b1dc-15eb381c6865";
+/// How many cores never go to rest, in a hundred.
+const AWAKE_CORES: &str = "0cc5b647-c1df-4637-891a-dec35c318583";
+const AWAKE_CORES_1: &str = "0cc5b647-c1df-4637-891a-dec35c318584";
+const USB: &str = "2a737441-1930-4402-8d77-b2bebba308a3";
+const USB_SUSPEND: &str = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
+const WIFI: &str = "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1";
+const WIFI_SAVING: &str = "12bbebe6-58d6-4636-95bb-3217ef867c1a";
+const GRAPHICS: &str = "5fb4938d-1ee8-4b0f-9a3c-5036b0ab995c";
+const GRAPHICS_SAVING: &str = "dd848b2a-8a5d-4451-9ae2-39cd41658f6c";
+const ENERGY_SAVER: &str = "de830923-a562-41af-a086-e3a2c6bad2da";
+/// The charge under which Windows' energy saver starts by itself.
+const ENERGY_SAVER_AT: &str = "e69653ca-cf7f-4f05-aa73-cb833fa90ad4";
+
 /// The settings the page shows first, whatever the plan.
 pub const FIRST: [(&str, &str); 9] = [
     (PROCESSOR, PROCESSOR_MAX),
@@ -167,44 +191,126 @@ pub fn key(plan: &str, group: &str, setting: &str, supply: Supply) -> String {
     format!("power/{plan}/{group}/{setting}/{}", supply.key())
 }
 
-/// The plans the app suggests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// The plans the app suggests, for desktops and laptops alike: each has its own
+/// values on battery. The one it recommends first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Suggested {
-    Desktop,
-    Laptop,
+    Performance,
+    Balanced,
+    Eco,
 }
 
 /// A group, a setting, and its value plugged in and on battery.
 pub type Wanted = (&'static str, &'static str, [u32; 2]);
 
-impl Suggested {
-    pub const ALL: [Self; 2] = [Self::Desktop, Self::Laptop];
+/// In every plan: nothing dims or turns off the screen, and the PC doesn't go
+/// to sleep by itself. On the lock screen and after a wake too, which have
+/// waits of their own.
+const AWAKE: [Wanted; 6] = [
+    (SCREEN, SCREEN_OFF, [0, 0]),
+    (SCREEN, "17aaa29b-8b43-4b94-aafe-35f64daaf1ee", [0, 0]),
+    (SCREEN, "8ec4b3a5-6868-48c2-be75-4f3044be88a7", [0, 0]),
+    (SLEEP, SLEEP_AFTER, [0, 0]),
+    (SLEEP, HIBERNATE_AFTER, [0, 0]),
+    (SLEEP, "7bc4a2f9-d8fc-4469-b07b-33eb785aaca0", [0, 0]),
+];
 
-    /// What it changes from Windows' "Balanced".
-    pub fn wanted(self) -> &'static [Wanted] {
+impl Suggested {
+    pub const ALL: [Self; 3] = [Self::Performance, Self::Balanced, Self::Eco];
+
+    /// The same in every language.
+    pub fn name(self) -> &'static str {
         match self {
-            // Always ready: nothing goes to sleep but the screen.
-            Self::Desktop => &[
+            Self::Performance => "AFLA-PERFORMANCE",
+            Self::Balanced => "AFLA-BALANCED",
+            Self::Eco => "AFLA-ECO",
+        }
+    }
+
+    /// What it changes from Windows' "Balanced". The numbers come from Windows'
+    /// own "High performance", "Balanced" and "Power saver". The kind of plan
+    /// stays "Balanced": with modern standby, Windows takes a plan of the high
+    /// performance kind off its list as soon as another is in use.
+    pub fn wanted(self) -> impl Iterator<Item = Wanted> {
+        let own: &[Wanted] = match self {
+            // The most on battery too. The cores may still rest between two
+            // jobs: kept awake they run hotter, and turbo boost goes lower.
+            Self::Performance => &[
+                (PROCESSOR, PROCESSOR_MIN, [100, 100]),
+                (PROCESSOR, PROCESSOR_MIN_1, [100, 100]),
+                (PROCESSOR, PROCESSOR_MIN_2, [100, 100]),
+                (PROCESSOR, PROCESSOR_MAX, [100, 100]),
+                (PROCESSOR, PROCESSOR_MAX_1, [100, 100]),
+                (PROCESSOR, PROCESSOR_MAX_2, [100, 100]),
+                // The highest frequency: 0, no limit.
+                (PROCESSOR, "75b0ae3f-bce0-45a7-8c89-c9611c25e100", [0, 0]),
+                (PROCESSOR, "75b0ae3f-bce0-45a7-8c89-c9611c25e101", [0, 0]),
+                (PROCESSOR, "75b0ae3f-bce0-45a7-8c89-c9611c25e102", [0, 0]),
+                (PROCESSOR, PROCESSOR_BOOST, [2, 2]),
+                (PROCESSOR, BOOST_POLICY, [100, 100]),
+                (PROCESSOR, SAVING, [0, 0]),
+                (PROCESSOR, SAVING_1, [0, 0]),
+                (PROCESSOR, SAVING_2, [0, 0]),
+                (PROCESSOR, AWAKE_CORES, [100, 100]),
+                (PROCESSOR, AWAKE_CORES_1, [100, 100]),
+                (PROCESSOR, PROCESSOR_COOLING, [1, 1]),
+                // It speeds up at once and slows down a step at a time.
+                (PROCESSOR, "06cadf0e-64ed-448a-8927-ce7bf90eb35d", [30, 30]),
+                (PROCESSOR, "12a0ab44-fe28-4fa9-b3bd-4b64f44960a6", [10, 10]),
+                (PROCESSOR, "465e1f50-b610-473a-ab58-00d1077dc418", [2, 2]),
+                (PROCESSOR, "40fbefc7-2e9d-4d25-a185-0cfd8574bac6", [1, 1]),
+                (PROCESSOR, "4d2b0152-7d5c-498b-88e2-34345392a2c5", [15, 15]),
+                (PCIE, PCIE_SAVING, [0, 0]),
+                (USB, USB_SUSPEND, [0, 0]),
+                (USB, "d4e98f31-5ffe-4ce1-be31-1b38b384c009", [0, 0]),
+                (WIFI, WIFI_SAVING, [0, 0]),
+                (DISK, DISK_OFF, [0, 0]),
+                // SATA links and NVMe drives stay ready.
+                (DISK, "0b2d69d7-a2a1-449c-9680-f91c70521c60", [0, 0]),
+                (DISK, "dab60367-53fe-4fbc-825e-521d069d2456", [0, 0]),
+                (DISK, "fc95af4d-40e7-4b6d-835a-56d131dbc80e", [0, 0]),
+                (DISK, "dbc9e238-6de9-49e3-92cd-8c2b4946b472", [0, 0]),
+                (GRAPHICS, GRAPHICS_SAVING, [0, 0]),
+                (ENERGY_SAVER, ENERGY_SAVER_AT, [0, 0]),
+            ],
+            Self::Balanced => &[
                 (PROCESSOR, PROCESSOR_MIN, [5, 5]),
                 (PROCESSOR, PROCESSOR_MAX, [100, 100]),
-                (PROCESSOR, PROCESSOR_COOLING, [1, 1]),
-                (SCREEN, SCREEN_OFF, [900, 900]),
-                (SLEEP, SLEEP_AFTER, [0, 0]),
-                (SLEEP, HIBERNATE_AFTER, [0, 0]),
-                (DISK, DISK_OFF, [0, 0]),
-                (PCIE, PCIE_SAVING, [0, 0]),
-            ],
-            // Cooler and quieter: no turbo boost, short waits on battery.
-            Self::Laptop => &[
-                (PROCESSOR, PROCESSOR_MIN, [5, 5]),
-                (PROCESSOR, PROCESSOR_MAX, [99, 99]),
+                (PROCESSOR, PROCESSOR_BOOST, [2, 3]),
+                (PROCESSOR, BOOST_POLICY, [60, 40]),
+                (PROCESSOR, SAVING, [33, 50]),
+                (PROCESSOR, SAVING_1, [33, 50]),
+                (PROCESSOR, SAVING_2, [33, 50]),
+                (PROCESSOR, AWAKE_CORES, [100, 10]),
                 (PROCESSOR, PROCESSOR_COOLING, [1, 0]),
-                (SCREEN, SCREEN_OFF, [600, 180]),
-                (SLEEP, SLEEP_AFTER, [1_800, 600]),
-                (PCIE, PCIE_SAVING, [0, 2]),
+                (PCIE, PCIE_SAVING, [1, 2]),
+                (USB, USB_SUSPEND, [1, 1]),
+                (WIFI, WIFI_SAVING, [0, 2]),
+                (DISK, DISK_OFF, [1_200, 600]),
+                (ENERGY_SAVER, ENERGY_SAVER_AT, [0, 30]),
             ],
-        }
+            // Cooler and quieter: no turbo boost.
+            Self::Eco => &[
+                (PROCESSOR, PROCESSOR_MIN, [5, 5]),
+                (PROCESSOR, PROCESSOR_MAX, [99, 80]),
+                (PROCESSOR, PROCESSOR_MAX_1, [75, 75]),
+                (PROCESSOR, PROCESSOR_MAX_2, [75, 75]),
+                (PROCESSOR, PROCESSOR_BOOST, [0, 0]),
+                (PROCESSOR, BOOST_POLICY, [0, 0]),
+                (PROCESSOR, SAVING, [60, 60]),
+                (PROCESSOR, SAVING_1, [60, 60]),
+                (PROCESSOR, SAVING_2, [60, 60]),
+                (PROCESSOR, AWAKE_CORES, [10, 10]),
+                (PROCESSOR, PROCESSOR_COOLING, [0, 0]),
+                (PCIE, PCIE_SAVING, [2, 2]),
+                (USB, USB_SUSPEND, [1, 1]),
+                (WIFI, WIFI_SAVING, [0, 3]),
+                (DISK, DISK_OFF, [1_200, 300]),
+                (GRAPHICS, GRAPHICS_SAVING, [0, 1]),
+                (ENERGY_SAVER, ENERGY_SAVER_AT, [0, 30]),
+            ],
+        };
+        AWAKE.iter().chain(own).copied()
     }
 }
 
@@ -213,8 +319,9 @@ impl Suggested {
 #[serde(default)]
 pub struct OwnPlans {
     pub ids: Vec<String>,
-    pub desktop: Option<String>,
-    pub laptop: Option<String>,
+    pub performance: Option<String>,
+    pub balanced: Option<String>,
+    pub eco: Option<String>,
 }
 
 impl OwnPlans {
@@ -228,8 +335,9 @@ impl OwnPlans {
 
     pub fn suggested(&mut self, which: Suggested) -> &mut Option<String> {
         match which {
-            Suggested::Desktop => &mut self.desktop,
-            Suggested::Laptop => &mut self.laptop,
+            Suggested::Performance => &mut self.performance,
+            Suggested::Balanced => &mut self.balanced,
+            Suggested::Eco => &mut self.eco,
         }
     }
 
@@ -241,8 +349,10 @@ impl OwnPlans {
     pub fn keep_only(&mut self, plans: &[Plan]) {
         let there = |id: &String| plans.iter().any(|plan| &plan.id == id);
         self.ids.retain(there);
-        self.desktop = self.desktop.take().filter(there);
-        self.laptop = self.laptop.take().filter(there);
+        for which in Suggested::ALL {
+            let made = self.suggested(which);
+            *made = made.take().filter(there);
+        }
     }
 }
 
@@ -305,8 +415,9 @@ mod tests {
     fn plans_deleted_elsewhere_are_forgotten() {
         let mut own = OwnPlans {
             ids: vec!["a".into(), "b".into()],
-            desktop: Some("a".into()),
-            laptop: Some("b".into()),
+            performance: Some("a".into()),
+            eco: Some("b".into()),
+            ..OwnPlans::default()
         };
         own.keep_only(&[Plan {
             id: "b".into(),
@@ -315,18 +426,49 @@ mod tests {
             active: false,
         }]);
         assert_eq!(own.ids, ["b"]);
-        assert_eq!((own.desktop, own.laptop), (None, Some("b".to_string())));
+        assert_eq!((own.performance, own.eco), (None, Some("b".to_string())));
     }
 
     #[test]
-    fn the_laptop_plan_keeps_the_processor_under_turbo_boost() {
-        let max = |plan: Suggested| {
-            plan.wanted()
+    fn the_plans_made_before_stay_the_apps_own() {
+        let own = OwnPlans::from_json(r#"{"ids": ["a"], "desktop": null, "laptop": "a"}"#);
+        assert!(own.owns("a"));
+        assert_eq!((own.performance, own.balanced, own.eco), (None, None, None));
+    }
+
+    fn value(plan: Suggested, id: &str) -> [u32; 2] {
+        let found: Vec<_> = plan.wanted().filter(|(_, one, _)| *one == id).collect();
+        assert_eq!(found.len(), 1, "{plan:?} {id}");
+        found[0].2
+    }
+
+    #[test]
+    fn no_plan_turns_off_the_screen_or_sleeps() {
+        for plan in Suggested::ALL {
+            for id in [SCREEN_OFF, SLEEP_AFTER, HIBERNATE_AFTER] {
+                assert_eq!(value(plan, id), [0, 0], "{plan:?} {id}");
+            }
+            let mut ids: Vec<_> = plan.wanted().map(|(_, id, _)| id).collect();
+            let all = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), all, "{plan:?} has a setting twice");
+        }
+    }
+
+    #[test]
+    fn performance_is_the_most_everywhere_and_eco_has_no_turbo_boost() {
+        for id in [PROCESSOR_MIN, PROCESSOR_MAX, BOOST_POLICY, AWAKE_CORES] {
+            assert_eq!(value(Suggested::Performance, id), [100, 100], "{id}");
+        }
+        for id in [SAVING, PCIE_SAVING, USB_SUSPEND, WIFI_SAVING, DISK_OFF] {
+            assert_eq!(value(Suggested::Performance, id), [0, 0], "{id}");
+        }
+        assert_eq!(value(Suggested::Eco, PROCESSOR_BOOST), [0, 0]);
+        assert!(
+            value(Suggested::Eco, PROCESSOR_MAX)
                 .iter()
-                .find(|(_, setting, _)| *setting == PROCESSOR_MAX)
-                .map(|(.., value)| *value)
-        };
-        assert_eq!(max(Suggested::Laptop), Some([99, 99]));
-        assert_eq!(max(Suggested::Desktop), Some([100, 100]));
+                .all(|max| *max < 100)
+        );
     }
 }

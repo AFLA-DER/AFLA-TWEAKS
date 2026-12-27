@@ -26,46 +26,81 @@ pub const DELETE_TEXT: Both = [
     "Il piano \"{name}\" e le sue impostazioni spariscono da Windows. Non si può annullare.",
     "The plan \"{name}\" and its settings disappear from Windows. This can't be undone.",
 ];
-pub const SUGGESTED: Both = ["Piani consigliati", "Suggested plans"];
+pub const SUGGESTED: Both = ["Piani AFLA", "AFLA plans"];
 pub const SUGGESTED_TEXT: Both = [
-    "L'app li crea accanto ai tuoi, partendo dal \"Bilanciato\" di Windows: i tuoi piani restano come sono.",
-    "The app makes them next to yours, starting from Windows' \"Balanced\": your plans stay as they are.",
+    "Per PC fissi e portatili. Nessuno dei tre spegne lo schermo o sospende il PC da solo. L'app li crea accanto ai tuoi piani, che restano come sono.",
+    "For desktops and laptops. None of the three turns off the screen or puts the PC to sleep by itself. The app makes them next to your plans, which stay as they are.",
 ];
-pub const FITS: Both = ["Adatto a questo PC", "Fits this PC"];
-/// In the order of `Suggested::ALL`.
-pub const SUGGESTED_NAMES: [Both; 2] = [["PC fisso", "Desktop PC"], ["Portatile", "Laptop"]];
-pub const PLAN_NAMES: [Both; 2] = [
-    ["AFLA · Fisso", "AFLA · Desktop"],
-    ["AFLA · Portatile", "AFLA · Laptop"],
+pub const ADVISED: Both = ["Consigliato", "Recommended"];
+/// These three in the order of `Suggested::ALL`: who it is for, what it does,
+/// and what changes on battery.
+pub const SUGGESTED_FOR: [Both; 3] = [
+    [
+        "Il massimo che Windows permette, per giochi e lavori pesanti. Consuma e scalda di più.",
+        "The most Windows allows, for games and heavy work. It uses more power and runs hotter.",
+    ],
+    [
+        "Veloce quando serve, tranquillo quando non fai niente.",
+        "Fast when needed, calm when you do nothing.",
+    ],
+    [
+        "Consuma e scalda il meno possibile, per scrivere, navigare e guardare video. Nei giochi rallenta.",
+        "Uses as little power and heat as it can, for writing, browsing and videos. Slower in games.",
+    ],
 ];
-pub const SUGGESTED_FACTS: [[Both; 3]; 2] = [
+pub const SUGGESTED_FACTS: [[Both; 3]; 3] = [
     [
         [
-            "Processore fino al 100%, che a riposo rallenta fino al 5%",
-            "Processor up to 100%, slowing down to 5% at rest",
+            "Processore sempre al 100%, turbo boost al massimo",
+            "Processor always at 100%, turbo boost at its highest",
         ],
         [
-            "Dischi, PCI Express e PC sempre pronti, senza sospensione",
-            "Disks, PCI Express and the PC always ready, with no sleep",
+            "Dischi, PCI Express, USB e Wi-Fi senza risparmio",
+            "Disks, PCI Express, USB and Wi-Fi with no saving",
         ],
         [
-            "Schermo spento dopo 15 minuti",
-            "Screen off after 15 minutes",
+            "Nessun core parcheggiato: rispondono tutti subito",
+            "No parked cores: they all answer at once",
         ],
     ],
     [
         [
-            "Processore al massimo al 99%: meno calore e ventole più silenziose",
-            "Processor capped at 99%: less heat and quieter fans",
+            "Processore dal 5 al 100%, con il turbo boost",
+            "Processor from 5 to 100%, with turbo boost",
         ],
         [
-            "A batteria: schermo spento dopo 3 minuti, sospensione dopo 10",
-            "On battery: screen off after 3 minutes, sleep after 10",
+            "Risparmia un po' su PCI Express e USB",
+            "Saves a little on PCI Express and USB",
         ],
         [
-            "Collegato: schermo spento dopo 10 minuti, sospensione dopo 30",
-            "Plugged in: screen off after 10 minutes, sleep after 30",
+            "Disco rigido fermo dopo 20 minuti che non lo usi",
+            "Hard disk at rest after 20 minutes unused",
         ],
+    ],
+    [
+        [
+            "Processore al massimo al 99%, senza turbo boost",
+            "Processor up to 99%, without turbo boost",
+        ],
+        [
+            "Risparmio più alto su PCI Express e USB",
+            "The highest saving on PCI Express and USB",
+        ],
+        [
+            "Meno calore e ventole più silenziose",
+            "Less heat and quieter fans",
+        ],
+    ],
+];
+pub const SUGGESTED_BATTERY: [Both; 3] = [
+    [
+        "Al massimo anche a batteria, che dura molto meno",
+        "At its most on battery too, which lasts much less",
+    ],
+    ["A batteria risparmia di più", "On battery it saves more"],
+    [
+        "A batteria il processore si ferma all'80%",
+        "On battery the processor stops at 80%",
     ],
 ];
 pub const CREATE: Both = ["Crea e usa", "Create and use"];

@@ -1,4 +1,4 @@
-//! Power: Windows' power plans, two suggested ones, and every setting of a
+//! Power: Windows' power plans, three suggested ones, and every setting of a
 //! plan. Windows lets a normal account change them, so the window does it by
 //! itself. Before a change the value goes in the originals; plans the app
 //! made have none: they can be deleted.
@@ -397,7 +397,7 @@ fn create(app: &mut AflaApp, which: Suggested, cx: &mut Context<AflaApp>) {
         return;
     };
     let at = crate::i18n::at(cx);
-    let name = text::PLAN_NAMES[which as usize][at];
+    let name = which.name();
     let base = read
         .plans
         .iter()
@@ -410,20 +410,7 @@ fn create(app: &mut AflaApp, which: Suggested, cx: &mut Context<AflaApp>) {
     let job = move || {
         let new = afla_system::power::copy(&base, name)?;
         let make = || {
-            let groups = afla_system::power::groups(&new)?;
-            let there = |group: &str, id: &str| {
-                groups
-                    .iter()
-                    .any(|found| found.id == group && found.settings.iter().any(|s| s.id == id))
-            };
-            for (group, setting, values) in which.wanted() {
-                // Not every PC has every setting.
-                if there(group, setting) {
-                    for (supply, value) in Supply::BOTH.into_iter().zip(*values) {
-                        afla_system::power::set(&new, group, setting, supply, value)?;
-                    }
-                }
-            }
+            afla_system::power::fill(&new, which)?;
             let mut own = own_plans();
             own.ids.push(new.clone());
             *own.suggested(which) = Some(new.clone());
@@ -712,17 +699,21 @@ fn plans_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
 
 fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let mut grid = fitting_grid("power-suggested", 2, 340., cx).gap_4();
+    let mut grid = fitting_grid("power-suggested", 3, 270., cx).gap_4();
     for which in Suggested::ALL {
         let made = match which {
-            Suggested::Desktop => &read.own.desktop,
-            Suggested::Laptop => &read.own.laptop,
+            Suggested::Performance => &read.own.performance,
+            Suggested::Balanced => &read.own.balanced,
+            Suggested::Eco => &read.own.eco,
         };
         let plan = read
             .plans
             .iter()
             .find(|plan| Some(&plan.id) == made.as_ref());
-        let fits = read.battery == (which == Suggested::Laptop);
+        let advised = which == Suggested::Performance;
+        let battery = read
+            .battery
+            .then(|| &text::SUGGESTED_BATTERY[which as usize]);
         let action = match plan {
             Some(plan) if plan.active => {
                 badge(text::IN_USE[at], Tone::Success, &p).into_any_element()
@@ -737,7 +728,7 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                         text::CREATE[at]
                     },
                     Some(IconName::Check),
-                    if fits {
+                    if advised {
                         ButtonKind::Primary
                     } else {
                         ButtonKind::Secondary
@@ -752,8 +743,9 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             }
         };
         let icon = match which {
-            Suggested::Desktop => IconName::Monitor,
-            Suggested::Laptop => IconName::BatteryCharging,
+            Suggested::Performance => IconName::Rocket,
+            Suggested::Balanced => IconName::Gauge,
+            Suggested::Eco => IconName::BatteryCharging,
         };
         grid = grid.child(
             v_flex()
@@ -765,25 +757,25 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                 .border_color(p.border)
                 .child(
                     h_flex()
-                        .gap_3()
                         .items_center()
+                        .justify_between()
                         .child(icon_badge(icon, p.accent, 36., &p))
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(text::SUGGESTED_NAMES[which as usize][at]),
-                        )
-                        .when(fits, |row| {
-                            row.child(badge(text::FITS[at], Tone::Accent, &p))
+                        .when(advised, |row| {
+                            row.child(badge(text::ADVISED[at], Tone::Accent, &p))
                         }),
+                )
+                .child(
+                    v_flex()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(which.name()))
+                        .child(body_text(text::SUGGESTED_FOR[which as usize][at], &p)),
                 )
                 .children(
                     text::SUGGESTED_FACTS[which as usize]
                         .iter()
+                        .chain(battery)
                         .map(|fact| feature_line(fact[at], &p)),
                 )
-                .child(h_flex().child(action)),
+                .child(h_flex().mt_auto().child(action)),
         );
     }
     card(&p)
