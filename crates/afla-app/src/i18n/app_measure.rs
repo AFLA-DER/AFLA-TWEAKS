@@ -87,6 +87,11 @@ pub const ENDED_NOTICE_TEXT: Both = [
     "{app}, {time}: {why}. I risultati sono in Monitor live.",
     "{app}, {time}: {why}. The results are in Live monitor.",
 ];
+/// The same, for a measurement started by hand.
+pub const RESULTS: Both = [
+    "I risultati sono in Monitor live.",
+    "The results are in Live monitor.",
+];
 pub const NOT_OPEN_NOTICE: Both = ["Misura non avviata", "Measurement not started"];
 pub const NOT_OPEN_NOTICE_TEXT: Both = ["Prima apri {app}.", "Open {app} first."];
 

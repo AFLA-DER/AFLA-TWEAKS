@@ -116,8 +116,17 @@ impl Monitor {
                             monitor.watch_again();
                             if time_is_up && !planned {
                                 let text = crate::i18n::monitor::DONE_NOTICE;
-                                let text = text[crate::i18n::at(cx)];
-                                crate::settings_store::set_notice(cx, text, true);
+                                let at = crate::i18n::at(cx);
+                                crate::settings_store::set_notice(cx, text[at], true);
+                                // Nobody sees that one with the window away.
+                                if monitor.hidden() {
+                                    use crate::i18n::app_measure::{ENDED_NOTICE, RESULTS};
+                                    crate::schedule::windows_notice(
+                                        cx,
+                                        ENDED_NOTICE[at].into(),
+                                        RESULTS[at].into(),
+                                    );
+                                }
                             }
                         }
                         Reading::Snapshot(snapshot) => {

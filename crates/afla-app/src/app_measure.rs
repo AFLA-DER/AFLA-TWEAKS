@@ -345,7 +345,8 @@ fn name_of(number: Number) -> crate::i18n::Both {
     }
 }
 
-fn show(app: &mut AflaApp, open: bool, cx: &mut Context<AflaApp>) {
+/// Opens or closes the dialog; the page's lists and tests end with it.
+pub fn show(app: &mut AflaApp, open: bool, cx: &mut Context<AflaApp>) {
     app.input.leave();
     app.monitor
         .update(cx, |monitor, _| monitor.follow.open = open);

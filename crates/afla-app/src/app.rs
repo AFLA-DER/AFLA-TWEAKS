@@ -1715,7 +1715,7 @@ impl AflaApp {
         if self.page == Page::Programs && page != Page::Programs {
             self.programs.clear_choices();
         }
-        self.input.leave();
+        crate::app_measure::show(self, false, cx);
         self.close_catalog(cx);
         if settings(cx).start_page == StartPage::Last && dev_start_page().is_none() {
             settings_store::save_last_page(page.id());
