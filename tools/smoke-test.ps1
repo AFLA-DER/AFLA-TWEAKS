@@ -126,7 +126,7 @@ Add-Case 'programs installed, chosen' $installed @{ AFLA_DEV_PAGE = 'programs'; 
 Add-Case 'programs filter list' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'filter' }
 Add-Case 'programs uninstall question' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAM_SELECT = 'Mozilla.Firefox'; AFLA_DEV_PROGRAMS_POPUP = 'uninstall' }
 Add-Case 'programs leftovers' $installed @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_PROGRAMS_POPUP = 'leftovers' }
-Add-Case 'programs startup, pro' $startupPro @{ AFLA_DEV_PAGE = 'programs' }
+Add-Case 'programs startup, pro' $startupPro @{ AFLA_DEV_PAGE = 'programs'; AFLA_DEV_STARTUP = 'boot' }
 Add-Case 'programs startup, base' $startupBase @{ AFLA_DEV_PAGE = 'programs' }
 # Cleanup (PRD 6.3) in Base and with big text; Pro is in the page list above.
 Add-Case 'cleanup, base' $base @{ AFLA_DEV_PAGE = 'cleaner' }

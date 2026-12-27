@@ -98,6 +98,10 @@ pub struct Programs {
     pub(crate) own_approved: bool,
     /// The startup entries were asked for, with or without icons.
     pub(crate) startup_asked: bool,
+    /// The numbers of the last start, once the resident gave them.
+    pub(crate) startup_boot: Option<afla_core::startup::Boot>,
+    /// What each entry did then, by command.
+    pub(crate) startup_work: HashMap<String, afla_core::startup::BootWork>,
     /// The startup programs' own icons, by command, while "Show icons" is on.
     pub(crate) startup_icons: HashMap<String, Arc<Image>>,
     /// Ids (lowercase) of the installed programs, once WinGet answered.

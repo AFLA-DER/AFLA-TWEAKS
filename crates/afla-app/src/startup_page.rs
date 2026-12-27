@@ -1,19 +1,20 @@
 //! Programs › Startup (PRD §6.4): the programs that start with Windows, each
 //! with an on/off switch like Task Manager's. Nothing is deleted or added.
 
-use afla_core::format::{bytes, duration};
+use afla_core::format::{bytes, duration, seconds};
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::startup::{
-    StartupEntry, StartupFacts, StartupFilter, StartupSort, StartupSource, visible,
+    Boot, BootWork, StartupEntry, StartupFacts, StartupFilter, StartupSort, StartupSource, visible,
 };
+use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::app::AflaApp;
+use crate::app::{AflaApp, dev_env};
 use crate::details::Detail;
 use crate::i18n::{Tr, startup as text};
 use crate::pages::Page;
@@ -23,6 +24,7 @@ use crate::widgets::*;
 /// The width of a row's icon, weight and switch, which their titles follow.
 const ICON: f32 = 32.;
 const WEIGHT_COLUMN: f32 = 90.;
+const BOOT_COLUMN: f32 = 72.;
 const SWITCH_COLUMN: f32 = 68.;
 
 /// Reads the entries again (after a change or the first showing), off the
@@ -54,8 +56,64 @@ pub(crate) fn reload(cx: &mut Context<AflaApp>) {
                 .collect();
             cx.notify();
         });
+        read_boot(this, cx).await;
     })
     .detach();
+}
+
+/// What each entry did at the last start: Windows' numbers, which only the
+/// resident can read. They stay the same until the next one.
+async fn read_boot(this: WeakEntity<AflaApp>, cx: &mut AsyncApp) {
+    let known = this.update(cx, |this, cx| {
+        let asks = this.programs.startup_boot.is_none() && crate::resident_link::ready(cx);
+        let list = this.programs.startup.clone().unwrap_or_default();
+        (this.programs.startup_boot.clone(), asks, list)
+    });
+    let Ok((mut boot, asks, list)) = known else {
+        return;
+    };
+    if dev_env("AFLA_DEV_STARTUP").is_some() {
+        boot = Some(made_up(&list));
+    } else if asks {
+        let job = cx.update(|cx| crate::resident_link::startup_boot(cx));
+        if let Ok(Ok(reply)) = job.answer.await {
+            boot = serde_json::from_value(reply["boot"].clone()).ok();
+        }
+    }
+    let Some(boot) = boot else {
+        return;
+    };
+    let job = cx.background_executor().spawn(async move {
+        let work = afla_system::startup::at_boot(&list, &boot);
+        let commands = list.into_iter().map(|entry| entry.command);
+        let work: HashMap<_, _> = commands
+            .zip(work)
+            .filter_map(|(command, work)| Some((command, work?)))
+            .collect();
+        (boot, work)
+    });
+    let (boot, work) = job.await;
+    let _ = this.update(cx, |this, cx| {
+        this.programs.startup_boot = Some(boot);
+        this.programs.startup_work = work;
+        cx.notify();
+    });
+}
+
+/// Development builds only: AFLA_DEV_STARTUP=boot.
+fn made_up(list: &[StartupEntry]) -> Boot {
+    let programs = list.iter().enumerate().skip(1).map(|(at, entry)| {
+        let work = BootWork {
+            cpu_ms: 180 + at as u64 * 1370,
+            disk: at as u64 * 41_000_000,
+        };
+        let file = afla_core::startup::program_path(&entry.command);
+        (file.to_string(), work)
+    });
+    Boot {
+        when: 1_798_355_520,
+        programs: programs.collect(),
+    }
 }
 
 /// Our own entry, which `list` leaves out: its switch is "Start with Windows"
@@ -170,6 +228,7 @@ fn purpose(facts: &StartupFacts, at: usize) -> String {
 fn detail(
     entry: &StartupEntry,
     facts: Option<&StartupFacts>,
+    boot: String,
     source: &'static str,
     pro: bool,
     at: usize,
@@ -202,6 +261,7 @@ fn detail(
             )
         };
         about.push((IconName::Gauge, text::WEIGHT_NOW[at], weight.into()));
+        about.push((IconName::Rocket, text::BOOT_FACT[at], boot.into()));
         about.push(match &facts.signer {
             Some(name) => (
                 IconName::ShieldCheck,
@@ -233,14 +293,14 @@ fn detail(
 }
 
 /// The titles of the columns: a click sorts, a second one turns the order round.
-fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
+fn columns(s: Settings, boot: bool, ui: &Ui, tr: &'static Tr) -> Div {
     let p = ui.p;
     let mut row = h_flex()
         .gap_4()
         .items_center()
         .text_xs()
         .child(div().w(size_px(ICON)).flex_shrink_0());
-    for (key, name, by, width) in [
+    let all = [
         (
             "startup-by-name",
             tr.programs_col_program,
@@ -254,12 +314,20 @@ fn columns(s: Settings, ui: &Ui, tr: &'static Tr) -> Div {
             Some(WEIGHT_COLUMN),
         ),
         (
+            "startup-by-boot",
+            text::BOOT[s.language as usize],
+            StartupSort::Boot,
+            Some(BOOT_COLUMN),
+        ),
+        (
             "startup-by-state",
             tr.programs_col_state,
             StartupSort::State,
             Some(SWITCH_COLUMN),
         ),
-    ] {
+    ];
+    let shown = |by: StartupSort| boot || by != StartupSort::Boot;
+    for (key, name, by, width) in all.into_iter().filter(|(.., by, _)| shown(*by)) {
         // The heaviest and the ones that are on come first, names from A.
         let descending = (by != StartupSort::Name) != s.programs.startup_reversed;
         let title = sort_button(
@@ -324,6 +392,12 @@ pub fn render(
             std::cmp::Reverse(facts.get(&entry.command).map_or(0, |facts| facts.memory))
         });
     }
+    if view.startup_sort == StartupSort::Boot {
+        let work = &app.programs.startup_work;
+        list.sort_by_key(|entry| {
+            std::cmp::Reverse(work.get(&entry.command).map_or(0, |work| work.cpu_ms))
+        });
+    }
     if view.startup_reversed {
         list.reverse();
     }
@@ -368,7 +442,8 @@ pub fn render(
             |filter, cx| settings_store::save_view(cx, |s| s.programs.startup_filter = filter),
         ));
     }
-    let mut rows = v_flex().child(columns(s, ui, tr).pb_2());
+    let boot = app.programs.startup_boot.as_ref();
+    let mut rows = v_flex().child(columns(s, boot.is_some(), ui, tr).pb_2());
     if list.is_empty() {
         let text = if reading {
             tr.programs_reading_installed
@@ -418,7 +493,33 @@ pub fn render(
             .filter(|facts| facts.memory > 0 && !facts.is_script())
             .map_or("–".to_string(), |facts| bytes(facts.memory));
         let about = facts.map_or(source.to_string(), |facts| purpose(facts, at));
-        let opened = detail(&entry, facts, source, pro, at);
+        let work = app.programs.startup_work.get(&entry.command);
+        let words = match (boot, work) {
+            _ if facts.is_some_and(StartupFacts::is_script) => text::SCRIPT_WEIGHT[at].into(),
+            (Some(boot), work) => {
+                let words = work.map_or(text::BOOT_NOTHING[at].to_string(), |work| {
+                    (text::BOOT_WORK[at])
+                        .replace("{time}", &seconds(work.cpu_ms))
+                        .replace("{size}", &bytes(work.disk))
+                });
+                words.replace("{when}", &crate::storage_page::when(boot.when))
+            }
+            (None, _) if pro => text::BOOT_NONE[at].into(),
+            (None, _) => text::BOOT_PRO[at].into(),
+        };
+        let opened = detail(&entry, facts, words, source, pro, at);
+        let number = |words: String, width: f32| {
+            div()
+                .w(size_px(width))
+                .flex_shrink_0()
+                .text_right()
+                .font_family(MONO)
+                .text_xs()
+                .text_color(p.muted)
+                .child(words)
+        };
+        let work = work.map_or("–".to_string(), |work| seconds(work.cpu_ms));
+        let work = boot.map(|_| number(work, BOOT_COLUMN));
         let key = format!("startup-{index}-{}", entry.name);
         rows = rows.child(
             list_row(&p)
@@ -433,16 +534,8 @@ pub fn render(
                 .child(row_text(entry.name.clone(), about, &p))
                 .children(entry.windows.then(|| badge("Windows", Tone::Neutral, &p)))
                 .children(advice)
-                .child(
-                    div()
-                        .w(size_px(WEIGHT_COLUMN))
-                        .flex_shrink_0()
-                        .text_right()
-                        .font_family(MONO)
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(weight),
-                )
+                .child(number(weight, WEIGHT_COLUMN))
+                .children(work)
                 .child(
                     h_flex()
                         .w(size_px(SWITCH_COLUMN))
@@ -470,7 +563,17 @@ pub fn render(
         Some(PAGE_MAX_WIDTH),
         page_header(info.title, tr.startup_subtitle, &p).into_any_element(),
         bar.into_any_element(),
-        vec![card(&p).child(rows).into_any_element()],
+        vec![
+            card(&p)
+                .child(rows)
+                .children(boot.map(|_| {
+                    div()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child(text::BOOT_NOTE[at])
+                }))
+                .into_any_element(),
+        ],
         &ui.scroll,
         &p,
         cx,

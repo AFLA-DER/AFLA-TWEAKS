@@ -426,6 +426,17 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // What each program did at the last start: Windows' own numbers of this
+        // user, nothing comes from the message.
+        Some("startup_boot") => {
+            let body = match imp::current_sid().and_then(|sid| crate::startup::boot(&sid)) {
+                Ok(boot) => serde_json::json!({ "ok": true, "boot": boot }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // PawnIO's modules, always the same file: nothing comes from the message.
         Some("core_temps_prepare") => {
             working_on(Some("core_temps"));

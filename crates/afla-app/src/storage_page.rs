@@ -2166,7 +2166,7 @@ fn tick_cell(
         .child(check_box(on, p))
 }
 
-fn when(modified: u64) -> String {
+pub fn when(modified: u64) -> String {
     if modified == 0 {
         return String::new();
     }

@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use afla_core::startup::{StartupEntry, StartupFacts, StartupSource, approved_bytes, program_path};
+use afla_core::startup::{
+    Boot, BootWork, StartupEntry, StartupFacts, StartupSource, approved_bytes, program_path,
+};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
@@ -111,6 +113,88 @@ fn program_file(entry: &StartupEntry) -> PathBuf {
     PathBuf::from(expand(program_path(&entry.command)))
 }
 
+/// Whose processes are an entry's: the ones of its file and, as a program often
+/// starts others of its own, of its folder. Under Windows' folder live too
+/// many different ones.
+struct Own {
+    file: PathBuf,
+    folder: Option<PathBuf>,
+}
+
+impl Own {
+    fn of(file: &Path) -> Self {
+        let windows = crate::processes::windows_dir();
+        let folder = (file.parent())
+            .filter(|dir| dir.components().count() > 2)
+            .filter(|_| !afla_core::processes::is_inside(file, &windows));
+        Self {
+            file: file.into(),
+            folder: folder.map(Path::to_path_buf),
+        }
+    }
+
+    fn has(&self, exe: &Path) -> bool {
+        let same = exe.as_os_str().eq_ignore_ascii_case(self.file.as_os_str());
+        let folder = self.folder.as_deref();
+        same || folder.is_some_and(|dir| afla_core::processes::is_inside(exe, dir))
+    }
+}
+
+/// The numbers of the last start, which Windows keeps for administrators only:
+/// the newest file of this user.
+pub fn boot(sid: &str) -> Result<Boot, String> {
+    let windir = crate::processes::windows_dir();
+    let folder = windir.join(r"System32\wdi\LogFiles\StartupInfo");
+    let read = std::fs::read_dir(&folder).map_err(|error| error.to_string())?;
+    let mine = read.flatten().filter(|item| {
+        let name = item.file_name().to_string_lossy().into_owned();
+        name.starts_with(&format!("{sid}_")) && name.ends_with(".xml")
+    });
+    let dated = mine.filter_map(|item| Some((item.metadata().ok()?.modified().ok()?, item.path())));
+    let (modified, file) = dated.max().ok_or("no measure yet")?;
+    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
+    let when = modified.duration_since(std::time::UNIX_EPOCH);
+    Ok(Boot {
+        when: when.map_or(0, |time| time.as_secs()),
+        programs: afla_core::startup::boot_programs(&utf16(&bytes)),
+    })
+}
+
+/// The text of a UTF-16 file, or of a plain one.
+fn utf16(bytes: &[u8]) -> String {
+    match bytes {
+        [0xff, 0xfe, text @ ..] => {
+            let (units, _) = text.as_chunks::<2>();
+            let units: Vec<u16> = units.iter().map(|two| u16::from_le_bytes(*two)).collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// What each entry did at that start; none for a script, whose program says
+/// nothing, and for one that didn't run. In the entries' order.
+pub fn at_boot(entries: &[StartupEntry], boot: &Boot) -> Vec<Option<BootWork>> {
+    let one = |entry: &StartupEntry| {
+        let file = program_file(entry);
+        let facts = StartupFacts {
+            program: file.file_stem()?.to_string_lossy().to_lowercase(),
+            ..StartupFacts::default()
+        };
+        let own = Own::of(&file);
+        let mine = (boot.programs.iter()).filter(|(name, _)| own.has(Path::new(name)));
+        let sum = |sum: Option<BootWork>, (_, work): &(String, BootWork)| {
+            let sum = sum.unwrap_or_default();
+            Some(BootWork {
+                cpu_ms: sum.cpu_ms + work.cpu_ms,
+                disk: sum.disk + work.disk,
+            })
+        };
+        mine.fold(None, sum).filter(|_| !facts.is_script())
+    };
+    entries.iter().map(one).collect()
+}
+
 /// What each entry is and how much it weighs now, in the entries' order. Call
 /// it from a background thread: it checks every file's signature.
 pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
@@ -118,7 +202,6 @@ pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
     if let Some(system) = &mut system {
         crate::refresh_processes(system);
     }
-    let windows = crate::processes::windows_dir();
     entries
         .iter()
         .map(|entry| {
@@ -141,18 +224,12 @@ pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
             if facts.is_script() {
                 return facts;
             }
-            // A program often starts others of its own from its folder; under
-            // Windows' folder live too many different ones.
-            let own_folder = file
-                .parent()
-                .filter(|dir| dir.components().count() > 2)
-                .filter(|_| !afla_core::processes::is_inside(&file, &windows));
+            let own = Own::of(&file);
             for process in system.iter().flat_map(|system| system.processes().values()) {
                 let Some(exe) = process.exe() else {
                     continue;
                 };
-                let same = exe.as_os_str().eq_ignore_ascii_case(file.as_os_str());
-                if same || own_folder.is_some_and(|dir| afla_core::processes::is_inside(exe, dir)) {
+                if own.has(exe) {
                     facts.memory += process.memory();
                     facts.cpu_seconds += process.accumulated_cpu_time() / 1000;
                 }

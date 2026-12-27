@@ -111,6 +111,13 @@ pub fn duration(secs: u64) -> String {
     }
 }
 
+/// A short time: "0,4 s", "12 s".
+pub fn seconds(ms: u64) -> String {
+    let seconds = ms as f64 / 1000.;
+    let decimals = if seconds < 10. { 1 } else { 0 };
+    format!("{} s", decimal(seconds, decimals))
+}
+
 /// Formats a number with a fixed count of decimals and a decimal comma.
 fn decimal(value: f64, decimals: usize) -> String {
     format!("{:.*}", decimals, value).replace('.', ",")

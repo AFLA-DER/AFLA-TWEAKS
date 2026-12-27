@@ -25,6 +25,27 @@ pub const ADVICE: [Both; 3] = [
 
 pub const WEIGHT: Both = ["PESO", "WEIGHT"];
 pub const WEIGHT_NOW: Both = ["Peso ora", "Weight now"];
+/// The processor each program used while Windows was starting.
+pub const BOOT: Both = ["AVVIO", "STARTUP"];
+pub const BOOT_FACT: Both = ["All'ultimo avvio", "At the last start"];
+/// "{when}": a date; "{time}" and "{size}": its work.
+pub const BOOT_WORK: Both = [
+    "{time} di processore, {size} di disco (misura del {when})",
+    "{time} of processor, {size} of disk (measured on {when})",
+];
+pub const BOOT_NOTHING: Both = [
+    "Windows non lo ha visto partire (misura del {when})",
+    "Windows didn't see it start (measured on {when})",
+];
+pub const BOOT_PRO: Both = [
+    "Windows lo misura, ma lo fa leggere solo in modalità Pro",
+    "Windows measures it, but only lets Pro mode read it",
+];
+pub const BOOT_NONE: Both = ["Misura non ancora disponibile", "No measure available yet"];
+pub const BOOT_NOTE: Both = [
+    "Avvio: il lavoro del processore per ogni programma all'ultima accensione, misurato da Windows. Il ritardo vero può essere più corto, perché i programmi partono insieme.",
+    "Startup: the processor's work for each program at the last start, measured by Windows. The real delay can be shorter, because programs start together.",
+];
 pub const FILE: Both = ["File", "File"];
 pub const WHOSE: Both = ["Parte per", "Starts for"];
 pub const COMMAND: Both = ["Comando", "Command"];
