@@ -132,8 +132,8 @@ mod imp {
         write_text(COLORS, part.name(), color)?;
         let now = color.and_then(Rgb::from_registry).unwrap_or(part.default());
         let element = match part {
-            Part::Fill => COLOR_HIGHLIGHT,
-            Part::Border => COLOR_HOTLIGHT,
+            Part::Fill => COLOR_HOTLIGHT,
+            Part::Border => COLOR_HIGHLIGHT,
         };
         // SAFETY: one element and one color, as said.
         unsafe { SetSysColors(1, &element.0, &COLORREF(now.colorref())) }

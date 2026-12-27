@@ -392,7 +392,6 @@ pub struct AflaApp {
     pub(crate) services: crate::services_page::ServicesState,
     pub(crate) tasks: crate::tasks_page::TasksState,
     pub(crate) look: crate::personalize_page::LookState,
-    pub(crate) look_fields: crate::personalize_page::LookFields,
     pub(crate) diagnostics: crate::diagnostics_page::DiagnosticsState,
     pub(crate) diagnostics_fields: crate::diagnostics_page::DiagnosticsFields,
     pub(crate) power: crate::power_page::PowerState,
@@ -737,8 +736,6 @@ impl AflaApp {
         // The installed programs filter as the user types.
         let installed_query =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr.programs_search_installed));
-        let (look_fields, look_subscriptions) =
-            crate::personalize_page::LookFields::new(window, cx);
         let (diagnostics_fields, diagnostics_subscriptions) =
             crate::diagnostics_page::DiagnosticsFields::new(window, cx);
         let (power_fields, power_subscriptions) = crate::power_page::PowerFields::new(window, cx);
@@ -1064,8 +1061,7 @@ impl AflaApp {
         let page = dev_start_page()
             .or_else(|| last_page(&settings(cx)))
             .unwrap_or(Page::Dashboard);
-        let settings_state = crate::settings_sections::SettingsState::new(window, cx);
-        let picker_subscription = cx.observe(&settings_state.picker, |_, _, cx| cx.notify());
+        let settings_state = crate::settings_sections::SettingsState::new();
         let mut app = Self {
             page,
             monitor,
@@ -1192,7 +1188,6 @@ impl AflaApp {
             services: Default::default(),
             tasks: Default::default(),
             look: Default::default(),
-            look_fields,
             diagnostics: Default::default(),
             diagnostics_fields,
             power: Default::default(),
@@ -1232,7 +1227,6 @@ impl AflaApp {
                 zoom_subscription,
                 glow_subscription,
                 explain_subscription,
-                picker_subscription,
                 crop_subscription,
                 profile_subscription,
                 processes_subscription,
@@ -1250,7 +1244,6 @@ impl AflaApp {
             .chain(sched_subscriptions)
             .chain(power_subscriptions)
             .chain(diagnostics_subscriptions)
-            .chain(look_subscriptions)
             .chain(catalog_subscriptions)
             .collect(),
         };
@@ -1730,6 +1723,7 @@ impl AflaApp {
         self.page_options = None;
         self.look.large = false;
         crate::details::close(cx);
+        crate::color_picker::close(self, cx);
         self.incoming = None;
         self.highlight = None;
         self.page_scroll = ScrollHandle::new();
@@ -2034,6 +2028,10 @@ impl AflaApp {
 
     /// Keys that aren't shortcuts: Esc closes what is open.
     fn other_keys(&mut self, keys: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if keys.key == "escape" && crate::color_picker::close(self, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.catalog.open {
             self.close_catalog(cx);
             cx.stop_propagation();
@@ -3063,12 +3061,6 @@ impl Render for AflaApp {
                     .update(cx, |slider, cx| slider.set_value(wanted, window, cx));
             }
         }
-        self.settings_state
-            .picker
-            .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
-        self.look_fields
-            .picker
-            .update(cx, |picker, cx| picker.sync_pending_value(window, cx));
         // So does the explanation level's.
         if self.explained != s.explain {
             self.explained = s.explain;
@@ -3186,7 +3178,7 @@ impl Render for AflaApp {
                 Page::Processes => self.processes_view(window, &ui, tr, s, cx),
                 Page::Optimize => optimize_page::render(self, &ui, tr, s, cx),
                 Page::Programs => crate::programs_page::render(self, window, &ui, tr, s, cx),
-                Page::Settings => settings_page::render(self, &ui, tr, s, cx),
+                Page::Settings => settings_page::render(self, window, &ui, tr, s, cx),
                 Page::Backup => backup_page::render(self, &ui, tr, s, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
@@ -3293,6 +3285,7 @@ impl Render for AflaApp {
         let optimize_dialog = crate::settings_sections::dialog(self, &ui, tr, s, cx)
             .or_else(|| crate::optimize_page::dialog(self, &ui, tr, s, cx))
             .or_else(|| self.page_dialog(window, &ui, tr, s, cx));
+        let color_picker = crate::color_picker::panel(&ui, window, cx);
         let backup_offer = self
             .backup_offer
             .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));
@@ -3345,6 +3338,7 @@ impl Render for AflaApp {
             || sched_panel.is_some()
             || leftovers.is_some()
             || backup_offer.is_some()
+            || color_picker.is_some()
             || optimize_dialog.is_some()
             || welcome.is_some()
             || legal.is_some()
@@ -3435,6 +3429,7 @@ impl Render for AflaApp {
             .when_some(leftovers, |root, overlay| root.child(overlay))
             .when_some(optimize_dialog, |root, overlay| root.child(overlay))
             .when_some(backup_offer, |root, overlay| root.child(overlay))
+            .when_some(color_picker, |root, panel| root.child(panel))
             .when_some(title_menu, |root, menu| root.child(menu))
             .when_some(process_menu, |root, menu| root.child(menu))
             .when_some(columns_menu, |root, menu| root.child(menu))

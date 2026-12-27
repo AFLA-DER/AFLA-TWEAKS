@@ -345,23 +345,22 @@ impl Part {
     /// Its value in `HKCU\Control Panel\Colors`.
     pub fn name(self) -> &'static str {
         match self {
-            Part::Fill => "Hilight",
-            Part::Border => "HotTrackingColor",
+            Part::Fill => "HotTrackingColor",
+            Part::Border => "Hilight",
         }
     }
 
     /// Windows' own color.
     pub fn default(self) -> Rgb {
         match self {
-            Part::Fill => Rgb([0, 120, 215]),
-            Part::Border => Rgb([0, 102, 204]),
+            Part::Fill => Rgb([0, 102, 204]),
+            Part::Border => Rgb([0, 120, 215]),
         }
     }
 }
 
-/// Colors offered with a click; the first is Windows' own.
-pub const COLORS: [Rgb; 8] = [
-    Rgb([0, 120, 215]),
+/// Colors offered with a click.
+pub const COLORS: [Rgb; 7] = [
     Rgb([0, 153, 153]),
     Rgb([16, 137, 62]),
     Rgb([202, 80, 16]),

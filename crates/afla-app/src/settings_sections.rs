@@ -1,29 +1,23 @@
 //! The parts of Settings added in 0.4.0: the app's color, notifications,
 //! monitoring, data; and the questions they ask.
 
-use afla_core::look::Rgb;
 use afla_core::settings::{
     Accent, LOG_DAYS, NotifyOptions, REFRESH_INTERVALS_MS, Settings, StartPage, TemperatureUnit,
 };
 use afla_system::core_temps::Missing;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::color_picker::ColorPickerState;
-use gpui_kit::component::input::Input;
-use gpui_kit::component::slider::Slider;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
+use crate::color_picker::{self, For};
 use crate::i18n::{Tr, monitor, settings as text};
 use crate::settings_page::{refresh_label, row, section};
 use crate::settings_store::{self, notice, settings};
 use crate::switch::switch;
-use crate::theme::{GRAPHICS, Palette, from_rgb, to_rgb};
-use crate::widgets::{
-    ButtonKind, R_CONTROL, R_INNER, Ui, at_base_size, body_text, button, notice_banner, segmented,
-    size_px,
-};
+use crate::theme::to_rgb;
+use crate::widgets::{ButtonKind, Ui, body_text, button, notice_banner, segmented, size_px};
 
 /// What Settings asks before doing it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,9 +33,6 @@ enum Ask {
 
 /// Settings' own state while the app runs.
 pub struct SettingsState {
-    pub picker: Entity<ColorPickerState>,
-    /// The picker is open, also before a color of its own is in use.
-    picking: bool,
     ask: Option<Ask>,
     /// The list of parts on the left.
     pub nav: ScrollHandle,
@@ -52,20 +43,9 @@ pub struct SettingsState {
 }
 
 impl SettingsState {
-    pub fn new(window: &mut Window, cx: &mut Context<AflaApp>) -> Self {
-        let s = settings(cx);
-        let color = match s.accent {
-            Accent::Custom(color) => from_rgb(color),
-            // Neither of the two ready ones: a starting point to move from.
-            _ => rgb(0x3D8BFF).into(),
-        };
-        // Development builds only: AFLA_DEV_PICKER=<RRGGBB> opens the color
-        // picker on that color, AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio a question.
-        let shown = crate::app::dev_env("AFLA_DEV_PICKER").and_then(|hex| Rgb::from_hex(&hex));
-        let color = shown.map_or(color, from_rgb);
+    pub fn new() -> Self {
+        // Development builds only: AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio a question.
         Self {
-            picker: cx.new(|cx| ColorPickerState::new(window, cx).default_value(color)),
-            picking: shown.is_some(),
             ask: match crate::app::dev_env("AFLA_DEV_SETTINGS_ASK").as_deref() {
                 Some("close") => Some(Ask::Close),
                 Some("restart") => Some(Ask::Restart),
@@ -197,208 +177,49 @@ fn delete_data(at: usize, cx: &mut Context<AflaApp>) {
 }
 
 /// The app's color: the two ready ones, or any other that shows well.
-pub fn accent(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+pub fn accent(ui: &Ui, s: Settings, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let at = s.language as usize;
-    let custom = matches!(s.accent, Accent::Custom(_));
-    let picking = custom || app.settings_state.picking;
-    let chosen = match s.accent {
-        _ if picking => 2,
-        Accent::Green => 1,
-        _ => 0,
+    let now = match s.accent {
+        Accent::Red => Some(0),
+        Accent::Green => Some(1),
+        Accent::Custom(_) => None,
     };
-    let this = cx.entity().downgrade();
-    let choices = segmented(
+    let ready = segmented(
         "accent",
         text::ACCENTS
             .iter()
             .enumerate()
-            .map(|(index, name)| (index, name[at].into()))
+            .map(|(index, name)| (Some(index), name[at].into()))
             .collect(),
-        chosen,
+        now,
         ui,
         cx,
-        move |choice, cx| {
-            let _ = this.update(cx, |app, cx| {
-                app.settings_state.picking = choice == 2;
-                cx.notify();
-            });
-            match choice {
-                0 => settings_store::update(cx, |s| s.accent = Accent::Red),
-                1 => settings_store::update(cx, |s| s.accent = Accent::Green),
-                _ => {}
-            }
+        |choice, cx| {
+            let accent = match choice {
+                Some(1) => Accent::Green,
+                _ => Accent::Red,
+            };
+            settings_store::update(cx, |s| s.accent = accent)
         },
     );
-    v_flex()
-        .gap_4()
-        .child(row(text::ACCENT[at], text::ACCENT_TEXT[at], choices, &p))
-        .when(picking, |part| part.child(picker(app, ui, s, cx)))
-}
-
-fn color_sample(color: Hsla, size: f32, p: &Palette) -> Div {
-    div()
-        .flex_shrink_0()
-        .size(size_px(size))
-        .rounded(px(R_INNER))
-        .border_1()
-        .border_color(p.border_strong)
-        .bg(color)
-}
-
-/// The color a picker has now, its three bars and its code.
-pub fn color_bars(
-    picker: &Entity<ColorPickerState>,
-    color: Hsla,
-    at: usize,
-    p: &Palette,
-    cx: &App,
-) -> Div {
-    let state = picker.read(cx);
-    let sliders = state.sliders();
-    let sliders = [
-        sliders.hue().clone(),
-        sliders.saturation().clone(),
-        sliders.lightness().clone(),
-    ];
-    let code = state.hex_input().clone();
-    let bars = v_flex()
-        .gap_3()
-        .children(
-            sliders
-                .into_iter()
-                .zip(text::PICK_PARTS)
-                .map(|(slider, name)| {
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            div()
-                                .w(size_px(84.))
-                                .flex_shrink_0()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child(name[at]),
-                        )
-                        .child(div().w(size_px(240.)).child(at_base_size(
-                            Slider::new(&slider).accessibility_label(name[at]),
-                        )))
-                }),
-        );
-    let field = h_flex()
-        .gap_3()
-        .items_center()
-        .child(
-            div()
-                .w(size_px(84.))
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(p.muted)
-                .child(text::PICK_CODE[at]),
-        )
-        .child(
-            h_flex()
-                .h(size_px(34.))
-                .w(size_px(130.))
-                .px_2()
-                .items_center()
-                .rounded(px(R_CONTROL))
-                .bg(p.background)
-                .border_1()
-                .border_color(p.border_strong)
-                .child(Input::new(&code).appearance(false)),
-        );
-    h_flex()
+    let color = match s.accent {
+        Accent::Custom(color) => color,
+        _ => to_rgb(p.accent),
+    };
+    let other = color_picker::chip(For::Accent, color, ui, at, window, cx);
+    let choices = h_flex()
         .flex_wrap()
-        .gap_5()
+        .gap_3()
         .items_center()
-        .child(color_sample(color, 92., p))
-        .child(v_flex().gap_3().child(bars).child(field))
-}
-
-/// Hue, strength and lightness, the color's code, and whether it shows well
-/// enough: a color that doesn't can't be used.
-pub fn picker(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let at = s.language as usize;
-    let state = app.settings_state.picker.read(cx);
-    let color = state.displayed_color().unwrap_or(p.accent);
-    let ratio = p.accent_contrast(color);
-    let fits = ratio >= GRAPHICS;
-    let nearest = p.nearest_readable(color);
-    let number = |value: f32| {
-        // Rounded down: 2.96 must not read as the 3 it fails to reach.
-        let text = format!("{:.1}", (value * 10.).floor() / 10.);
-        if at == 0 {
-            text.replace('.', ",")
-        } else {
-            text
-        }
-    };
-    let verdict = if fits {
-        text::PICK_GOOD
-    } else {
-        text::PICK_BAD
-    }[at]
-        .replace("{ratio}", &number(ratio))
-        .replace("{least}", &format!("{GRAPHICS:.0}"));
-    let used = s.accent == Accent::Custom(to_rgb(color));
-    let action = if fits {
-        (!used).then(|| {
-            button(
-                "accent-use",
-                text::PICK_USE[at],
-                Some(IconName::Check),
-                ButtonKind::Primary,
-                move |_, _, cx| {
-                    settings_store::update(cx, |s| s.accent = Accent::Custom(to_rgb(color)))
-                },
-                ui,
-                cx,
-            )
-        })
-    } else {
-        let state = app.settings_state.picker.clone();
-        Some(button(
-            "accent-nearest",
-            text::PICK_NEAREST[at],
-            Some(IconName::Palette),
-            ButtonKind::Secondary,
-            move |_, window, cx| {
-                state.update(cx, |state, cx| state.set_value(nearest, window, cx));
-                settings_store::update(cx, |s| s.accent = Accent::Custom(to_rgb(nearest)));
-            },
-            ui,
-            cx,
-        ))
-    };
+        .child(ready)
+        .child(other);
     v_flex()
-        .gap_4()
-        .p_4()
-        .rounded(px(R_INNER))
-        .bg(p.background)
-        .border_1()
-        .border_color(p.border)
-        .child(color_bars(&app.settings_state.picker, color, at, &p, cx))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .items_center()
-                .child(
-                    div()
-                        .id("accent-verdict")
-                        .role(Role::Status)
-                        .flex_1()
-                        .min_w(size_px(260.))
-                        .text_sm()
-                        .text_color(if fits { p.green_text } else { p.danger_text })
-                        .child(verdict),
-                )
-                .when(!fits, |line| line.child(color_sample(nearest, 26., &p)))
-                .children(action),
-        )
-        .child(div().text_xs().text_color(p.dim).child(text::PICK_NOTE[at]))
+        .gap_3()
+        .child(row(text::ACCENT[at], text::ACCENT_TEXT[at], choices, &p))
+        .when(now.is_none(), |part| {
+            part.child(div().text_xs().text_color(p.dim).child(text::PICK_NOTE[at]))
+        })
 }
 
 pub fn density(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {

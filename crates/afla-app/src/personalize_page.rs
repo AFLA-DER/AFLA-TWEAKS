@@ -21,8 +21,6 @@ use afla_core::look::{
 use afla_core::originals::{Original, Originals};
 use afla_core::settings::{Settings, UiMode};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::color_picker::ColorPickerState;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -34,14 +32,15 @@ pub(crate) mod window;
 pub use window::{large, open as open_window};
 
 use crate::app::AflaApp;
+use crate::color_picker::{self, For};
 use crate::details::{self, Detail};
 use crate::i18n::details as full;
 use crate::i18n::personalize as text;
+use crate::input_page::reel::Told;
 use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::settings_store::{self, change_with_original};
 use crate::switch::{Switches, switch};
-use crate::theme::{from_rgb, to_rgb};
 use crate::widgets::*;
 
 /// The page's cards that can be put back, as the originals name them.
@@ -179,50 +178,6 @@ fn group(tab: LookTab) -> (&'static str, crate::i18n::Both, &'static [Switch]) {
         LookTab::Taskbar => (TASKBAR_CARD, text::TASKBAR, &TASKBAR),
         LookTab::Files => (FILES_CARD, text::FILES, &FILES),
         LookTab::Performance => (PERFORMANCE_CARD, text::PERFORMANCE, &PERFORMANCE),
-    }
-}
-
-/// The colors of the selection: typed, fill and border, or picked with the bars.
-pub struct LookFields {
-    typed: [Entity<InputState>; 2],
-    pub picker: Entity<ColorPickerState>,
-    picking: bool,
-}
-
-impl LookFields {
-    pub fn new(window: &mut Window, cx: &mut Context<AflaApp>) -> (Self, Vec<Subscription>) {
-        let fields = [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx)));
-        // Development builds only: AFLA_DEV_PICKER=<RRGGBB> opens it on that color.
-        let shown = crate::app::dev_env("AFLA_DEV_PICKER").and_then(|hex| Rgb::from_hex(&hex));
-        let start = from_rgb(shown.unwrap_or(Part::Fill.default()));
-        let picker = cx.new(|cx| ColorPickerState::new(window, cx).default_value(start));
-        let mut subscriptions: Vec<Subscription> = fields
-            .iter()
-            .zip(Part::BOTH)
-            .map(|(field, part)| {
-                cx.subscribe_in(
-                    field,
-                    window,
-                    move |this: &mut AflaApp, field, event, window, cx| {
-                        if !matches!(event, InputEvent::PressEnter { .. }) {
-                            return;
-                        }
-                        let typed = Rgb::from_hex(&field.read(cx).value());
-                        if let Some(color) = typed {
-                            field.update(cx, |field, cx| field.set_value("", window, cx));
-                            set_selection(this, &[(part, color)], cx);
-                        }
-                    },
-                )
-            })
-            .collect();
-        subscriptions.push(cx.observe(&picker, |_, _, cx| cx.notify()));
-        let look = Self {
-            typed: fields,
-            picker,
-            picking: shown.is_some(),
-        };
-        (look, subscriptions)
     }
 }
 
@@ -578,6 +533,41 @@ fn set_background(
     change(app, Some(shown), job, None, log, cx);
 }
 
+/// What the color picker shows before it is chosen, in the picture.
+pub fn show_color(app: &mut AflaApp, chosen: Option<(&For, Rgb)>) {
+    app.look.over = chosen.and_then(|(who, color)| {
+        let shown = match who {
+            For::Behind => Shown::Behind(color),
+            For::Selection(part) => Shown::Selection(vec![(*part, color)]),
+            _ => return None,
+        };
+        Some(("color-picker".into(), shown))
+    });
+}
+
+/// The color behind the picture, from the color picker.
+pub fn set_behind(app: &mut AflaApp, color: Rgb, cx: &mut Context<AflaApp>) -> Told {
+    let read = app.look.read.as_ref();
+    let Some(Ok(found)) = read.map(|read| &read.wallpaper) else {
+        return Told::Done;
+    };
+    if app.look.busy {
+        return Told::Busy;
+    }
+    let before = found.color.colorref();
+    set_background(app, "color", before, color.colorref(), cx);
+    Told::Sent
+}
+
+/// A color of the selection, from the color picker.
+pub fn set_part(app: &mut AflaApp, part: Part, color: Rgb, cx: &mut Context<AflaApp>) -> Told {
+    if app.look.busy {
+        return Told::Busy;
+    }
+    set_selection(app, &[(part, color)], cx);
+    Told::Sent
+}
+
 fn put_background(what: &str, value: u32) -> Result<(), String> {
     match what {
         "fit" => afla_system::look::set_fit(Fit::of(value as i32).ok_or("unknown fit")?),
@@ -653,12 +643,7 @@ pub(crate) fn change_title(rest: &str, at: usize) -> String {
         "selection" => {
             let part = Part::BOTH.iter().position(|part| part.name() == name);
             return match part {
-                // "Inside, for example #C8001E": only the part's name.
-                Some(part) => format!(
-                    "{}: {}",
-                    text::SELECTION[at],
-                    text::PARTS[part][at].split(',').next().unwrap_or_default()
-                ),
+                Some(part) => format!("{}: {}", text::SELECTION[at], text::PARTS[part][at]),
                 None => text::SELECTION[at].to_string(),
             };
         }
@@ -716,7 +701,7 @@ fn ours(switches: &[Switch], cx: &App) -> Vec<afla_core::tweaks::TweakId> {
 
 pub fn render(
     app: &mut AflaApp,
-    window: &Window,
+    window: &mut Window,
     ui: &Ui,
     s: Settings,
     cx: &mut Context<AflaApp>,
@@ -809,8 +794,8 @@ pub fn render(
     });
     let mut blocks = vec![
         match tab {
-            LookTab::Background => background_card(read, ui, at, cx),
-            LookTab::Selection => selection_card(app, read, window, ui, at, cx),
+            LookTab::Background => background_card(read, ui, at, window, cx),
+            LookTab::Selection => selection_card(read, ui, at, window, cx),
             _ => switches_card(app, read, (name, title[at], switches), ui, s, cx),
         }
         .into_any_element(),
@@ -1139,7 +1124,13 @@ fn laid(image: Arc<Image>, screen: &Screen, found: &Wallpaper) -> impl IntoEleme
         .object_fit(object_fit(found.fit))
 }
 
-fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+fn background_card(
+    read: &Read,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let panel = card(&p).child(head(
         read,
@@ -1237,6 +1228,7 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
         &p,
         cx,
     );
+    let other = color_picker::chip(For::Behind, before, ui, at, window, cx);
     let all = found.screens.clone();
     panel
         .when(found.slideshow, |panel| {
@@ -1264,7 +1256,14 @@ fn background_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -
             v_flex()
                 .gap_2()
                 .child(sub_title(text::BEHIND, at, &p))
-                .child(colors),
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .items_center()
+                        .child(colors)
+                        .child(other),
+                ),
         )
         .child(div().text_sm().text_color(p.dim).child(text::LIVE[at]))
 }
@@ -1329,142 +1328,61 @@ fn swatches(
 }
 
 fn selection_card(
-    app: &AflaApp,
     read: &Read,
-    window: &Window,
     ui: &Ui,
     at: usize,
+    window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let [fill, border] =
-        Part::BOTH.map(|part| read.selection[part as usize].unwrap_or(part.default()));
-    let mut fields = h_flex().flex_wrap().gap_4();
-    for part in Part::BOTH {
-        let now = [fill, border][part as usize];
-        fields = fields.child(
-            v_flex()
-                .gap_1()
-                .w(size_px(250.))
-                .child(text_field(
-                    text::PARTS[part as usize][at],
-                    &app.look_fields.typed[part as usize],
-                    window,
-                    &p,
-                    cx,
-                ))
-                .child(div().text_xs().text_color(p.dim).child(format!(
-                    "{} · {}",
-                    now.hex(),
-                    text::ENTER[at]
-                ))),
-        );
-    }
-    let both = |color: Rgb| {
-        // Windows' own blue has its own darker border.
-        let edge = if color == Part::Fill.default() {
-            Part::Border.default()
-        } else {
-            color
-        };
-        [(Part::Fill, color), (Part::Border, edge)]
-    };
-    let colors = swatches(
-        "look-selection",
-        &COLORS,
-        Some(fill),
-        move |color| Shown::Selection(both(color).into()),
-        move |this, color, cx| set_selection(this, &both(color), cx),
-        &p,
-        cx,
-    );
-    let picker = app.look_fields.picker.clone();
-    let picking = app.look_fields.picking;
-    let pick = small_button(
-        "look-selection-pick",
-        text::SELECTION_PICK[at],
-        Some(IconName::Palette),
-        ButtonKind::Secondary,
-        cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.look_fields.picking = !picking;
-            if !picking {
-                // It starts from the color in use.
-                let state = this.look_fields.picker.clone();
-                state.update(cx, |state, cx| state.set_value(from_rgb(fill), window, cx));
-            }
-            cx.notify();
-        }),
-        ui,
-        cx,
-    );
-    let bars = picking.then(|| {
-        let shown = picker.read(cx).displayed_color();
-        let color = shown.unwrap_or(from_rgb(fill));
-        let chosen = to_rgb(color);
-        let apply = (chosen != fill).then(|| {
-            button(
-                "look-selection-use",
-                crate::i18n::settings::PICK_USE[at],
-                Some(IconName::Check),
-                ButtonKind::Primary,
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    // The button goes away with the click, and its preview too.
-                    this.look.over = None;
-                    set_selection(this, &both(chosen), cx)
-                }),
-                ui,
-                cx,
-            )
-        });
-        v_flex()
-            .gap_4()
-            .p_4()
-            .rounded(px(R_INNER))
-            .bg(p.background)
-            .border_1()
-            .border_color(p.border)
-            .child(crate::settings_sections::color_bars(
-                &picker, color, at, &p, cx,
-            ))
-            .children(apply.map(|apply| {
-                let over = div().id("look-selection-use-over").on_hover(cx.listener(
-                    move |this, over: &bool, _, cx| {
-                        let shown = Shown::Selection(both(chosen).into());
-                        this.look.over = over.then(|| ("look-selection-use".into(), shown));
-                        cx.notify();
-                    },
-                ));
-                h_flex().child(over.child(apply))
-            }))
-    });
-    let windows = Part::BOTH.map(|part| (part, part.default()));
-    let as_windows = (windows != [(Part::Fill, fill), (Part::Border, border)]).then(|| {
+    let now = Part::BOTH.map(|part| read.selection[part as usize].unwrap_or(part.default()));
+    let own = Part::BOTH.map(Part::default);
+    let as_windows = (now != own).then(|| {
         small_button(
             "look-selection-windows",
             text::SELECTION_WINDOWS[at],
             Some(IconName::RotateCcw),
             ButtonKind::Secondary,
-            cx.listener(move |this, _: &ClickEvent, _, cx| set_selection(this, &windows, cx)),
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                set_selection(this, &Part::BOTH.map(|part| (part, part.default())), cx)
+            }),
             ui,
             cx,
         )
     });
-    card(&p)
+    let mut panel = card(&p)
         .child(head(read, (SELECTION, text::SELECTION[at], &[]), ui, at, cx).children(as_windows))
-        .child(body_text(text::SELECTION_TEXT[at], &p))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(colors)
-                .child(pick),
-        )
-        .children(bars)
-        .child(fields)
-        .when(fill.too_light(), |panel| {
-            panel.child(body_text(text::TOO_LIGHT[at], &p))
-        })
+        .child(body_text(text::SELECTION_TEXT[at], &p));
+    for part in Part::BOTH {
+        let color = now[part as usize];
+        // Windows' own color first.
+        let colors = swatches(
+            part.name(),
+            &[&[part.default()], &COLORS[..]].concat(),
+            Some(color),
+            move |color| Shown::Selection(vec![(part, color)]),
+            move |this, color, cx| set_selection(this, &[(part, color)], cx),
+            &p,
+            cx,
+        );
+        let other = color_picker::chip(For::Selection(part), color, ui, at, window, cx);
+        panel = panel.child(
+            v_flex()
+                .gap_2()
+                .child(sub_title(text::PARTS[part as usize], at, &p))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .items_center()
+                        .child(colors)
+                        .child(other),
+                ),
+        );
+    }
+    panel.when(now[Part::Border as usize].too_light(), |panel| {
+        panel.child(body_text(text::TOO_LIGHT[at], &p))
+    })
 }
 
 fn switches_card(

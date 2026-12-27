@@ -10,6 +10,7 @@ use afla_system::key_lights::{self, Kind, Light};
 
 use super::reel::{self, Back, Look, Target, Told};
 use super::*;
+use crate::color_picker::{self, For, light};
 
 /// The lights' values among the originals.
 pub const PREFIX: &str = "key-lights/";
@@ -254,7 +255,7 @@ pub fn color(color: u16, cx: &mut Context<AflaApp>) -> Told {
     glow(AsusGlow { color, ..now }, Some(Target::Glow), cx)
 }
 
-/// The colors to click and, below, the exact shade.
+/// The colors to click, and the color picker for any other.
 #[expect(
     clippy::too_many_arguments,
     reason = "one part of three kinds of lights"
@@ -299,20 +300,22 @@ pub fn colors(
             )
     });
     let dots = h_flex().flex_wrap().gap_1().children(dots);
-    let look = Look {
-        name: text::SHADE[at],
-        values: (0..=50).map(|step| (step * 5) << 8 | 0xff).collect(),
-        now: chosen.unwrap_or(COLORS[0]).into(),
-        exact: false,
-        show: &|color| match color.to_be_bytes() {
-            [.., 0] => text::COLOR_NAMES[7][at].into(),
-            [.., hue, _] => format!("{}°", (u32::from(hue) * 360 + 127) / 255),
-        },
-    };
-    v_flex()
+    let now = light(chosen.unwrap_or(COLORS[0]));
+    let undo = reel::undo_button(&target, ui, at, cx);
+    h_flex()
+        .flex_wrap()
         .gap_3()
+        .items_center()
         .child(dots)
-        .child(reel::render(target, look, ui, at, window, cx))
+        .child(color_picker::chip(
+            For::Lights(target),
+            now,
+            ui,
+            at,
+            window,
+            cx,
+        ))
+        .child(undo)
         .into_any_element()
 }
 

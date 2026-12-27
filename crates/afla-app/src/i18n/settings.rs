@@ -23,29 +23,7 @@ pub const ACCENT_TEXT: Both = [
     "Pulsanti, icone e luci. Il nome AFLA TWEAKS e gli errori restano rossi.",
     "Buttons, icons and lights. The AFLA TWEAKS name and errors stay red.",
 ];
-pub const ACCENTS: [Both; 3] = [["Rosso", "Red"], ["Verde", "Green"], ["Altro", "Other"]];
-pub const PICK_PARTS: [Both; 3] = [
-    ["Tinta", "Hue"],
-    ["Intensità", "Saturation"],
-    ["Luminosità", "Lightness"],
-];
-pub const PICK_CODE: Both = ["Codice", "Code"];
-/// "{ratio}" is the contrast, "{least}" what is needed.
-pub const PICK_GOOD: Both = [
-    "Contrasto {ratio}:1. Si vede bene su questo tema.",
-    "Contrast {ratio}:1. It shows well on this theme.",
-];
-pub const PICK_BAD: Both = [
-    "Contrasto {ratio}:1, ne serve almeno {least}:1. Con questo colore pulsanti e icone \
-     si vedrebbero poco, quindi non si può usare.",
-    "Contrast {ratio}:1, at least {least}:1 is needed. Buttons and icons would be hard to \
-     see in this color, so it can't be used.",
-];
-pub const PICK_USE: Both = ["Usa questo colore", "Use this color"];
-pub const PICK_NEAREST: Both = [
-    "Usa il più simile che si vede",
-    "Use the closest that shows",
-];
+pub const ACCENTS: [Both; 2] = [["Rosso", "Red"], ["Verde", "Green"]];
 pub const PICK_NOTE: Both = [
     "Se cambi tema e il colore non si vede più bene, l'app usa il rosso e ti avvisa. Il tuo colore resta salvato per gli altri temi.",
     "If you change theme and the color no longer shows well, the app uses red and tells you. Your color stays saved for the other themes.",
@@ -335,9 +313,6 @@ mod tests {
     #[test]
     fn both_languages_keep_the_same_placeholders() {
         for ([it, en], name) in [
-            (PICK_GOOD, "{ratio}"),
-            (PICK_BAD, "{ratio}"),
-            (PICK_BAD, "{least}"),
             (LOG_DAYS, "{days}"),
             (DELETE_FAILED, "{files}"),
             (TWEAK_EXPORTED, "{count}"),

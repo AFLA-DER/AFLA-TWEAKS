@@ -939,7 +939,6 @@ pub const ASUS_EFFECTS: [Both; 5] = [
     ["Lampeggio", "Flashing"],
 ];
 pub const ASUS_SPEEDS: [Both; 3] = [["Lento", "Slow"], ["Medio", "Medium"], ["Veloce", "Fast"]];
-pub const SHADE: Both = ["Tinta", "Shade"];
 
 pub const LIGHTS_VIA: Both = [
     "Le modifiche restano nella tastiera anche se la scolleghi. Nessuno ha ancora provato questi comandi con l'app: dopo ognuno l'app rilegge il valore.",

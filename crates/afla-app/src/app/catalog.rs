@@ -479,7 +479,7 @@ pub fn render(
         colors(tr, &pp),
         card(&pp)
             .child(section_title(ACCENT[s.language as usize]))
-            .child(crate::settings_sections::picker(app, &pui, s, cx))
+            .child(crate::settings_sections::accent(&pui, s, window, cx))
             .into_any_element(),
         contrast_roles(tr, &pp),
         coherence(tr, &pp),

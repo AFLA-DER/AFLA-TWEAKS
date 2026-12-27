@@ -3,6 +3,8 @@
 
 use super::reel::{self, Back, Look, Target, Told};
 use super::*;
+use crate::color_picker::{self, For};
+use afla_core::look::Rgb;
 use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, dpi_steps};
 use afla_core::mouse_profiles::Applied;
 use afla_core::originals::Originals;
@@ -486,13 +488,32 @@ fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<
         .child(head.child(number))
         .child(line(text::DPI_USUAL[at], CHOICES, presets, &p))
         .when(state.most_stages > 1, |card| {
-            card.children(stages(state, stage, ui, at, cx))
+            card.children(stages(state, stage, ui, at, window, cx))
         })
+}
+
+/// The color of the light of a DPI step, from the color picker.
+pub fn set_light(app: &mut AflaApp, step: usize, color: Color, cx: &mut Context<AflaApp>) -> Told {
+    let Some(Ok(state)) = &app.input.device.heard else {
+        return Told::Done;
+    };
+    let Some(mut colors) = state.colors else {
+        return Told::Done;
+    };
+    colors[step] = color;
+    change(app, Change::Colors(colors), cx)
 }
 
 /// The DPI values the mouse's own button goes through, and the light of the
 /// one in use.
-fn stages(state: &State, stage: usize, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Div> {
+fn stages(
+    state: &State,
+    stage: usize,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Vec<Div> {
     let p = ui.p;
     let steps: Vec<_> = (state.stages.iter().enumerate())
         .map(|(step, [x, _])| {
@@ -569,7 +590,18 @@ fn stages(state: &State, stage: usize, ui: &Ui, at: usize, cx: &mut Context<Afla
                 }))
                 .child(dot(color, 20., &p))
         });
-        let palette = h_flex().flex_wrap().gap_2().children(palette);
+        let palette = h_flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .children(palette);
+        let other = color_picker::chip(For::Dpi(stage), Rgb(colors[stage]), ui, at, window, cx);
+        let palette = h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
+            .child(palette)
+            .child(other);
         rows.push(line(text::DPI_COLORS[at], CHIPS, palette, &p));
     }
     rows.push(body_text(

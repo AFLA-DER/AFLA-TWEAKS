@@ -132,6 +132,7 @@ impl SettingsTab {
 
 pub fn render(
     app: &AflaApp,
+    window: &mut Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -142,7 +143,7 @@ pub fn render(
     let tab = app.settings_tab;
     // Each panel with the key the search uses to make it glow.
     let panels: Vec<(Div, &'static str)> = match tab {
-        SettingsTab::Appearance => appearance_tab(app, ui, tr, s, cx),
+        SettingsTab::Appearance => appearance_tab(app, window, ui, tr, s, cx),
         SettingsTab::General => vec![
             (reading_section(app, ui, tr, s, cx), "settings-reading"),
             (startup_section(ui, tr, s, cx), "settings-startup"),
@@ -295,6 +296,7 @@ fn tab_header(tab: SettingsTab, tr: &'static Tr, p: &Palette) -> Div {
 
 fn appearance_tab(
     app: &AflaApp,
+    window: &mut Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -359,7 +361,7 @@ fn appearance_tab(
     );
     let theme = section(tr.theme, &p)
         .child(themes)
-        .child(sections::accent(app, ui, s, cx));
+        .child(sections::accent(ui, s, window, cx));
     let look = section(text::LOOK[tr.at()], &p)
         .child(sections::density(ui, s, cx))
         .child(row(tr.font, tr.font_desc, font, &p))

@@ -112,24 +112,16 @@ pub const PICTURE_DONE: Both = ["Sfondo cambiato", "Background changed"];
 
 pub const SELECTION: Both = ["Rettangolo di selezione", "Selection rectangle"];
 pub const SELECTION_TEXT: Both = [
-    "Quello che disegni trascinando il mouse sul desktop e nelle cartelle. Gli stessi colori valgono per il testo selezionato e per alcuni link. Alcuni programmi li vedono solo dopo un nuovo accesso a Windows.",
-    "The one you draw by dragging the mouse on the desktop and in folders. The same colors apply to selected text and some links. Some programs see them only after you sign in again.",
+    "Quello che disegni trascinando il mouse sul desktop e nelle cartelle. Windows usa il colore del bordo anche dietro al testo selezionato e quello interno anche per alcuni link. Alcuni programmi li vedono solo dopo un nuovo accesso a Windows.",
+    "The one you draw by dragging the mouse on the desktop and in folders. Windows also uses the border's color behind selected text, and the inside one for some links. Some programs see them only after you sign in again.",
 ];
 /// In the order of `Part::BOTH`.
-pub const PARTS: [Both; 2] = [
-    [
-        "Interno, per esempio #C8001E",
-        "Inside, for example #C8001E",
-    ],
-    ["Bordo", "Border"],
-];
-pub const ENTER: Both = ["Premi Invio per applicarlo.", "Press Enter to apply it."];
+pub const PARTS: [Both; 2] = [["Interno", "Inside"], ["Bordo", "Border"]];
 pub const TOO_LIGHT: Both = [
-    "Con un colore così chiaro il testo bianco selezionato si legge male.",
-    "With such a light color, selected white text is hard to read.",
+    "Con un bordo così chiaro il testo bianco selezionato si legge male.",
+    "With such a light border, selected white text is hard to read.",
 ];
 pub const SELECTION_DONE: Both = ["Rettangolo di selezione", "Selection rectangle"];
-pub const SELECTION_PICK: Both = ["Scegli un altro colore", "Pick another color"];
 pub const SELECTION_WINDOWS: Both = ["Colori di Windows", "Windows' own colors"];
 
 pub const WINDOWS: Both = ["Aspetto di Windows", "Windows' look"];

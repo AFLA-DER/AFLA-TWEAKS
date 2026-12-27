@@ -83,7 +83,7 @@ pub enum Told {
     Done,
 }
 
-fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp>) -> Told {
+pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp>) -> Told {
     match target {
         Target::Dpi => device::set_dpi(app, value as u16, cx),
         Target::Dial(dial) => device::change(app, Change::Dial(*dial, value as u16), cx),

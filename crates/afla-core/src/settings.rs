@@ -764,6 +764,8 @@ pub struct Settings {
     /// How the lights of an ASUS keyboard were set last: the keyboard never
     /// says it (since 0.5.0).
     pub asus_glow: Option<crate::key_lights::AsusGlow>,
+    /// The colors kept in the color picker, the newest first (since 0.5.0).
+    pub saved_colors: crate::hsv::Saved,
     /// Days of the chart of the mouse's battery: 1, 7 or 30 (since 0.5.0).
     pub battery_days: u8,
     /// How the Live monitor page was left (since 0.3.0).
@@ -843,6 +845,7 @@ impl Default for Settings {
             mouse_view: Default::default(),
             board: Default::default(),
             asus_glow: None,
+            saved_colors: Default::default(),
             battery_days: 1,
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
@@ -1088,6 +1091,7 @@ mod tests {
                 color: 0x55ff,
                 ..Default::default()
             }),
+            saved_colors: crate::hsv::Saved::default().keep(Rgb([0x12, 0x34, 0xAB])),
             board: crate::board::Board {
                 switches: crate::board::Switches::Magnetic,
                 layout: Some(0x0409),

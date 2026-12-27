@@ -374,7 +374,11 @@ pub fn render(
         return None;
     }
     let unread = (!said.unread.is_empty()).then(|| {
-        let mut names: Vec<&str> = said.unread.iter().map(|one| text::topic(*one)[at]).collect();
+        let mut names: Vec<&str> = said
+            .unread
+            .iter()
+            .map(|one| text::topic(*one)[at])
+            .collect();
         names.dedup();
         text::UNREAD[at].replace("{topics}", &names.join(", "))
     });
