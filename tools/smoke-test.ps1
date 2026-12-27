@@ -178,6 +178,10 @@ Add-Case 'update in Settings' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTI
 Add-Case 'delete data question' $pro @{ AFLA_DEV_PAGE = 'settings'; AFLA_DEV_SETTINGS_TAB = 'data'; AFLA_DEV_SETTINGS_ASK = 'delete' }
 Add-Case 'PawnIO question' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_OPTIONS = 'monitor'; AFLA_DEV_SETTINGS_ASK = 'pawnio' }
 Add-Case 'core temperatures' $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_CORES = '1' }
+foreach ($state in 'none', 'off', 'key', 'press', 'soon', 'measuring', 'done', 'taken', 'setup') {
+    Add-Case "measure with an app, $state" $pro @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_MEASURE = $state }
+}
+Add-Case 'measure with an app, big text' $bigText @{ AFLA_DEV_PAGE = 'monitor'; AFLA_DEV_MEASURE = 'setup' }
 Add-Case 'settings, big text' $bigText @{ AFLA_DEV_PAGE = 'settings' }
 Add-Case 'backup, big text' $bigText @{ AFLA_DEV_PAGE = 'backup' }
 foreach ($style in 'icons', 'large', 'map') {

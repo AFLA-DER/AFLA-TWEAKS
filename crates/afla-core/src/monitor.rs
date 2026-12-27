@@ -183,6 +183,15 @@ impl Recent {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every sensor that gave something.
+    pub fn sensors(&self) -> impl Iterator<Item = &Sensor> {
+        self.0.keys()
+    }
+
     /// The points of a sensor: how many seconds ago, and the value.
     pub fn points(&self, sensor: Sensor) -> Vec<(f32, f32)> {
         let Some(points) = self.0.get(&sensor) else {
@@ -243,6 +252,11 @@ impl Measurement {
     pub fn finished(&self) -> bool {
         self.limit
             .is_some_and(|limit| self.elapsed() >= limit.into())
+    }
+
+    /// It ends here, with what it has.
+    pub fn stop(&mut self) {
+        self.limit = Some(self.elapsed() as u32);
     }
 
     /// Leaves out what these sensors gave, also once the time is over.
@@ -373,6 +387,19 @@ mod tests {
         // 50 for one second, 20 for three.
         assert_eq!(stat.average(), 27.5);
         assert_eq!(measured.elapsed(), 4.);
+    }
+
+    #[test]
+    fn a_measurement_stopped_early_keeps_its_values() {
+        let mut measured = Measurement::lasting(60);
+        let cpu = (Part::Cpu, Quantity::Usage);
+        for (now, value) in [(10., 20.), (13.5, 40.)] {
+            measured.push(now, &vec![(cpu, value)]);
+        }
+        measured.stop();
+        assert!(measured.finished());
+        measured.push(20., &vec![(cpu, 90.)]);
+        assert_eq!((measured.elapsed(), measured.stats[&cpu].max), (3., 40.));
     }
 
     #[test]

@@ -223,13 +223,18 @@ pub fn note_battery(folder: &Path, mouse: &str, battery: afla_core::mouse::Batte
 
 /// The files of the open programs, by their number: each is asked only once.
 #[derive(Default)]
-struct Programs {
+pub(crate) struct Programs {
     open: HashMap<u32, PathBuf>,
 }
 
 impl Programs {
+    /// Whether one of the open programs is this.
+    pub(crate) fn has(&self, is: impl Fn(&Path) -> bool) -> bool {
+        self.open.values().any(|file| is(file))
+    }
+
     /// Looks again; the file of the program in front.
-    fn look(&mut self) -> Option<PathBuf> {
+    pub(crate) fn look(&mut self) -> Option<PathBuf> {
         let mut now = HashMap::new();
         let mut front = 0;
         // SAFETY: Windows fills structures whose size is said; the handle is

@@ -22,6 +22,8 @@ pub struct Found {
 pub enum For {
     Profile,
     Macro,
+    /// A measurement of Live monitor.
+    Measure,
 }
 
 #[derive(Default)]
@@ -117,6 +119,7 @@ fn picked(app: &mut AflaApp, one: Found, cx: &mut Context<AflaApp>) {
     match who {
         For::Profile => games::add(app, one, cx),
         For::Macro => macros::aim(app, one, cx),
+        For::Measure => crate::app_measure::aim(app, one, cx),
     }
     cx.notify();
 }

@@ -17,6 +17,7 @@ use afla_core::mouse_profiles::Profiles;
 use gpui_kit::component::input::{InputEvent, InputState as Field};
 
 use super::*;
+use crate::app_measure::{self, Number};
 use crate::hardware_page::colors::{self, Knob};
 use crate::linux_page::setup;
 use crate::motion::{Motion, REEL_MS, REEL_SHIFT, ease_out_strong};
@@ -58,6 +59,8 @@ pub enum Target {
     Filter(Knob),
     /// How much of the PC Linux may use; true in the dialog of an installation.
     Linux(Limit, bool),
+    /// A number of the measurement made while an app is open.
+    Measure(Number),
 }
 
 /// A number of a macro; the ones of a step, by its place.
@@ -100,6 +103,10 @@ fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp
         }
         Target::Filter(knob) => {
             colors::set_knob(app, *knob, value, cx);
+            Told::Done
+        }
+        Target::Measure(number) => {
+            app_measure::set(app, *number, value, false, cx);
             Told::Done
         }
         Target::Linux(limit, dialog) => {
@@ -170,6 +177,7 @@ pub enum Back {
     Remaps(afla_core::remap::Remaps),
     Filter(Knob, u32),
     Linux(Limit, Option<u32>),
+    Measure(Number, u32),
 }
 
 struct Step {
@@ -299,6 +307,10 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         }
         Back::Filter(knob, value) => {
             colors::set_knob(app, knob, value, cx);
+            Told::Done
+        }
+        Back::Measure(number, value) => {
+            app_measure::set(app, number, value, true, cx);
             Told::Done
         }
         Back::Linux(limit, value) => {
@@ -506,6 +518,36 @@ fn type_it(target: &Target, window: &mut Window, cx: &mut Context<AflaApp>) {
     field.update(cx, |field, cx| field.focus(window, cx));
     cx.default_global::<Reels>().typing = Some((target.clone(), field, typed));
     cx.notify();
+}
+
+/// A setting of a dialog or a card: its icon, its name, a few words when it
+/// needs them and its control, under a line.
+pub fn row(
+    icon: IconName,
+    name: &'static str,
+    note: impl Into<SharedString>,
+    control: impl IntoElement,
+    p: &Palette,
+) -> Div {
+    let note: SharedString = note.into();
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .pt_3()
+        .border_t_1()
+        .border_color(p.border)
+        .child(Icon::new(icon).size(size_px(17.)).text_color(p.accent))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(size_px(220.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+                .when(!note.is_empty(), |words| {
+                    words.child(div().text_xs().text_color(p.muted).child(note))
+                }),
+        )
+        .child(control)
 }
 
 /// What a reel shows.

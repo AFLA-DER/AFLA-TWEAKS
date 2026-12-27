@@ -380,7 +380,7 @@ fn page_keywords(page: Page) -> &'static str {
             "home dashboard panoramica overview inizio start benvenuto welcome ciao hi saluto greeting ottimizzazioni attive active backup"
         }
         Page::Monitor => {
-            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt moduli modules slot xmp expo ddr4 ddr5 profilo"
+            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt moduli modules slot xmp expo ddr4 ddr5 profilo misura misurare measure gioco game giochi games background sottofondo scorciatoia shortcut durata limite limiti limits benchmark"
         }
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"

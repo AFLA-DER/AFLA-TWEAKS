@@ -86,6 +86,7 @@ pub fn hear(
             put_in(app, |one, after| one.insert(key, after), cx);
             true
         }
+        Hearing::Measure => crate::app_measure::hear(app, key, held, cx),
         _ => false,
     }
 }
@@ -310,7 +311,7 @@ fn trigger(state: &InputState, trigger: Trigger, at: usize) -> String {
     if let Some(button) = trigger.button() {
         return text::starting_button(button)[at].into();
     }
-    trigger.title(|key| state.letters.name(key, at))
+    state.letters.trigger(trigger, at)
 }
 
 /// The name of a macro; without one, the keys that start it.

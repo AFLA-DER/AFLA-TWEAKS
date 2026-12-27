@@ -6,22 +6,35 @@ pub fn animations_enabled() -> bool {
     imp::animations_enabled()
 }
 
-/// True when the window is minimized: nothing of it is seen.
+/// True when the window is minimized or hidden: nothing of it is seen.
 pub fn is_minimized(window: isize) -> bool {
     imp::is_minimized(window)
+}
+
+/// Takes a window off the screen and the taskbar while its program goes on, or
+/// puts it back.
+pub fn show(window: isize, shown: bool) {
+    imp::show(window, shown)
 }
 
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        IsIconic, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-        SystemParametersInfoW,
+        IsIconic, IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOW,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, ShowWindow, SystemParametersInfoW,
     };
 
     pub fn is_minimized(window: isize) -> bool {
-        // SAFETY: only a question; a window that is gone answers no.
-        unsafe { IsIconic(HWND(window as *mut _)).as_bool() }
+        // SAFETY: only questions; a window that is gone isn't seen either.
+        let window = HWND(window as *mut _);
+        unsafe { IsIconic(window).as_bool() || !IsWindowVisible(window).as_bool() }
+    }
+
+    pub fn show(window: isize, shown: bool) {
+        let how = if shown { SW_SHOW } else { SW_HIDE };
+        // SAFETY: a window that is gone is left alone.
+        let _ = unsafe { ShowWindow(HWND(window as *mut _), how) };
     }
 
     pub fn animations_enabled() -> bool {
@@ -44,6 +57,7 @@ mod imp {
     pub fn is_minimized(_: isize) -> bool {
         false
     }
+    pub fn show(_: isize, _: bool) {}
     pub fn animations_enabled() -> bool {
         true
     }

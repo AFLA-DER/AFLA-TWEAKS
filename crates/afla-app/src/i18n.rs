@@ -8,6 +8,7 @@ use gpui_kit::App;
 use crate::settings_store::settings;
 
 pub mod advice;
+pub mod app_measure;
 pub mod details;
 pub mod diagnostics;
 pub mod disk_test;

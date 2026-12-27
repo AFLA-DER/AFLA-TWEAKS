@@ -67,6 +67,11 @@ impl Letters {
         }
     }
 
+    /// The key that starts something, with the ones held with it.
+    pub fn trigger(&self, trigger: Trigger, at: usize) -> String {
+        trigger.title(|key| self.name(key, at))
+    }
+
     fn title(&self, id: u32) -> String {
         (self.all.iter())
             .find(|one| one.id == id)

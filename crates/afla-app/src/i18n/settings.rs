@@ -74,8 +74,8 @@ pub const CONFIRM_CLOSE: Both = [
     "Warn when a job is running",
 ];
 pub const CONFIRM_CLOSE_TEXT: Both = [
-    "Se chiudi la finestra durante un'installazione, una pulizia o una riparazione, l'app chiede conferma.",
-    "If you close the window during an installation, a cleanup or a repair, the app asks first.",
+    "Se chiudi la finestra durante un'installazione, una pulizia, una riparazione o una misura, l'app chiede conferma.",
+    "If you close the window during an installation, a cleanup, a repair or a measurement, the app asks first.",
 ];
 pub const CLOSE_TITLE: Both = ["C'è un lavoro in corso", "A job is running"];
 pub const CLOSE_TEXT: Both = [

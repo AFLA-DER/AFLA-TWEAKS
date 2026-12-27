@@ -208,7 +208,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 29] = [
+    const FILES: [&str; 30] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -226,6 +226,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "service-plan.json",
         "disk-tests.json",
         "macros.json",
+        "app-measure.json",
         "mouse-profiles.json",
         "mouse-battery.json",
         "mouse-before.json",
@@ -974,6 +975,23 @@ pub fn macros() -> afla_core::macros::Macros {
 pub fn save_macros(all: &afla_core::macros::Macros) -> Result<(), String> {
     let path = macros_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&path, &text).map_err(|error| error.to_string())
+}
+
+fn measure_plan_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("app-measure.json"))
+}
+
+/// The measurement made while an app is open (Live monitor).
+pub fn measure_plan() -> afla_core::app_measure::Plan {
+    read(measure_plan_path())
+        .map(|text| afla_core::app_measure::Plan::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_measure_plan(plan: &afla_core::app_measure::Plan) -> Result<(), String> {
+    let path = measure_plan_path().ok_or("no data folder")?;
+    let text = serde_json::to_string(plan).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
 }
 

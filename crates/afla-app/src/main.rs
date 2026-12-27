@@ -5,6 +5,7 @@ mod advice;
 mod ahead;
 mod app;
 mod app_icons;
+mod app_measure;
 mod assets;
 mod backup_page;
 mod cleanup_page;

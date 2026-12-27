@@ -216,6 +216,15 @@ const F11: Key = 0x57;
 const F12: Key = 0x58;
 
 impl Trigger {
+    /// What starts and stops a measurement until the user chooses: the last of
+    /// the shortcuts `Macros::free` gives out.
+    pub const MEASURE: Self = Self {
+        key: F11,
+        ctrl: true,
+        alt: true,
+        shift: false,
+    };
+
     /// The first version of the app had only Ctrl + Alt + F1 … F11.
     fn from_slot(slot: u8) -> Option<Self> {
         Some(Self {
@@ -266,6 +275,19 @@ impl Trigger {
         let function = (F1..=0x44).contains(&self.key) || self.key == F11;
         // ScrLk, Pause, Ins, and the numbers at the side.
         function || matches!(self.key, 0x46 | PAUSE | 0x152 | 0x47..=0x53 | 0x37 | 0x135)
+    }
+
+    /// Why it can't be a shortcut.
+    pub fn problem(&self) -> Option<Problem> {
+        if self.key == 0 || HELD_WITH.contains(&self.key) {
+            Some(Problem::NoTrigger)
+        } else if matches!(self.key, F12 | ESC) {
+            Some(Problem::Reserved)
+        } else if !(self.ctrl || self.alt || self.is_spare() || self.button().is_some()) {
+            Some(Problem::NeedsMore)
+        } else {
+            None
+        }
     }
 
     /// "Ctrl + Alt + F1"; `label` says what is on the last key.
@@ -392,13 +414,8 @@ impl Macro {
         };
         if self.steps() == 0 {
             Some(Problem::NoKeys)
-        } else if trigger.key == 0 || HELD_WITH.contains(&trigger.key) {
-            Some(Problem::NoTrigger)
-        } else if matches!(trigger.key, F12 | ESC) {
-            Some(Problem::Reserved)
-        } else if !(trigger.ctrl || trigger.alt || trigger.is_spare() || trigger.button().is_some())
-        {
-            Some(Problem::NeedsMore)
+        } else if let Some(problem) = trigger.problem() {
+            Some(problem)
         } else if self.repeat == Repeat::Held && !trigger.alone() {
             Some(Problem::HeldAlone)
         } else if !self.is_apart() && self.strokes.iter().any(itself) {

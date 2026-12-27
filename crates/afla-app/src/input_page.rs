@@ -33,7 +33,7 @@ use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::*;
 
-mod board;
+pub mod board;
 pub mod device;
 mod games;
 mod key_colors;
@@ -43,7 +43,7 @@ pub mod lights;
 mod macros;
 pub mod magnetic;
 mod mouse;
-mod picker;
+pub mod picker;
 mod places;
 mod ports;
 pub mod reel;
@@ -78,6 +78,8 @@ pub enum Hearing {
     Step,
     /// What another key does from now on.
     Remap,
+    /// The key that starts a measurement (Live monitor).
+    Measure,
 }
 
 enum Ask {
@@ -149,6 +151,10 @@ impl InputState {
         self.wired.asked = false;
     }
 
+    pub fn hears(&self, what: Hearing) -> bool {
+        self.hearing == Some(what)
+    }
+
     fn hush(&mut self) {
         if self.hearing.take().is_some() {
             input::hush();
@@ -167,6 +173,13 @@ impl InputState {
             self.player = Player::start(self.macros.list.clone());
         }
     }
+}
+
+/// "Ctrl + Alt + F1", for what isn't a macro.
+pub fn trigger_name(trigger: afla_core::macros::Trigger, board: Board, at: usize) -> String {
+    let mut letters = board::Letters::default();
+    letters.follow(board);
+    letters.trigger(trigger, at)
 }
 
 /// Reads the macros when the app opens, and rests them in Base.
@@ -311,7 +324,7 @@ fn restore(of_keys: bool, cx: &mut Context<AflaApp>) {
 }
 
 /// Starts to listen, until the user stops or another window comes in front.
-fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<AflaApp>) {
+pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<AflaApp>) {
     let Some(handle) = crate::tray_menu::hwnd(window) else {
         return;
     };
@@ -368,7 +381,9 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
         } else {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
-                if let Some(hearing @ (Hearing::Trigger | Hearing::Step)) = state.hearing {
+                if let Some(hearing @ (Hearing::Trigger | Hearing::Step | Hearing::Measure)) =
+                    state.hearing
+                {
                     // Esc leaves without choosing.
                     let held = state.keys.held.clone();
                     done |= key == afla_core::input::ESC
@@ -951,7 +966,7 @@ fn test_head(
         })
 }
 
-fn stop_button(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+pub fn stop_button(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
     button(
         "input-stop",
         text::STOP[at],

@@ -100,6 +100,7 @@ pub fn working(app: &AflaApp, cx: &App) -> bool {
         || app.repairs.busy()
         || app.drivers.busy()
         || app.settings_state.core_work.is_some()
+        || app.monitor.read(cx).measuring()
 }
 
 /// Whether the window may close now; otherwise it asks, with the job still

@@ -243,22 +243,7 @@ fn limits(
             },
         };
         let reel = reel::render(Target::Linux(limit, dialog), look, ui, at, window, cx);
-        h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .pt_3()
-            .border_t_1()
-            .border_color(p.border)
-            .child(Icon::new(icon).size(size_px(17.)).text_color(p.accent))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(size_px(220.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                    .child(div().text_xs().text_color(p.muted).child(note)),
-            )
-            .child(reel)
+        reel::row(icon, name, note, reel, &p)
     })
 }
 

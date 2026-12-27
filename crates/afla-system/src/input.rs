@@ -88,6 +88,12 @@ pub fn hush() {
     }
 }
 
+/// Whether a test, a recording or the choice of a key is going on. Call on the
+/// window's thread.
+pub fn listening() -> bool {
+    NOW.with_borrow(Option::is_some)
+}
+
 /// What was heard since the last call, and the time now on the same clock.
 pub fn heard() -> Option<(Vec<Event>, Duration)> {
     NOW.with_borrow_mut(|now| {

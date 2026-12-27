@@ -277,7 +277,7 @@ fn wait_for_triggers(stage: &Arc<Stage>, say: &mpsc::Sender<u32>) {
 }
 
 /// Asks Windows for a shortcut; false when another program has it.
-fn register(at: usize, trigger: Trigger) -> bool {
+pub(crate) fn register(at: usize, trigger: Trigger) -> bool {
     let mut with = MOD_NOREPEAT;
     for (held, key) in [
         (trigger.ctrl, MOD_CONTROL),

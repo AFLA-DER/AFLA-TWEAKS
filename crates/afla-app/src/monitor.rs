@@ -6,6 +6,7 @@
 //! there is a tick every few seconds and nothing is read, and with the window
 //! minimized not even that. A measurement of Live monitor goes on everywhere.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui_kit::{Context, Image, ImageFormat};
 
+use crate::app_measure::Follow;
 use crate::settings_store::settings;
 
 /// Program files read per batch, so the first batch arrives quickly.
@@ -83,6 +85,10 @@ pub struct Monitor {
     /// PROCESSES, SENSORS, MEASURING.
     watched: Arc<AtomicU8>,
     thread: Thread,
+    /// The page on show, as told to `watch`.
+    page: Cell<u8>,
+    window: Option<isize>,
+    pub follow: Follow,
 }
 
 impl Monitor {
@@ -105,7 +111,10 @@ impl Monitor {
                             monitor.recent.push(now, &values);
                             let running = monitor.measuring();
                             monitor.measured.push(now, &values);
-                            if running && !monitor.measuring() {
+                            let time_is_up = running && !monitor.measuring();
+                            let planned = monitor.follow_reading(&values, time_is_up, cx);
+                            monitor.watch_again();
+                            if time_is_up && !planned {
                                 let text = crate::i18n::monitor::DONE_NOTICE;
                                 let text = text[crate::i18n::at(cx)];
                                 crate::settings_store::set_notice(cx, text, true);
@@ -123,7 +132,10 @@ impl Monitor {
                         .refresh_ms
                         .store(settings(cx).refresh_ms, Ordering::Relaxed);
                     crate::settings_store::check_windows_animations(cx);
-                    cx.notify();
+                    // Nothing to draw while nobody sees it.
+                    if !monitor.hidden() {
+                        cx.notify();
+                    }
                 });
                 if updated.is_err() {
                     break;
@@ -147,7 +159,14 @@ impl Monitor {
             refresh_ms,
             watched,
             thread,
+            page: Cell::new(0),
+            window,
+            follow: Follow::new(),
         }
+    }
+
+    fn hidden(&self) -> bool {
+        self.window.is_some_and(afla_system::desktop::is_minimized)
     }
 
     /// A measurement with a set time is going on.
@@ -158,7 +177,13 @@ impl Monitor {
     /// What the page on show needs read; the first reading comes at once. A
     /// measurement goes on by itself.
     pub fn watch(&self, page: u8) {
-        let wanted = page | if self.measuring() { MEASURING } else { 0 };
+        self.page.set(page);
+        self.watch_again();
+    }
+
+    /// The same page, after a measurement started or ended.
+    pub fn watch_again(&self) {
+        let wanted = self.page.get() | if self.measuring() { MEASURING } else { 0 };
         if self.watched.swap(wanted, Ordering::Relaxed) != wanted {
             self.thread.unpark();
         }

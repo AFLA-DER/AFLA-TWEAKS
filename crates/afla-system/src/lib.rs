@@ -7,6 +7,7 @@
 
 pub mod admin_tweaks;
 pub mod advice;
+pub mod app_watch;
 pub mod atomic_file;
 pub mod browser;
 pub mod clean_driver;

@@ -2,6 +2,7 @@
 //! table with the lowest, average and highest values, measured for as long as
 //! the user wants. The readings come from `monitor.rs`.
 
+use afla_core::app_measure::LONGEST;
 use afla_core::memory::{self, Slot};
 use afla_core::monitor::{
     GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, MonitorView, Part, Parts, Quantity, Sensor,
@@ -16,6 +17,7 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::Tr;
+use crate::i18n::app_measure as while_text;
 use crate::i18n::monitor as text;
 use crate::monitor::Monitor;
 use crate::pages::Page;
@@ -65,8 +67,19 @@ pub fn length_field(
     (field, subscription)
 }
 
+/// "30 s", "5 min", "1 h 30 min".
+pub fn span(seconds: u32) -> String {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let words: Vec<String> = [(hours, "h"), (minutes, "min"), (rest, "s")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, unit)| format!("{count} {unit}"))
+        .collect();
+    words.join(" ")
+}
+
 /// "0:42", "5:00", "1:30:00".
-fn clock(seconds: f64) -> String {
+pub fn clock(seconds: f64) -> String {
     let seconds = seconds.max(0.) as u64;
     let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -112,8 +125,18 @@ fn part_name(part: Part, parts: &Parts, at: usize) -> String {
 }
 
 /// The results as plain text, one sensor per line.
-fn as_text(measured: &Measurement, parts: &Parts, view: MonitorView, at: usize) -> String {
-    let mut out = format!("AFLA TWEAKS · {}\n", clock(measured.elapsed()));
+fn as_text(
+    measured: &Measurement,
+    parts: &Parts,
+    app: Option<&str>,
+    view: MonitorView,
+    at: usize,
+) -> String {
+    let mut out = format!("AFLA TWEAKS · {}", clock(measured.elapsed()));
+    if let Some(app) = app {
+        out.push_str(&format!(" · {app}"));
+    }
+    out.push('\n');
     let mut last = None;
     for ((part, quantity), stat) in &measured.stats {
         if quantity.per_thread() && !view.cores {
@@ -184,6 +207,7 @@ pub fn render(
         return page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
     }
     blocks.push(controls(app, &measured, &parts, ui, tr, s, cx).into_any_element());
+    blocks.push(crate::app_measure::page_card(app, ui, at, cx).into_any_element());
     if measured.stats.is_empty() {
         blocks.push(
             card(&p)
@@ -304,14 +328,7 @@ fn controls(
     let custom = !LENGTHS.contains(&s.monitor.seconds);
     let mut lengths: Vec<(Option<u32>, SharedString)> = LENGTHS
         .iter()
-        .map(|seconds| {
-            let label = if *seconds < 60 {
-                format!("{seconds} s")
-            } else {
-                format!("{} min", seconds / 60)
-            };
-            (Some(*seconds), label.into())
-        })
+        .map(|seconds| (Some(*seconds), span(*seconds).into()))
         .collect();
     lengths.push((None, text::OTHER[at].into()));
     let length = segmented(
@@ -325,23 +342,30 @@ fn controls(
             settings_store::save_view(cx, |s| s.monitor.seconds = seconds.unwrap_or(15 * 60))
         },
     );
+    // The app of a measurement made with one, and when it lasts as long as it.
+    let with_app = app.monitor.read(cx).follow.app.clone();
+    let while_open = (with_app.as_ref()).filter(|_| measured.limit == Some(LONGEST));
     let status = match measured.limit {
+        Some(_) if let (true, Some(name)) = (running, while_open) => while_text::RUNNING[at]
+            .replace("{time}", &clock(measured.elapsed()))
+            .replace("{app}", name),
         None => text::LIVE[at].replace("{time}", &clock(measured.elapsed())),
         Some(limit) if running => text::RUNNING[at]
             .replace("{time}", &clock(measured.elapsed()))
             .replace("{limit}", &clock(limit.into())),
         Some(_) => text::DONE[at].replace("{time}", &clock(measured.elapsed())),
     };
-    let set = |measurement: fn(Settings) -> Measurement| {
+    let set = |set: fn(&mut Monitor, Settings)| {
         cx.listener(move |this: &mut AflaApp, _: &ClickEvent, _, cx| {
-            let new = measurement(settings_store::settings(cx));
-            this.monitor.update(cx, |monitor, _| monitor.measured = new);
+            let s = settings_store::settings(cx);
+            this.monitor.update(cx, |monitor, _| set(monitor, s));
             cx.notify();
         })
     };
-    let (start, reset) = (
-        set(|s| Measurement::lasting(s.monitor.seconds)),
-        set(|_| Measurement::default()),
+    let (start, stop, reset) = (
+        set(|monitor, s| monitor.measure(Measurement::lasting(s.monitor.seconds))),
+        set(|monitor, _| monitor.stop_measuring()),
+        set(|monitor, _| monitor.measure(Measurement::default())),
     );
     let main = if running {
         button(
@@ -349,7 +373,7 @@ fn controls(
             text::STOP[at],
             Some(IconName::Square),
             ButtonKind::Primary,
-            reset,
+            stop,
             ui,
             cx,
         )
@@ -378,7 +402,7 @@ fn controls(
             ))
             .into_any_element()
     };
-    let copied = as_text(measured, parts, s.monitor, at);
+    let copied = as_text(measured, parts, with_app.as_deref(), s.monitor, at);
     let traffic = segmented(
         "monitor-traffic",
         vec![
@@ -392,7 +416,7 @@ fn controls(
     );
     let progress = measured
         .limit
-        .filter(|_| running)
+        .filter(|_| running && while_open.is_none())
         .map(|limit| measured.elapsed() as f32 / limit as f32 * 100.);
     card(&p)
         .child(
@@ -904,7 +928,7 @@ mod tests {
             ..Default::default()
         };
         let mut view = MonitorView::default();
-        let short = as_text(&measured, &parts, view, 1);
+        let short = as_text(&measured, &parts, None, view, 1);
         assert!(short.contains(
             "Processor · 8 cores, 16 threads\nUse\tlowest 20%\taverage 20%\thighest 20%"
         ));
@@ -912,7 +936,8 @@ mod tests {
         assert!(short.contains("Download\tlowest 1 MB/s"));
         assert!(short.ends_with("\nBattery\nHealth\t91%\n"));
         (view.cores, view.bits) = (true, true);
-        let long = as_text(&measured, &parts, view, 1);
+        let long = as_text(&measured, &parts, Some("Game"), view, 1);
+        assert!(long.lines().next().unwrap().ends_with("· Game"));
         assert!(long.contains("Use of thread 3"));
         assert!(long.contains("Download\tlowest 9,6 Mbit/s"));
     }

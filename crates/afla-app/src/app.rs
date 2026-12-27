@@ -18,6 +18,7 @@ use afla_core::settings::{
     Settings, Shortcut, SidebarMode, StartPage, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
     TEXT_SCALE_STEP, UiMode,
 };
+use afla_core::tray::CloseDecision;
 use afla_core::tweaks::{TweakCount, TweakId};
 use afla_core::window_state::WindowState;
 use gpui_kit::assets::IconName;
@@ -512,24 +513,35 @@ fn before_close(window: &Window) {
     }
 }
 
+/// What the window's X does now.
+fn close_decision(cx: &App) -> CloseDecision {
+    let now = settings(cx);
+    // Development builds only: AFLA_DEV_STAYS=1 acts as if the icon was there.
+    let ready = crate::resident_link::resident_ready(cx) || dev_env("AFLA_DEV_STAYS").is_some();
+    afla_core::tray::close_decision(now.close_action, ready, now.tray_hint_shown)
+}
+
+/// Whether the window's X leaves the app next to the clock.
+pub fn stays_behind(cx: &App) -> bool {
+    close_decision(cx) != CloseDecision::ExitAll
+}
+
+/// The first time, a notice says where the app has gone.
+fn tray_hint(show_hint: bool, cx: &mut App) {
+    if show_hint {
+        settings_store::save_view(cx, |s| s.tray_hint_shown = true);
+        crate::notifications::report_tray_hint(cx);
+    }
+}
+
 /// The window is closing: the resident stays or ends, as the "When you close
 /// the window" setting says.
 fn leave(window: &Window, cx: &mut App) {
-    let now = settings(cx);
-    let decision = afla_core::tray::close_decision(
-        now.close_action,
-        crate::resident_link::resident_ready(cx),
-        now.tray_hint_shown,
-    );
+    let decision = close_decision(cx);
     before_close(window);
     match decision {
-        afla_core::tray::CloseDecision::KeepResident { show_hint } => {
-            if show_hint {
-                settings_store::save_view(cx, |s| s.tray_hint_shown = true);
-                crate::notifications::report_tray_hint(cx);
-            }
-        }
-        afla_core::tray::CloseDecision::ExitAll => {
+        CloseDecision::KeepResident { show_hint } => tray_hint(show_hint, cx),
+        CloseDecision::ExitAll => {
             // The resident's exit comes back to this window as an
             // exit request: closing already, it is ignored.
             cx.set_global(crate::tray_requests::Closing(true));
@@ -582,7 +594,14 @@ impl AflaApp {
         cx.set_global(crate::switch::Switches::from_dev());
         autoscroll::host(window, cx);
         let handle = crate::tray_menu::hwnd(window);
-        let monitor = cx.new(|cx| Monitor::new(handle, cx));
+        let monitor = cx.new(|cx| {
+            let mut monitor = Monitor::new(handle, cx);
+            match dev_env("AFLA_DEV_MEASURE") {
+                Some(what) => crate::app_measure::made_up(&mut monitor, &what),
+                None => monitor.arm(cx),
+            }
+            monitor
+        });
         let processes = cx.new(|cx| ProcessesPage::new(window, cx));
         let processes_subscription = cx.subscribe(
             &processes,
@@ -829,10 +848,10 @@ impl AflaApp {
         // "When you close the window" setting says.
         let app = cx.entity().downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            if app
-                .update(cx, crate::settings_sections::may_close)
-                .is_ok_and(|may| !may)
-            {
+            let may = app.update(cx, |this, cx| {
+                !this.hide(window, cx) && crate::settings_sections::may_close(this, cx)
+            });
+            if may.is_ok_and(|may| !may) {
                 return false;
             }
             leave(window, cx);
@@ -850,6 +869,10 @@ impl AflaApp {
                     .is_some_and(|closing| closing.0);
                 match on_ask(ask, closing) {
                     AskStep::Show(page) => {
+                        if let Some(handle) = crate::tray_menu::hwnd(window) {
+                            afla_system::desktop::show(handle, true);
+                            window.refresh();
+                        }
                         // Never activate_window: GPUI's call can't restore a
                         // minimized window nor pass Windows' focus rules.
                         if !afla_system::tray::bring_forward(std::process::id()) {
@@ -1572,6 +1595,22 @@ impl AflaApp {
         cx.notify();
     }
 
+    /// While Live monitor measures or waits for an app, the X only takes the
+    /// window off the screen; false when it has to close.
+    fn hide(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let (true, CloseDecision::KeepResident { show_hint }, Some(handle)) = (
+            self.monitor.read(cx).goes_on(),
+            close_decision(cx),
+            crate::tray_menu::hwnd(window),
+        ) else {
+            return false;
+        };
+        before_close(window);
+        tray_hint(show_hint, cx);
+        afla_system::desktop::show(handle, false);
+        true
+    }
+
     /// Closes the main window, as its X does.
     pub(crate) fn close_window(&mut self, cx: &mut Context<Self>) {
         let main = cx.try_global::<crate::MainWindow>().map(|main| main.0);
@@ -1764,6 +1803,7 @@ impl AflaApp {
             Page::Tasks => crate::tasks_page::dialog(self, ui, tr, s, cx),
             Page::Power => crate::power_page::dialog(self, window, ui, tr, s, cx),
             Page::Diagnostics => crate::diagnostics_page::dialog(self, window, ui, tr, s, cx),
+            Page::Monitor => crate::app_measure::dialog(self, window, ui, tr, s, cx),
             Page::Repairs => crate::repairs_page::dialog(self, ui, tr, cx),
             Page::Storage => crate::storage_page::dialog(self, window, ui, tr, cx),
             Page::Drivers => crate::drivers_page::dialog(self, window, ui, tr, &s, cx),
@@ -2056,6 +2096,12 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.page == Page::Linux && self.linux.close_dialog() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.page == Page::Monitor && crate::app_measure::close(self, cx)
+        {
             cx.notify();
             cx.stop_propagation();
             return;
