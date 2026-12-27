@@ -98,13 +98,16 @@ fn walk(path: &[u16], hub: u32, hubs: usize, built_in: bool, into: &mut Controll
             continue;
         }
         let kinds = kinds(device);
-        let title = name(device).unwrap_or_else(|| instance(device));
+        let kind = Kind::from_classes(&kinds);
+        // The PC's own radio calls itself only "wireless device".
+        let radio = (kind == Kind::Bluetooth).then(|| radio(device)).flatten();
+        let title = (radio.or_else(|| name(device))).unwrap_or_else(|| instance(device));
         let has = |kind: &str| kinds.iter().any(|one| one == kind);
         let (keyboard, mouse) = Names::kind(&title, has("Keyboard"), has("Mouse"));
         let (fast, able) = superspeed(&open, *index);
         into.devices.push(Device {
             name: title,
-            kind: Kind::from_classes(&kinds),
+            kind,
             keyboard,
             mouse,
             speed: if fast { Speed::Super } else { port.speed },
@@ -231,6 +234,16 @@ fn name(device: u32) -> Option<String> {
     .find_map(|key| texts(device, key).into_iter().next())
     .map(|name| name.trim().to_string())
     .filter(|name| !name.is_empty())
+}
+
+/// The name Windows gives to the Bluetooth part of a device.
+fn radio(device: u32) -> Option<String> {
+    let own = texts(device, &DEVPKEY_Device_Class);
+    if own.iter().any(|class| class == "Bluetooth") {
+        let names = [DEVPKEY_Device_FriendlyName, DEVPKEY_Device_DeviceDesc];
+        return (names.iter()).find_map(|key| texts(device, key).into_iter().next());
+    }
+    children(device).into_iter().find_map(radio)
 }
 
 fn number(device: u32, key: &DEVPROPKEY) -> Option<u32> {
