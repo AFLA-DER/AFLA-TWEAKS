@@ -397,6 +397,13 @@ const fn machine(path: &'static str, name: &'static str, on: u32, off: Option<u3
     }
 }
 
+/// The icon drawn over shortcuts while their arrow is hidden: empty, written
+/// by `afla_system::shortcut_arrow` in the emergency kit's folder.
+pub const HIDDEN_ARROW: &str = r"%SystemDrive%\AFLA TWEAKS Ripristino\freccia-nascosta.ico,0";
+/// The one used up to 0.4.1: black squares after a restart. It still counts
+/// as hidden, so undo works.
+pub const OLD_HIDDEN_ARROW: &str = r"%windir%\System32\shell32.dll,-50";
+
 const SEARCH_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Windows Search";
 const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
 
@@ -908,12 +915,12 @@ pub const CATALOG: [CatalogTweak; 39] = [
         risk: Risk::Medium,
         effect: Effect::ExplorerRestart,
         pro_only: true,
-        // Icon 29 is the arrow over a shortcut; the 50th of shell32 is empty.
+        // Icon 29 is the arrow over a shortcut.
         ops: &[RegOp {
             root: Root::Machine,
             path: r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons",
             name: "29",
-            on: RegKind::Str(r"%windir%\System32\shell32.dll,-50"),
+            on: RegKind::Str(HIDDEN_ARROW),
             off: None,
             absent_is_on: false,
         }],
@@ -1000,7 +1007,9 @@ impl RegOp {
                 self.absent_is_on
             }
             (RegKind::Dword(want), SavedValue::Dword { value }) => *value == Some(want),
-            (RegKind::Str(want), SavedValue::Str { value }) => value.as_deref() == Some(want),
+            (RegKind::Str(want), SavedValue::Str { value: Some(value) }) => {
+                value == want || (want == HIDDEN_ARROW && value == OLD_HIDDEN_ARROW)
+            }
             _ => false,
         }
     }
@@ -1077,8 +1086,9 @@ impl CatalogTweak {
     }
 
     /// Its registry values are the whole change: they can be copied elsewhere.
+    /// Not hibernation's file, nor the icon the hidden arrow needs.
     pub fn only_registry(&self) -> bool {
-        self.params.is_empty() && self.id != TweakId::Hibernation
+        self.params.is_empty() && !matches!(self.id, TweakId::Hibernation | TweakId::ShortcutArrow)
     }
 
     /// Written by the resident with the administrator (Pro mode only).
@@ -1752,6 +1762,15 @@ mod tests {
         let startup = &catalog(TweakId::StartupDelay).unwrap().ops[0];
         assert!(!startup.is_on(&SavedValue::Dword { value: None }));
         assert!(startup.is_on(&SavedValue::Dword { value: Some(0) }));
+        // Hidden by 0.4.1 or earlier, the arrow can still be undone.
+        let arrow = &catalog(TweakId::ShortcutArrow).unwrap().ops[0];
+        let drawn = |icon: &str| SavedValue::Str {
+            value: Some(icon.into()),
+        };
+        assert!(arrow.is_on(&drawn(HIDDEN_ARROW)));
+        assert!(arrow.is_on(&drawn(OLD_HIDDEN_ARROW)));
+        assert!(!arrow.is_on(&drawn(r"C:\other.ico,0")));
+        assert!(!arrow.is_on(&SavedValue::Str { value: None }));
         let param = |id| catalog(id).unwrap().params[0];
         let menu = param(TweakId::MenuDelay);
         assert!(menu.is_on(&SavedValue::Number { value: 100 }));

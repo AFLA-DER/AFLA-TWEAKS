@@ -629,6 +629,9 @@ mod imp {
         if id == TweakId::Hibernation {
             set_hibernation(false)?;
         }
+        if id == TweakId::ShortcutArrow {
+            crate::shortcut_arrow::write_icon(&crate::recovery::kit_dir())?;
+        }
         catalog_apply(tweak, hive.0)
     }
 
@@ -681,6 +684,9 @@ mod imp {
         }
         if catalog_applied(tweak, hive.0)? {
             catalog_unapply(tweak, hive.0)?;
+        }
+        if id == TweakId::ShortcutArrow {
+            crate::shortcut_arrow::remove_unused_icon(&crate::recovery::kit_dir());
         }
         Ok(())
     }

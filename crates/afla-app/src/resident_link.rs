@@ -576,6 +576,8 @@ fn foreign_lines(text: &str, own: &str) -> Vec<serde_json::Value> {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|entry| entry["from"].as_str() != Some(own))
         .filter(|entry| entry["ok"].as_bool() == Some(true))
+        // The app's own repair: nobody asked for it.
+        .filter(|entry| entry["kind"].as_str() != Some(resident::ARROW_RENEWED))
         .collect()
 }
 
@@ -1545,6 +1547,8 @@ mod elsewhere_tests {
             r#"{"kind":"restore_tweak","what":"long_paths","ok":true,"from":"other"}"#,
             "\n",
             r#"{"kind":"cleanup_run","what":[],"ok":true,"from":""}"#,
+            "\n",
+            r#"{"kind":"arrow_renewed","what":"shortcut_arrow","ok":true,"err":null}"#,
             "\n",
             "not json\n",
         );

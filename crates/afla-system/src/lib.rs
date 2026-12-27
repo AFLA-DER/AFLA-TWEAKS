@@ -55,6 +55,7 @@ pub mod schedule;
 pub mod sensors;
 pub mod services;
 pub mod session;
+mod shortcut_arrow;
 pub mod shortcuts;
 pub mod signature;
 pub mod startup;

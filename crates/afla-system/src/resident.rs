@@ -2102,6 +2102,7 @@ fn admin_work(work: &Work, inbox: Receiver<Job>, sid: &str, elevated: bool) {
                 working_on(Some("services"));
                 let _ = crate::services::recover(crate::cleanup::stops_service);
                 crate::clean_driver::tidy();
+                renew_arrow(&journal);
                 working_on(None);
             }
         },
@@ -2115,6 +2116,27 @@ fn admin_work(work: &Work, inbox: Receiver<Job>, sid: &str, elevated: bool) {
             reply
         },
     );
+}
+
+/// The kind of the log line of [`renew_arrow`]. No request has it, so no
+/// program can use it to keep a change of its own from being told.
+pub const ARROW_RENEWED: &str = "arrow_renewed";
+
+/// An arrow hidden by an earlier version gets the new empty icon.
+fn renew_arrow(kit_dir: &Path) {
+    let kit = crate::admin_tweaks::read_kit(kit_dir);
+    let result = crate::shortcut_arrow::renew(kit_dir, &kit);
+    if result == Ok(false) {
+        return;
+    }
+    let line = serde_json::json!({
+        "unix_ms": now_ms(),
+        "kind": ARROW_RENEWED,
+        "what": afla_core::tweaks::TweakId::ShortcutArrow.key(),
+        "ok": result.is_ok(),
+        "err": result.err(),
+    });
+    let _ = crate::recovery::append_admin_log(kit_dir, &line.to_string());
 }
 
 /// Takes the name like `acquire_name`, for up to `within`. `twin`: this
