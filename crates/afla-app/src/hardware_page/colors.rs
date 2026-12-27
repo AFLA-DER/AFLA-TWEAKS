@@ -10,7 +10,7 @@ use afla_core::graphics::{Level, Part, ScreenColors, VIDEO_LEVELS, Video, note};
 use afla_core::light::{self, Light};
 use afla_core::log::LogTag;
 use afla_core::originals::Original;
-use afla_system::display::filter::{self, Filter};
+use afla_system::display::filter::{self, Filter, State as FilterState};
 use afla_system::display::hdr::{self, Hdr};
 use afla_system::display::{Monitor, curve, layout};
 use afla_system::graphics;
@@ -19,14 +19,15 @@ use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use crate::app::AflaApp;
+use crate::app::{AflaApp, dev_env};
 use crate::i18n::graphics as text;
+use crate::input_page::reel::{self, Back, Look, Target};
 use crate::motion::reveal;
 use crate::settings_store::{self, change_with_original};
 use crate::switch::switch;
 use crate::widgets::{
-    ButtonKind, ClickHandler, MONO, Ui, at_base_size, attention, card, icon_button, segmented,
-    size_px, small_button,
+    ButtonKind, ClickHandler, MONO, Ui, at_base_size, attention, card, choice_card, fitting_grid,
+    icon_button, segmented, size_px, small_button,
 };
 
 /// Before the changes of this page in the originals.
@@ -35,6 +36,8 @@ pub const PREFIX: &str = "screen/";
 const HDR: &str = "hdr";
 /// HDR in the videos of the web.
 const HDR_VIDEO: &str = "hdr-video";
+/// Windows' color filter.
+const FILTER: &str = "filter";
 
 /// The order of the bars.
 const ORDER: [Part; 6] = [
@@ -70,7 +73,7 @@ pub struct Colors {
     hdr: Vec<Hdr>,
     hdr_video: Option<u32>,
     /// Windows' color filter, once read.
-    filter: Option<Result<Option<Filter>, String>>,
+    filter: Option<Result<FilterState, String>>,
     /// The keys of what the app changed here and still knows the original of.
     changed: Vec<String>,
     /// The curve is following a bar.
@@ -150,7 +153,8 @@ pub fn read(cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |this, cx| {
             let colors = &mut this.hardware.colors;
             (colors.hdr, colors.hdr_video) = (hdr.0, hdr.1);
-            colors.filter = Some(hdr.2);
+            colors.filter = Some(made_up().map_or(hdr.2, Ok));
+            reel::settled(cx);
             cx.notify();
         });
         let (colors, changed) = colors.await;
@@ -165,6 +169,16 @@ pub fn read(cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Development builds only: AFLA_DEV_FILTER=on or off shows a made-up filter.
+fn made_up() -> Option<FilterState> {
+    dev_env("AFLA_DEV_FILTER").map(|what| FilterState {
+        on: what == "on",
+        filter: Filter::GreenWeak,
+        intensity: 100,
+        boost: 70,
+    })
 }
 
 /// After the app changed the resolution, the place or the HDR of a screen:
@@ -411,12 +425,18 @@ fn set_hdr_video(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
 pub fn undo(key: &str) -> Result<(), String> {
     let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let all = settings_store::originals();
-    let before = match all.get(key).ok_or("no original")? {
+    let original = all.get(key).ok_or("no original")?;
+    let rest = key.strip_prefix(PREFIX).ok_or("unknown key")?;
+    if let (FILTER, Some(Original::Text(before))) = (rest, original) {
+        let before = filter::read()?.back_to(before).ok_or("unknown filter")?;
+        filter::set(before)?;
+        return settings_store::edit_originals(|all| all.forget(key));
+    }
+    let before = match original {
         Some(Original::Number(before)) => Some(*before),
         None => None,
         _ => return Err("not a number".into()),
     };
-    let rest = key.strip_prefix(PREFIX).ok_or("unknown key")?;
     if rest == HDR_VIDEO {
         hdr::set_video(before)?;
     } else {
@@ -489,6 +509,7 @@ pub fn change_title(rest: &str, at: usize) -> String {
             None => text::COLORS[at].to_string(),
         },
         None if rest == HDR_VIDEO => text::HDR_VIDEO[at].to_string(),
+        None if rest == FILTER => text::FILTERS[at].to_string(),
         None => Video::of(rest).map_or(rest.to_string(), |video| {
             text::video(video)[0][at].to_string()
         }),
@@ -757,27 +778,129 @@ pub fn hdr_card(
     )
 }
 
-/// Which of Windows' filters for color blindness is on, and the way to its
-/// settings: only Windows turns them on.
-pub fn filter_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<Div> {
-    let p = ui.p;
-    let said = match app.hardware.colors.filter.as_ref()? {
-        Ok(Some(filter)) => text::FILTERS_ON[at].replace("{name}", text::filter(*filter)[at]),
-        Ok(None) => text::FILTERS_OFF[at].to_string(),
-        Err(_) => text::FILTERS_UNREADABLE[at].to_string(),
+/// The two numbers of a filter for who confuses some colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Knob {
+    Intensity,
+    Boost,
+}
+
+/// Asks Windows for a filter, or for none; the page shows it at once.
+fn set_filter(app: &mut AflaApp, to: FilterState, cx: &mut Context<AflaApp>) {
+    let Some(Ok(now)) = &mut app.hardware.colors.filter else {
+        return;
     };
-    let windows = small_button(
-        "hw-filter-windows",
-        text::FILTERS_OPEN[at],
-        Some(IconName::ExternalLink),
-        ButtonKind::Secondary,
-        |_, _, cx| cx.open_url("ms-settings:easeofaccess-colorfilter"),
+    let before = std::mem::replace(now, to);
+    if before == to {
+        return;
+    }
+    cx.notify();
+    work(cx, move || {
+        let [was, now] = [before, to].map(|state| Some(Original::Text(state.saved())));
+        change_with_original(&format!("{PREFIX}{FILTER}"), was, now, || filter::set(to))
+    });
+}
+
+/// One of its numbers, from its reel.
+pub fn set_knob(app: &mut AflaApp, knob: Knob, value: u32, cx: &mut Context<AflaApp>) {
+    let Some(Ok(now)) = app.hardware.colors.filter else {
+        return;
+    };
+    let mut to = now;
+    let (place, name) = match knob {
+        Knob::Intensity => (&mut to.intensity, text::INTENSITY),
+        Knob::Boost => (&mut to.boost, text::BOOST),
+    };
+    let before = std::mem::replace(place, value);
+    if before != value {
+        let name = name[crate::i18n::at(cx)];
+        let target = Some(Target::Filter(knob));
+        reel::remember(name, target, Back::Filter(knob, before), cx);
+        set_filter(app, to, cx);
+    }
+}
+
+/// Windows' filters for who confuses some colors: which one, and how strong.
+pub fn filter_card(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
+    let p = ui.p;
+    let head = |said| crate::widgets::headline(IconName::Eye, text::FILTERS[at], said, &p);
+    let now = match app.hardware.colors.filter.as_ref()? {
+        Ok(now) => *now,
+        Err(error) => {
+            let said = format!("{}: {error}", text::FILTERS_UNREADABLE[at]);
+            return Some(
+                card(&p)
+                    .child(head(text::FILTERS_TEXT[at]))
+                    .child(attention(said, &p)),
+            );
+        }
+    };
+    let turn = switch(
+        "hw-filter",
+        now.on,
+        move |this, _, cx| set_filter(this, FilterState { on: !now.on, ..now }, cx),
         ui,
         cx,
     );
-    let about = format!("{} {said}", text::FILTERS_TEXT[at]);
-    let head = crate::widgets::headline(IconName::Eye, text::FILTERS[at], about, &ui.p);
-    Some(card(&p).child(head.child(windows)))
+    let mut grid = fitting_grid("hw-filters", 3, 240., cx).gap_3();
+    for filter in Filter::ALL {
+        let [name, note] = text::filter(filter);
+        let selected = now.filter == filter;
+        let to = FilterState {
+            on: true,
+            filter,
+            ..now
+        };
+        let key = format!("hw-filter-{filter:?}");
+        let content = v_flex()
+            .px_4()
+            .py_3()
+            .gap_1()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
+            .child(div().text_xs().text_color(p.muted).child(note[at]))
+            .id(SharedString::from(key.clone()))
+            .role(Role::RadioButton)
+            .aria_label(name[at])
+            .aria_selected(selected)
+            .tab_index(0)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| set_filter(this, to, cx)));
+        grid = grid.child(choice_card(key, selected, content, ui, cx));
+    }
+    let knobs = (now.on && now.filter.adjustable()).then(|| {
+        [
+            (
+                Knob::Intensity,
+                text::INTENSITY,
+                text::INTENSITY_NOTE,
+                now.intensity,
+            ),
+            (Knob::Boost, text::BOOST, text::BOOST_NOTE, now.boost),
+        ]
+        .map(|(knob, name, note, value)| {
+            let look = Look {
+                name: name[at],
+                values: (0..=100).step_by(5).collect(),
+                now: value,
+                exact: true,
+                show: &|value| format!("{value}%"),
+            };
+            let reel = reel::render(Target::Filter(knob), look, ui, at, window, cx);
+            super::setting(name[at], note[at], h_flex().justify_end().child(reel), &p)
+        })
+    });
+    Some(
+        card(&p)
+            .gap_4()
+            .child(head(text::FILTERS_TEXT[at]).child(turn))
+            .child(grid)
+            .children(knobs.into_iter().flatten()),
+    )
 }
 
 /// What the driver does to videos, for all the screens; nothing on the cards

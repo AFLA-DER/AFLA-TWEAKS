@@ -40,7 +40,7 @@ pub mod magnetic;
 mod picker;
 mod places;
 mod ports;
-mod reel;
+pub mod reel;
 
 /// The page's values among the originals.
 pub const PREFIX: &str = "input/";

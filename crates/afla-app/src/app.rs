@@ -3143,7 +3143,7 @@ impl Render for AflaApp {
                 Page::Backup => backup_page::render(self, &ui, tr, s, cx),
                 Page::Cleaner => crate::cleanup_page::render(self, &ui, tr, s, cx),
                 Page::Logs => crate::logs::render(self, window, &ui, tr, cx),
-                Page::Hardware => crate::hardware_page::render(self, &ui, tr, s, cx),
+                Page::Hardware => crate::hardware_page::render(self, window, &ui, tr, s, cx),
                 Page::Services => crate::services_page::render(self, window, &ui, tr, s, cx),
                 Page::Tasks => crate::tasks_page::render(self, window, &ui, tr, s, cx),
                 Page::Power => crate::power_page::render(self, &ui, s, cx),

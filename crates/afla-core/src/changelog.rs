@@ -81,8 +81,8 @@ pub const RELEASES: &[Release] = &[
                 "Keyboard and mouse: tests, settings of some mice, profiles for each game, USB ports and, in Pro, macros.",
             ),
             text(
-                "Il carattere OpenDyslexic e i filtri colore di Windows nella pagina Schermo.",
-                "The OpenDyslexic font, and Windows' color filters in the Display page.",
+                "Modalità daltonico nella pagina Schermo: filtro, intensità e rinforzo dei colori. E il carattere OpenDyslexic.",
+                "Color blind mode in the Display page: filter, intensity and color boost. And the OpenDyslexic font.",
             ),
             text(
                 "Filtri e ricerca in Diagnostica › Affidabilità.",

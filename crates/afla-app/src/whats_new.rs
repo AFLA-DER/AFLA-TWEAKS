@@ -164,10 +164,10 @@ pub const HISTORY: &[Release] = &[
             new(
                 IconName::Eye,
                 1,
-                t("Filtri colore di Windows", "Windows color filters"),
+                t("Modalità daltonico", "Color blind mode"),
                 t(
-                    "In Schermo vedi se è acceso un filtro di Windows per chi confonde alcuni colori, e apri la pagina di Windows dove si sceglie.",
-                    "In Display you see whether a Windows filter for people who confuse some colors is on, and open the Windows page where you pick it.",
+                    "In Schermo accendi il filtro per chi confonde alcuni colori, scegli il tipo e regoli intensità e rinforzo. Vale per tutti gli schermi e resta anche dopo il riavvio.",
+                    "In Display you turn on the filter for people who confuse some colors, pick its kind and set intensity and boost. It is for all the screens and stays after a restart.",
                 ),
             ),
             new(

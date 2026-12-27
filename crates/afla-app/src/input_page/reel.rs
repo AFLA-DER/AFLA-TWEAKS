@@ -13,6 +13,7 @@ use afla_core::mouse_profiles::Profiles;
 use gpui_kit::component::input::{InputEvent, InputState as Field};
 
 use super::*;
+use crate::hardware_page::colors::{self, Knob};
 use crate::motion::{Motion, REEL_MS, REEL_SHIFT, ease_out_strong};
 
 /// How long the wheel rests before the value is told.
@@ -44,6 +45,8 @@ pub enum Target {
     Profile(usize, Option<Dial>),
     /// A number of the macro being made.
     Macro(Part),
+    /// A number of Windows' color filter.
+    Filter(Knob),
 }
 
 /// A number of a macro; the ones of a step, by its place.
@@ -80,6 +83,10 @@ fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp
         }
         Target::Macro(part) => {
             macros::set(app, *part, value, cx);
+            Told::Done
+        }
+        Target::Filter(knob) => {
+            colors::set_knob(app, *knob, value, cx);
             Told::Done
         }
     }
@@ -138,6 +145,7 @@ pub enum Back {
     /// The macro being made, as it was.
     Draft(Macro),
     Macros(Macros),
+    Filter(Knob, u32),
 }
 
 struct Step {
@@ -249,6 +257,10 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         }
         Back::Macros(all) => {
             macros::put(app, all, cx);
+            Told::Done
+        }
+        Back::Filter(knob, value) => {
+            colors::set_knob(app, knob, value, cx);
             Told::Done
         }
     };

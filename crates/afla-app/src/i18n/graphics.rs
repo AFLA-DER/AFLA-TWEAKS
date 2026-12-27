@@ -90,34 +90,56 @@ pub const HDR_VIDEO_NOTE: Both = [
 ];
 pub const HDR_WINDOWS: Both = ["Calibra in Windows", "Calibrate in Windows"];
 
-pub const FILTERS: Both = ["Filtri per daltonici", "Color blindness filters"];
+pub const FILTERS: Both = ["Modalità daltonico", "Color blind mode"];
 pub const FILTERS_TEXT: Both = [
-    "Windows può cambiare i colori di tutti gli schermi per chi ne confonde alcuni. Il filtro si sceglie nelle impostazioni di Windows.",
-    "Windows can change the colors of all the screens for people who confuse some of them. The filter is chosen in Windows' settings.",
+    "Cambia i colori di tutti gli schermi per chi ne confonde alcuni. Scegli quello con cui distingui meglio l'immagine di prova.",
+    "Changes the colors of all the screens for people who confuse some of them. Pick the one that makes the test picture easiest to tell apart.",
 ];
-pub const FILTERS_OPEN: Both = ["Scegli in Windows", "Choose in Windows"];
-pub const FILTERS_OFF: Both = ["Nessun filtro acceso.", "No filter is on."];
-/// "{name}": the filter.
-pub const FILTERS_ON: Both = ["Acceso: {name}.", "On: {name}."];
 pub const FILTERS_UNREADABLE: Both = [
-    "Non riesco a leggere se un filtro è acceso.",
-    "Can't read whether a filter is on.",
+    "Non riesco a leggere il filtro di Windows",
+    "Can't read Windows' filter",
+];
+pub const INTENSITY: Both = ["Intensità", "Intensity"];
+pub const INTENSITY_NOTE: Both = [
+    "Quanto il filtro sposta i colori.",
+    "How far the filter moves the colors.",
+];
+pub const BOOST: Both = ["Rinforzo", "Boost"];
+pub const BOOST_NOTE: Both = [
+    "Quanto risaltano i colori che confondi.",
+    "How much the colors you confuse stand out.",
 ];
 
-pub fn filter(filter: Filter) -> Both {
+/// Its name, and who it is for.
+pub fn filter(filter: Filter) -> [Both; 2] {
     match filter {
-        Filter::Gray => ["scala di grigi", "grayscale"],
-        Filter::Inverted => ["colori invertiti", "inverted colors"],
-        Filter::GrayInverted => ["scala di grigi invertita", "inverted grayscale"],
         Filter::GreenWeak => [
-            "rosso-verde, verde debole (deuteranopia)",
-            "red-green, green weak (deuteranopia)",
+            ["Verde debole", "Green weak"],
+            ["Rosso e verde, deuteranopia", "Red and green, deuteranopia"],
         ],
         Filter::RedWeak => [
-            "rosso-verde, rosso debole (protanopia)",
-            "red-green, red weak (protanopia)",
+            ["Rosso debole", "Red weak"],
+            ["Rosso e verde, protanopia", "Red and green, protanopia"],
         ],
-        Filter::BlueYellow => ["blu-giallo (tritanopia)", "blue-yellow (tritanopia)"],
+        Filter::BlueYellow => [
+            ["Blu debole", "Blue weak"],
+            ["Blu e giallo, tritanopia", "Blue and yellow, tritanopia"],
+        ],
+        Filter::Gray => [
+            ["Scala di grigi", "Grayscale"],
+            ["Senza colori", "Without colors"],
+        ],
+        Filter::Inverted => [
+            ["Colori invertiti", "Inverted colors"],
+            ["Il chiaro diventa scuro", "Light turns dark"],
+        ],
+        Filter::GrayInverted => [
+            ["Grigi invertiti", "Inverted grays"],
+            [
+                "Senza colori, il chiaro diventa scuro",
+                "Without colors, light turns dark",
+            ],
+        ],
     }
 }
 
