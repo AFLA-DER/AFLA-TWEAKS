@@ -233,6 +233,8 @@ pub struct AflaApp {
     pub highlight: Option<String>,
     /// Current state of each optimization, read from Windows.
     pub(crate) tweaks: Vec<(TweakId, Result<bool, String>)>,
+    /// How many times they were read: only the newest counts.
+    tweak_reads: u64,
     search_open: bool,
     /// Opened from the keyboard (Ctrl + K): it then appears at once, with no
     /// motion (the design skills, 1/12/2026: keyboard actions never animate).
@@ -795,7 +797,7 @@ impl AflaApp {
             }
             // Pages that show the optimizations follow changes made outside the app too.
             if matches!(this.page, Page::Dashboard | Page::Optimize) {
-                this.refresh_tweaks();
+                this.read_again(false, cx);
             }
             cx.notify();
         });
@@ -1068,6 +1070,7 @@ impl AflaApp {
             autoscroll: None,
             highlight: None,
             tweaks: read_tweaks(),
+            tweak_reads: 0,
             search_open: false,
             search_by_keyboard: false,
             search_input,
@@ -1228,6 +1231,7 @@ impl AflaApp {
             .chain(catalog_subscriptions)
             .collect(),
         };
+        crate::ahead::start(cx);
         // Development builds only: AFLA_DEV_COLUMNS_MENU=1 opens the Processes
         // columns menu, AFLA_DEV_ADMIN_HINT=1 shows the administrator callout.
         if dev_env("AFLA_DEV_COLUMNS_MENU").is_some() {
@@ -1708,39 +1712,35 @@ impl AflaApp {
         }
         match page {
             Page::Backup => {
-                self.backups = list_backups();
+                self.read_again(true, cx);
                 self.system_backup.opened();
             }
             Page::Hardware => {
-                self.hardware.refresh();
+                crate::hardware_page::refresh_later(self, cx);
                 self.hardware.colors.asked = false;
             }
             Page::Drivers => self.drivers.asked = false,
-            Page::Optimize => {
-                self.refresh_tweaks();
-                self.optimize.opened();
-            }
+            Page::Optimize => self.read_again(false, cx),
             Page::Services => self.services.asked = false,
             Page::Tasks => self.tasks.asked = false,
             Page::Power => self.power.asked = false,
             Page::Diagnostics => self.diagnostics.opened(),
             Page::Personalize => {
                 self.look.asked = false;
-                self.refresh_tweaks();
+                self.read_again(false, cx);
             }
             Page::Repairs => self.repairs.asked = false,
             Page::Storage => self.storage.asked = false,
             Page::DiskTest => self.disk_test.asked = false,
             Page::Input => {
                 self.input.asked = false;
-                self.refresh_tweaks();
+                self.read_again(false, cx);
             }
             Page::Network => self.network.asked = false,
-            Page::Linux => self.linux.asked = false,
+            Page::Linux => self.linux.opened(),
             Page::Downloads | Page::Settings => self.speed_draft = crate::schedule::file(cx).speed,
             Page::Dashboard => {
-                self.refresh_tweaks();
-                self.backups = list_backups();
+                self.read_again(true, cx);
                 crate::advice::read(self, cx);
                 self.start_help_timer(cx);
             }
@@ -1779,8 +1779,38 @@ impl AflaApp {
     }
 
     pub fn refresh_tweaks(&mut self) {
+        self.tweak_reads += 1;
         self.tweaks = read_tweaks();
         self.optimize.admin_applied = settings_store::admin_applied_times();
+    }
+
+    /// Reads the optimizations, and the `backups` if asked, off the window's
+    /// thread: a page opens at once, with what was there.
+    fn read_again(&mut self, backups: bool, cx: &mut Context<Self>) {
+        self.tweak_reads += 1;
+        let read = self.tweak_reads;
+        let task = cx.background_executor().spawn(async move {
+            (
+                read_tweaks(),
+                settings_store::admin_applied_times(),
+                backups.then(list_backups),
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let (tweaks, admin_applied, backups) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(backups) = backups {
+                    this.backups = backups;
+                }
+                // Read again since, maybe after a change: this one is old.
+                if this.tweak_reads == read {
+                    this.tweaks = tweaks;
+                    this.optimize.admin_applied = admin_applied;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The window moved or changed size: save it half a second after the last change.

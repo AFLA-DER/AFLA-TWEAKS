@@ -242,7 +242,7 @@ fn preview(path: &str) -> Option<Arc<Image>> {
 }
 
 /// Reads it all again, off the window's thread.
-fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
     let known = app
         .look
         .read

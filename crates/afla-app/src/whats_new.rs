@@ -139,8 +139,8 @@ pub const HISTORY: &[Release] = &[
                 3,
                 t("Linux dentro Windows", "Linux inside Windows"),
                 t(
-                    "In Pro, la pagina Linux dice se Windows è pronto, mostra le distribuzioni disponibili e le installa con i comandi di Microsoft. Apri quelle che hai con un clic e le togli solo dopo aver scritto il loro nome.",
-                    "In Pro, the Linux page says whether Windows is ready, shows the distributions available and installs them with Microsoft's commands. You open the ones you have with a click and remove them only after typing their name.",
+                    "In Pro, la pagina Linux dice se Windows è pronto, riattiva i servizi che mancano e installa le distribuzioni con i comandi di Microsoft. Ogni distribuzione ha la sua scheda, con anteprima, peso, RAM e sito. Apri quelle che hai con un clic e le togli solo dopo aver scritto il loro nome.",
+                    "In Pro, the Linux page says whether Windows is ready, turns on the services that are missing and installs the distributions with Microsoft's commands. Each distribution has its own sheet, with preview, size, RAM and site. You open the ones you have with a click and remove them only after typing their name.",
                 ),
             ),
             new(

@@ -1,5 +1,6 @@
 //! Icons the app draws: the full Lucide set from gpui-kit, plus the brand marks
-//! of the community links (Discord), which Lucide doesn't have.
+//! of the community links (Discord) and of the Linux distributions, which
+//! Lucide doesn't have.
 //! See assets/icons/README.md for where they come from.
 //!
 //! It also makes, on request, the drawings in the corner of a tweak's card (the
@@ -8,16 +9,49 @@
 
 use std::borrow::Cow;
 
+use afla_core::distributions::Family;
 use afla_core::settings::Language;
 use gpui_kit::assets::AllAssets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
 pub const DISCORD_ICON: &str = "brand/discord.svg";
 
-const BRAND_ICONS: [(&str, &[u8]); 1] = [(
-    DISCORD_ICON,
-    include_bytes!("../../../assets/icons/discord.svg"),
-)];
+/// One of the marks in `assets/icons`, under the name the app draws it by.
+macro_rules! brand {
+    ($name:literal) => {
+        (
+            concat!("brand/", $name, ".svg"),
+            include_bytes!(concat!("../../../assets/icons/", $name, ".svg")),
+        )
+    };
+}
+
+const BRAND_ICONS: [(&str, &[u8]); 9] = [
+    brand!("discord"),
+    brand!("ubuntu"),
+    brand!("debian"),
+    brand!("kalilinux"),
+    brand!("fedora"),
+    brand!("almalinux"),
+    brand!("opensuse"),
+    brand!("suse"),
+    brand!("archlinux"),
+];
+
+/// The mark of a distribution; only those with a `Family::color` have one.
+pub fn distribution_icon(family: Family) -> &'static str {
+    match family {
+        Family::Ubuntu => "brand/ubuntu.svg",
+        Family::Debian => "brand/debian.svg",
+        Family::Kali => "brand/kalilinux.svg",
+        Family::Fedora => "brand/fedora.svg",
+        Family::Alma => "brand/almalinux.svg",
+        Family::OpenSuse => "brand/opensuse.svg",
+        Family::Suse => "brand/suse.svg",
+        Family::Arch => "brand/archlinux.svg",
+        Family::Rocky | Family::Elxr | Family::Azure => "",
+    }
+}
 
 /// Size of the corner drawings (px), anchored at the card's bottom-left corner.
 pub const CORNER_SIZE: u32 = 220;
@@ -154,6 +188,17 @@ mod tests {
     use super::{AppAssets, DISCORD_ICON, crop_mask_path, flag_path, halo_path};
     use afla_core::settings::Language;
     use gpui_kit::AssetSource as _;
+
+    #[test]
+    fn every_distribution_with_a_color_has_its_mark() {
+        for family in super::Family::ALL {
+            let path = super::distribution_icon(family);
+            assert_eq!(family.color().is_some(), !path.is_empty(), "{family:?}");
+            if !path.is_empty() {
+                assert!(AppAssets.load(path).unwrap().is_some(), "{path}");
+            }
+        }
+    }
 
     #[test]
     fn brand_icons_lucide_icons_and_corner_shapes_load() {

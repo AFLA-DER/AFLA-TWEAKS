@@ -163,6 +163,21 @@ pub fn save_last_page(id: &str) {
     }
 }
 
+fn linux_list_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("linux-list.json"))
+}
+
+/// Microsoft's list of Linux distributions as it arrived the last time.
+pub fn linux_list() -> Option<Vec<afla_core::linux::Online>> {
+    serde_json::from_str(&read(linux_list_path())?).ok()
+}
+
+pub fn save_linux_list(list: &[afla_core::linux::Online]) {
+    if let (Some(path), Ok(json)) = (linux_list_path(), serde_json::to_string(list)) {
+        let _ = write(&path, &json);
+    }
+}
+
 /// Settings › Data › "Delete the app's data": what the app keeps about the
 /// user and itself. Never here: the backups, the original values of Windows
 /// (`originali.json`, `tweaks.json`, `first-change.json`, `attivita.json`,
@@ -173,7 +188,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 27] = [
+    const FILES: [&str; 28] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -199,6 +214,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "cleanup-report.json",
         "update-check.json",
         "program-sizes.txt",
+        "linux-list.json",
         "missing.json",
         "notification-icon.png",
     ];

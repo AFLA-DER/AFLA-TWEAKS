@@ -10,16 +10,61 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use afla_core::install_progress::{ConsoleReader, InstallEvent};
-use afla_core::linux::{Facts, Online, online as read_list, valid_name};
+use afla_core::linux::{Facts, Online, WEIGHT_LINE, online as read_list, valid_name, weights};
 
 /// The list `wsl --list --online` reads.
 const LIST: &str =
     "https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json";
 
-/// Microsoft's list of distributions.
-pub fn online() -> Result<Vec<Online>, String> {
+/// Microsoft's list of distributions. What each one weighs is known, was in
+/// the list `kept` from the last time, or is asked to its own server.
+pub fn online(kept: &[Online]) -> Result<Vec<Online>, String> {
     let json = crate::drivers::read(LIST, &[])?;
-    read_list(&json).ok_or_else(|| "DistributionInfo.json".to_string())
+    let list = read_list(&json).ok_or_else(|| "DistributionInfo.json".to_string())?;
+    Ok(weigh(list, kept))
+}
+
+fn weigh(mut list: Vec<Online>, kept: &[Online]) -> Vec<Online> {
+    for one in list.iter_mut().filter(|one| one.bytes.is_none()) {
+        one.bytes = (kept.iter())
+            .find(|before| before.sha == one.sha && !one.sha.is_empty())
+            .and_then(|before| before.bytes);
+    }
+    let unknown: Vec<usize> = (0..list.len())
+        .filter(|at| list[*at].bytes.is_none() && list[*at].url.starts_with("https://"))
+        .collect();
+    if !unknown.is_empty() {
+        let mut args = vec!["--silent", "--location", "--head", "--parallel"];
+        args.extend(["--max-time", "15", "--write-out", WEIGHT_LINE]);
+        args.extend(unknown.iter().map(|at| list[*at].url.as_str()));
+        let curl = crate::drivers::system32("curl.exe");
+        let within = std::time::Duration::from_secs(20);
+        // Without an answer the page only says nothing of the weight.
+        let said = crate::cleanup::run_quietly(&curl, None, &args, within);
+        let said = said.map(|(_, said, _)| said).unwrap_or_default();
+        for (at, bytes) in weights(&said) {
+            if let Some(at) = unknown.get(at) {
+                list[*at].bytes = Some(bytes);
+            }
+        }
+    }
+    list
+}
+
+/// Whether the processor has what x86-64-v3 asks for.
+pub fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::is_x86_feature_detected as has;
+        has!("avx2")
+            && has!("bmi1")
+            && has!("bmi2")
+            && has!("fma")
+            && has!("lzcnt")
+            && has!("movbe")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
 }
 
 #[cfg(windows)]
@@ -72,6 +117,10 @@ pub fn facts() -> Facts {
             .filter(|name| start(name) == Some(4))
             .map(String::from)
             .collect(),
+        memory: sysinfo::System::new().map_or(0, |mut system| {
+            system.refresh_memory();
+            system.total_memory()
+        }),
         distributions,
     }
 }
@@ -231,9 +280,25 @@ mod tests {
 
     #[test]
     #[ignore = "asks GitHub"]
+    fn weights_come_from_the_servers() {
+        let json = crate::drivers::read(LIST, &[]).unwrap();
+        let known = read_list(&json).unwrap();
+        // As if the app knew none.
+        let mut list = known.clone();
+        list.iter_mut().for_each(|one| one.bytes = None);
+        let list = weigh(list, &[]);
+        for (one, known) in list.iter().zip(&known) {
+            println!("{} {:?} {:?}", one.name, one.bytes, known.bytes);
+        }
+        assert!(list.iter().filter(|one| one.bytes.is_some()).count() > 15);
+    }
+
+    #[test]
+    #[ignore = "asks GitHub"]
     fn the_list_is_there() {
-        let list = online().unwrap();
+        let list = online(&[]).unwrap();
         println!("{list:#?}");
         assert!(list.iter().any(|one| one.name == "Ubuntu"));
+        assert!(list.iter().all(|one| one.bytes.is_some()));
     }
 }

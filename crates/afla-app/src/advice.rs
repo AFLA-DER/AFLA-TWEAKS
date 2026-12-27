@@ -135,10 +135,11 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     cx.spawn(async move |this, cx| {
         let found = failures.await;
         let _ = this.update(cx, |this, cx| {
-            let found = found
-                .ok()
+            let failures = (found.as_ref().ok())
                 .map(|found| advice::failures(&found.records, now_unix() as i64));
-            this.advice.facts.failures = Seen::read(found);
+            this.advice.facts.failures = Seen::read(failures);
+            // Diagnostics shows the same history: it opens with it there.
+            this.diagnostics.history.get_or_insert(found);
             cx.notify();
         });
     })

@@ -28,7 +28,7 @@ const SWITCH_COLUMN: f32 = 68.;
 /// Reads the entries again (after a change or the first showing), off the
 /// window's thread: checking who signed each program takes a moment. Their
 /// icons come from the PC too.
-fn reload(cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(cx: &mut Context<AflaApp>) {
     let task = cx.background_executor().spawn(async move {
         let list = afla_system::startup::list();
         let icons: Vec<(String, Vec<u8>)> = list

@@ -155,7 +155,7 @@ pub fn follow(app: &mut AflaApp, mode: UiMode) {
 }
 
 /// Reads settings and devices again, off the window's thread.
-fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.input.asked = true;
     let task = cx.background_executor().spawn(async {
         let now = Setting::ALL.map(|setting| (setting, input::read(setting)));

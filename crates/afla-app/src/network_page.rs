@@ -70,7 +70,7 @@ impl Drop for NetworkState {
     }
 }
 
-fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.network.asked = true;
     let task = cx.background_executor().spawn(async {
         let kit = afla_system::admin_tweaks::read_kit(&afla_system::recovery::kit_dir());

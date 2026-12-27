@@ -53,7 +53,7 @@ struct Asked {
 /// The page's state while the app runs.
 #[derive(Default)]
 pub struct DiagnosticsState {
-    history: Option<Result<Reliability, String>>,
+    pub history: Option<Result<Reliability, String>>,
     /// Asked to read the history since the page opened.
     pub asked_history: bool,
     /// The day clicked on the chart.
@@ -168,7 +168,7 @@ impl DiagnosticsFields {
 
 // ---------------------------------------------------------------- Reading
 
-fn read_history(cx: &mut Context<AflaApp>) {
+pub(crate) fn read_history(cx: &mut Context<AflaApp>) {
     let task = cx
         .background_executor()
         .spawn(async { afla_system::events::reliability() });
@@ -189,7 +189,7 @@ async fn from_resident(job: crate::resident_link::Long) -> Result<serde_json::Va
 }
 
 /// Reads the events again when what is asked changed.
-fn read_events(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
+pub(crate) fn read_events(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     let state = &mut app.diagnostics;
     let asked = Asked {
         source: (state.other.clone()).unwrap_or_else(|| s.diagnostics.log.source()),

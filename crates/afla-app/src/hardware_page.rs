@@ -56,6 +56,8 @@ pub struct HardwareState {
     pending: Option<PendingChange>,
     /// Tells a pending change from the ones before it.
     seq: u64,
+    /// How many times the monitors were read: only the newest counts.
+    reads: u64,
 }
 
 /// A monitor's resolution and rate together: what Windows sets at once.
@@ -129,6 +131,44 @@ enum Target {
     Back { mode: Mode, timeout: bool },
 }
 
+/// What Windows says of the screens, and the diagonals corrected by hand.
+struct Screens {
+    monitors: Vec<Monitor>,
+    adapters: Vec<String>,
+    spots: Vec<Spot>,
+    sizes: std::collections::BTreeMap<String, u16>,
+}
+
+impl Screens {
+    fn read() -> Self {
+        Self {
+            monitors: display::monitors(),
+            adapters: display::adapters(),
+            spots: layout::spots().unwrap_or_default(),
+            sizes: settings_store::screen_sizes(),
+        }
+    }
+}
+
+/// Reads the monitors again off the window's thread: the page opens at once,
+/// with what was there.
+pub fn refresh_later(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    app.hardware.reads += 1;
+    let read = app.hardware.reads;
+    let task = cx.background_executor().spawn(async { Screens::read() });
+    cx.spawn(async move |this, cx| {
+        let screens = task.await;
+        let _ = this.update(cx, |this, cx| {
+            // Read again since: this one is old.
+            if this.hardware.reads == read {
+                this.hardware.show(screens);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
 impl HardwareState {
     /// A change waits for "Keep", or is being made.
     pub fn on_trial(&self) -> bool {
@@ -137,10 +177,15 @@ impl HardwareState {
 
     /// Reads the monitors again; keeps the chosen one if it is still there.
     pub fn refresh(&mut self) {
-        self.monitors = display::monitors();
-        self.adapters = display::adapters();
-        self.spots = layout::spots().unwrap_or_default();
-        self.sizes = settings_store::screen_sizes();
+        self.reads += 1;
+        self.show(Screens::read());
+    }
+
+    fn show(&mut self, screens: Screens) {
+        self.monitors = screens.monitors;
+        self.adapters = screens.adapters;
+        self.spots = screens.spots;
+        self.sizes = screens.sizes;
         if !self
             .monitors
             .iter()

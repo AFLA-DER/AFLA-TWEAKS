@@ -128,7 +128,7 @@ pub struct Programs {
     finished: Vec<(InstallKind, String, bool)>,
     /// Development builds only: AFLA_DEV_SCROLL=<px> was applied.
     dev_scrolled: bool,
-    installed_asked: bool,
+    pub(crate) installed_asked: bool,
     /// WinGet is missing or failed when asked what is installed.
     installed_error: Option<WingetError>,
     /// The last search's answer (None: nothing searched yet).
@@ -282,7 +282,7 @@ fn drop_old_chrome_icon() {
 
 /// Asks WinGet which programs are installed (at the page's first showing, and
 /// again after installs and updates), off the window's thread.
-fn ask_installed(cx: &mut Context<AflaApp>) {
+pub(crate) fn ask_installed(cx: &mut Context<AflaApp>) {
     let task = cx
         .background_executor()
         .spawn(async { (afla_system::winget::installed(), advice::g_helper()) });
@@ -2364,7 +2364,7 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
         // where nothing was measured.
         let cache = sizes::load();
         let mut folders: Vec<(String, PathBuf)> = Vec::new();
-        let _ = this.update(cx, |this, cx| {
+        let opened = this.update(cx, |this, cx| {
             for (id, png, size, folder) in found {
                 let measured = folder
                     .as_ref()
@@ -2381,7 +2381,12 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
                 }
             }
             cx.notify();
+            this.programs.installed_asked
         });
+        // Reading ahead stops here: the folders are many and big.
+        if !opened.unwrap_or(false) {
+            return;
+        }
         // Then the real size of each program's folder, measured anew.
         let paths: Vec<PathBuf> = folders.iter().map(|(_, folder)| folder.clone()).collect();
         let measured = cx

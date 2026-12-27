@@ -572,13 +572,6 @@ fn in_place(
         .into_any_element()
 }
 
-impl OptimizeState {
-    /// The page opens: its optimizations rise into place again.
-    pub fn opened(&self) {
-        self.near.borrow_mut().risen = None;
-    }
-}
-
 impl Default for OptimizeState {
     fn default() -> Self {
         // Development builds only, for screenshots: AFLA_DEV_OPT_DIALOG=reboot|restore|bulk|<key>

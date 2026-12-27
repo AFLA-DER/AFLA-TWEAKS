@@ -162,7 +162,7 @@ fn save_own_plans(own: &OwnPlans) -> Result<(), String> {
 }
 
 /// Reads plans and settings again, off the window's thread.
-fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
     let picked = app.power.picked.clone();
     let task = cx.background_executor().spawn(async move {
         let plans = afla_system::power::plans()?;

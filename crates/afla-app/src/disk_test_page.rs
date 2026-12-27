@@ -71,7 +71,7 @@ fn drives() -> Vec<DiskReading> {
     drives
 }
 
-fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.disk_test.asked = true;
     if app.disk_test.running.is_none() {
         app.disk_test.saved = settings_store::disk_tests();

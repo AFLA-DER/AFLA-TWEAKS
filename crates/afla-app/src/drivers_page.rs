@@ -223,7 +223,7 @@ fn kept() -> Vec<(Vendor, Kept, u64)> {
 }
 
 /// Reads the devices again: no Internet.
-fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub(crate) fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.drivers.asked = true;
     find_programs(cx);
     let task = cx.background_executor().spawn(async {

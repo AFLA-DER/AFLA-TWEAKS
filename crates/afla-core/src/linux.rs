@@ -1,7 +1,7 @@
 //! Windows Subsystem for Linux: what is missing to use it, Microsoft's list
 //! of distributions and the rules on their names.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A Linux on this PC.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,6 +41,8 @@ pub struct Facts {
     /// Services it needs that are disabled.
     pub disabled: Vec<String>,
     pub distributions: Vec<Distribution>,
+    /// The PC's memory, in bytes: Linux takes up to half of it.
+    pub memory: u64,
 }
 
 /// The one thing to do next.
@@ -77,11 +79,16 @@ impl Facts {
 }
 
 /// One of Microsoft's list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Online {
     /// For `wsl --install`.
     pub name: String,
     pub title: String,
+    /// Its package, and the SHA-256 that tells it from the next one.
+    pub url: String,
+    pub sha: String,
+    /// What there is to download.
+    pub bytes: Option<u64>,
 }
 
 /// The names `wsl` accepts; anything else never reaches its command line.
@@ -93,17 +100,38 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// How curl writes the weight of each address it asked: see `weights`.
+pub const WEIGHT_LINE: &str = r"\nafla-size %{urlnum} %{http_code} %header{content-length}\n";
+
+/// Reads those lines among curl's: the place of the address and its bytes.
+pub fn weights(said: &str) -> Vec<(usize, u64)> {
+    said.lines()
+        .filter_map(|line| {
+            let mut words = line.trim().strip_prefix("afla-size ")?.split(' ');
+            let (at, code) = (words.next()?.parse().ok()?, words.next()?);
+            let bytes = words.next()?.parse().ok().filter(|bytes| *bytes > 0)?;
+            (code == "200").then_some((at, bytes))
+        })
+        .collect()
+}
+
 /// Microsoft's list, the one `wsl --list --online` reads. Only those WSL
 /// installs by itself: the older ones are Store apps, and are there only
 /// after their first start.
 pub fn online(json: &str) -> Option<Vec<Online>> {
+    #[derive(Default, Deserialize)]
+    #[serde(rename_all = "PascalCase", default)]
+    struct Package {
+        url: String,
+        sha256: String,
+    }
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Version {
         name: String,
         friendly_name: String,
         /// Those without it are for ARM only.
-        amd64_url: Option<serde_json::Value>,
+        amd64_url: Option<Package>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -117,10 +145,16 @@ pub fn online(json: &str) -> Option<Vec<Online>> {
         .modern_distributions
         .into_values()
         .flatten()
-        .filter(|one| one.amd64_url.is_some() && valid_name(&one.name))
-        .map(|one| Online {
-            name: one.name,
-            title: one.friendly_name,
+        .filter(|one| valid_name(&one.name))
+        .filter_map(|one| {
+            let package = one.amd64_url?;
+            Some(Online {
+                name: one.name,
+                title: one.friendly_name,
+                bytes: crate::distributions::weight(&package.sha256),
+                url: package.url,
+                sha: package.sha256,
+            })
         })
         .collect();
     // Microsoft's own choice first.
@@ -176,6 +210,13 @@ mod tests {
     }
 
     #[test]
+    fn a_weight_is_read_only_from_a_good_answer() {
+        let said = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nafla-size 1 200 89228801\r\n\
+            \nafla-size 0 404 162\n\nafla-size 2 200 \n\nafla-size 3 200 0\n";
+        assert_eq!(weights(said), [(1, 89_228_801)]);
+    }
+
+    #[test]
     fn docker_keeps_its_own() {
         let named = |name: &str| Distribution {
             name: name.into(),
@@ -191,7 +232,7 @@ mod tests {
         let json = r#"{
             "ModernDistributions": {
                 "Debian": [{"Name": "Debian", "FriendlyName": "Debian GNU/Linux", "Default": true,
-                    "Amd64Url": {"Url": "https://a", "Sha256": "00"}}],
+                    "Amd64Url": {"Url": "https://a", "Sha256": "0x5EC7DC68216E75D1D4"}}],
                 "Only arm": [{"Name": "Arm", "FriendlyName": "Arm", "Default": true,
                     "Arm64Url": {"Url": "https://a", "Sha256": "00"}}],
                 "Ubuntu": [
@@ -201,7 +242,11 @@ mod tests {
             "Default": "Ubuntu",
             "Distributions": [{"Name": "OracleLinux_9_5", "FriendlyName": "Oracle Linux 9.5"}]
         }"#;
-        let names: Vec<String> = online(json).unwrap().into_iter().map(|o| o.name).collect();
+        let list = online(json).unwrap();
+        // The app knows what this very package weighs, and not the other.
+        assert_eq!((list[1].bytes, list[0].bytes), (Some(89_228_801), None));
+        assert_eq!(list[1].url, "https://a");
+        let names: Vec<String> = list.into_iter().map(|one| one.name).collect();
         assert_eq!(names, ["Ubuntu", "Debian"]);
         assert_eq!(online("<html>"), None);
         assert_eq!(online(r#"{"ModernDistributions": {}}"#), None);

@@ -29,7 +29,7 @@ const FIRST_SHOWN: usize = 6;
 
 /// How a change goes back.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum What {
+pub(crate) enum What {
     Tweak(TweakId),
     /// A value of `originali.json`, by its key.
     Original(String),
@@ -40,7 +40,7 @@ enum What {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Change {
+pub(crate) struct Change {
     what: What,
     title: String,
     /// The page it was made on: its icon, and its name.
@@ -236,7 +236,7 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
 
 /// Reads the changes and the drivers' copy again, off the window's thread.
 /// `undone`: the change just undone, for the guide.
-fn reload(app: &mut AflaApp, undone: Option<Change>, cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(app: &mut AflaApp, undone: Option<Change>, cx: &mut Context<AflaApp>) {
     let s = settings_store::settings(cx);
     let at = s.language as usize;
     app.system_backup.asked = Some(at);

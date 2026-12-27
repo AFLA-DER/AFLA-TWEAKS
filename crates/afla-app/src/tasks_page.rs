@@ -55,7 +55,7 @@ impl TasksState {
 }
 
 /// Reads the tasks again, off the window's thread.
-fn reload(cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(cx: &mut Context<AflaApp>) {
     let task = cx.background_executor().spawn(async {
         (
             afla_system::tasks::list(),
