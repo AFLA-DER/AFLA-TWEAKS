@@ -12,7 +12,7 @@ use afla_core::driver_choices::{Picked, Wish};
 use afla_core::drivers::{
     AMD_PAGE, Device, Entry, InstallReport, Latest, Update, UpdateRef, Vendor, amd_card,
     amd_drivers, amd_earlier, amd_processor, amd_products, entries, nvidia_address, nvidia_version,
-    product,
+    product, release_day,
 };
 
 use crate::cleanup::run_quietly;
@@ -120,8 +120,8 @@ fn with_the_one_in_use(
 
 /// NVIDIA's drivers for a card, the latest first, then those for creative
 /// programs. None: its name is not in NVIDIA's lists, or is there more than
-/// once.
-fn nvidia_drivers(card: &Device) -> Result<Vec<Latest>, String> {
+/// once. `all`: with the earlier ones too.
+fn nvidia_drivers(card: &Device, all: bool) -> Result<Vec<Latest>, String> {
     let list = |kind: u32| read(&format!("{LISTS}{kind}"), &[]).map(|xml| entries(&xml));
     let (products, series) = (list(3)?, list(2)?);
     let Some(Entry { parent, value, .. }) = product(&products, &series, &card.name, laptop())
@@ -143,9 +143,10 @@ fn nvidia_drivers(card: &Device) -> Result<Vec<Latest>, String> {
         )
         .map(|answer| drivers_in(&answer, studio))
     };
-    let mut found = ask(false, VERSIONS)?;
+    let many = if all { EARLIER } else { VERSIONS };
+    let mut found = ask(false, many)?;
     // Only more choice: without an answer the others are enough.
-    found.extend(ask(true, VERSIONS).unwrap_or_default());
+    found.extend(ask(true, many).unwrap_or_default());
     with_the_one_in_use(&mut found, nvidia_version(&card.version), || {
         let mut earlier = ask(false, EARLIER).unwrap_or_default();
         earlier.extend(ask(true, EARLIER).unwrap_or_default());
@@ -155,8 +156,9 @@ fn nvidia_drivers(card: &Device) -> Result<Vec<Latest>, String> {
 }
 
 /// AMD's drivers for a card, the suggested one first, from the card's own
-/// page. A graphics card inside the processor goes by the processor.
-fn amd_versions(card: &Device) -> Result<Vec<Latest>, String> {
+/// page. A graphics card inside the processor goes by the processor. `all`:
+/// with the earlier ones too.
+fn amd_versions(card: &Device, all: bool) -> Result<Vec<Latest>, String> {
     let products = amd_products(&read(AMD_PAGE, &AMD_ASKS)?);
     let page = if card.integrated || card.basic() {
         amd_processor(&products, &processor()).filter(|_| card.integrated)
@@ -166,12 +168,21 @@ fn amd_versions(card: &Device) -> Result<Vec<Latest>, String> {
     match page {
         Some(page) => {
             let mut found = amd_drivers(&read(&page.page, &AMD_ASKS)?, &page.page);
-            with_the_one_in_use(&mut found, adrenalin_version(), || {
-                let earlier = amd_earlier(&page.page);
-                read(&earlier, &AMD_ASKS)
-                    .map(|text| amd_drivers(&text, &earlier))
-                    .unwrap_or_default()
-            });
+            let earlier = || {
+                let address = amd_earlier(&page.page);
+                read(&address, &AMD_ASKS).map(|text| amd_drivers(&text, &address))
+            };
+            if all {
+                for one in earlier()? {
+                    if found.iter().all(|known| known.version != one.version) {
+                        found.push(one);
+                    }
+                }
+            } else {
+                with_the_one_in_use(&mut found, adrenalin_version(), || {
+                    earlier().unwrap_or_default()
+                });
+            }
             Ok(found)
         }
         None => Ok(Vec::new()),
@@ -187,9 +198,18 @@ fn processor() -> String {
 /// The maker's drivers for this very card, the latest first; none: the maker
 /// doesn't list it for Windows 11.
 pub fn latest(card: &Device) -> Result<Vec<Latest>, String> {
+    drivers_for(card, false)
+}
+
+/// The same, with the earlier ones too: it takes longer.
+pub fn with_earlier(card: &Device) -> Result<Vec<Latest>, String> {
+    drivers_for(card, true)
+}
+
+fn drivers_for(card: &Device, all: bool) -> Result<Vec<Latest>, String> {
     match card.vendor() {
-        Some(Vendor::Nvidia) => nvidia_drivers(card),
-        Some(Vendor::Amd) => amd_versions(card),
+        Some(Vendor::Nvidia) => nvidia_drivers(card, all),
+        Some(Vendor::Amd) => amd_versions(card, all),
         _ => Ok(Vec::new()),
     }
 }
@@ -217,6 +237,7 @@ fn drivers_in(answer: &str, studio: bool) -> Vec<Latest> {
                 page: text("DetailsURL").filter(|url| nvidia_address(url))?,
                 download: text("DownloadURL").filter(|url| nvidia_address(url))?,
                 size: text("DownloadURLFileSize").unwrap_or_default(),
+                date: text("ReleaseDateTime").and_then(|date| release_day(&date)),
                 studio,
             })
         })
@@ -365,10 +386,14 @@ pub(crate) fn get_package(wish: &Wish) -> Result<(), String> {
     if kept(vendor).is_some_and(|kept| kept.wish == *wish) && check_package(vendor).is_ok() {
         return Ok(());
     }
-    let latest = latest(&card)?
-        .into_iter()
-        .find(|one| one.version == wish.version && one.studio == wish.studio)
-        .ok_or_else(|| format!("not in {}'s list", vendor.name()))?;
+    let wished = |found: Vec<Latest>| {
+        (found.into_iter()).find(|one| one.version == wish.version && one.studio == wish.studio)
+    };
+    let latest = match wished(latest(&card)?) {
+        None => wished(with_earlier(&card)?),
+        found => found,
+    };
+    let latest = latest.ok_or_else(|| format!("not in {}'s list", vendor.name()))?;
     let file = package(vendor);
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(note(vendor));
@@ -706,6 +731,7 @@ mod tests {
             page: String::new(),
             download: String::new(),
             size: String::new(),
+            date: None,
             studio: false,
         };
         let versions = |found: &[Latest]| -> Vec<String> {

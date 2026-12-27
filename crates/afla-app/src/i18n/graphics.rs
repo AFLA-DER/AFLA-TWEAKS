@@ -320,6 +320,18 @@ pub const ON_AFTER_RESTART: Both = [
 /// "{version}": the one in use.
 pub const AGAIN: Both = ["Reinstalla la {version}", "Reinstall {version}"];
 pub const IN_USE: Both = ["in uso", "in use"];
+pub const OTHER_VERSION: Both = ["Cambia versione", "Change version"];
+pub const EARLIER: Both = ["Versioni precedenti", "Earlier versions"];
+pub const LOOKING: Both = [
+    "Cerco le versioni precedenti…",
+    "Looking for earlier versions…",
+];
+/// "{date}", "{size}" of the version chosen.
+pub const RELEASED: Both = ["Uscita il {date} · {size}", "Released on {date} · {size}"];
+pub const OLDER_NOTE: Both = [
+    "È più vecchia di quella in uso: può servire se l'ultima dà problemi, ma le mancano le correzioni di sicurezza uscite dopo.",
+    "It is older than the one in use: it can help when the latest one gives trouble, but it lacks the security fixes released since.",
+];
 pub const NOT_THERE: Both = [
     "{maker} non offre più la versione {version}: puoi installare solo le altre.",
     "{maker} no longer offers version {version}: you can only install the others.",

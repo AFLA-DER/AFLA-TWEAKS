@@ -116,6 +116,10 @@ pub struct DriversState {
     ask: Option<Ask>,
     /// In the open question: which of the drivers, and which parts of it.
     version: usize,
+    /// It shows the earlier versions too.
+    earlier: bool,
+    /// The cards whose earlier versions are known, or being asked for: false.
+    earlier_of: HashMap<String, bool>,
     picked: Picked,
     parts_scroll: ScrollHandle,
     work: Option<Work>,
@@ -171,6 +175,7 @@ impl DriversState {
             .and_then(|id| self.card(id))
             .and_then(Device::vendor);
         self.version = 0;
+        self.earlier = false;
         self.picked = vendor.map_or_else(Picked::default, |vendor| {
             Picked::first(vendor, drivers::laptop())
         });
@@ -376,6 +381,52 @@ fn propose(
         app.drivers.picked.set(DriverChoice::MakerApp, true);
     }
     in_pro(app, cx);
+}
+
+/// Shows the earlier versions in the open question, asking the maker the first
+/// time.
+fn show_earlier(app: &mut AflaApp, id: String, cx: &mut Context<AflaApp>) {
+    app.drivers.earlier = true;
+    cx.notify();
+    let Some(card) = app.drivers.card(&id).cloned() else {
+        return;
+    };
+    if app.drivers.earlier_of.contains_key(&id) {
+        return;
+    }
+    app.drivers.earlier_of.insert(id.clone(), false);
+    let task = cx
+        .background_executor()
+        .spawn(async move { drivers::with_earlier(&card) });
+    cx.spawn(async move |this, cx| {
+        let answer = task.await;
+        let _ = this.update(cx, |this, cx| {
+            let state = &mut this.drivers;
+            match answer {
+                Ok(found) if !found.is_empty() => {
+                    // The one chosen stays chosen, wherever it is now.
+                    let chosen = state.wish(&id);
+                    let same = |one: &Latest| {
+                        (chosen.as_ref())
+                            .is_some_and(|it| it.version == one.version && it.studio == one.studio)
+                    };
+                    state.version = found.iter().position(same).unwrap_or(0);
+                    state.latest.insert(id.clone(), Ok(found));
+                    state.earlier_of.insert(id, true);
+                }
+                answer => {
+                    // It can be asked again.
+                    state.earlier_of.remove(&id);
+                    state.earlier = false;
+                    if let Err(error) = answer {
+                        settings_store::set_failure_in(cx, LogTag::Windows, error);
+                    }
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// In Base, the question about Pro comes before the open one.
@@ -1288,6 +1339,21 @@ fn graphics_card(
             cx,
         )
     });
+    let other = (latest.is_some() && !busy).then(|| {
+        let id = id.clone();
+        button(
+            format!("drivers-other-{id}"),
+            text::OTHER_VERSION[at],
+            Some(IconName::ListRestart),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                propose(this, id.clone(), here_at.unwrap_or(0), false, cx);
+                show_earlier(this, id.clone(), cx);
+            }),
+            ui,
+            cx,
+        )
+    });
     let pro = s.mode == UiMode::Pro;
     let in_pro = ((install.is_some() || again.is_some()) && !pro)
         .then(|| div().text_xs().text_color(p.dim).child(text::IN_PRO[at]));
@@ -1360,6 +1426,7 @@ fn graphics_card(
                         .children(turn_on)
                         .children(install)
                         .children(again)
+                        .children(other)
                         .children(clean)
                         .children(in_pro),
                 )
@@ -1888,8 +1955,10 @@ fn everything(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
 }
 
 /// The versions to pick from, NVIDIA's for creative programs on their own
-/// line; nothing when there is only one.
+/// line; nothing when there is only one. The earlier ones show when asked.
 fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Option<Div> {
+    const FEW: usize = 5;
+    let at = crate::i18n::at(cx);
     let texts = &tools(cx).drivers;
     let drivers = app.drivers.drivers_of(card);
     let here = app
@@ -1900,21 +1969,29 @@ fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Op
     if drivers.len() < 2 {
         return None;
     }
-    let mut rows = v_flex().gap_2();
+    let chosen = drivers.get(app.drivers.version);
+    let released = chosen.and_then(|one| {
+        let text = text::RELEASED[at].replace("{date}", &date_text(one.date?));
+        Some(body_text(text.replace("{size}", &one.size), &ui.p).text_sm())
+    });
+    let older = chosen
+        .zip(here.as_ref())
+        .is_some_and(|(one, here)| newer(here, &one.version));
+    let mut rows = (v_flex().gap_2().children(released)).when(older, |rows| {
+        rows.child(attention(text::OLDER_NOTE[at], &ui.p))
+    });
     for (studio, label) in [(false, texts.version), (true, texts.studio)] {
-        let mut row = h_flex().flex_wrap().gap_1().items_center().child(
-            div()
-                .w(size_px(76.))
-                .text_sm()
-                .text_color(ui.p.muted)
-                .child(label),
-        );
-        let mut any = false;
+        let mut row = h_flex().flex_1().min_w_0().flex_wrap().gap_1();
+        let mut count = 0;
         for (at, one) in drivers.iter().enumerate() {
             if one.studio != studio {
                 continue;
             }
-            any = true;
+            count += 1;
+            let known = at == app.drivers.version || here.as_ref() == Some(&one.version);
+            if count > FEW && !app.drivers.earlier && !known {
+                continue;
+            }
             row = row.child(small_button(
                 format!("drivers-version-{at}"),
                 if here.as_ref() == Some(&one.version) {
@@ -1932,9 +2009,31 @@ fn versions(app: &AflaApp, card: &str, ui: &Ui, cx: &mut Context<AflaApp>) -> Op
                 cx,
             ));
         }
-        if any {
-            rows = rows.child(row);
+        if count > 0 {
+            let label = div()
+                .w(size_px(76.))
+                .flex_shrink_0()
+                .pt(size_px(5.))
+                .text_sm()
+                .text_color(ui.p.muted)
+                .child(label);
+            rows = rows.child(h_flex().items_start().child(label).child(row));
         }
+    }
+    let looking = app.drivers.earlier_of.get(card) == Some(&false);
+    if looking {
+        rows = rows.child(body_text(text::LOOKING[at], &ui.p).text_sm());
+    } else if !app.drivers.earlier {
+        let id = card.to_string();
+        rows = rows.child(h_flex().child(small_button(
+            "drivers-earlier",
+            text::EARLIER[at],
+            Some(IconName::ListRestart),
+            ButtonKind::Ghost,
+            cx.listener(move |this, _: &ClickEvent, _, cx| show_earlier(this, id.clone(), cx)),
+            ui,
+            cx,
+        )));
     }
     Some(rows)
 }

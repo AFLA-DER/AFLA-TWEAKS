@@ -213,8 +213,32 @@ pub struct Latest {
     pub download: String,
     /// As the maker writes it: "1.04 GB".
     pub size: String,
+    /// When it came out, in days from 1970.
+    pub date: Option<i64>,
     /// NVIDIA's driver for creative programs.
     pub studio: bool,
+}
+
+/// The day a maker writes: "2026-11-18", or "Tue Dec 01, 2026".
+pub fn release_day(text: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let words: Vec<&str> = text
+        .split([' ', ',', '-'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let (year, month, day) = match words[..] {
+        [_, month, day, year] => {
+            let at = MONTHS.iter().position(|name| *name == month)?;
+            (year, at as u32 + 1, day)
+        }
+        [year, month, day] => (year, month.parse().ok()?, day),
+        _ => return None,
+    };
+    let (year, day) = (year.parse().ok()?, day.parse().ok()?);
+    ((1..=12).contains(&month) && (1..=31).contains(&day))
+        .then(|| crate::schedule::days_from_civil(year, month, day))
 }
 
 /// How many bytes a size written by a maker is ("1.04 GB"), more or less.
@@ -476,6 +500,7 @@ pub fn amd_drivers(page: &str, address: &str) -> Vec<Latest> {
                 page: address.to_string(),
                 download: url,
                 size: field(part, "File Size").unwrap_or_default(),
+                date: field(part, "Release Date").and_then(|date| release_day(&date)),
                 studio: false,
             })
         })
@@ -656,6 +681,14 @@ mod tests {
         assert_eq!(page("AMD Ryzen 5 6800HS with Radeon Graphics"), None);
         assert_eq!(page("Intel(R) Core(TM) i7-9700K"), None);
         assert_eq!(page(""), None);
+    }
+
+    #[test]
+    fn a_release_day_is_read_as_each_maker_writes_it() {
+        assert_eq!(release_day("Tue Dec 01, 2026"), Some(20_788));
+        assert_eq!(release_day("2026-12-01"), Some(20_788));
+        assert_eq!(release_day("soon"), None);
+        assert_eq!(release_day("2026-13-01"), None);
     }
 
     #[test]
