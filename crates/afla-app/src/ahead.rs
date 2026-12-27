@@ -77,7 +77,7 @@ fn read(app: &mut AflaApp, page: Page, cx: &mut Context<AflaApp>) {
         }
         Page::Programs => {
             if !app.programs.startup_asked {
-                crate::startup_page::reload(cx);
+                crate::startup_page::reload(app, cx);
             }
             if !app.programs.installed_asked {
                 crate::programs_page::ask_installed(cx);

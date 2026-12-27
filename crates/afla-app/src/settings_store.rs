@@ -167,6 +167,24 @@ fn linux_list_path() -> Option<PathBuf> {
     data_dir().map(|dir| dir.join("linux-list.json"))
 }
 
+pub fn boot_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("boot.json"))
+}
+
+/// What every program did at the last sign-in.
+pub fn boot() -> Option<afla_core::startup::Boot> {
+    serde_json::from_str(&read(boot_path())?).ok()
+}
+
+/// Follows this sign-in and keeps what it saw. It takes a minute and a half.
+pub fn measure_boot() {
+    if let Some(boot) = afla_system::startup::measure_boot()
+        && let (Some(path), Ok(json)) = (boot_path(), serde_json::to_string(&boot))
+    {
+        let _ = write(&path, &json);
+    }
+}
+
 /// Microsoft's list of Linux distributions as it arrived the last time.
 pub fn linux_list() -> Option<Vec<afla_core::linux::Online>> {
     serde_json::from_str(&read(linux_list_path())?).ok()
@@ -208,7 +226,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 30] = [
+    const FILES: [&str; 31] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -235,6 +253,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "cleanup-report.json",
         "update-check.json",
         "program-sizes.txt",
+        "boot.json",
         "linux-list.json",
         "linux-desktops.json",
         "missing.json",

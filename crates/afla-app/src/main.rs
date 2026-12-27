@@ -381,6 +381,8 @@ fn run_launcher() -> i32 {
         }
         return 0;
     }
+    // For Programs › Startup. In the resident it goes on by itself.
+    let measuring = std::thread::spawn(settings_store::measure_boot);
     let plan = launcher_plan(settings.mode, task_ready(), settings.start_in_background);
     let open_window = matches!(
         plan,
@@ -396,6 +398,7 @@ fn run_launcher() -> i32 {
                 if open_window {
                     open_at_sign_in(&sid);
                 }
+                let _ = measuring.join();
                 return 0;
             }
             // Pro starts without the administrator: the window asks Windows.

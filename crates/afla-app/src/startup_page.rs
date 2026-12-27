@@ -7,7 +7,6 @@ use afla_core::settings::{Settings, UiMode};
 use afla_core::startup::{
     Boot, BootWork, StartupEntry, StartupFacts, StartupFilter, StartupSort, StartupSource, visible,
 };
-use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -30,7 +29,8 @@ const SWITCH_COLUMN: f32 = 68.;
 /// Reads the entries again (after a change or the first showing), off the
 /// window's thread: checking who signed each program takes a moment. Their
 /// icons come from the PC too.
-pub(crate) fn reload(cx: &mut Context<AflaApp>) {
+pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
+    let own = own_entry(app, &settings_store::settings(cx));
     let task = cx.background_executor().spawn(async move {
         let list = afla_system::startup::list();
         let icons: Vec<(String, Vec<u8>)> = list
@@ -42,62 +42,39 @@ pub(crate) fn reload(cx: &mut Context<AflaApp>) {
             .map(|entry| entry.command.clone())
             .zip(afla_system::startup::facts(&list))
             .collect();
-        (list, icons, facts, afla_system::startup::own_approved())
+        let boot = match dev_env("AFLA_DEV_STARTUP") {
+            Some(_) => Some(made_up(&list)),
+            None => settings_store::boot(),
+        };
+        // Ours too: it starts with the others.
+        let all: Vec<_> = list.iter().cloned().chain([own]).collect();
+        let work = boot
+            .as_ref()
+            .map(|boot| afla_system::startup::at_boot(&all, boot));
+        let commands = all.into_iter().map(|entry| entry.command);
+        let work: HashMap<_, _> = commands
+            .zip(work.unwrap_or_default())
+            .filter_map(|(command, work)| Some((command, work?)))
+            .collect();
+        let boot = boot.map(|boot| (boot.when, work));
+        let own_approved = afla_system::startup::own_approved();
+        (list, icons, facts, boot, own_approved)
     });
     cx.spawn(async move |this, cx| {
-        let (list, icons, facts, own_approved) = task.await;
+        let (list, icons, facts, boot, own_approved) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.programs.startup = Some(list);
             this.programs.own_approved = own_approved;
             this.programs.startup_facts = facts;
+            this.programs.startup_boot = boot;
             this.programs.startup_icons = icons
                 .into_iter()
                 .map(|(command, png)| (command, Arc::new(Image::from_bytes(ImageFormat::Png, png))))
                 .collect();
             cx.notify();
         });
-        read_boot(this, cx).await;
     })
     .detach();
-}
-
-/// What each entry did at the last start: Windows' numbers, which only the
-/// resident can read. They stay the same until the next one.
-async fn read_boot(this: WeakEntity<AflaApp>, cx: &mut AsyncApp) {
-    let known = this.update(cx, |this, cx| {
-        let asks = this.programs.startup_boot.is_none() && crate::resident_link::ready(cx);
-        let list = this.programs.startup.clone().unwrap_or_default();
-        (this.programs.startup_boot.clone(), asks, list)
-    });
-    let Ok((mut boot, asks, list)) = known else {
-        return;
-    };
-    if dev_env("AFLA_DEV_STARTUP").is_some() {
-        boot = Some(made_up(&list));
-    } else if asks {
-        let job = cx.update(|cx| crate::resident_link::startup_boot(cx));
-        if let Ok(Ok(reply)) = job.answer.await {
-            boot = serde_json::from_value(reply["boot"].clone()).ok();
-        }
-    }
-    let Some(boot) = boot else {
-        return;
-    };
-    let job = cx.background_executor().spawn(async move {
-        let work = afla_system::startup::at_boot(&list, &boot);
-        let commands = list.into_iter().map(|entry| entry.command);
-        let work: HashMap<_, _> = commands
-            .zip(work)
-            .filter_map(|(command, work)| Some((command, work?)))
-            .collect();
-        (boot, work)
-    });
-    let (boot, work) = job.await;
-    let _ = this.update(cx, |this, cx| {
-        this.programs.startup_boot = Some(boot);
-        this.programs.startup_work = work;
-        cx.notify();
-    });
 }
 
 /// Development builds only: AFLA_DEV_STARTUP=boot.
@@ -177,7 +154,7 @@ fn set_own(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
         true,
     );
     app.programs.own_approved |= on;
-    reload(cx);
+    reload(app, cx);
     cx.notify();
 }
 
@@ -210,7 +187,7 @@ fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaA
         }
         Err(error) => settings_store::set_failure_in(cx, LogTag::Windows, error),
     }
-    reload(cx);
+    reload(app, cx);
     cx.notify();
 }
 
@@ -366,7 +343,7 @@ pub fn render(
 ) -> AnyElement {
     // Read at the first showing.
     if !std::mem::replace(&mut app.programs.startup_asked, true) {
-        reload(cx);
+        reload(app, cx);
     }
     let p = ui.p;
     let at = tr.at();
@@ -393,10 +370,11 @@ pub fn render(
         });
     }
     if view.startup_sort == StartupSort::Boot {
-        let work = &app.programs.startup_work;
-        list.sort_by_key(|entry| {
-            std::cmp::Reverse(work.get(&entry.command).map_or(0, |work| work.cpu_ms))
-        });
+        let work = |entry: &StartupEntry| {
+            let (_, work) = app.programs.startup_boot.as_ref()?;
+            Some(work.get(&entry.command)?.cpu_ms)
+        };
+        list.sort_by_key(|entry| std::cmp::Reverse(work(entry)));
     }
     if view.startup_reversed {
         list.reverse();
@@ -493,19 +471,19 @@ pub fn render(
             .filter(|facts| facts.memory > 0 && !facts.is_script())
             .map_or("–".to_string(), |facts| bytes(facts.memory));
         let about = facts.map_or(source.to_string(), |facts| purpose(facts, at));
-        let work = app.programs.startup_work.get(&entry.command);
+        let work = boot.and_then(|(_, work)| work.get(&entry.command));
         let words = match (boot, work) {
             _ if facts.is_some_and(StartupFacts::is_script) => text::SCRIPT_WEIGHT[at].into(),
-            (Some(boot), work) => {
+            (Some((when, _)), work) => {
                 let words = work.map_or(text::BOOT_NOTHING[at].to_string(), |work| {
                     (text::BOOT_WORK[at])
                         .replace("{time}", &seconds(work.cpu_ms))
                         .replace("{size}", &bytes(work.disk))
                 });
-                words.replace("{when}", &crate::storage_page::when(boot.when))
+                words.replace("{when}", &crate::storage_page::when(*when))
             }
-            (None, _) if pro => text::BOOT_NONE[at].into(),
-            (None, _) => text::BOOT_PRO[at].into(),
+            (None, _) if s.start_with_windows => text::BOOT_NEXT[at].into(),
+            (None, _) => text::BOOT_OFF[at].into(),
         };
         let opened = detail(&entry, facts, words, source, pro, at);
         let number = |words: String, width: f32| {

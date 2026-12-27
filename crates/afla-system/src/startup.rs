@@ -2,7 +2,9 @@
 //! the Run keys and Startup folders list them, `StartupApproved` says whether
 //! each is on. Nothing is ever deleted or added.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use afla_core::startup::{
     Boot, BootWork, StartupEntry, StartupFacts, StartupSource, approved_bytes, program_path,
@@ -140,36 +142,46 @@ impl Own {
     }
 }
 
-/// The numbers of the last start, which Windows keeps for administrators only:
-/// the newest file of this user.
-pub fn boot(sid: &str) -> Result<Boot, String> {
-    let windir = crate::processes::windows_dir();
-    let folder = windir.join(r"System32\wdi\LogFiles\StartupInfo");
-    let read = std::fs::read_dir(&folder).map_err(|error| error.to_string())?;
-    let mine = read.flatten().filter(|item| {
-        let name = item.file_name().to_string_lossy().into_owned();
-        name.starts_with(&format!("{sid}_")) && name.ends_with(".xml")
-    });
-    let dated = mine.filter_map(|item| Some((item.metadata().ok()?.modified().ok()?, item.path())));
-    let (modified, file) = dated.max().ok_or("no measure yet")?;
-    let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
-    let when = modified.duration_since(std::time::UNIX_EPOCH);
-    Ok(Boot {
-        when: when.map_or(0, |time| time.as_secs()),
-        programs: afla_core::startup::boot_programs(&utf16(&bytes)),
-    })
+/// How long a sign-in is measured, and how often: a program that ends sooner,
+/// such as an updater, counts too.
+const BOOT_FOR: Duration = Duration::from_secs(90);
+const BOOT_EVERY: Duration = Duration::from_secs(5);
+
+/// Follows a sign-in from its beginning: what every process used since it
+/// started. It takes `BOOT_FOR`.
+pub fn measure_boot() -> Option<Boot> {
+    measure(BOOT_FOR)
 }
 
-/// The text of a UTF-16 file, or of a plain one.
-fn utf16(bytes: &[u8]) -> String {
-    match bytes {
-        [0xff, 0xfe, text @ ..] => {
-            let (units, _) = text.as_chunks::<2>();
-            let units: Vec<u16> = units.iter().map(|two| u16::from_le_bytes(*two)).collect();
-            String::from_utf16_lossy(&units)
+fn measure(lasts: Duration) -> Option<Boot> {
+    let mut system = sysinfo::System::new().ok()?;
+    let mut all: HashMap<(u32, u64), (String, BootWork)> = HashMap::new();
+    let end = Instant::now() + lasts;
+    loop {
+        crate::refresh_processes(&mut system);
+        for (pid, process) in system.processes() {
+            let Some(exe) = process.exe() else {
+                continue;
+            };
+            let disk = process.disk_usage();
+            let work = BootWork {
+                cpu_ms: process.accumulated_cpu_time(),
+                disk: disk.total_read_bytes + disk.total_written_bytes,
+            };
+            // A number is used again by another process.
+            let one = (pid.as_u32(), process.start_time());
+            all.insert(one, (exe.to_string_lossy().into_owned(), work));
         }
-        _ => String::from_utf8_lossy(bytes).into_owned(),
+        if Instant::now() >= end {
+            break;
+        }
+        std::thread::sleep(BOOT_EVERY);
     }
+    let now = std::time::SystemTime::now();
+    Some(Boot {
+        when: now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs(),
+        programs: all.into_values().collect(),
+    })
 }
 
 /// What each entry did at that start; none for a script, whose program says
@@ -419,6 +431,18 @@ mod tests {
         let windir = std::env::var("SystemRoot").unwrap_or_default();
         assert_eq!(expand(r"%SystemRoot%\a.exe"), format!(r"{windir}\a.exe"));
         assert_eq!(expand(r"%NOPE_AFLA%\a"), r"%NOPE_AFLA%\a");
+    }
+
+    /// Reads only: what the programs of this PC used, matched with the list.
+    #[test]
+    #[ignore]
+    fn measures_what_runs_now() {
+        let boot = measure(Duration::from_secs(1)).unwrap();
+        assert!(!boot.programs.is_empty());
+        let entries = list();
+        for (entry, work) in entries.iter().zip(at_boot(&entries, &boot)) {
+            println!("{}\t{work:?}", entry.name);
+        }
     }
 
     /// Reads only: lists the real entries of this PC.

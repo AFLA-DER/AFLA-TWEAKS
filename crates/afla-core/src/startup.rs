@@ -139,8 +139,7 @@ pub struct StartupFacts {
     pub cpu_seconds: u64,
 }
 
-/// What a program did in the first moments after signing in, as Windows itself
-/// measured it.
+/// What a program did in the first moments after signing in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BootWork {
     /// Milliseconds of processor.
@@ -149,37 +148,13 @@ pub struct BootWork {
     pub disk: u64,
 }
 
-/// All of the last start Windows has numbers of.
+/// What every program did at the last sign-in the app was there for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Boot {
-    /// When Windows wrote them, in seconds since 1970.
+    /// When it ended, in seconds since 1970.
     pub when: u64,
-    /// The file of every program that ran, and its work.
+    /// The file of every process, and its work.
     pub programs: Vec<(String, BootWork)>,
-}
-
-/// Reads what Windows writes after each start: one `<Process Name="file">` for
-/// every process, with its `CpuUsage` (microseconds) and `DiskUsage` (bytes).
-pub fn boot_programs(text: &str) -> Vec<(String, BootWork)> {
-    let number = |process: &str, name: &str| -> u64 {
-        let inside = process
-            .split_once(&format!("<{name}"))
-            .map(|(_, rest)| rest);
-        let value = inside.and_then(|rest| rest.split_once('>')?.1.split('<').next());
-        value
-            .and_then(|value| value.trim().parse().ok())
-            .unwrap_or(0)
-    };
-    let processes = text.split("<Process ").skip(1);
-    let all = processes.filter_map(|process| {
-        let name = process.split_once("Name=\"")?.1.split('"').next()?;
-        let work = BootWork {
-            cpu_ms: number(process, "CpuUsage") / 1000,
-            disk: number(process, "DiskUsage"),
-        };
-        Some((name.replace("&apos;", "'").replace("&amp;", "&"), work))
-    });
-    all.collect()
 }
 
 /// The `StartupApproved` value: missing or an even first byte (02, 06) is
@@ -263,31 +238,6 @@ mod tests {
             enabled,
             windows,
         }
-    }
-
-    #[test]
-    fn reads_what_each_program_did_at_the_start() {
-        let text = r#"<?xml version="1.0" encoding="UTF-16"?>
-            <StartupData>
-            <Process Name="C:\A &amp; B\x.exe" PID="884" StartedInTraceSec="8.148">
-            <StartTime>2026/12/27:08:12:35.2614126Z</StartTime>
-            <CommandLine><![CDATA["C:\A & B\x.exe" --min]]></CommandLine>
-            <DiskUsage Units="bytes">2048</DiskUsage>
-            <CpuUsage Units="us">1250999</CpuUsage>
-            <ParentName>explorer.exe</ParentName>
-            </Process>
-            <Process Name="C:\y.exe" PID="9"></Process>
-            </StartupData>"#;
-        let work = BootWork {
-            cpu_ms: 1250,
-            disk: 2048,
-        };
-        let expected = [
-            ("C:\\A & B\\x.exe".to_string(), work),
-            ("C:\\y.exe".to_string(), BootWork::default()),
-        ];
-        assert_eq!(boot_programs(text), expected);
-        assert!(boot_programs("").is_empty());
     }
 
     #[test]

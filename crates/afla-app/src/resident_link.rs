@@ -428,11 +428,6 @@ pub fn core_temps(cx: &App) -> Long {
     send_long(cx, "core_temps", serde_json::json!({}))
 }
 
-/// What each program did when Windows last started.
-pub fn startup_boot(cx: &App) -> Long {
-    send_long(cx, "startup_boot", serde_json::json!({}))
-}
-
 /// Gets PawnIO's modules, if they are not there yet.
 pub fn core_temps_prepare(cx: &App) -> Long {
     send_long(cx, "core_temps_prepare", serde_json::json!({}))

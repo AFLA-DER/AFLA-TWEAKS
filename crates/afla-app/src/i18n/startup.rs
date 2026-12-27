@@ -34,17 +34,21 @@ pub const BOOT_WORK: Both = [
     "{time} of processor, {size} of disk (measured on {when})",
 ];
 pub const BOOT_NOTHING: Both = [
-    "Windows non lo ha visto partire (misura del {when})",
-    "Windows didn't see it start (measured on {when})",
+    "non è partito (misura del {when})",
+    "didn't start (measured on {when})",
 ];
-pub const BOOT_PRO: Both = [
-    "Windows lo misura, ma lo fa leggere solo in modalità Pro",
-    "Windows measures it, but only lets Pro mode read it",
+/// No measure yet: AFLA TWEAKS starts with Windows, or it doesn't.
+pub const BOOT_NEXT: Both = [
+    "si misura alla prossima accensione",
+    "measured the next time the PC starts",
 ];
-pub const BOOT_NONE: Both = ["Misura non ancora disponibile", "No measure available yet"];
+pub const BOOT_OFF: Both = [
+    "per misurarlo, accendi AFLA TWEAKS in questo elenco e riavvia",
+    "to measure it, turn on AFLA TWEAKS in this list and restart",
+];
 pub const BOOT_NOTE: Both = [
-    "Avvio: il lavoro del processore per ogni programma all'ultima accensione, misurato da Windows. Il ritardo vero può essere più corto, perché i programmi partono insieme.",
-    "Startup: the processor's work for each program at the last start, measured by Windows. The real delay can be shorter, because programs start together.",
+    "Avvio: quanto processore ha usato ogni programma nel minuto e mezzo dopo l'accesso, all'ultima accensione. Il ritardo vero può essere più corto, perché i programmi partono insieme.",
+    "Startup: how much processor each program used in the minute and a half after signing in, the last time. The real delay can be shorter, because programs start together.",
 ];
 pub const FILE: Both = ["File", "File"];
 pub const WHOSE: Both = ["Parte per", "Starts for"];

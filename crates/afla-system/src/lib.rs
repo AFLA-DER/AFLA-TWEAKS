@@ -293,6 +293,7 @@ fn refresh_processes(system: &mut System) {
         ProcessRefreshKind::nothing()
             .with_cpu()
             .with_memory()
+            .with_disk_usage()
             .with_exe(UpdateKind::OnlyIfNotSet),
     );
 }
