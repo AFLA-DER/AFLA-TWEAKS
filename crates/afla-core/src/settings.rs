@@ -1102,6 +1102,7 @@ mod tests {
                 drive: Some('D'),
                 size_mib: 256,
                 repeats: 5,
+                across: true,
             },
             storage: crate::storage::StorageView {
                 sort: crate::storage::StorageSort::Name,

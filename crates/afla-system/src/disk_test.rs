@@ -5,12 +5,13 @@
 //! writes gave numbers of their own, that no other program shows. The file goes
 //! away when its handle closes, however that happens.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use afla_core::disk_test::{DiskTestView, MIB, Measure, Speeds, best};
+use afla_core::disk_test::{AGAIN, DiskTestView, MIB, Measure, Speeds};
 use windows::Win32::Foundation::{ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::Storage::FileSystem::{
@@ -33,6 +34,10 @@ const TIME: Duration = Duration::from_secs(3);
 /// What an SSD gets to put in order what it was just given, before the next
 /// measure: without it, that one pays for the writes of this one.
 const REST: Duration = Duration::from_secs(3);
+/// The same before a round added at the end.
+const LONG_REST: Duration = Duration::from_secs(10);
+/// How often the speed of the moment is told.
+const TOLD: Duration = Duration::from_millis(250);
 /// How often a drive that doesn't answer lets the user stop.
 const WAIT_MS: u32 = 200;
 
@@ -72,6 +77,17 @@ pub struct Step {
     pub measure: Option<Measure>,
     /// How much of the file is written, in percent.
     pub filled: u8,
+    /// MB/s of the moment.
+    pub now: f32,
+    /// The best rounds so far, 0 for what wasn't measured yet.
+    pub speeds: Speeds,
+}
+
+/// What the test found: the best round of every measure and the slowest one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Found {
+    pub speeds: Speeds,
+    pub slowest: Speeds,
 }
 
 /// Runs the whole test on `path`, on a thread of its own: it stays tied to the
@@ -81,7 +97,7 @@ pub fn run(
     view: DiskTestView,
     stop: &AtomicBool,
     step: impl Fn(Step),
-) -> Result<Option<Speeds>, String> {
+) -> Result<Option<Found>, String> {
     test(path, view, stop, step).map_err(|error| error.message())
 }
 
@@ -90,21 +106,14 @@ fn test(
     view: DiskTestView,
     stop: &AtomicBool,
     step: impl Fn(Step),
-) -> windows::core::Result<Option<Speeds>> {
+) -> windows::core::Result<Option<Found>> {
     stay_on_one_core();
     // Declared first, so that the memory outlives the file.
     let mut memory = Memory::new(Measure::Read.depth() * MIB as usize)?;
     memory.randomize()?;
     let file = TestFile::create(path)?;
     let size = view.bytes();
-    let filling = |filled: u64| {
-        step(Step {
-            at: 0,
-            measure: None,
-            filled: (filled * 100 / size) as u8,
-        });
-    };
-    filling(0);
+    let (mut speeds, mut slowest) = (Speeds::default(), [f32::MAX; 8]);
     // One block after the other: a file that grows is written in order.
     let fill = Job {
         write: true,
@@ -115,21 +124,45 @@ fn test(
         most: size,
         time: None,
     };
+    let meter = Meter::new();
+    let filling = |filled: u64| {
+        if let Some(now) = meter.read(filled) {
+            step(Step {
+                at: 0,
+                measure: None,
+                filled: (filled * 100 / size) as u8,
+                now,
+                speeds,
+            });
+        }
+    };
     if file.measure(&memory, &fill, stop, filling)?.is_none() {
         return Ok(None);
     }
-    let mut speeds = Speeds::default();
-    let rounds = usize::from(view.repeats);
-    for (turn, (at, measure)) in Measure::in_turn().enumerate() {
-        let tell = |round| {
+    let turns = Measure::in_turn(view.repeats.into());
+    let mut last = None;
+    for round in 0..turns.len() + AGAIN {
+        let (at, wait) = match turns.get(round) {
+            Some(at) => (*at, if last == Some(*at) { None } else { Some(REST) }),
+            // The numbers can't be right: once more, after a longer rest.
+            None => match Measure::doubtful(&speeds) {
+                Some(at) => (at, Some(LONG_REST)),
+                None => break,
+            },
+        };
+        last = Some(at);
+        let measure = Measure::ALL[at];
+        let tell = |now| {
             step(Step {
-                at: 1 + turn * rounds + round,
+                at: 1 + round.min(turns.len() - 1),
                 measure: Some(measure),
                 filled: 100,
+                now,
+                speeds,
             });
         };
-        tell(0);
-        if !rest(stop) {
+        tell(0.);
+        if wait.is_some_and(|wait| !rest(wait, stop)) {
             return Ok(None);
         }
         let job = Job {
@@ -141,17 +174,39 @@ fn test(
             most: measure.most_bytes(),
             time: Some(TIME),
         };
-        let mut found = Vec::new();
-        for round in 0..rounds {
-            tell(round);
-            match file.measure(&memory, &job, stop, |_| {})? {
-                Some(speed) => found.push(speed),
-                None => return Ok(None),
+        let meter = Meter::new();
+        let moved = |done| {
+            if let Some(now) = meter.read(done) {
+                tell(now);
             }
-        }
-        speeds[at] = best(found);
+        };
+        let Some(speed) = file.measure(&memory, &job, stop, moved)? else {
+            return Ok(None);
+        };
+        speeds[at] = speeds[at].max(speed);
+        slowest[at] = slowest[at].min(speed);
     }
-    Ok(Some(speeds))
+    Ok(Some(Found { speeds, slowest }))
+}
+
+/// The speed of the moment, from the bytes moved so far.
+struct Meter(Cell<(Instant, u64)>);
+
+impl Meter {
+    fn new() -> Self {
+        Self(Cell::new((Instant::now(), 0)))
+    }
+
+    /// MB/s since the last time it answered; `None` when that was just now.
+    fn read(&self, done: u64) -> Option<f32> {
+        let (since, before) = self.0.get();
+        let passed = since.elapsed();
+        if passed < TOLD {
+            return None;
+        }
+        self.0.set((Instant::now(), done));
+        Some(((done - before) as f64 / passed.as_secs_f64() / 1e6) as f32)
+    }
 }
 
 /// As DiskSpd does: a thread that wakes up on a core of its own every time
@@ -162,10 +217,10 @@ fn stay_on_one_core() {
     unsafe { SetThreadAffinityMask(GetCurrentThread(), 1) };
 }
 
-/// Waits `REST`; false when the user stops the test meanwhile.
-fn rest(stop: &AtomicBool) -> bool {
+/// Waits; false when the user stops the test meanwhile.
+fn rest(wait: Duration, stop: &AtomicBool) -> bool {
     let started = Instant::now();
-    while started.elapsed() < REST && !stop.load(Ordering::Relaxed) {
+    while started.elapsed() < wait && !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(u64::from(WAIT_MS)));
     }
     !stop.load(Ordering::Relaxed)
@@ -306,6 +361,7 @@ impl TestFile {
                 GetQueuedCompletionStatus(*self.port, &mut bytes, &mut key, &mut which, WAIT_MS)
             };
             if which.is_null() {
+                moved(done);
                 // No answer yet: the time is up or the user may want to stop.
                 continue;
             }
@@ -414,15 +470,14 @@ mod tests {
             repeats: 1,
             ..Default::default()
         };
-        let seen = std::cell::Cell::new(false);
-        let steps = std::cell::Cell::new(0);
-        let speeds = run(&path, view, &AtomicBool::new(false), |step| {
+        let (seen, steps) = (Cell::new(false), Cell::new(0));
+        let Found { speeds, slowest } = run(&path, view, &AtomicBool::new(false), |step| {
             seen.set(seen.get() || path.exists());
             steps.set(step.at);
         })
         .unwrap()
         .unwrap();
-        println!("MB/s: {speeds:?}");
+        println!("MB/s: {speeds:?}, slowest {slowest:?}");
         assert!(speeds.iter().all(|speed| *speed > 0.));
         assert!(seen.get() && !path.exists());
         assert_eq!(steps.get() + 1, view.steps());
@@ -433,6 +488,32 @@ mod tests {
             stop.store(step.filled > 10, Ordering::Relaxed);
         });
         assert_eq!(answer, Ok(None));
+        assert!(!path.exists());
+    }
+
+    /// The whole usual test with the speed of every moment, to see where a
+    /// drive slows down. Writes about 10 GB.
+    #[test]
+    #[ignore = "writes on the real drive"]
+    fn tells_every_moment() {
+        let path = std::env::temp_dir().join("afla-tweaks-disk-test-moments.tmp");
+        let (started, last) = (Instant::now(), Cell::new(usize::MAX));
+        let found = run(
+            &path,
+            DiskTestView::default(),
+            &AtomicBool::new(false),
+            |step| {
+                if last.replace(step.at) != step.at {
+                    print!(
+                        "\n{:6.1} s {:?}",
+                        started.elapsed().as_secs_f32(),
+                        step.measure
+                    );
+                }
+                print!(" {:.0}", step.now);
+            },
+        );
+        println!("\n{found:?}");
         assert!(!path.exists());
     }
 

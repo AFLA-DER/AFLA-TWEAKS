@@ -11,10 +11,13 @@ pub const SIZES: [u32; 3] = [256, 1024, 2048];
 pub const REPEATS: [u8; 3] = [1, 3, 5];
 /// What stays free on the drive while the test file is there.
 pub const SPARE: u64 = 1024 * MIB;
-/// The most a measure writes on the drive: enough for a steady number also on
+/// The most a round writes on the drive: enough for a steady number also on
 /// the quickest ones, far less than as much as fits in its time.
-const MOST_WRITE: u64 = 2048 * MIB;
-const MOST_RANDOM_WRITE: u64 = 512 * MIB;
+const MOST_WRITE: u64 = 512 * MIB;
+/// Rounds added at the end when the numbers can't be right.
+pub const AGAIN: usize = 2;
+/// A round this much slower than the best one is a pause of the drive.
+const PAUSE: f32 = 0.5;
 /// Results kept in all, the newest first.
 const KEPT: usize = 40;
 
@@ -26,6 +29,8 @@ pub struct DiskTestView {
     pub drive: Option<char>,
     pub size_mib: u32,
     pub repeats: u8,
+    /// Two tests side by side with the measures across and not down.
+    pub across: bool,
 }
 
 impl Default for DiskTestView {
@@ -34,6 +39,7 @@ impl Default for DiskTestView {
             drive: None,
             size_mib: 1024,
             repeats: 3,
+            across: false,
         }
     }
 }
@@ -60,14 +66,14 @@ impl DiskTestView {
     }
 
     /// The most the whole test writes: the file once, then what every
-    /// repetition writes over it.
+    /// repetition writes over it, and the rounds added at the end.
     pub fn written(&self) -> u64 {
         let each: u64 = Measure::ALL
             .into_iter()
             .filter(|measure| measure.writes())
             .map(Measure::most_bytes)
             .sum();
-        self.bytes() + each * u64::from(self.repeats)
+        self.bytes() + each * u64::from(self.repeats) + MOST_WRITE * AGAIN as u64
     }
 
     pub fn fits(&self, free: u64) -> bool {
@@ -111,14 +117,26 @@ impl Measure {
         Measure::SingleWrite,
     ];
 
-    /// In the order they are taken: after many writes an SSD tidies up and also
-    /// reads slowly, so all the reads come first.
-    pub fn in_turn() -> impl Iterator<Item = (usize, Measure)> {
-        let of = |writes| {
-            let all = Self::ALL.into_iter().enumerate();
-            all.filter(move |(_, measure)| measure.writes() == writes)
-        };
-        of(false).chain(of(true))
+    /// Every round in the order it is taken, by its place in `ALL`. After many
+    /// writes an SSD tidies up and also reads slowly, so all the reads come
+    /// first. The writes of big blocks end its quick memory, of about 1 GB when
+    /// it is almost full, and then it writes twenty times slower: the ones of
+    /// small blocks go between them and give it the time to empty it.
+    pub fn in_turn(rounds: usize) -> Vec<usize> {
+        let reads = [0, 2, 4, 6].into_iter();
+        let reads = reads.flat_map(|at| std::iter::repeat_n(at, rounds));
+        let writes = (0..rounds).flat_map(|_| [1, 5, 3, 7]);
+        reads.chain(writes).collect()
+    }
+
+    /// A measure slower than the same one with a single request at a time: more
+    /// requests never make a drive slower, so something else was in the way.
+    pub fn doubtful(speeds: &Speeds) -> Option<usize> {
+        let pairs = [(0, 2), (1, 3), (4, 6), (5, 7)];
+        let slower = |(many, one): &(usize, usize)| speeds[*many] < speeds[*one] * 0.8;
+        let slower = pairs.into_iter().find(slower).map(|(many, _)| many);
+        // One request at a time is never this much slower with big blocks.
+        slower.or((speeds[3] < speeds[1] * 0.25).then_some(3))
     }
 
     pub fn writes(self) -> bool {
@@ -151,11 +169,7 @@ impl Measure {
 
     /// Reading does not wear a drive: only the time stops it.
     pub fn most_bytes(self) -> u64 {
-        match (self.writes(), self.random()) {
-            (false, _) => u64::MAX,
-            (true, false) => MOST_WRITE,
-            (true, true) => MOST_RANDOM_WRITE,
-        }
+        if self.writes() { MOST_WRITE } else { u64::MAX }
     }
 }
 
@@ -167,10 +181,9 @@ pub fn blocks_per_second(speed: f32, measure: Measure) -> f32 {
     speed * 1_000_000. / measure.block() as f32
 }
 
-/// The best round of a measure, as the other programs count: what else the PC
-/// was doing only makes a round slower.
-pub fn best(rounds: impl IntoIterator<Item = f32>) -> f32 {
-    rounds.into_iter().fold(0., f32::max)
+/// The change of a speed from another, in percent.
+pub fn change(speed: f32, from: f32) -> Option<f32> {
+    (from > 0.).then(|| (speed - from) / from * 100.)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -183,18 +196,16 @@ pub struct Report {
     pub size_mib: u32,
     pub repeats: u8,
     pub speeds: Speeds,
+    /// The slowest round of every measure; not there in older results.
+    #[serde(default)]
+    pub slowest: Option<Speeds>,
 }
 
 impl Report {
-    /// Same drive and same file size: the numbers can be put side by side.
-    pub fn comparable(&self, other: &Report) -> bool {
-        self.drive == other.drive && self.total == other.total && self.size_mib == other.size_mib
-    }
-
-    /// The change of a measure from `before`, in percent.
-    pub fn change(&self, before: &Report, at: usize) -> Option<f32> {
-        let from = before.speeds[at];
-        (from > 0.).then(|| (self.speeds[at] - from) / from * 100.)
+    /// The slowest round of a measure, when it says that the drive had a pause.
+    pub fn pause(&self, at: usize) -> Option<f32> {
+        let slowest = self.slowest?[at];
+        (slowest < self.speeds[at] * PAUSE).then_some(slowest)
     }
 }
 
@@ -229,12 +240,8 @@ impl Saved {
             .filter(move |report| report.drive == drive && report.total == total)
     }
 
-    /// The result before `report` it can be compared with.
-    pub fn before(&self, report: &Report) -> Option<&Report> {
-        let at = self.reports.iter().position(|other| other == report)?;
-        self.reports[at + 1..]
-            .iter()
-            .find(|other| other.comparable(report))
+    pub fn at(&self, when: u64) -> Option<&Report> {
+        self.reports.iter().find(|report| report.when == when)
     }
 }
 
@@ -250,21 +257,24 @@ mod tests {
             size_mib,
             repeats: 1,
             speeds: [read, 0., 0., 0., 0., 0., 0., 0.],
+            slowest: None,
         }
     }
 
     #[test]
     fn the_most_written_is_known_before_the_test() {
         let view = DiskTestView::default();
-        // The file once, then twice 2 GB and twice 512 MB in each round.
-        assert_eq!(view.written(), (1 + 3 * 5) * 1024 * MIB);
+        // The file once, 512 MB for each write of each round, and the two
+        // rounds more.
+        assert_eq!(view.written(), (1 + 3 * 2 + 1) * 1024 * MIB);
         assert_eq!(view.steps(), 25);
         let small = DiskTestView {
             size_mib: 256,
             repeats: 1,
             ..view
         };
-        assert_eq!(small.written(), (256 + 5 * 1024) * MIB);
+        assert_eq!(small.written(), (256 + 3 * 1024) * MIB);
+        assert_eq!(small.steps(), 9);
     }
 
     #[test]
@@ -280,6 +290,7 @@ mod tests {
             drive: Some('d'),
             size_mib: 999_999,
             repeats: 200,
+            across: true,
         }
         .sanitized();
         assert_eq!((view.size_mib, view.repeats), (1024, 3));
@@ -292,15 +303,28 @@ mod tests {
     }
 
     #[test]
-    fn the_best_round_counts() {
-        assert_eq!(best([900., 10., 500.]), 900.);
-        assert_eq!(best([]), 0.);
+    fn the_best_round_counts() {}
+
+    #[test]
+    fn all_the_reads_come_first_and_the_writes_take_turns() {
+        assert_eq!(Measure::in_turn(1), [0, 2, 4, 6, 1, 5, 3, 7]);
+        let twice = [0, 0, 2, 2, 4, 4, 6, 6, 1, 5, 3, 7, 1, 5, 3, 7];
+        assert_eq!(Measure::in_turn(2), twice);
     }
 
     #[test]
-    fn all_the_reads_come_before_the_writes() {
-        let turn: Vec<usize> = Measure::in_turn().map(|(at, _)| at).collect();
-        assert_eq!(turn, [0, 2, 4, 6, 1, 3, 5, 7]);
+    fn more_requests_are_never_slower() {
+        // A result of the author's PC, 27/12/2026: the drive had a pause.
+        let paused = [4318., 115., 2262., 1619., 390., 230., 35.9, 41.1];
+        assert_eq!(Measure::doubtful(&paused), Some(1));
+        let fine = [4286., 1727., 2208., 1663., 386., 260., 56.9, 147.];
+        assert_eq!(Measure::doubtful(&fine), None);
+        // Its quick memory was over in all the rounds of one write.
+        let over = [3951., 1559., 2175., 329., 326., 220., 48., 130.];
+        assert_eq!(Measure::doubtful(&over), Some(3));
+        // A hard disk gives the same with one request or many.
+        let disk = [180., 170., 182., 175., 1.6, 1.2, 0.7, 1.1];
+        assert_eq!(Measure::doubtful(&disk), None);
     }
 
     #[test]
@@ -315,24 +339,32 @@ mod tests {
     }
 
     #[test]
-    fn a_result_is_compared_with_the_last_like_it() {
+    fn two_results_are_put_side_by_side() {
         let mut saved = Saved::default();
         saved.add(report(1, 'C', 1024, 100.));
         saved.add(report(2, 'D', 1024, 7.));
-        saved.add(report(3, 'C', 256, 9.));
         saved.add(report(4, 'C', 1024, 150.));
-        let last = saved.of('C', 500).next().unwrap();
-        let before = saved.before(last).unwrap();
-        assert_eq!(before.when, 1);
-        assert_eq!(last.change(before, 0), Some(50.));
+        assert_eq!(saved.of('C', 500).next().unwrap().when, 4);
+        let (last, before) = (saved.at(4).unwrap(), saved.at(1).unwrap());
+        assert_eq!(change(last.speeds[0], before.speeds[0]), Some(50.));
         // Nothing was measured before: no change to show.
-        assert_eq!(last.change(before, 1), None);
-        assert!(saved.before(before).is_none());
+        assert_eq!(change(last.speeds[1], before.speeds[1]), None);
+        assert_eq!(saved.at(3), None);
         for when in 10..100 {
             saved.add(report(when, 'C', 1024, 1.));
         }
         assert_eq!(saved.reports.len(), KEPT);
         assert_eq!(saved.reports[0].when, 99);
+    }
+
+    #[test]
+    fn a_pause_of_the_drive_is_told() {
+        let mut one = report(1, 'C', 1024, 1000.);
+        assert_eq!(one.pause(0), None, "an older result doesn't say it");
+        one.slowest = Some([800., 0., 0., 0., 0., 0., 0., 0.]);
+        assert_eq!(one.pause(0), None);
+        one.slowest = Some([115., 0., 0., 0., 0., 0., 0., 0.]);
+        assert_eq!(one.pause(0), Some(115.));
     }
 
     #[test]

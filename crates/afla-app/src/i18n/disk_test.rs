@@ -13,8 +13,8 @@ pub const SUBTITLE: [Both; 3] = [
         "Measures how fast a drive is with the same tests as CrystalDiskMark and a single temporary file, deleted at the end.",
     ],
     [
-        "Le prove predefinite di CrystalDiskMark, senza la cache di Windows (NO_BUFFERING), su un solo file temporaneo cancellato alla chiusura. Conta il giro migliore.",
-        "CrystalDiskMark's default tests, without Windows' cache (NO_BUFFERING), on a single temporary file deleted on close. The best round counts.",
+        "Le prove predefinite di CrystalDiskMark, senza la cache di Windows (NO_BUFFERING), su un solo file temporaneo cancellato alla chiusura. Conta il giro migliore; le scritture grandi si alternano a quelle piccole, così la cache SLC ha il tempo di svuotarsi.",
+        "CrystalDiskMark's default tests, without Windows' cache (NO_BUFFERING), on a single temporary file deleted on close. The best round counts; big writes take turns with small ones, so that the SLC cache has the time to empty.",
     ],
 ];
 pub const DRIVE: Both = ["Disco", "Drive"];
@@ -199,14 +199,35 @@ pub const BLOCKS: Both = ["{count} al secondo", "{count} a second"];
 
 pub const HISTORY: Both = ["Prove salvate", "Saved tests"];
 pub const HISTORY_TEXT: Both = [
-    "Scegli con quale prova confrontare l'ultima. Si confrontano solo prove con un file della stessa grandezza.",
-    "Choose which test to compare the last one with. Only tests with a file of the same size are compared.",
+    "Aprine una per rivedere tutti i numeri, o mettila a confronto con quella sullo schermo.",
+    "Open one to see all its numbers again, or compare it with the one on screen.",
 ];
-pub const LAST: Both = ["Ultima", "Last"];
+pub const OPEN: Both = ["Apri", "Open"];
+pub const SHOWN: Both = ["Sullo schermo", "On screen"];
 pub const COMPARED: Both = ["A confronto", "Compared"];
 pub const COMPARE: Both = ["Confronta", "Compare"];
-/// "{when}": the test it is compared with.
-pub const AGAINST: Both = ["Confronto con {when}", "Compared with {when}"];
+pub const COMPARISON: Both = ["Confronto", "Comparison"];
+pub const COMPARE_CLOSE: Both = ["Chiudi il confronto", "Close the comparison"];
+pub const DOWN: Both = ["Verticale", "Vertical"];
+pub const ACROSS: Both = ["Orizzontale", "Horizontal"];
+pub const OTHER_FILE: Both = [
+    "Le due prove usano un file di grandezza diversa: con un file più grande è normale che i numeri siano più bassi.",
+    "The two tests use files of different sizes: with a bigger file lower numbers are normal.",
+];
+/// The test that is running.
+pub const THIS: Both = ["Questa prova", "This test"];
+pub const NOW: Both = ["Adesso", "Now"];
+/// "{speed}": the slowest round, of a read and of a write.
+pub const PAUSE: [Both; 2] = [
+    [
+        "In un giro è scesa a {speed}: qualcos'altro usava il disco.",
+        "In one round it went down to {speed}: something else was using the drive.",
+    ],
+    [
+        "In un giro è scesa a {speed}: succede quando la memoria veloce dell'SSD finisce, e prima se il disco è quasi pieno.",
+        "In one round it went down to {speed}: it happens when the SSD's quick memory is over, and sooner if the drive is almost full.",
+    ],
+];
 pub const NORMAL_CHANGES: Both = [
     "Differenze fino al 10% sono normali. Un SSD quasi pieno, caldo o appena usato molto scrive più piano.",
     "Differences up to 10% are normal. An SSD that is almost full, hot or just heavily used writes more slowly.",

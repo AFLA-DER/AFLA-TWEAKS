@@ -207,10 +207,10 @@ foreach ($state in 'firmware', 'install', 'enabling', 'restart', 'services', 'hy
 Add-Case 'linux, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'services' }
 Add-Case 'linux, setup, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'setup' }
 # Disk test (0.5.0) with made-up numbers: nothing is written on the drive.
-foreach ($state in 'results', 'running') {
+foreach ($state in 'results', 'compare', 'running', 'running-compare') {
     Add-Case "disk test, $state" $pro @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = $state }
 }
-Add-Case 'disk test, big text' $bigText @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = 'results' }
+Add-Case 'disk test, big text' $bigText @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = 'compare' }
 Add-Case 'color blind mode' $pro @{ AFLA_DEV_PAGE = 'hardware'; AFLA_DEV_FILTER = 'on' }
 # Keyboard, mouse, macros and USB (0.5.0) with made-up devices: nothing is heard, changed or played.
 foreach ($page in 'keyboard', 'mouse', 'macros', 'usb') {
