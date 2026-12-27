@@ -574,9 +574,39 @@ pub fn monitoring(
         cx,
         |unit, cx| settings_store::update(cx, |s| s.temperature = unit),
     );
+    let traffic = segmented(
+        "monitor-traffic",
+        vec![
+            (false, monitor::BYTES[at].into()),
+            (true, monitor::BITS[at].into()),
+        ],
+        s.monitor.bits,
+        ui,
+        cx,
+        |bits, cx| settings_store::save_view(cx, |s| s.monitor.bits = bits),
+    );
+    let threads = switch(
+        "monitor-cores",
+        s.monitor.cores,
+        |_, _, cx| settings_store::save_view(cx, |s| s.monitor.cores = !s.monitor.cores),
+        ui,
+        cx,
+    );
     section(tr.monitoring, &ui.p)
         .child(row(tr.refresh, tr.refresh_desc, refresh, &ui.p))
         .child(row(text::UNIT[at], text::UNIT_TEXT[at], unit, &ui.p))
+        .child(row(
+            monitor::TRAFFIC[at],
+            monitor::TRAFFIC_TEXT[at],
+            traffic,
+            &ui.p,
+        ))
+        .child(row(
+            monitor::CORES[at],
+            monitor::CORES_TEXT[at],
+            threads,
+            &ui.p,
+        ))
         .child(crate::core_temps::setting(app, ui, s, cx))
 }
 

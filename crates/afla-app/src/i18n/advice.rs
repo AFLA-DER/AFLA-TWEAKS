@@ -17,24 +17,16 @@ pub const SHOW_IGNORED: Both = [
     "Rimetti gli ignorati: {count}",
     "Bring back ignored: {count}",
 ];
-pub const WAITING: Both = ["Controllo il PC…", "Checking the PC…"];
-pub const WELL: Both = ["Tutto a posto", "All good"];
-pub const NOTHING_ELSE: Both = ["Nient'altro da segnalare", "Nothing else to report"];
-pub const NOTHING_READ: Both = [
-    "Niente da segnalare tra i dati letti",
-    "Nothing to report in what was read",
-];
 /// "{topics}": by comma.
 pub const UNREAD: Both = ["Non riesco a leggere: {topics}.", "Can't read: {topics}."];
-pub const NOT_CHECKED: Both = ["Non controllo: {topics}.", "Not checked: {topics}."];
 pub const FAILED: Both = ["La scelta non è stata salvata", "The choice was not saved"];
 /// The switch among the home page's options.
 pub const OPTION: Both = [
-    "Sotto la ricerca: al massimo tre cose da sistemare, dalla più importante. L'app legge soltanto.",
-    "Under the search: at most three things to fix, the most important first. The app only reads.",
+    "Sotto la ricerca: al massimo tre cose da sistemare, dalla più importante. Se non c'è niente da dire, il riquadro non compare.",
+    "Under the search: at most three things to fix, the most important first. With nothing to say, the box doesn't show.",
 ];
 
-/// What was not read or not checked, inside a sentence.
+/// What was not read, inside a sentence.
 pub fn topic(topic: Topic) -> Both {
     match topic {
         Topic::Disks => ["salute dei dischi", "health of the drives"],
@@ -56,19 +48,6 @@ pub fn topic(topic: Topic) -> Both {
         Topic::Tweaks => ["tweak", "tweaks"],
         Topic::Failures => ["blocchi degli ultimi giorni", "failures of the last days"],
         Topic::GHelper => ["modello del PC", "model of the PC"],
-    }
-}
-
-/// Why it is not checked, in brackets.
-pub fn why_not(topic: Topic) -> Option<Both> {
-    match topic {
-        Topic::HotProcessor => Some(["si accende in modalità Pro", "turned on in Pro mode"]),
-        Topic::HotCard => Some(["è a riposo o non la dice", "it is asleep or doesn't say it"]),
-        Topic::OldDriver => Some([
-            "si controlla dalla pagina Driver",
-            "checked from the Drivers page",
-        ]),
-        _ => None,
     }
 }
 

@@ -573,6 +573,7 @@ fn profile_section(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
 
 /// What the home page shows: one switch for each part.
 pub(crate) fn home_section(
+    app: &AflaApp,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -696,7 +697,19 @@ pub(crate) fn home_section(
     for (title, description, control) in rows {
         section = section.child(row(title, description, control, &p));
     }
-    section
+    let ignored = crate::advice::ignored(app);
+    let again = (ignored > 0).then(|| {
+        h_flex().justify_end().child(crate::widgets::small_button(
+            "advice-show-ignored",
+            crate::i18n::advice::SHOW_IGNORED[tr.at()].replace("{count}", &ignored.to_string()),
+            Some(IconName::Eye),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, _, cx| crate::advice::ignore(this, None, cx)),
+            ui,
+            cx,
+        ))
+    });
+    section.children(again)
 }
 
 /// How programs are updated and installed.

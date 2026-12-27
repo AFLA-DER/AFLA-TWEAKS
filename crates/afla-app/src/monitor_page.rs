@@ -22,7 +22,6 @@ use crate::i18n::monitor as text;
 use crate::monitor::Monitor;
 use crate::pages::Page;
 use crate::settings_store;
-use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::*;
 use crate::zoom_bar::{self, Zoom};
@@ -269,29 +268,7 @@ pub fn render(
         Some(Err(error)) => format!("{}: {error}", text::CORES_FAILED[at]),
         None => text::ABOUT[at].to_string(),
     };
-    let turn_on = (!s.core_temps).then(|| {
-        small_button(
-            "monitor-core-temps",
-            text::CORES_WANTED[at],
-            Some(IconName::Thermometer),
-            ButtonKind::Secondary,
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                let monitoring = crate::search::SettingAnchor::Refresh;
-                this.go_to(crate::search::Target::Setting(monitoring), cx)
-            }),
-            ui,
-            cx,
-        )
-    });
-    blocks.push(
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .items_center()
-            .child(feature_line(about, &p).flex_1().min_w(size_px(260.)))
-            .children(turn_on)
-            .into_any_element(),
-    );
+    blocks.push(feature_line(about, &p).into_any_element());
     page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
 }
 
@@ -403,17 +380,6 @@ fn controls(
             .into_any_element()
     };
     let copied = as_text(measured, parts, with_app.as_deref(), s.monitor, at);
-    let traffic = segmented(
-        "monitor-traffic",
-        vec![
-            (false, text::BYTES[at].into()),
-            (true, text::BITS[at].into()),
-        ],
-        s.monitor.bits,
-        ui,
-        cx,
-        |bits, cx| settings_store::save_view(cx, |s| s.monitor.bits = bits),
-    );
     let progress = measured
         .limit
         .filter(|_| running && while_open.is_none())
@@ -451,32 +417,8 @@ fn controls(
                 .gap_4()
                 .items_center()
                 .child(body_text(status, &p).flex_1().min_w(size_px(240.)))
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_center()
-                        .child(div().text_sm().child(text::TRAFFIC[at]))
-                        .child(traffic),
-                )
                 .when(s.monitor.complete, |row| {
-                    row.child(
-                        h_flex()
-                            .gap_3()
-                            .items_center()
-                            .child(div().text_sm().child(text::CORES[at]))
-                            .child(switch(
-                                "monitor-cores",
-                                s.monitor.cores,
-                                |_, _, cx| {
-                                    settings_store::save_view(cx, |s| {
-                                        s.monitor.cores = !s.monitor.cores
-                                    })
-                                },
-                                ui,
-                                cx,
-                            )),
-                    )
-                    .child(small_button(
+                    row.child(small_button(
                         "monitor-copy",
                         text::COPY[at],
                         Some(IconName::Copy),

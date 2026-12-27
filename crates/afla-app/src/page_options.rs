@@ -122,7 +122,7 @@ pub fn dialog(
     let p = ui.p;
     let panels: Vec<(Div, &'static str)> = match options {
         PageOptions::Home => vec![(
-            crate::settings_page::home_section(ui, tr, s, cx),
+            crate::settings_page::home_section(app, ui, tr, s, cx),
             "settings-home",
         )],
         PageOptions::Monitor => vec![(

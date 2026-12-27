@@ -292,7 +292,7 @@ fn look_at(app: &AflaApp, s: Settings, cx: &App) -> Review {
 }
 
 /// Remembers what the user ignores, or forgets it all with none.
-fn ignore(app: &mut AflaApp, key: Option<String>, cx: &mut Context<AflaApp>) {
+pub fn ignore(app: &mut AflaApp, key: Option<String>, cx: &mut Context<AflaApp>) {
     match key {
         Some(key) => {
             app.advice.ignored.insert(key);
@@ -351,55 +351,37 @@ fn icon(topic: Topic) -> IconName {
     }
 }
 
-/// The box under the home page's search.
-pub fn render(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
+/// How many advices are ignored, to bring them back from the options.
+pub fn ignored(app: &AflaApp) -> usize {
+    match dev_env("AFLA_DEV_ADVICE") {
+        Some(kind) => made_up(&kind).1.len(),
+        None => app.advice.ignored.len(),
+    }
+}
+
+/// The box under the home page's search; `None` with nothing to say.
+pub fn render(
+    app: &AflaApp,
+    ui: &Ui,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
     let p = ui.p;
     let at = s.language as usize;
     let said = look_at(app, s, cx);
     let shown = said.advice.len().min(SHOWN);
-    let state = match () {
-        _ if shown > 0 => None,
-        _ if said.waiting => Some((IconName::LoaderCircle, p.muted, text::WAITING)),
-        _ if said.all_well() => Some((IconName::CircleCheck, p.green_text, text::WELL)),
-        _ if !said.unread.is_empty() => Some((IconName::Info, p.muted, text::NOTHING_READ)),
-        _ => Some((IconName::CircleCheck, p.muted, text::NOTHING_ELSE)),
-    };
-    let topics = |topics: &[Topic], why: bool| {
-        let mut names: Vec<String> = topics
-            .iter()
-            .map(|one| {
-                let name = text::topic(*one)[at];
-                match text::why_not(*one).filter(|_| why) {
-                    Some(reason) => format!("{name} ({})", reason[at]),
-                    None => name.to_string(),
-                }
-            })
-            .collect();
+    if shown == 0 {
+        return None;
+    }
+    let unread = (!said.unread.is_empty()).then(|| {
+        let mut names: Vec<&str> = said.unread.iter().map(|one| text::topic(*one)[at]).collect();
         names.dedup();
-        names.join(", ")
-    };
-    let mut notes = Vec::new();
-    if !said.unread.is_empty() {
-        notes.push(text::UNREAD[at].replace("{topics}", &topics(&said.unread, false)));
-    }
-    if shown == 0 && !said.waiting && !said.not_checked.is_empty() {
-        notes.push(text::NOT_CHECKED[at].replace("{topics}", &topics(&said.not_checked, true)));
-    }
+        text::UNREAD[at].replace("{topics}", &names.join(", "))
+    });
     let count = (said.advice.len() > shown).then(|| {
         text::COUNT[at]
             .replace("{shown}", &shown.to_string())
             .replace("{all}", &said.advice.len().to_string())
-    });
-    let again = (said.ignored > 0).then(|| {
-        small_button(
-            "advice-show-ignored",
-            text::SHOW_IGNORED[at].replace("{count}", &said.ignored.to_string()),
-            Some(IconName::Eye),
-            ButtonKind::Ghost,
-            cx.listener(|this, _: &ClickEvent, _, cx| ignore(this, None, cx)),
-            ui,
-            cx,
-        )
     });
     let header = h_flex()
         .flex_wrap()
@@ -412,16 +394,10 @@ pub fn render(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
                 .min_w(size_px(160.))
                 .gap_2()
                 .items_center()
-                .child(match &state {
-                    Some((icon, color, _)) => Icon::new(*icon).text_color(*color),
-                    None => Icon::new(IconName::Lightbulb).text_color(p.accent),
-                })
-                .child(section_title(
-                    state.map_or(text::TITLE[at], |state| state.2[at]),
-                )),
+                .child(Icon::new(IconName::Lightbulb).text_color(p.accent))
+                .child(section_title(text::TITLE[at])),
         )
-        .children(count.map(|count| div().text_xs().text_color(p.muted).child(count)))
-        .children(again);
+        .children(count.map(|count| div().text_xs().text_color(p.muted).child(count)));
     let rows: Vec<Div> = said
         .advice
         .into_iter()
@@ -441,8 +417,8 @@ pub fn render(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) ->
         .shadow(p.card_shadow())
         .child(header)
         .children(rows)
-        .children(notes.into_iter().map(|note| body_text(note, &p).text_xs()));
-    reveal(content, "home-advice", ui.m)
+        .children(unread.map(|note| body_text(note, &p).text_xs()));
+    Some(reveal(content, "home-advice", ui.m))
 }
 
 fn row(

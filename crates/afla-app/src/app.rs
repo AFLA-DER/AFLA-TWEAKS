@@ -3158,7 +3158,8 @@ impl Render for AflaApp {
                         advice: s
                             .home
                             .advice
-                            .then(|| crate::advice::render(self, &ui, s, cx)),
+                            .then(|| crate::advice::render(self, &ui, s, cx))
+                            .flatten(),
                         help_hint: self.help_hint,
                         support_hint: self.support_hint,
                         notifications_lit: self.highlight.as_deref()

@@ -36,12 +36,20 @@ pub const CORES: Both = [
     "Mostra ogni thread del processore",
     "Show every processor thread",
 ];
+pub const CORES_TEXT: Both = [
+    "Una riga per ogni thread nella vista Completa.",
+    "A row for every thread in the Complete view.",
+];
 /// Before the processor's name.
 pub const PROCESSOR: Both = [
     "{cores} core, {threads} thread",
     "{cores} cores, {threads} threads",
 ];
-pub const TRAFFIC: Both = ["Velocità di rete in", "Network speed in"];
+pub const TRAFFIC: Both = ["Velocità di rete", "Network speed"];
+pub const TRAFFIC_TEXT: Both = [
+    "Gli operatori la dicono in bit, i download in byte: un byte sono 8 bit.",
+    "Providers give it in bits, downloads in bytes: a byte is 8 bits.",
+];
 pub const BYTES: Both = ["Byte", "Bytes"];
 pub const BITS: Both = ["Bit", "Bits"];
 pub const COLUMNS: [Both; 5] = [
@@ -70,7 +78,6 @@ pub const ABOUT_CORES: Both = [
     "Le temperature del processore e dei suoi core arrivano dai suoi sensori, letti con PawnIO. Se una voce manca, il tuo PC non la comunica.",
     "The temperatures of the processor and its cores come from its own sensors, read with PawnIO. If an entry is missing, your PC doesn't provide it.",
 ];
-pub const CORES_WANTED: Both = ["Temperatura di ogni core", "Temperature of each core"];
 pub const CORES_SHOWN: Both = ["Temperatura dei core", "Temperature of the cores"];
 /// The processor is not in `afla_core::core_temps`; "{table}" says which one it
 /// is to whoever adds it.
