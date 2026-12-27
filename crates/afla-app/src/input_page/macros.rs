@@ -1,9 +1,12 @@
 //! The Macros page: recording, changing and the
 //! list. `afla_system::macro_player` plays them.
 
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
 use afla_core::macros::{
     Act, Button, MOST_NOTCHES, MOST_TIMES, Macros, Repeat, SHORTEST_HOLD_MS, STARTING_BUTTONS,
-    Target, Trigger, Way,
+    Target, Trigger, Way, finds,
 };
 use gpui_kit::component::input::{InputEvent, InputState as Field};
 
@@ -20,12 +23,14 @@ pub struct Draft {
     /// Its place in the list; `None` for a new one.
     at: Option<usize>,
     pub one: Macro,
-    /// The step chosen in it.
-    pub chosen: Option<usize>,
-    /// The next gesture on the picture is a new place for the chosen step.
+    /// The steps chosen in it.
+    pub chosen: BTreeSet<usize>,
+    /// The next gesture on the picture is a new place for the chosen steps.
     pub replacing: bool,
     pub view: Option<places::View>,
     name: Entity<Field>,
+    /// What is searched among the steps.
+    query: Entity<Field>,
     _typed: Subscription,
 }
 
@@ -38,6 +43,8 @@ impl Draft {
     ) -> Self {
         let value = one.name.clone();
         let name = cx.new(|cx| Field::new(window, cx).default_value(value));
+        let search = text::STEP_SEARCH[crate::i18n::at(cx)];
+        let query = cx.new(|cx| Field::new(window, cx).placeholder(search));
         let typed = cx.subscribe(
             &name,
             |this: &mut AflaApp, field, event: &InputEvent, cx| {
@@ -50,12 +57,19 @@ impl Draft {
         Self {
             at,
             one,
-            chosen: None,
+            chosen: BTreeSet::new(),
             replacing: false,
             view: None,
             name,
+            query,
             _typed: typed,
         }
+    }
+
+    /// The chosen step, when it is only one.
+    pub fn only(&self) -> Option<usize> {
+        let mut all = self.chosen.iter();
+        all.next().copied().filter(|_| all.next().is_none())
     }
 
     pub fn close_picture(&mut self, cx: &mut App) {
@@ -86,6 +100,21 @@ pub fn hear(
             put_in(app, |one, after| one.insert(key, after), cx);
             true
         }
+        Hearing::Rekey => {
+            let steps = |app: &AflaApp| (app.input.draft.as_ref()).map(|one| one.one.strokes.len());
+            let Some(draft) = &app.input.draft else {
+                return true;
+            };
+            let (chosen, had) = (draft.chosen.clone(), steps(app));
+            change(app, |one| one.rekey(&chosen, key), cx);
+            // Some went away: the places are of other steps now.
+            if steps(app) != had
+                && let Some(draft) = &mut app.input.draft
+            {
+                draft.chosen.clear();
+            }
+            true
+        }
         Hearing::Measure => crate::app_measure::hear(app, key, held, cx),
         _ => false,
     }
@@ -113,11 +142,11 @@ fn put_in(
     put: impl FnOnce(&mut Macro, Option<usize>) -> usize,
     cx: &mut Context<AflaApp>,
 ) {
-    let after = app.input.draft.as_ref().and_then(|draft| draft.chosen);
+    let after = (app.input.draft.as_ref()).and_then(|draft| draft.chosen.last().copied());
     let mut at = None;
     change(app, |one| at = Some(put(one, after)), cx);
     if let Some(draft) = &mut app.input.draft {
-        draft.chosen = at;
+        draft.chosen = at.into_iter().collect();
     }
 }
 
@@ -132,7 +161,7 @@ pub fn put_draft(app: &mut AflaApp, one: Macro, cx: &mut Context<AflaApp>) {
         let steps = one.strokes.len();
         let name = std::mem::take(&mut draft.one.name);
         draft.one = Macro { name, ..one };
-        draft.chosen = draft.chosen.filter(|at| *at < steps);
+        draft.chosen.retain(|at| *at < steps);
         draft.replacing = false;
     }
     cx.notify();
@@ -141,25 +170,28 @@ pub fn put_draft(app: &mut AflaApp, one: Macro, cx: &mut Context<AflaApp>) {
 pub fn recorded(app: &mut AflaApp, strokes: Vec<Stroke>, cx: &mut Context<AflaApp>) {
     change(app, |one| one.strokes = strokes, cx);
     if let Some(draft) = &mut app.input.draft {
-        draft.chosen = None;
+        draft.chosen.clear();
     }
 }
 
-fn number(one: &mut Macro, part: Part) -> Option<&mut u32> {
-    match part {
-        Part::Times => match &mut one.repeat {
-            Repeat::Times(times) => Some(times),
-            _ => None,
-        },
-        Part::Gap => Some(&mut one.gap_ms),
-        Part::Wait(step) => Some(&mut one.strokes.get_mut(step)?.wait_ms),
-        Part::Lasts(step) => match &mut one.strokes.get_mut(step)?.act {
-            Act::Click { hold_ms: ms, .. } | Act::Drag { ms, .. } | Act::Move { ms, .. } => {
-                Some(ms)
-            }
-            _ => None,
-        },
-        Part::Notches(_) => None,
+/// A number of a step; `None` when the step has not got it.
+fn number(one: &Stroke, part: Part) -> Option<u32> {
+    match (part, one.act) {
+        (Part::Wait(_), _) => Some(one.wait_ms),
+        (Part::Hold(_), Act::Click { hold_ms: ms, .. })
+        | (Part::Lasts(_), Act::Drag { ms, .. } | Act::Move { ms, .. }) => Some(ms),
+        (Part::Notches(_), Act::Wheel { wheel, .. }) => Some(wheel.unsigned_abs()),
+        _ => None,
+    }
+}
+
+fn put_number(one: &mut Stroke, part: Part, value: u32) {
+    match (part, &mut one.act) {
+        (Part::Wait(_), _) => one.wait_ms = value,
+        (Part::Hold(_), Act::Click { hold_ms: ms, .. })
+        | (Part::Lasts(_), Act::Drag { ms, .. } | Act::Move { ms, .. }) => *ms = value,
+        (Part::Notches(_), Act::Wheel { wheel, .. }) => *wheel = value as i32 * wheel.signum(),
+        _ => {}
     }
 }
 
@@ -168,24 +200,43 @@ pub fn set(app: &mut AflaApp, part: Part, value: u32, cx: &mut Context<AflaApp>)
     let Some(draft) = &mut app.input.draft else {
         return;
     };
-    let before = if let Part::Notches(step) = part {
-        let act = draft.one.strokes.get_mut(step).map(|one| &mut one.act);
-        let Some(Act::Wheel { wheel, .. }) = act else {
-            return;
-        };
-        let before = wheel.unsigned_abs();
-        *wheel = value as i32 * wheel.signum();
-        before
-    } else {
-        let Some(number) = number(&mut draft.one, part) else {
-            return;
-        };
-        std::mem::replace(number, value)
+    let one = &mut draft.one;
+    let before = match part {
+        Part::Times => match &mut one.repeat {
+            Repeat::Times(times) => Back::Number(part, std::mem::replace(times, value)),
+            _ => return,
+        },
+        Part::Gap => Back::Number(part, std::mem::replace(&mut one.gap_ms, value)),
+        Part::Wait(Some(step))
+        | Part::Hold(Some(step))
+        | Part::Lasts(Some(step))
+        | Part::Notches(Some(step)) => {
+            let Some(stroke) = one.strokes.get_mut(step) else {
+                return;
+            };
+            let Some(before) = number(stroke, part) else {
+                return;
+            };
+            put_number(stroke, part, value);
+            Back::Number(part, before)
+        }
+        // All the chosen ones: the way back is the macro as it was.
+        Part::Wait(None) | Part::Hold(None) | Part::Lasts(None) | Part::Notches(None) => {
+            let before = one.clone();
+            for step in &draft.chosen {
+                if let Some(stroke) = one.strokes.get_mut(*step) {
+                    put_number(stroke, part, value);
+                }
+            }
+            if *one == before {
+                return;
+            }
+            Back::Draft(before)
+        }
     };
-    if before != value {
+    if !matches!(before, Back::Number(_, before) if before == value) {
         let what = text::STEPS_OF_MACRO[crate::i18n::at(cx)];
-        let target = Some(reel::Target::Macro(part));
-        reel::remember(what, target, Back::Number(part, before), cx);
+        reel::remember(what, Some(reel::Target::Macro(part)), before, cx);
     }
     cx.notify();
 }
@@ -208,7 +259,7 @@ fn retarget(app: &mut AflaApp, target: Option<Target>, cx: &mut Context<AflaApp>
     change(app, |one| one.aim(target), cx);
     if let Some(draft) = &mut app.input.draft {
         let steps = draft.one.strokes.len();
-        draft.chosen = draft.chosen.filter(|at| *at < steps);
+        draft.chosen.retain(|at| *at < steps);
         // The picture may be of another window.
         draft.close_picture(cx);
     }
@@ -351,6 +402,10 @@ pub fn render(
 ) -> AnyElement {
     let p = ui.p;
     follow(app, cx);
+    if app.input.macro_query.is_none() {
+        let query = cx.new(|cx| Field::new(window, cx).placeholder(text::MACRO_SEARCH[at]));
+        app.input.macro_query = Some(query);
+    }
     let state = &app.input;
     let on = state.macros.on;
     let toggle = switch(
@@ -393,7 +448,7 @@ pub fn render(
         .gap_4()
         .child(head)
         .child(body)
-        .child(list(state, ui, at, cx))
+        .child(list(state, ui, at, window, cx))
         .into_any_element()
 }
 
@@ -766,7 +821,7 @@ fn repeats(one: &Macro, ui: &Ui, at: usize, window: &mut Window, cx: &mut Contex
             exact: true,
             show: &|times| format!("× {times}"),
         };
-        numbered(IconName::Hash, Part::Times, look, ui, at, window, cx)
+        numbered(IconName::Hash, Part::Times, look, "", ui, at, window, cx)
     });
     let gap = (mode > 0).then(|| {
         let look = Look {
@@ -776,7 +831,7 @@ fn repeats(one: &Macro, ui: &Ui, at: usize, window: &mut Window, cx: &mut Contex
             exact: true,
             show: &|ms| format!("{ms} ms"),
         };
-        numbered(IconName::Timer, Part::Gap, look, ui, at, window, cx)
+        numbered(IconName::Timer, Part::Gap, look, "", ui, at, window, cx)
     });
     v_flex()
         .gap_3()
@@ -801,10 +856,12 @@ fn milliseconds(most: u32) -> Vec<u32> {
 }
 
 /// A number of the macro, on a row of its own.
+#[expect(clippy::too_many_arguments, reason = "one row of the editor")]
 fn numbered(
     icon: IconName,
     part: Part,
     look: Look,
+    note: &'static str,
     ui: &Ui,
     at: usize,
     window: &mut Window,
@@ -812,7 +869,7 @@ fn numbered(
 ) -> Div {
     let name = look.name;
     let reel = reel::render(reel::Target::Macro(part), look, ui, at, window, cx);
-    setting_row(icon, name, "", reel.into_any_element(), &ui.p)
+    setting_row(icon, name, note, reel.into_any_element(), &ui.p)
 }
 
 /// The icon of a step and what it does, in a few words.
@@ -880,18 +937,27 @@ fn steps(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let chips: Vec<AnyElement> = (draft.one.strokes.iter().enumerate())
+    let query = draft.query.read(cx).value().to_string();
+    let found: Vec<(usize, IconName, String)> = (draft.one.strokes.iter().enumerate())
         .map(|(place, stroke)| {
-            let chosen = draft.chosen == Some(place);
             let (icon, words) = step_words(state, stroke.act, at);
+            (place, icon, words)
+        })
+        .filter(|(.., words)| finds(words, &query))
+        .collect();
+    let shown: Rc<[usize]> = found.iter().map(|(place, ..)| *place).collect();
+    let chips: Vec<AnyElement> = found
+        .into_iter()
+        .map(|(place, icon, words)| {
+            let shown = shown.clone();
             small_button(
                 format!("input-stroke-{place}"),
                 format!("{}. {words}", place + 1),
                 Some(icon),
-                ButtonKind::Choice(chosen),
-                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                ButtonKind::Choice(draft.chosen.contains(&place)),
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
                     if let Some(draft) = &mut this.input.draft {
-                        draft.chosen = (!chosen).then_some(place);
+                        pick(&mut draft.chosen, place, &shown, event.modifiers());
                         draft.replacing = false;
                         cx.notify();
                     }
@@ -901,33 +967,118 @@ fn steps(
             )
         })
         .collect();
-    let adding = state.hearing == Some(Hearing::Step);
-    let buttons = if adding {
+    let has = !draft.one.strokes.is_empty();
+    let search = (draft.one.strokes.len() > 1).then(|| {
+        let all = shown.iter().any(|place| !draft.chosen.contains(place));
+        let all = all.then(|| {
+            small_button(
+                "macro-choose-all",
+                text::CHOOSE_ALL[at],
+                Some(IconName::ListChecks),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(draft) = &mut this.input.draft {
+                        draft.chosen.extend(shown.iter());
+                        draft.replacing = false;
+                        cx.notify();
+                    }
+                }),
+                ui,
+                cx,
+            )
+        });
+        let none = (!draft.chosen.is_empty()).then(|| {
+            small_button(
+                "macro-choose-none",
+                text::CHOOSE_NONE[at],
+                None,
+                ButtonKind::Ghost,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some(draft) = &mut this.input.draft {
+                        draft.chosen.clear();
+                        draft.replacing = false;
+                        cx.notify();
+                    }
+                }),
+                ui,
+                cx,
+            )
+        });
+        let clear = crate::i18n::tr(cx).programs_clear_search;
+        let field = search_box(
+            "macro-step-search",
+            &draft.query,
+            false,
+            clear,
+            window,
+            ui,
+            cx,
+        );
+        h_flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .child(field.flex_1().min_w(size_px(220.)))
+            .children(all)
+            .children(none)
+    });
+    let asking = match state.hearing {
+        Some(Hearing::Step) => Some(text::ADDING),
+        Some(Hearing::Rekey) => Some(text::REKEYING),
+        _ => None,
+    };
+    let buttons = if let Some(words) = asking {
         h_flex()
             .flex_wrap()
             .gap_3()
             .items_center()
             .child(stop_button(ui, at, cx))
-            .child(body_text(text::ADDING[at], &p))
+            .child(body_text(words[at], &p))
     } else {
         adders(draft, ui, at, cx)
     };
     let name = text::STEPS_OF_MACRO[at];
-    let words = if chips.is_empty() {
-        text::STEPS_NONE[at]
-    } else {
+    let words = if has {
         text::STEPS_LEGEND[at]
+    } else {
+        text::STEPS_NONE[at]
     };
+    let lost = has && chips.is_empty();
     let empty = div().into_any_element();
     v_flex()
         .gap_3()
         .child(setting_row(IconName::ListOrdered, name, words, empty, &p))
         .child(buttons)
         .children(places::render(draft, ui, at, cx))
+        .children(search)
+        .when(lost, |card| {
+            card.child(body_text(text::STEP_NOT_FOUND[at], &p))
+        })
         .when(!chips.is_empty(), |card| {
             card.child(h_flex().flex_wrap().gap_2().children(chips))
         })
         .children(chosen(draft, ui, at, window, cx))
+}
+
+/// A click chooses one step; as in a list of files, Ctrl adds one and Shift all
+/// the ones between, among the ones that show.
+fn pick(chosen: &mut BTreeSet<usize>, place: usize, shown: &[usize], held: Modifiers) {
+    match chosen.first().copied().filter(|_| held.shift) {
+        Some(first) => {
+            let between = first.min(place)..=first.max(place);
+            chosen.extend(shown.iter().filter(|one| between.contains(one)));
+        }
+        None if held.control || held.shift => {
+            if !chosen.remove(&place) {
+                chosen.insert(place);
+            }
+        }
+        None => {
+            let was_it = chosen.len() == 1 && chosen.contains(&place);
+            chosen.clear();
+            chosen.extend((!was_it).then_some(place));
+        }
+    }
 }
 
 /// The ways to add a step.
@@ -1029,7 +1180,30 @@ fn ask_place(app: &mut AflaApp, window: &Window, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
-/// What can be changed in the chosen step.
+/// What the steps have in common: `None` without any, `Some(None)` when they
+/// differ.
+fn same<T: PartialEq>(mut all: impl Iterator<Item = T>) -> Option<Option<T>> {
+    let first = all.next()?;
+    Some(all.all(|one| one == first).then_some(first))
+}
+
+/// Changes what every chosen step does; the ones of another kind stay.
+fn edit_chosen(app: &mut AflaApp, edit: impl Fn(&mut Act), cx: &mut Context<AflaApp>) {
+    let Some(draft) = &app.input.draft else {
+        return;
+    };
+    let steps = draft.chosen.clone();
+    let all = |one: &mut Macro| {
+        for at in steps {
+            if let Some(stroke) = one.strokes.get_mut(at) {
+                edit(&mut stroke.act);
+            }
+        }
+    };
+    change(app, all, cx);
+}
+
+/// What can be changed in the chosen steps, all together.
 fn chosen(
     draft: &Draft,
     ui: &Ui,
@@ -1038,27 +1212,32 @@ fn chosen(
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
     let p = ui.p;
-    let place = draft.chosen?;
-    let stroke = draft.one.strokes.get(place)?;
-    let act = stroke.act;
+    let strokes: Vec<Stroke> = (draft.chosen.iter())
+        .filter_map(|place| draft.one.strokes.get(*place).copied())
+        .collect();
+    let only = draft.only();
+    if strokes.is_empty() {
+        return None;
+    }
+    let acts = || strokes.iter().map(|one| one.act);
     let mut rows: Vec<Div> = Vec::new();
-    let edit = move |this: &mut AflaApp, edit: &dyn Fn(&mut Act), cx: &mut Context<AflaApp>| {
-        change(this, |one| edit(&mut one.strokes[place].act), cx);
-    };
-    if let Act::Click { click: now, .. } | Act::Drag { drag: now, .. } = act {
+    let buttons = acts().filter_map(|act| match act {
+        Act::Click { click: one, .. } | Act::Drag { drag: one, .. } => Some(one),
+        _ => None,
+    });
+    if let Some(now) = same(buttons) {
         let all = Button::ALL
-            .map(|one| (one, text::button(one)[at].into()))
+            .map(|one| (Some(one), text::button(one)[at].into()))
             .to_vec();
         let this = cx.entity();
         let all = segmented("macro-button", all, now, ui, cx, move |new, cx| {
-            this.update(cx, |this, cx| {
-                let set = |act: &mut Act| {
-                    if let Act::Click { click: one, .. } | Act::Drag { drag: one, .. } = act {
-                        *one = new;
-                    }
-                };
-                edit(this, &set, cx);
-            });
+            let Some(new) = new else { return };
+            let set = |act: &mut Act| {
+                if let Act::Click { click: one, .. } | Act::Drag { drag: one, .. } = act {
+                    *one = new;
+                }
+            };
+            this.update(cx, |this, cx| edit_chosen(this, set, cx));
         });
         let name = text::BUTTON[at];
         rows.push(setting_row(
@@ -1069,20 +1248,26 @@ fn chosen(
             &p,
         ));
     }
-    if let Act::Click { times: now, .. } = act {
+    let clicks = acts().filter_map(|act| match act {
+        Act::Click { times, .. } => Some(times),
+        _ => None,
+    });
+    if let Some(now) = same(clicks) {
         let all = [1u8, 2, 3]
-            .map(|times| (times, text::CLICKS[usize::from(times) - 1][at].into()))
+            .map(|times| {
+                let name = text::CLICKS[usize::from(times) - 1][at];
+                (Some(times), name.into())
+            })
             .to_vec();
         let this = cx.entity();
         let all = segmented("macro-clicks", all, now, ui, cx, move |new, cx| {
-            this.update(cx, |this, cx| {
-                let set = |act: &mut Act| {
-                    if let Act::Click { times, .. } = act {
-                        *times = new;
-                    }
-                };
-                edit(this, &set, cx);
-            });
+            let Some(new) = new else { return };
+            let set = |act: &mut Act| {
+                if let Act::Click { times, .. } = act {
+                    *times = new;
+                }
+            };
+            this.update(cx, |this, cx| edit_chosen(this, set, cx));
         });
         let name = text::HOW_MANY_CLICKS[at];
         rows.push(setting_row(
@@ -1093,21 +1278,24 @@ fn chosen(
             &p,
         ));
     }
-    if let Act::Wheel { wheel, .. } = act {
+    let wheels = acts().filter_map(|act| match act {
+        Act::Wheel { wheel, .. } => Some(wheel > 0),
+        _ => None,
+    });
+    if let Some(now) = same(wheels) {
         let all = vec![
-            (true, text::WHEEL_UP[at].into()),
-            (false, text::WHEEL_DOWN[at].into()),
+            (Some(true), text::WHEEL_UP[at].into()),
+            (Some(false), text::WHEEL_DOWN[at].into()),
         ];
         let this = cx.entity();
-        let all = segmented("macro-wheel", all, wheel > 0, ui, cx, move |away, cx| {
-            this.update(cx, |this, cx| {
-                let set = |act: &mut Act| {
-                    if let Act::Wheel { wheel, .. } = act {
-                        *wheel = if away { wheel.abs() } else { -wheel.abs() };
-                    }
-                };
-                edit(this, &set, cx);
-            });
+        let all = segmented("macro-wheel", all, now, ui, cx, move |away, cx| {
+            let Some(away) = away else { return };
+            let set = |act: &mut Act| {
+                if let Act::Wheel { wheel, .. } = act {
+                    *wheel = if away { wheel.abs() } else { -wheel.abs() };
+                }
+            };
+            this.update(cx, |this, cx| edit_chosen(this, set, cx));
         });
         let name = text::WHEEL_WAY[at];
         rows.push(setting_row(
@@ -1117,57 +1305,73 @@ fn chosen(
             all.into_any_element(),
             &p,
         ));
-        let look = Look {
-            name: text::NOTCHES[at],
-            values: (1..=MOST_NOTCHES as u32).collect(),
-            now: wheel.unsigned_abs(),
-            exact: true,
-            show: &|notches| notches.to_string(),
-        };
-        rows.push(numbered(
-            IconName::Hash,
-            Part::Notches(place),
-            look,
-            ui,
-            at,
-            window,
-            cx,
-        ));
     }
     let ms = |ms: u32| format!("{ms} ms");
-    let lasts = match act {
-        Act::Click { hold_ms, .. } => Some((text::HOLD, hold_ms, SHORTEST_HOLD_MS)),
-        Act::Drag { ms, .. } | Act::Move { ms, .. } => Some((text::LASTS, ms, 50)),
-        _ => None,
+    let plain = |number: u32| number.to_string();
+    let times = |least: u32| -> Vec<u32> {
+        let values = milliseconds(5000).into_iter();
+        values.filter(|ms| *ms >= least).collect()
     };
-    for (icon, part, name, now, least) in [
-        lasts.map(|(name, now, least)| (IconName::Gauge, Part::Lasts(place), name, now, least)),
-        Some((
-            IconName::Timer,
-            Part::Wait(place),
-            text::WAIT,
-            stroke.wait_ms,
-            0,
-        )),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let mut values = milliseconds(5000);
-        values.retain(|ms| *ms >= least);
+    let notches = (1..=MOST_NOTCHES as u32).collect();
+    type Show<'a> = &'a dyn Fn(u32) -> String;
+    let numbers: [(IconName, Part, Both, Vec<u32>, Show); 4] = [
+        (
+            IconName::Hash,
+            Part::Notches(only),
+            text::NOTCHES,
+            notches,
+            &plain,
+        ),
+        (
+            IconName::Gauge,
+            Part::Hold(only),
+            text::HOLD,
+            times(SHORTEST_HOLD_MS),
+            &ms,
+        ),
+        (
+            IconName::Gauge,
+            Part::Lasts(only),
+            text::LASTS,
+            times(50),
+            &ms,
+        ),
+        (IconName::Timer, Part::Wait(only), text::WAIT, times(0), &ms),
+    ];
+    for (icon, part, name, values, show) in numbers {
+        let all = || strokes.iter().filter_map(|one| number(one, part));
+        let Some(now) = all().next() else { continue };
         let look = Look {
             name: name[at],
             values,
             now,
             exact: true,
-            show: &ms,
+            show,
         };
-        rows.push(numbered(icon, part, look, ui, at, window, cx));
+        let note = match same(all()) {
+            Some(None) => text::DIFFERENT[at],
+            _ => "",
+        };
+        rows.push(numbered(icon, part, look, note, ui, at, window, cx));
     }
-    let change_place = (!matches!(act, Act::Key { .. })).then(|| {
+    let keys = acts().any(|act| matches!(act, Act::Key { .. })).then(|| {
+        small_button(
+            "macro-rekey",
+            text::REKEY[at],
+            Some(IconName::Keyboard),
+            ButtonKind::Secondary,
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                start(this, Hearing::Rekey, window, cx);
+            }),
+            ui,
+            cx,
+        )
+    });
+    let mouse = acts().any(|act| !matches!(act, Act::Key { .. }));
+    let change_place = mouse.then(|| {
         small_button(
             "macro-place",
-            if act.places().is_empty() {
+            if acts().all(|act| act.places().is_empty()) {
                 text::PLACE_CHOOSE
             } else {
                 text::PLACE_CHANGE
@@ -1179,61 +1383,58 @@ fn chosen(
             cx,
         )
     });
-    let move_or_remove = |id: &'static str,
-                          label: Both,
-                          icon,
-                          change_it: fn(&mut Macro, usize) -> Option<usize>,
-                          cx: &mut Context<AflaApp>| {
-        small_button(
-            id,
-            label[at],
-            Some(icon),
-            ButtonKind::Secondary,
-            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let mut next = None;
-                change(this, |one| next = change_it(one, place), cx);
-                if let Some(draft) = &mut this.input.draft {
-                    draft.chosen = next;
-                }
-            }),
-            ui,
-            cx,
-        )
-    };
+    let moves = only.into_iter().flat_map(|place| {
+        [
+            ("input-earlier", text::EARLIER, IconName::ArrowLeft, false),
+            ("input-later", text::LATER, IconName::ArrowRight, true),
+        ]
+        .map(|one| (place, one))
+    });
+    let moves: Vec<AnyElement> = moves
+        .map(|(place, (id, label, icon, later))| {
+            small_button(
+                id,
+                label[at],
+                Some(icon),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let mut moved = false;
+                    change(this, |one| moved = one.move_by_one(place, later), cx);
+                    if let Some(draft) = this.input.draft.as_mut().filter(|_| moved) {
+                        draft.chosen = [if later { place + 1 } else { place - 1 }].into();
+                    }
+                }),
+                ui,
+                cx,
+            )
+        })
+        .collect();
+    let remove = small_button(
+        "input-remove",
+        text::REMOVE[at],
+        Some(IconName::Trash),
+        ButtonKind::Secondary,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            let Some(draft) = &mut this.input.draft else {
+                return;
+            };
+            let gone = std::mem::take(&mut draft.chosen);
+            change(this, |one| one.remove_all(&gone), cx);
+        }),
+        ui,
+        cx,
+    );
+    let many = only.is_none().then(|| {
+        let title = text::STEPS_CHOSEN[at].replace("{n}", &strokes.len().to_string());
+        row_text(title, text::STEPS_TOGETHER[at], &p)
+    });
     let actions = h_flex()
         .flex_wrap()
         .gap_2()
+        .children(keys)
         .children(change_place)
-        .child(move_or_remove(
-            "input-earlier",
-            text::EARLIER,
-            IconName::ArrowLeft,
-            |one, at| {
-                let moved = one.move_by_one(at, false);
-                Some(if moved { at - 1 } else { at })
-            },
-            cx,
-        ))
-        .child(move_or_remove(
-            "input-later",
-            text::LATER,
-            IconName::ArrowRight,
-            |one, at| {
-                let moved = one.move_by_one(at, true);
-                Some(if moved { at + 1 } else { at })
-            },
-            cx,
-        ))
-        .child(move_or_remove(
-            "input-remove",
-            text::REMOVE,
-            IconName::Trash,
-            |one, at| {
-                one.remove(at);
-                None
-            },
-            cx,
-        ));
+        .children(moves)
+        .child(remove);
     Some(
         v_flex()
             .gap_3()
@@ -1242,12 +1443,23 @@ fn chosen(
             .bg(p.background)
             .border_1()
             .border_color(p.border)
+            .children(many)
             .children(rows)
             .child(actions),
     )
 }
 
-fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// Whether a macro is the one searched: by its name, its program, what starts
+/// it, or one of its steps.
+fn is_searched(state: &InputState, which: usize, one: &Macro, query: &str, at: usize) -> bool {
+    let program = one.target.as_ref().map_or("", |target| &target.name);
+    let start = trigger(state, one.trigger, at);
+    let about = format!("{} {program} {start}", title(state, which, at));
+    let step = |stroke: &Stroke| finds(&step_words(state, stroke.act, at).1, query);
+    finds(&about, query) || one.strokes.iter().any(step)
+}
+
+fn list(state: &InputState, ui: &Ui, at: usize, window: &Window, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let all = &state.macros.list;
     if all.is_empty() {
@@ -1258,9 +1470,15 @@ fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         .map(|one| (one.file.clone(), one.name.clone()))
         .collect();
     crate::app_icons::want(icons, cx);
+    // One alone needs no search.
+    let field = state.macro_query.as_ref().filter(|_| all.len() > 1);
+    let query = field.map_or(String::new(), |field| field.read(cx).value().to_string());
+    let clear = crate::i18n::tr(cx).programs_clear_search;
+    let search = field.map(|field| search_box("macro-search", field, false, clear, window, ui, cx));
     let rows: Vec<Div> = all
         .iter()
         .enumerate()
+        .filter(|(place, one)| is_searched(state, *place, one, &query, at))
         .map(|(place, one)| {
             let keys = trigger(state, one.trigger, at);
             let mut words = format!("{} · {}", repeat(one.repeat, at), length(one, at));
@@ -1360,5 +1578,9 @@ fn list(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             text::HOW_TO_STOP[at],
             &p,
         ))
+        .children(search)
+        .when(rows.is_empty(), |card| {
+            card.child(body_text(text::MACRO_NOT_FOUND[at], &p))
+        })
         .children(rows)
 }

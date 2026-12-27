@@ -70,10 +70,13 @@ pub enum Target {
 pub enum Part {
     Times,
     Gap,
-    Wait(usize),
+    /// Of one step, or of all the chosen ones; so are the next.
+    Wait(Option<usize>),
+    /// How long the button of a click stays down.
+    Hold(Option<usize>),
     /// How long a click is held or a drag lasts.
-    Lasts(usize),
-    Notches(usize),
+    Lasts(Option<usize>),
+    Notches(Option<usize>),
 }
 
 /// What became of a value told.
@@ -190,6 +193,8 @@ struct Step {
     what: String,
     /// The control that takes it back; without one, the button at the top does.
     target: Option<Target>,
+    /// The page it was made on: the button at the top is only there.
+    page: Option<Page>,
     before: Back,
     at: Instant,
 }
@@ -200,9 +205,16 @@ struct Reels {
     /// The number being typed.
     typing: Option<(Target, Entity<Field>, Subscription)>,
     back: Vec<Step>,
+    /// The page with the button at the top that is open.
+    page: Option<Page>,
 }
 
 impl Global for Reels {}
+
+/// The page that shows now.
+pub fn on(page: Page, cx: &mut App) {
+    cx.default_global::<Reels>().page = Some(page);
+}
 
 /// The devices were read again: what they say is what shows.
 pub fn settled(cx: &mut App) {
@@ -245,10 +257,12 @@ pub fn forget_draft(cx: &mut App) {
 /// Before a change: `what` it is about, the control it was made with and what
 /// is there now.
 pub fn remember(what: impl Into<String>, target: Option<Target>, before: Back, cx: &mut App) {
-    let back = &mut cx.default_global::<Reels>().back;
+    let reels = cx.default_global::<Reels>();
+    let (back, page) = (&mut reels.back, reels.page);
     // The numbers of a macro change at every step of the wheel: together they
     // are one change.
-    if let (Some(last), Back::Number(..)) = (back.last_mut(), &before)
+    if let (Some(last), Back::Number(..) | Back::Draft(_)) = (back.last_mut(), &before)
+        && target.is_some()
         && last.target == target
         && last.at.elapsed() < TOGETHER
     {
@@ -261,14 +275,16 @@ pub fn remember(what: impl Into<String>, target: Option<Target>, before: Back, c
     back.push(Step {
         what: what.into(),
         target,
+        page,
         before,
         at: Instant::now(),
     });
 }
 
 fn last_of(target: Option<&Target>, cx: &App) -> Option<usize> {
-    let back = &cx.try_global::<Reels>()?.back;
-    back.iter().rposition(|one| one.target.as_ref() == target)
+    let reels = cx.try_global::<Reels>()?;
+    let here = |one: &Step| target.is_some() || one.page == reels.page;
+    (reels.back.iter()).rposition(|one| one.target.as_ref() == target && here(one))
 }
 
 fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>) {

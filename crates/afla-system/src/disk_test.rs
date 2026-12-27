@@ -79,6 +79,8 @@ pub struct Step {
     pub filled: u8,
     /// MB/s of the moment.
     pub now: f32,
+    /// The rounds finished of every measure.
+    pub rounds: [u8; 8],
     /// The best rounds so far, 0 for what wasn't measured yet.
     pub speeds: Speeds,
 }
@@ -114,6 +116,7 @@ fn test(
     let file = TestFile::create(path)?;
     let size = view.bytes();
     let (mut speeds, mut slowest) = (Speeds::default(), [f32::MAX; 8]);
+    let mut rounds = [0; 8];
     // One block after the other: a file that grows is written in order.
     let fill = Job {
         write: true,
@@ -132,6 +135,7 @@ fn test(
                 measure: None,
                 filled: (filled * 100 / size) as u8,
                 now,
+                rounds,
                 speeds,
             });
         }
@@ -158,6 +162,7 @@ fn test(
                 measure: Some(measure),
                 filled: 100,
                 now,
+                rounds,
                 speeds,
             });
         };
@@ -185,6 +190,7 @@ fn test(
         };
         speeds[at] = speeds[at].max(speed);
         slowest[at] = slowest[at].min(speed);
+        rounds[at] += 1;
     }
     Ok(Some(Found { speeds, slowest }))
 }

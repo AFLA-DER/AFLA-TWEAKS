@@ -153,12 +153,19 @@ fn release(app: &mut AflaApp, event: &MouseUpEvent, cx: &mut Context<AflaApp>) {
     let (from, to) = (view.place(from), view.place(event.position));
     // Not only a new step: the places of the chosen one.
     if draft.replacing {
-        if let Some(chosen) = draft.chosen {
-            // A click for a drag: the page goes on asking for one.
-            let act = draft.one.strokes.get(chosen).map(|one| one.act);
-            draft.replacing = matches!(act, Some(Act::Drag { .. })) && !drags;
-            macros::change(app, |one| replace(one, chosen, from, to, drags), cx);
-        }
+        let chosen = draft.chosen.clone();
+        // A click for a drag: the page goes on asking for one.
+        let is_drag = |at: &usize| {
+            let act = draft.one.strokes.get(*at).map(|one| one.act);
+            matches!(act, Some(Act::Drag { .. }))
+        };
+        draft.replacing = !drags && !chosen.is_empty() && chosen.iter().all(is_drag);
+        let all = |one: &mut Macro| {
+            for step in chosen {
+                replace(one, step, from, to, drags);
+            }
+        };
+        macros::change(app, all, cx);
         cx.notify();
         return;
     }
@@ -173,14 +180,15 @@ fn release(app: &mut AflaApp, event: &MouseUpEvent, cx: &mut Context<AflaApp>) {
         return;
     }
     // The second click of a double one makes the first double.
-    let before = draft.chosen.and_then(|at| draft.one.strokes.get(at));
+    let only = draft.only();
+    let before = only.and_then(|at| draft.one.strokes.get(at));
     let more = match before.map(|one| one.act) {
         Some(Act::Click { click, times, .. }) if click == button && event.click_count > 1 => {
             (times < 3).then_some(times + 1)
         }
         _ => None,
     };
-    if let (Some(more), Some(chosen)) = (more, draft.chosen) {
+    if let (Some(more), Some(chosen)) = (more, only) {
         let grow = move |one: &mut Macro| {
             if let Act::Click { times, .. } = &mut one.strokes[chosen].act {
                 *times = more;
@@ -256,7 +264,7 @@ pub fn render(draft: &macros::Draft, ui: &Ui, at: usize, cx: &mut Context<AflaAp
         let Some((x, y)) = places.first().map(|place| view.part(*place)) else {
             continue;
         };
-        let chosen = draft.chosen == Some(step);
+        let chosen = draft.chosen.contains(&step);
         marks.push(
             div()
                 .absolute()

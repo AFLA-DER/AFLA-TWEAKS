@@ -166,11 +166,21 @@ fn test(
     let rows = state.letters.rows(chosen);
     let tried = board::tried(test, p);
     let board = board::draw(&state.letters, &rows, window, at, &p, tried);
-    let others: Vec<Div> = test
-        .keys
-        .keys()
-        .filter(|key| !afla_core::board::has(&rows, **key))
-        .map(|key| badge(state.letters.name(*key, at), Tone::Neutral, &p))
+    // Not every drawing has Fn: it shows here before it is pressed too.
+    let mut others: Vec<Key> = test.keys.keys().copied().collect();
+    if !others.contains(&afla_core::board::FN) {
+        others.push(afla_core::board::FN);
+    }
+    let others: Vec<Div> = (others.into_iter())
+        .filter(|key| !afla_core::board::has(&rows, *key))
+        .map(|key| {
+            let tone = match test.keys.contains_key(&key) {
+                _ if test.held.contains(&key) => Tone::Accent,
+                true => Tone::Success,
+                false => Tone::Neutral,
+            };
+            badge(state.letters.name(key, at), tone, &p)
+        })
         .collect();
     let bounced: Vec<String> = test
         .bounces()
@@ -230,6 +240,7 @@ fn test(
                 h_flex().flex_wrap().gap_2().children(others),
                 &p,
             ))
-        });
+        })
+        .child(body_text(text::FN_TEXT[at], &p));
     vec![hero.into_any_element(), grid.into_any_element()]
 }

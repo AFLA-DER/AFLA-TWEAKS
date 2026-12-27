@@ -473,6 +473,34 @@ impl Macro {
         }
     }
 
+    /// Takes away more strokes at once, each with its press or its release.
+    pub fn remove_all(&mut self, steps: &BTreeSet<usize>) {
+        let gone = self.with_partners(steps);
+        let mut at = 0..;
+        self.strokes
+            .retain(|_| at.next().is_none_or(|at| !gone.contains(&at)));
+    }
+
+    /// Another key in place of the chosen ones, pressed and let go. The other
+    /// kinds of steps stay.
+    pub fn rekey(&mut self, steps: &BTreeSet<usize>, to: Key) {
+        if !sendable(to) {
+            return;
+        }
+        for at in self.with_partners(steps) {
+            if let Some(Act::Key { key, .. }) = self.strokes.get_mut(at).map(|one| &mut one.act) {
+                *key = to;
+            }
+        }
+        // Two keys held together can be the same one now.
+        self.strokes = balanced(std::mem::take(&mut self.strokes));
+    }
+
+    fn with_partners(&self, steps: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let partners = steps.iter().filter_map(|at| self.partner(*at));
+        steps.iter().copied().chain(partners).collect()
+    }
+
     fn partner(&self, at: usize) -> Option<usize> {
         let Act::Key { key, down } = self.strokes.get(at)?.act else {
             return None;
@@ -505,6 +533,21 @@ impl Macro {
     }
 }
 
+/// Whether what is searched is in the words of a step or of a macro: every word
+/// typed starts one of them, so that "a" is the key A and not every "drag".
+pub fn finds(words: &str, query: &str) -> bool {
+    let split = |text: &str| -> Vec<String> {
+        let parts = text.split_whitespace().flat_map(|part| match part {
+            // The key, and not what is between two numbers.
+            "," => vec![part],
+            _ => part.split(',').filter(|one| !one.is_empty()).collect(),
+        });
+        parts.map(str::to_lowercase).collect()
+    };
+    let words = split(words);
+    (split(query).iter()).all(|one| words.iter().any(|word| word.starts_with(one)))
+}
+
 /// What was heard while recording, as a macro plays it. The first wait has
 /// nothing before it to be measured from.
 pub fn strokes(heard: &[Event]) -> Vec<Stroke> {
@@ -530,6 +573,11 @@ pub fn strokes(heard: &[Event]) -> Vec<Stroke> {
     balanced(heard)
 }
 
+/// Pause has a code of its own that can't be sent back.
+fn sendable(key: Key) -> bool {
+    key & !(EXTENDED | 0x7f) == 0 && key & 0x7f != 0
+}
+
 /// Every key that goes down comes up, and it neither waits nor lasts too long.
 /// A press repeated while its key is down gives its wait to the next step.
 fn balanced(all: Vec<Stroke>) -> Vec<Stroke> {
@@ -540,12 +588,10 @@ fn balanced(all: Vec<Stroke>) -> Vec<Stroke> {
     for Stroke { act, wait_ms } in all {
         let act = act.within_limits();
         waited = waited.saturating_add(wait_ms);
-        if let Act::Key { key, down } = act {
-            // Pause has a code of its own that can't be sent back.
-            let sendable = key & !(EXTENDED | 0x7f) == 0 && key & 0x7f != 0;
-            if !sendable || down == held.contains(&key) {
-                continue;
-            }
+        if let Act::Key { key, down } = act
+            && (!sendable(key) || down == held.contains(&key))
+        {
+            continue;
         }
         let wait_ms = std::mem::take(&mut waited).min(LONGEST_WAIT_MS);
         let lasts = wait_ms + act.lasts_ms();
@@ -989,5 +1035,52 @@ mod tests {
         };
         one.insert_act(back, None);
         assert_eq!(all.problem(None, &one), Some(Problem::Itself));
+    }
+
+    #[test]
+    fn many_steps_change_together() {
+        let mut one = Macro::default();
+        one.insert(A, None);
+        one.insert_act(click(None), None);
+        one.insert(B, None);
+        // The press of A and the release of B: their other halves follow.
+        one.rekey(&[0, 2, 4].into(), 0x20);
+        let keys = |one: &Macro| -> Vec<Key> {
+            let keys = one.strokes.iter().filter_map(|one| match one.act {
+                Act::Key { key, .. } => Some(key),
+                _ => None,
+            });
+            keys.collect()
+        };
+        assert_eq!(keys(&one), [0x20; 4]);
+        // Pause can't be sent: nothing changes.
+        one.rekey(&[0].into(), PAUSE);
+        assert_eq!(keys(&one), [0x20; 4]);
+        one.remove_all(&[1, 2].into());
+        assert_eq!((one.strokes.len(), keys(&one).len()), (2, 2));
+        // Two keys held together become one.
+        one.strokes = [(A, true), (B, true), (A, false), (B, false)]
+            .map(|(key, down)| Stroke::key(key, down, 10))
+            .to_vec();
+        one.rekey(&[0, 1].into(), 0x20);
+        assert_eq!(one.strokes.len(), 2);
+    }
+
+    #[test]
+    fn a_search_finds_a_key_or_a_place() {
+        for (words, query, found) in [
+            ("↓ A", "a", true),
+            ("↓ Alt", "a", true),
+            ("Trascina 5, 8 → 9, 7", "a", false),
+            ("Clic 420, 310", "420, 310", true),
+            ("Clic 420, 310", "420,310", true),
+            ("Clic 420, 310", "clic 42", true),
+            ("Clic 420, 310", "310 500", false),
+            ("↓ ,", ",", true),
+            ("Clic 420, 310", ",", false),
+            ("↑ B", " ", true),
+        ] {
+            assert_eq!(finds(words, query), found, "{words} / {query}");
+        }
     }
 }

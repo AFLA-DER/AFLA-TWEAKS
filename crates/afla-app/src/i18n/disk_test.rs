@@ -45,8 +45,8 @@ pub const STOPPED: Both = [
 pub const DONE: Both = ["Prova del disco finita", "Disk test done"];
 pub const FAILED: Both = ["Prova del disco non riuscita", "The disk test failed"];
 pub const BUSY: Both = [
-    "Durante la prova non usare programmi pesanti: cambiano i numeri.",
-    "Don't use heavy programs during the test: they change the numbers.",
+    "Le letture vanno in ordine, le scritture a turno per dare respiro all'SSD: un valore può cambiare fino al suo ultimo giro. Non usare programmi pesanti: cambiano i numeri.",
+    "Reads go in order, writes take turns to give the SSD a rest: a number can change until its last round. Don't use heavy programs: they change the numbers.",
 ];
 
 /// In the order of `Measure::ALL`: name, then what it means.
@@ -217,6 +217,7 @@ pub const OTHER_FILE: Both = [
 /// The test that is running.
 pub const THIS: Both = ["Questa prova", "This test"];
 pub const NOW: Both = ["Adesso", "Now"];
+pub const ROUND: Both = ["Giro {n} di {of}", "Round {n} of {of}"];
 /// "{speed}": the slowest round, of a read and of a write.
 pub const PAUSE: [Both; 2] = [
     [

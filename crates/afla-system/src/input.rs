@@ -3,11 +3,13 @@
 //! (raw input, no hooks). `macro_player` plays the macros.
 
 use std::cell::RefCell;
+use std::mem::offset_of;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, vendor};
+use afla_core::board::FN;
+use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, asus_fn, vendor};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
@@ -33,6 +35,8 @@ struct Listening {
     own: isize,
     since: Instant,
     heard: Vec<Event>,
+    /// Fn is down, for the keyboards that say it.
+    fn_down: bool,
     ear: Option<Ear>,
 }
 
@@ -51,6 +55,8 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
     let ear = match to {
         Listen::Keyboard => {
             register(KEYBOARD, Some(window)).map_err(|error| error.message())?;
+            // Only for Fn: without it the test still works.
+            let _ = register(ASUS, Some(window));
             None
         }
         Listen::Mouse => Some(Ear::open(window.0 as isize, since)?),
@@ -61,7 +67,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
     if own == 0 {
         let error = windows::core::Error::from_thread();
         if to == Listen::Keyboard {
-            let _ = register(KEYBOARD, None);
+            leave_keyboard();
         }
         return Err(error.message());
     }
@@ -71,6 +77,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
         own,
         since,
         heard: Vec::new(),
+        fn_down: false,
         ear,
     }));
     Ok(())
@@ -80,7 +87,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
 pub fn hush() {
     if let Some(now) = NOW.take() {
         if now.to == Listen::Keyboard {
-            let _ = register(KEYBOARD, None);
+            leave_keyboard();
         }
         // SAFETY: the same window and the procedure it had; a window that is
         // gone only makes the call fail.
@@ -195,7 +202,7 @@ fn listen_to_mouse(
                 && let Some(input) = raw(HRAWINPUT(message.lParam.0 as *mut _))
                 && let Ok(mut heard) = heard.lock()
             {
-                each(&input, |what| heard.push(Event { at, what }));
+                each(&input.known, |what| heard.push(Event { at, what }));
             }
             DispatchMessageW(&message);
         }
@@ -204,24 +211,34 @@ fn listen_to_mouse(
     }
 }
 
-type Usage = (u16, RAWINPUTDEVICE_FLAGS);
+/// The page and the usage of a kind of device.
+type Usage = (u16, u16, RAWINPUTDEVICE_FLAGS);
 /// Without the usual messages: a key tested must not do anything here.
 const KEYBOARD: Usage = (
+    1,
     6,
     RAWINPUTDEVICE_FLAGS(RIDEV_NOLEGACY.0 | RIDEV_NOHOTKEYS.0),
 );
 /// To a window that is never in front: `Ear` looks at which one is.
-const MOUSE: Usage = (2, RIDEV_INPUTSINK);
+const MOUSE: Usage = (1, 2, RIDEV_INPUTSINK);
+/// Everything the keyboards of ASUS say in their own way.
+const ASUS: Usage = (0xff31, 0, RIDEV_PAGEONLY);
+
+fn leave_keyboard() {
+    let _ = register(KEYBOARD, None);
+    let _ = register(ASUS, None);
+}
 
 /// With no window: Windows stops sending.
-fn register((usage, flags): Usage, window: Option<HWND>) -> windows::core::Result<()> {
+fn register((page, usage, flags): Usage, window: Option<HWND>) -> windows::core::Result<()> {
     let device = RAWINPUTDEVICE {
-        usUsagePage: 1,
+        usUsagePage: page,
         usUsage: usage,
         dwFlags: if window.is_some() {
             flags
         } else {
-            RIDEV_REMOVE
+            // A whole page goes away only as it came.
+            RIDEV_REMOVE | (flags & RIDEV_PAGEONLY)
         },
         hwndTarget: window.unwrap_or_default(),
     };
@@ -246,12 +263,19 @@ unsafe extern "system" fn procedure(
             WM_INPUT => {
                 if let Some(input) = raw(HRAWINPUT(lparam.0 as *mut _)) {
                     let heard = &mut now.heard;
-                    each(&input, |what| heard.push(Event { at, what }));
+                    each(&input.known, |what| heard.push(Event { at, what }));
+                    // The map comes with every key: only a change is news.
+                    if let Some(down) = input.report().and_then(asus_fn)
+                        && std::mem::replace(&mut now.fn_down, down) != down
+                    {
+                        let what = What::Key { key: FN, down };
+                        now.heard.push(Event { at, what });
+                    }
                 }
             }
             WM_KILLFOCUS => {
                 match now.to {
-                    Listen::Keyboard => drop(register(KEYBOARD, None)),
+                    Listen::Keyboard => leave_keyboard(),
                     Listen::Mouse => now.ear = None,
                 }
                 let what = What::Lost;
@@ -289,9 +313,35 @@ unsafe extern "system" fn procedure(
     }
 }
 
-fn raw(handle: HRAWINPUT) -> Option<RAWINPUT> {
-    let mut input = RAWINPUT::default();
-    let mut size = size_of::<RAWINPUT>() as u32;
+/// What Windows gives for one message, with room for a maker's own report.
+#[repr(C)]
+struct Input {
+    known: RAWINPUT,
+    more: [u8; 256],
+}
+
+impl Input {
+    /// The first report of a device that is neither keyboard nor mouse.
+    fn report(&self) -> Option<&[u8]> {
+        const START: usize = offset_of!(RAWINPUT, data) + offset_of!(RAWHID, bRawData);
+        if self.known.header.dwType != RIM_TYPEHID.0 {
+            return None;
+        }
+        // SAFETY: the type says which part Windows filled.
+        let size = unsafe { self.known.data.hid.dwSizeHid } as usize;
+        // SAFETY: all of the structure is plain numbers, zero where Windows
+        // wrote nothing.
+        let all = unsafe {
+            std::slice::from_raw_parts(std::ptr::from_ref(self).cast::<u8>(), size_of::<Self>())
+        };
+        all.get(START..START.checked_add(size)?)
+    }
+}
+
+fn raw(handle: HRAWINPUT) -> Option<Input> {
+    // SAFETY: only plain numbers and handles, which can be zero.
+    let mut input: Input = unsafe { std::mem::zeroed() };
+    let mut size = size_of::<Input>() as u32;
     let header = size_of::<RAWINPUTHEADER>() as u32;
     // SAFETY: the structure is as big as the size given.
     let read = unsafe {

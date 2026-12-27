@@ -29,6 +29,13 @@ const RATE_AT_LEAST: Duration = Duration::from_millis(500);
 pub const SLICES: usize = 60;
 const SLICE: Duration = Duration::from_millis(100);
 
+/// Whether Fn is down in a report of an ASUS keyboard: Windows never hears
+/// that key, but the keyboard also sends a map of all the ones that are down.
+pub fn asus_fn(report: &[u8]) -> Option<bool> {
+    let map = report.strip_prefix(&[0x5d, 0x0a])?;
+    Some(map.get(15)? & 0x80 != 0)
+}
+
 /// What a test hears. `Lost`: the window is no longer in front.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -741,5 +748,21 @@ mod tests {
         assert_eq!(vendor(r"\\?\ACPI#ATK3001#4&1#{884b96c3}"), None);
         assert_eq!(vendor("VID_04"), None);
         assert_eq!(Maker::from_vendor(0x373e), None);
+    }
+
+    /// As a ROG Strix G513 sends them.
+    #[test]
+    fn fn_is_in_the_map_of_an_asus_keyboard() {
+        let mut report = [0; 32];
+        report[..2].copy_from_slice(&[0x5d, 0x0a]);
+        assert_eq!(asus_fn(&report), Some(false));
+        // Another key.
+        report[12] = 0x20;
+        assert_eq!(asus_fn(&report), Some(false));
+        report[17] = 0x80;
+        assert_eq!(asus_fn(&report), Some(true));
+        // Fn + F5 as a command, and a report too short.
+        assert_eq!(asus_fn(&[0x5a, 0xae, 0, 0, 0, 0x10]), None);
+        assert_eq!(asus_fn(&report[..10]), None);
     }
 }

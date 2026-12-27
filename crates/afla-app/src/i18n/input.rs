@@ -280,6 +280,10 @@ pub const KEYS_ON: Both = [
     "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova.",
     "Listening. The app's shortcuts are resting. To leave press Stop, or hold Esc for a second and a half. The Win key opens Start and stops the test.",
 ];
+pub const FN_TEXT: Both = [
+    "Fn si colora solo se la tastiera lo dice al PC, come fanno i portatili ASUS. Molte lo usano solo al loro interno: se resta spento, non è rotto.",
+    "Fn lights up only if the keyboard tells the PC, as ASUS laptops do. Many use it only inside themselves: if it stays dark, it isn't broken.",
+];
 pub const LOST: Both = [
     "Prova fermata: un'altra finestra è passata davanti. Quello che hai provato è ancora qui.",
     "Test stopped: another window came to the front. What you tried is still here.",
@@ -556,8 +560,34 @@ pub const STEPS_NONE: Both = [
     "Add the first one: choose the places on a picture, or use a button.",
 ];
 pub const STEPS_LEGEND: Both = [
-    "Clicca un passo per cambiarlo. I nuovi vanno dopo quello scelto, oppure in fondo. ↓ tasto premuto, ↑ lasciato.",
-    "Click a step to change it. New ones go after the chosen one, or at the end. ↓ key pressed, ↑ let go.",
+    "Clicca un passo per cambiarlo; con Ctrl o Maiusc ne scegli più di uno. I nuovi vanno dopo quello scelto, oppure in fondo. ↓ tasto premuto, ↑ lasciato.",
+    "Click a step to change it; with Ctrl or Shift you choose more than one. New ones go after the chosen one, or at the end. ↓ key pressed, ↑ let go.",
+];
+pub const STEP_SEARCH: Both = [
+    "Cerca un tasto, un clic o una posizione (420, 310)",
+    "Search a key, a click or a place (420, 310)",
+];
+pub const STEP_NOT_FOUND: Both = ["Nessun passo trovato.", "No step found."];
+pub const MACRO_SEARCH: Both = [
+    "Cerca una macro per nome, tasto o posizione",
+    "Search a macro by name, key or place",
+];
+pub const MACRO_NOT_FOUND: Both = ["Nessuna macro trovata.", "No macro found."];
+pub const CHOOSE_ALL: Both = ["Scegli tutti", "Choose all"];
+pub const CHOOSE_NONE: Both = ["Togli la scelta", "Clear the choice"];
+pub const STEPS_CHOSEN: Both = ["{n} passi scelti", "{n} steps chosen"];
+pub const STEPS_TOGETHER: Both = [
+    "Quello che cambi qui vale per tutti quelli che ce l'hanno.",
+    "What you change here goes to all the ones that have it.",
+];
+pub const DIFFERENT: Both = [
+    "Ora sono diversi: qui vedi il primo.",
+    "They differ now: this is the first one.",
+];
+pub const REKEY: Both = ["Cambia tasto", "Change key"];
+pub const REKEYING: Both = [
+    "Premi il nuovo tasto. Esc annulla.",
+    "Press the new key. Esc cancels.",
 ];
 pub const LOOK: Both = ["Scegli i punti", "Choose the places"];
 pub const LOOK_AGAIN: Both = ["Aggiorna l'immagine", "New picture"];

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use afla_core::board::Board;
+use afla_core::board::{Board, FN};
 use afla_core::input::{
     Event, Key, KeyTest, KeyboardView, Maker, MouseTest, MouseView, Names, Setting, What,
 };
@@ -80,6 +80,8 @@ pub enum Hearing {
     Trigger,
     /// A key to add to one.
     Step,
+    /// The key in place of the chosen ones of a macro.
+    Rekey,
     /// What another key does from now on.
     Remap,
     /// The key that starts a measurement (Live monitor).
@@ -112,6 +114,8 @@ pub struct InputState {
     mouse: MouseTest,
     recorded: Vec<Event>,
     draft: Option<macros::Draft>,
+    /// What is searched among the macros.
+    macro_query: Option<Entity<gpui_kit::component::input::InputState>>,
     /// What Windows says.
     windows: Vec<(Setting, u32)>,
     makers: Vec<(Maker, Option<Opens>)>,
@@ -149,6 +153,7 @@ impl InputState {
         self.keys_of.leave();
         self.letters.close();
         self.picker.close();
+        self.macro_query = None;
         // Read again the next time: the mouse has its own buttons for it.
         self.device.asked = false;
         self.ports.asked = false;
@@ -379,9 +384,13 @@ pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Cont
 
 /// Takes what was heard; false when the test ends.
 fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
-    let Some((events, now)) = input::heard() else {
+    let Some((mut events, now)) = input::heard() else {
         return false;
     };
+    if app.input.hearing != Some(Hearing::Keys) {
+        // Only to try it: Windows can neither send Fn nor start anything with it.
+        events.retain(|one| !matches!(one.what, What::Key { key: FN, .. }));
+    }
     if !events.is_empty() {
         cx.notify();
     }
@@ -394,8 +403,10 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
         } else {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
-                if let Some(hearing @ (Hearing::Trigger | Hearing::Step | Hearing::Measure)) =
-                    state.hearing
+                if let Some(
+                    hearing
+                    @ (Hearing::Trigger | Hearing::Step | Hearing::Rekey | Hearing::Measure),
+                ) = state.hearing
                 {
                     // Esc leaves without choosing.
                     let held = state.keys.held.clone();
@@ -632,7 +643,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             };
             if matches!(what, "draft" | "recording" | "trigger") {
                 let mut draft = macros::Draft::new(None, new, window, cx);
-                draft.chosen = Some(2);
+                draft.chosen = [2].into();
                 app.input.draft = Some(draft);
             }
             if what == "macro-mouse" {
@@ -654,7 +665,11 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                     new.insert_act(act, None);
                 }
                 let mut draft = macros::Draft::new(None, new, window, cx);
-                draft.chosen = Some(1);
+                draft.chosen = if dev_env("AFLA_DEV_MACRO_MANY").is_some() {
+                    [0, 1, 2].into()
+                } else {
+                    [1].into()
+                };
                 app.input.draft = Some(draft);
                 places::look(app, window, cx);
             }
@@ -673,6 +688,7 @@ pub fn render(
     let p = ui.p;
     let at = s.language as usize;
     let page = app.page;
+    reel::on(page, cx);
     if !app.input.asked {
         open(app, cx);
         if let Some(what) = dev_env("AFLA_DEV_INPUT") {

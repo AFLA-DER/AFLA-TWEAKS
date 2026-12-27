@@ -150,11 +150,12 @@ fn made_up(state: &mut DiskTestState, what: &str) {
     if what.contains("running") {
         state.running = Some(Default::default());
         state.step = Some(Step {
-            at: 9,
-            measure: Some(Measure::RandomRead),
+            at: 16,
+            measure: Some(Measure::SingleWrite),
             filled: 100,
-            now: 371.2,
-            speeds: [4190., 0., 2196., 0., 388.1, 0., 0., 0.],
+            now: 112.6,
+            speeds: [4190., 1602., 2196., 1540., 388.1, 288.4, 51.3, 0.],
+            rounds: [3, 1, 3, 1, 3, 1, 3, 0],
         });
     }
 }
@@ -389,10 +390,22 @@ fn progress(
     let p = ui.p;
     let measure = state.step.and_then(|step| step.measure);
     let (what, done) = match state.step {
-        Some(step) if step.measure.is_some() => (measure_name(measure, at), step.at as f32),
+        Some(step) if step.measure.is_some() => {
+            let done = (Measure::ALL.iter())
+                .position(|one| Some(*one) == measure)
+                .map_or(0, |which| step.rounds[which]);
+            let name = measure_name(measure, at);
+            // The rounds added at the end are over the ones asked for.
+            let name = if view.repeats > 1 && done < view.repeats {
+                format!("{name} · {}", round(done + 1, view.repeats, at))
+            } else {
+                name.into()
+            };
+            (name, step.at as f32)
+        }
         // Writing the file is the first step.
         step => (
-            text::FILLING[at],
+            text::FILLING[at].into(),
             step.map_or(0., |step| f32::from(step.filled) / 100.),
         ),
     };
@@ -432,6 +445,11 @@ fn progress(
         ))
 }
 
+/// "Round 2 of 3".
+fn round(round: u8, of: u8, at: usize) -> String {
+    (text::ROUND[at].replace("{n}", &round.to_string())).replace("{of}", &of.to_string())
+}
+
 fn measure_name(measure: Option<Measure>, at: usize) -> &'static str {
     let which = Measure::ALL
         .into_iter()
@@ -455,6 +473,8 @@ struct Shown<'a> {
     speeds: Speeds,
     /// The measure being taken and its speed of the moment.
     now: Option<(usize, f32)>,
+    /// The rounds finished of every measure, and how many there will be.
+    rounds: Option<([u8; 8], u8)>,
     report: Option<&'a Report>,
 }
 
@@ -470,6 +490,7 @@ impl<'a> Shown<'a> {
             about: about(report.drive, report.size_mib, report.repeats),
             speeds: report.speeds,
             now: None,
+            rounds: None,
             report: Some(report),
         }
     }
@@ -486,6 +507,7 @@ impl<'a> Shown<'a> {
             about: about(drive, view.size_mib, view.repeats),
             speeds: step.map(|step| step.speeds).unwrap_or_default(),
             now: measuring,
+            rounds: step.map(|step| (step.rounds, view.repeats)),
             report: None,
         }
     }
@@ -496,6 +518,13 @@ impl<'a> Shown<'a> {
             Some((now, speed)) if now == which => Some(speed),
             _ => Some(self.speeds[which]).filter(|speed| *speed > 0.),
         }
+    }
+
+    /// The rounds a measure still has to finish: its number can change.
+    fn unfinished(&self, which: usize, at: usize) -> Option<String> {
+        let (rounds, of) = self.rounds?;
+        let done = rounds[which];
+        (done > 0 && done < of && !self.measures(which)).then(|| round(done, of, at))
     }
 
     fn measures(&self, which: usize) -> bool {
@@ -557,6 +586,10 @@ fn results(one: &Shown, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                         .children(
                             one.measures(which)
                                 .then(|| badge(text::NOW[at], Tone::Accent, &p)),
+                        )
+                        .children(
+                            (one.unfinished(which, at))
+                                .map(|round| badge(round, Tone::Neutral, &p)),
                         ),
                 )
                 .child(

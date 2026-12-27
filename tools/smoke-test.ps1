@@ -219,6 +219,7 @@ foreach ($page in 'keyboard', 'mouse', 'macros', 'usb') {
 foreach ($state in 'macros', 'draft', 'macro-mouse', 'recording', 'trigger', 'delete', 'macro-on') {
     Add-Case "macros, $state" $pro @{ AFLA_DEV_PAGE = 'macros'; AFLA_DEV_INPUT = $state }
 }
+Add-Case 'macros, many steps chosen' $pro @{ AFLA_DEV_PAGE = 'macros'; AFLA_DEV_INPUT = 'macro-mouse'; AFLA_DEV_MACRO_MANY = '1' }
 foreach ($state in 'remap', 'device', 'asleep', 'locked') {
     Add-Case "mouse, $state" $pro @{ AFLA_DEV_PAGE = 'mouse'; AFLA_DEV_INPUT = $state }
 }
