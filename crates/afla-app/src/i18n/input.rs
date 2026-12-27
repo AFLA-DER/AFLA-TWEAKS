@@ -7,6 +7,7 @@ use afla_core::mouse::Dial;
 
 use super::Both;
 use crate::input_page::magnetic::Part;
+use afla_core::key_inside::Inside;
 
 /// Each page: simple, normal, technical.
 pub const KEYBOARD_SUBTITLE: [Both; 3] = [
@@ -117,12 +118,16 @@ pub const HELD: [Both; 4] = [
 ];
 pub const SPECIAL_KEYS: Both = ["Tasti speciali", "Special keys"];
 pub const A_CLICK: Both = ["Clic del mouse", "Mouse click"];
-/// Of the keyboard, of the mouse.
-pub const REMAPS: [Both; 2] = [
+/// In the order of `keys::Changed`.
+pub const REMAPS: [Both; 3] = [
     ["Tasti cambiati", "Changed keys"],
     ["Pulsanti cambiati", "Changed buttons"],
+    [
+        "Tasti cambiati nella tastiera",
+        "Keys changed in the keyboard",
+    ],
 ];
-pub const REMAPS_TEXT: [Both; 2] = [
+pub const REMAPS_TEXT: [Both; 3] = [
     [
         "Valgono su ogni tastiera, finché l'app è aperta o accanto all'orologio.",
         "They work on every keyboard, while the app is open or by the clock.",
@@ -131,11 +136,88 @@ pub const REMAPS_TEXT: [Both; 2] = [
         "Valgono su ogni mouse, finché l'app è aperta o accanto all'orologio.",
         "They work on every mouse, while the app is open or by the clock.",
     ],
+    [
+        "Restano nella tastiera: valgono anche senza l'app e su un altro PC.",
+        "They stay in the keyboard: they also work without the app and on another PC.",
+    ],
 ];
 pub const REMAPS_NOTE: Both = [
     "Nei programmi avviati come amministratore tornano come prima. Alcuni giochi online non li ammettono: lì spegnili.",
     "In programs run as administrator they go back to normal. Some online games don't allow them: turn them off there.",
 ];
+
+/// The keys that change inside the keyboard, for the ones VIA can set up.
+pub const KEYS_WHERE: Both = ["Dove", "Where"];
+pub const KEYS_LAYER: Both = ["Quando premi", "When you press"];
+pub const KEYS_INSIDE: Both = ["Tasti nella tastiera", "Keys in the keyboard"];
+pub const WIRED_TEXT: Both = [
+    "Clicca un tasto per scegliere cosa fa. Resta nella tastiera: vale su ogni PC e nei giochi, anche senza l'app. I comandi sono pubblici, ma nessuno li ha ancora provati con l'app su una tastiera vera: dopo ogni modifica l'app rilegge il tasto.",
+    "Click a key to choose what it does. It stays in the keyboard: it works on every PC and in games, also without the app. The commands are public, but nobody has tried them with the app on a real keyboard yet: after each change the app reads the key again.",
+];
+/// The key alone, and the key with Fn held.
+pub const LAYER_ALONE: Both = ["Il tasto da solo", "The key alone"];
+pub const LAYER_FN: Both = ["Con Fn", "With Fn"];
+/// "{n}": one of the sets of keys of the keyboard.
+pub const LAYER_NUMBER: Both = ["Strato {n}", "Layer {n}"];
+/// "{n}": empty, or its number when there are more.
+pub const KNOB_WAYS: [Both; 2] = [
+    [
+        "Manopola{n}, in senso antiorario",
+        "Knob{n}, counterclockwise",
+    ],
+    ["Manopola{n}, in senso orario", "Knob{n}, clockwise"],
+];
+pub const AS_ALONE: Both = ["Come da solo", "Same as alone"];
+pub const KEYBOARD_OWN: Both = ["Una funzione della tastiera", "A keyboard function"];
+pub const KEYBOARD_OWN_SHORT: Both = ["funz.", "func."];
+pub const ONLY_HERE: Both = ["Solo nella tastiera", "Only in the keyboard"];
+pub const WIRED_KEY: Both = ["Tasto nella tastiera", "Key in the keyboard"];
+pub const KEY_UNKNOWN: Both = [
+    "La tastiera non può tenere questo tasto.",
+    "The keyboard can't keep this key.",
+];
+
+/// "{name}": the keyboard.
+pub const INSIDE_TITLE: Both = ["Dentro {name}", "Inside {name}"];
+pub const INSIDE_TEXT: Both = [
+    "Quello che la tastiera lascia regolare di sé, e resta anche su un altro PC. Nessuno ha ancora provato questi comandi con l'app: dopo ognuno l'app rilegge il valore.",
+    "What the keyboard lets you set of itself, and it stays on another PC too. Nobody has tried these commands with the app yet: after each one the app reads the value again.",
+];
+
+pub fn inside(which: Inside) -> Both {
+    match which {
+        Inside::Rate => ["Frequenza", "Polling rate"],
+        Inside::Wait => ["Attesa dei tasti", "Key debounce"],
+        Inside::Together => ["Tutti i tasti insieme", "All keys together"],
+        Inside::Lights => ["Spegni le luci dopo", "Turn the lights off after"],
+        Inside::Sleep => ["Riposo", "Sleep"],
+    }
+}
+
+pub fn inside_text(which: Inside) -> Both {
+    match which {
+        Inside::Rate => [
+            "Quante volte al secondo parla con il PC. Quando la cambi la tastiera si scollega per un attimo.",
+            "How many times a second it speaks to the PC. The keyboard disconnects for a moment when you change it.",
+        ],
+        Inside::Wait => [
+            "Quanto aspetta prima di accettare un'altra pressione. Alzala se un tasto scrive due volte.",
+            "How long it waits before taking another press. Raise it if a key types twice.",
+        ],
+        Inside::Together => [
+            "Ogni tasto conta, quanti ne premi. Spento: al massimo sei insieme, per vecchi computer e console.",
+            "Every key counts, however many you press. Off: six together at most, for old computers and consoles.",
+        ],
+        Inside::Lights => [
+            "Senza toccare un tasto, quando usa la batteria.",
+            "With no key pressed, when it runs on battery.",
+        ],
+        Inside::Sleep => [
+            "Poi si addormenta per risparmiare batteria. Il primo tasto la sveglia.",
+            "Then it sleeps to save battery. The first key wakes it.",
+        ],
+    }
+}
 
 /// The keys no drawing has, in the order of `remap::MEDIA`.
 pub const MEDIA: [Both; 8] = [
@@ -891,13 +973,34 @@ pub fn light(value: Value) -> Both {
     }
 }
 
+/// A color for each key.
+pub const EACH_COLOR: Both = ["Un colore per ogni tasto", "A color for each key"];
+pub const EACH_TEXT: Both = [
+    "Clicca uno o più tasti e scegli il colore: resta nella tastiera. Se non lo vedi, la tastiera sta mostrando un altro effetto: premi il pulsante. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
+    "Click one or more keys and choose the color: it stays in the keyboard. If you don't see it, the keyboard is showing another effect: press the button. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
+];
+pub const EACH_SHOW: Both = ["Mostra questi colori", "Show these colors"];
+pub const EACH_CHOSEN: Both = ["Colore", "Color"];
+pub const EACH_KIND: Both = ["Effetto", "Effect"];
+/// In the order of `key_colors::Kind::ALL`.
+pub const EACH_KINDS: [Both; 5] = [
+    ["Fisso", "Still"],
+    ["Respiro", "Breathing"],
+    ["Al tocco", "On touch"],
+    ["Attorno al tasto", "Around the key"],
+    ["Onda dal tasto", "Wave from the key"],
+];
+
 /// The keyboard with magnetic switches that is plugged in.
 pub const MAGNETIC_TEXT: Both = [
-    "Clicca i tasti da regolare, uno o più insieme. Il numero sul tasto è a quanti millimetri scatta; è verde dove c'è il rilascio rapido. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
-    "Click the keys to set, one or more together. The number on a key is how many millimeters down it acts; it's green where rapid trigger is on. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
+    "Clicca i tasti da regolare, uno o più insieme. Sul tasto leggi a quanti millimetri scatta, in verde con il rilascio rapido, oppure la sua funzione speciale. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
+    "Click the keys to set, one or more together. On a key you read how many millimeters down it acts, in green with rapid trigger, or its special function. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
 ];
-/// "{n}": one of the three sets of values the keyboard remembers.
-pub const PROFILE_NUMBER: Both = ["profilo {n}", "profile {n}"];
+/// The sets of values the keyboard remembers.
+pub const PROFILE: Both = ["Profilo", "Profile"];
+pub const PROFILE_NUMBER: Both = ["Profilo {n}", "Profile {n}"];
+/// "{n}": how many keys.
+pub const KEYS_CHOSEN: Both = ["{n} tasti scelti", "{n} keys chosen"];
 /// Which keys to choose at once.
 pub const PICKS: [Both; 3] = [
     ["Tutti", "All"],
@@ -916,8 +1019,162 @@ pub fn switch_part(part: Part) -> Both {
         Part::Depth => ["Punto di attivazione", "Actuation point"],
         Part::Press => ["Sensibilità in giù", "Press sensitivity"],
         Part::Release => ["Sensibilità in su", "Release sensitivity"],
+        Part::Point(point) => POINTS[point],
     }
 }
+/// Along the way of a key that presses others.
+const POINTS: [Both; 4] = [
+    ["Scendendo", "Going down"],
+    ["In fondo", "At the bottom"],
+    ["Risalendo", "Coming up"],
+    ["In cima", "At the top"],
+];
+pub const POINT_TEXT: [Both; 4] = [
+    ["Il primo punto che incontri.", "The first point you meet."],
+    ["Premendo fino in fondo.", "Pressing all the way."],
+    ["Lasciando il fondo.", "Leaving the bottom."],
+    [
+        "Appena prima di lasciare il tasto.",
+        "Just before letting go of the key.",
+    ],
+];
+/// In the order of `Act::ALL`.
+pub const ACTS: [Both; 5] = [
+    ["–", "–"],
+    ["Premi", "Press"],
+    ["Tocca", "Tap"],
+    ["Lascia", "Release"],
+    ["Ripremi", "Press again"],
+];
+pub const STEP_NONE: Both = ["Aggiungi un tasto", "Add a key"];
+pub const STEP_LISTENING: Both = ["Premi il tasto…", "Press the key…"];
+pub const STEP_CLEAR: Both = ["Togli il tasto", "Remove the key"];
+
+/// What a magnetic key does besides: nothing, up to four keys, a switch, a
+/// controller.
+pub const EXTRA: Both = ["Funzione", "Function"];
+pub const EXTRAS: [Both; 4] = [
+    ["Tasto normale", "Normal key"],
+    ["Più azioni", "Several actions"],
+    ["Interruttore", "Toggle"],
+    ["Controller", "Controller"],
+];
+pub const EXTRA_TEXT: [Both; 4] = [
+    [
+        "Fa il suo lavoro quando arriva al punto di attivazione.",
+        "It does its own work when it reaches the actuation point.",
+    ],
+    [
+        "Una pressione sola fino a quattro tasti, a profondità diverse. Clicca una casella per cambiare cosa succede in quel punto: per esempio cammini premendo poco e corri premendo a fondo.",
+        "A single press does up to four keys, at different depths. Click a box to change what happens at that point: for example you walk with a light press and run with a full one.",
+    ],
+    [
+        "Premi una volta e resta premuto, premi ancora e si lascia. Utile per correre o accovacciarsi nei giochi.",
+        "Press once and it stays down, press again and it lets go. Useful to run or crouch in games.",
+    ],
+    [
+        "Muove una levetta quanto lo premi, o fa da pulsante di un controller.",
+        "It moves a stick as far as you press it, or works as a controller button.",
+    ],
+];
+pub const EXTRA_UNKNOWN: Both = [
+    "Ha una funzione che l'app non conosce. Resta com'è finché non ne scegli un'altra.",
+    "It has a function the app doesn't know. It stays as it is until you choose another.",
+];
+/// "{n}": how many the keyboard has room for.
+pub const SWITCHES_FULL: Both = [
+    "La tastiera tiene al massimo {n} tasti con più azioni e altrettante coppie.",
+    "The keyboard keeps at most {n} keys with several actions, and as many pairs.",
+];
+
+type PadPlaces = (Both, &'static [(u8, Both)]);
+/// The numbers of the keyboard for each part of a controller.
+pub const PAD_PLACES: [PadPlaces; 4] = [
+    (
+        ["Levetta sinistra", "Left stick"],
+        &[
+            (0, ["←", "←"]),
+            (1, ["→", "→"]),
+            (3, ["↑", "↑"]),
+            (2, ["↓", "↓"]),
+        ],
+    ),
+    (
+        ["Levetta destra", "Right stick"],
+        &[
+            (6, ["←", "←"]),
+            (7, ["→", "→"]),
+            (9, ["↑", "↑"]),
+            (8, ["↓", "↓"]),
+        ],
+    ),
+    (
+        ["Grilletti", "Triggers"],
+        &[(4, ["Sinistro", "Left"]), (5, ["Destro", "Right"])],
+    ),
+    (
+        ["Pulsanti", "Buttons"],
+        &[
+            (13, ["A", "A"]),
+            (14, ["B", "B"]),
+            (15, ["X", "X"]),
+            (16, ["Y", "Y"]),
+            (17, ["LB", "LB"]),
+            (18, ["RB", "RB"]),
+            (19, ["Indietro", "Back"]),
+            (20, ["Start", "Start"]),
+            (21, ["L3", "L3"]),
+            (22, ["R3", "R3"]),
+            (23, ["Croce ↑", "Pad ↑"]),
+            (24, ["Croce ↓", "Pad ↓"]),
+            (25, ["Croce ←", "Pad ←"]),
+            (26, ["Croce →", "Pad →"]),
+            (27, ["Guida", "Guide"]),
+        ],
+    ),
+];
+pub const PAD_MODE: Both = ["Tastiera come controller", "Keyboard as a controller"];
+pub const PAD_MODES: [(Both, Both); 2] = [
+    (
+        ["Come un controller Xbox", "As an Xbox controller"],
+        [
+            "Quasi tutti i giochi lo vogliono così. Spento, funziona come un controller più vecchio.",
+            "Almost every game wants it so. Off, it works as an older controller.",
+        ],
+    ),
+    (
+        ["I tasti scrivono anche", "The keys also type"],
+        [
+            "Il tasto fa anche il suo lavoro di sempre.",
+            "The key also does its usual work.",
+        ],
+    ),
+];
+
+pub const OPPOSITES: Both = ["Tasti opposti", "Opposite keys"];
+pub const OPPOSITES_TEXT: Both = [
+    "Cosa succede quando ne premi due insieme, come A e D. Alcuni giochi, tra cui Counter-Strike 2, lo vietano: controlla le regole prima di giocare online.",
+    "What happens when you press two together, such as A and D. Some games, Counter-Strike 2 among them, forbid it: check the rules before playing online.",
+];
+pub const OPPOSITES_PICK: Both = [
+    "Scegli due tasti sul disegno.",
+    "Choose two keys on the drawing.",
+];
+pub const WINS_BOTH: Both = ["Valgono tutti e due", "Both count"];
+/// In the order of `Wins::ALL`; "{first}" and "{second}": the keys.
+pub const WINS: [Both; 6] = [
+    ["Vince l'ultimo", "The last one wins"],
+    ["Vince il più premuto", "The deeper one wins"],
+    [
+        "Il più premuto, o tutti e due in fondo",
+        "The deeper one, or both at the bottom",
+    ],
+    ["Vince {first}", "{first} wins"],
+    ["Vince {second}", "{second} wins"],
+    ["Nessuno dei due", "Neither"],
+];
+pub const PAIR_REMOVE: Both = ["Togli la coppia", "Remove the pair"];
+
 pub const PRESS_TEXT: Both = [
     "Quanto deve riscendere per contare di nuovo.",
     "How far down it goes to count again.",

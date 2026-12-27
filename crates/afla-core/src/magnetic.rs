@@ -2,9 +2,11 @@
 //! Only one family has a public protocol: the maker publishes the firmware.
 //! A change lasts until the keyboard is unplugged; saving is another message.
 
+use std::collections::BTreeMap;
+
 use crate::board::Size;
-use crate::input::{EXTENDED, Key, PAUSE};
-use crate::key_lights::{Report, VIA_REPORT, report};
+use crate::key_lights::{Report, echoed, report};
+pub use crate::keymap::Place;
 
 /// Depths and sensitivities are tenths of a millimeter.
 pub const LEAST: u8 = 1;
@@ -88,8 +90,8 @@ pub struct Switch {
 }
 
 impl Switch {
-    /// Four bytes with the values packed; the rest is about functions of the
-    /// key that this app leaves alone.
+    /// Four bytes with the values packed; the rest is about its other
+    /// functions.
     pub fn read(bytes: [u8; 4]) -> Option<Switch> {
         let all = u32::from_le_bytes(bytes);
         let six = |from: u32| (all >> from & 0x3f) as u8;
@@ -125,56 +127,498 @@ impl Switch {
     }
 }
 
-/// The place of a key in the wiring: row and column.
-pub type Place = (u8, u8);
-
-/// The values of some keys as a text, for the list of original values.
-pub fn to_text(keys: &[(Place, Switch)]) -> String {
-    let one = |((row, column), switch): &(Place, Switch)| {
-        let Switch {
-            mode,
-            depth,
-            press,
-            release,
-        } = switch;
-        format!("{row}.{column}.{}.{depth}.{press}.{release}", *mode as u8)
-    };
-    keys.iter().map(one).collect::<Vec<_>>().join(" ")
+/// What a key does at one of the points of its way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Act {
+    #[default]
+    None = 0,
+    Release = 1,
+    Press = 2,
+    Tap = 6,
+    /// Lets go and presses again.
+    Again = 7,
 }
 
-pub fn from_text(text: &str) -> Option<Vec<(Place, Switch)>> {
-    let one = |text: &str| {
-        let numbers: Vec<u8> = (text.split('.').map(str::parse))
-            .collect::<Result<_, _>>()
-            .ok()?;
-        let [row, column, mode, depth, press, release] = numbers[..] else {
-            return None;
+impl Act {
+    pub const ALL: [Act; 5] = [Act::None, Act::Press, Act::Tap, Act::Release, Act::Again];
+
+    fn from_number(number: u8) -> Act {
+        (Act::ALL.into_iter())
+            .find(|act| *act as u8 == number)
+            .unwrap_or_default()
+    }
+}
+
+/// The points of the way of a key: going down, at its bottom, coming up from
+/// there and letting go.
+pub const POINTS: usize = 4;
+/// How many keys one can press on its way.
+pub const PRESSED: usize = 4;
+
+/// One key that presses up to four others at different depths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Steps {
+    /// Where each point is; they go down and then up again.
+    pub depths: [u8; POINTS],
+    /// The keys, by the numbers of USB; zero for none.
+    pub keys: [u16; PRESSED],
+    /// What becomes of each key at each point.
+    pub acts: [[Act; POINTS]; PRESSED],
+}
+
+/// How the keyboard keeps the four points: the two where the way begins and
+/// ends come first.
+const KEPT: [usize; POINTS] = [0, 3, 1, 2];
+
+impl Steps {
+    /// The key that is pressed at the first point and let go of at the last,
+    /// with room for another at the bottom.
+    pub fn new(key: u16) -> Steps {
+        let mut acts = [[Act::None; POINTS]; PRESSED];
+        (acts[0][0], acts[0][3]) = (Act::Press, Act::Release);
+        (acts[1][1], acts[1][2]) = (Act::Press, Act::Release);
+        Steps {
+            depths: [15, 35, 34, 15],
+            keys: [key, 0, 0, 0],
+            acts,
+        }
+    }
+
+    /// Moves a point, and with it the ones that would be on its wrong side.
+    pub fn move_point(&mut self, point: usize, depth: u8) {
+        let [down, bottom, up, end] = &mut self.depths;
+        match point {
+            0 => {
+                *down = depth.min(MOST - 1);
+                *bottom = (*bottom).max(*down + 1);
+            }
+            1 => {
+                *bottom = depth.max(LEAST + 1);
+                *down = (*down).min(*bottom - 1);
+                *up = (*up).min(*bottom);
+                *end = (*end).min(*up);
+            }
+            2 => {
+                *up = depth;
+                *bottom = (*bottom).max(*up);
+                *end = (*end).min(*up);
+            }
+            _ => {
+                *end = depth;
+                *up = (*up).max(*end);
+                *bottom = (*bottom).max(*up);
+            }
+        }
+    }
+
+    fn read(bytes: &[u8; STEPS]) -> Steps {
+        let depths = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]);
+        let mut steps = Steps::default();
+        for (place, point) in KEPT.into_iter().enumerate() {
+            steps.depths[point] = (depths >> (place * 6) & 0x3f) as u8;
+            for (key, acts) in steps.acts.iter_mut().enumerate() {
+                let byte = bytes[11 + key * 2 + place / 2];
+                acts[point] = Act::from_number(byte >> (place % 2 * 4) & 0xf);
+            }
+        }
+        for (key, code) in steps.keys.iter_mut().enumerate() {
+            *code = u16::from_le_bytes([bytes[3 + key * 2], bytes[4 + key * 2]]);
+        }
+        steps
+    }
+
+    /// The four depths one by one, then the keys and what becomes of them.
+    fn told(&self) -> [u8; POINTS + PRESSED * 4] {
+        let mut told = [0; POINTS + PRESSED * 4];
+        for (place, point) in KEPT.into_iter().enumerate() {
+            told[place] = self.depths[point];
+            for (key, acts) in self.acts.iter().enumerate() {
+                told[12 + key * 2 + place / 2] |= (acts[point] as u8) << (place % 2 * 4);
+            }
+        }
+        for (key, code) in self.keys.iter().enumerate() {
+            told[4 + key * 2..6 + key * 2].copy_from_slice(&code.to_le_bytes());
+        }
+        told
+    }
+
+    fn fits(&self) -> bool {
+        let real = |depth: &u8| (LEAST..=MOST).contains(depth);
+        let [down, bottom, up, end] = self.depths;
+        self.depths.iter().all(real)
+            && down < bottom
+            && up <= bottom
+            && end <= up
+            && self.keys.iter().all(|code| *code <= 0xe7)
+    }
+}
+
+/// Another function of a key, over its depth.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Extra {
+    #[default]
+    None,
+    Steps(Steps),
+    /// It moves a stick or presses a button of a game controller.
+    Pad(u8),
+    /// Pressed once it stays down, pressed again it comes up.
+    Toggle,
+    /// One this app doesn't know, and leaves alone.
+    Other(u8, u8),
+}
+
+/// The buttons of a game controller come after its sticks.
+pub const PAD_BUTTONS: u8 = 13;
+const PAD_END: u8 = 45;
+
+/// How a key acts, all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Acts {
+    pub switch: Switch,
+    pub extra: Extra,
+}
+
+impl Acts {
+    /// Whether the keyboard takes it.
+    pub fn fits(&self) -> bool {
+        self.switch.fits()
+            && match &self.extra {
+                Extra::Steps(steps) => steps.fits(),
+                Extra::Pad(place) => *place < PAD_END && *place != PAD_BUTTONS - 1,
+                _ => true,
+            }
+    }
+}
+
+/// What happens when two keys are down together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wins {
+    Deeper = 1,
+    /// Both, when both are all the way down.
+    DeeperOrBoth = 2,
+    Last = 3,
+    First = 4,
+    Second = 5,
+    Neither = 6,
+}
+
+impl Wins {
+    pub const ALL: [Wins; 6] = [
+        Wins::Last,
+        Wins::Deeper,
+        Wins::DeeperOrBoth,
+        Wins::First,
+        Wins::Second,
+        Wins::Neither,
+    ];
+
+    fn from_number(number: u8) -> Option<Wins> {
+        Wins::ALL.into_iter().find(|one| *one as u8 == number)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pair {
+    pub keys: [Place; 2],
+    pub wins: Wins,
+}
+
+/// The values of some keys, and the pairs: what is kept in the list of the
+/// original values.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub keys: Vec<(Place, Acts)>,
+    pub pairs: Vec<Pair>,
+}
+
+impl Setup {
+    /// One word for each key and each pair.
+    pub fn to_text(&self) -> String {
+        let key = |((row, column), acts): &(Place, Acts)| {
+            let Switch {
+                mode,
+                depth,
+                press,
+                release,
+            } = acts.switch;
+            let mode = mode as u8;
+            let one = format!("{row}.{column}.{mode}.{depth}.{press}.{release}");
+            match &acts.extra {
+                Extra::None => one,
+                Extra::Toggle => one + "+t",
+                Extra::Pad(place) => format!("{one}+p{place}"),
+                Extra::Other(mode, about) => format!("{one}+o{mode}.{about}"),
+                Extra::Steps(steps) => {
+                    let numbers = (steps.depths.into_iter().map(u16::from))
+                        .chain(steps.keys)
+                        .chain(steps.acts.as_flattened().iter().map(|act| *act as u16));
+                    let numbers: Vec<_> = numbers.map(|one| one.to_string()).collect();
+                    format!("{one}+s{}", numbers.join("."))
+                }
+            }
         };
-        let mode = Mode::from_number(mode.into())?;
-        let switch = Switch {
-            mode,
-            depth,
-            press,
-            release,
+        let pair = |pair: &Pair| {
+            let [(row, column), (other_row, other_column)] = pair.keys;
+            let wins = pair.wins as u8;
+            format!("x{row}.{column}.{other_row}.{other_column}.{wins}")
         };
-        Some(((row, column), switch))
+        (self.keys.iter().map(key))
+            .chain(self.pairs.iter().map(pair))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn from_text(text: &str) -> Option<Setup> {
+        let mut all = Setup::default();
+        for word in text.split_whitespace() {
+            match word.strip_prefix('x') {
+                Some(pair) => {
+                    let [row, column, other_row, other_column, wins] = numbers(pair)?;
+                    all.pairs.push(Pair {
+                        keys: [(row, column), (other_row, other_column)],
+                        wins: Wins::from_number(wins)?,
+                    });
+                }
+                None => all.keys.push(key_from_text(word)?),
+            }
+        }
+        Some(all)
+    }
+}
+
+fn numbers<T: std::str::FromStr, const N: usize>(text: &str) -> Option<[T; N]> {
+    let all: Vec<T> = (text.split('.').map(str::parse))
+        .collect::<Result<_, _>>()
+        .ok()?;
+    all.try_into().ok()
+}
+
+fn key_from_text(word: &str) -> Option<(Place, Acts)> {
+    let (word, extra) = word.split_once('+').unwrap_or((word, ""));
+    let [row, column, mode, depth, press, release] = numbers(word)?;
+    let switch = Switch {
+        mode: Mode::from_number(mode)?,
+        depth: depth.try_into().ok()?,
+        press: press.try_into().ok()?,
+        release: release.try_into().ok()?,
     };
-    text.split_whitespace().map(one).collect()
+    let extra = match extra.split_at_checked(1) {
+        None => Extra::None,
+        Some(("t", "")) => Extra::Toggle,
+        Some(("p", place)) => Extra::Pad(place.parse().ok()?),
+        Some(("o", about)) => {
+            let [mode, about] = numbers(about)?;
+            Extra::Other(mode, about)
+        }
+        Some(("s", about)) => {
+            let all: [u16; POINTS + PRESSED + POINTS * PRESSED] = numbers(about)?;
+            let mut steps = Steps::default();
+            for (depth, number) in steps.depths.iter_mut().zip(all) {
+                *depth = number.try_into().ok()?;
+            }
+            steps.keys.copy_from_slice(&all[POINTS..POINTS + PRESSED]);
+            let acts = steps.acts.as_flattened_mut().iter_mut();
+            for (act, number) in acts.zip(&all[POINTS + PRESSED..]) {
+                *act = Act::from_number((*number).try_into().ok()?);
+            }
+            Extra::Steps(steps)
+        }
+        _ => return None,
+    };
+    let place = (row.try_into().ok()?, column.try_into().ok()?);
+    Some((place, Acts { switch, extra }))
+}
+
+/// Everything in one of the sets of values, as the keyboard keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// The values of the keys that have none of their own.
+    pub whole: Switch,
+    /// Every place, row by row.
+    pub keys: Vec<Acts>,
+    /// Which of its slots for `Steps` each place uses.
+    slots: Vec<Option<u8>>,
+    pub steps: u8,
+    /// All its slots for pairs.
+    pub pairs: Vec<Option<Pair>>,
+}
+
+/// Bytes of a set of steps and of a pair.
+const STEPS: usize = 19;
+const PAIR: usize = 3;
+/// Under which numbers the keyboard keeps the other functions.
+const KEPT_STEPS: u8 = 3;
+const KEPT_PAD: u8 = 4;
+const KEPT_TOGGLE: u8 = 5;
+
+impl Profile {
+    /// `None` when the keyboard keeps something else there.
+    pub fn read(info: &Info, model: Model, bytes: &[u8]) -> Option<Profile> {
+        let [steps, pairs] = info.others;
+        let (whole, bytes) = bytes.split_first_chunk::<4>()?;
+        let whole = Switch::read(*whole)?;
+        // The whole keyboard has nothing else to follow.
+        if whole.mode == Mode::Whole {
+            return None;
+        }
+        let (keys, bytes) = bytes.split_at_checked(usize::from(model.keys()) * 4)?;
+        let (all_steps, bytes) = bytes.split_at_checked(usize::from(steps) * STEPS)?;
+        let (all_pairs, _) = bytes.split_at_checked(usize::from(pairs) * PAIR)?;
+        let all_steps = all_steps.as_chunks::<STEPS>().0;
+        let mut slots = Vec::new();
+        let mut acts = Vec::new();
+        for key in keys.as_chunks::<4>().0 {
+            let (mode, about) = (key[2] >> 4, key[3]);
+            let slot = (mode == KEPT_STEPS && about < steps).then_some(about);
+            let extra = match (mode, slot) {
+                (0, _) => Extra::None,
+                (_, Some(slot)) => Extra::Steps(Steps::read(&all_steps[usize::from(slot)])),
+                (KEPT_PAD, _) => Extra::Pad(about),
+                (KEPT_TOGGLE, _) => Extra::Toggle,
+                _ => Extra::Other(mode, about),
+            };
+            slots.push(slot);
+            let switch = Switch::read(*key)?;
+            acts.push(Acts { switch, extra });
+        }
+        let pair = |[first, second, wins]: &[u8; PAIR]| {
+            Some(Pair {
+                keys: [first, second].map(|one| (one & 7, one >> 3)),
+                wins: Wins::from_number(*wins)?,
+            })
+        };
+        Some(Profile {
+            whole,
+            keys: acts,
+            slots,
+            steps,
+            pairs: all_pairs.as_chunks().0.iter().map(pair).collect(),
+        })
+    }
+
+    /// Every message that gives these values to the keys and leaves these
+    /// pairs. `None` when there is no room for them.
+    pub fn change(
+        &self,
+        profile: u8,
+        model: Model,
+        keys: &[(Place, Acts)],
+        pairs: Option<&[Pair]>,
+    ) -> Option<Vec<Report>> {
+        let number = |(row, column): Place| {
+            (row < model.rows && column < model.columns)
+                .then(|| usize::from(row) * usize::from(model.columns) + usize::from(column))
+        };
+        let mut slots = self.slots.clone();
+        let mut together: BTreeMap<Switch, Vec<Place>> = BTreeMap::new();
+        let mut extras = Vec::new();
+        // First the ones that leave a slot, so another key can take it.
+        let mut keys = keys.to_vec();
+        keys.sort_by_key(|(_, acts)| matches!(acts.extra, Extra::Steps(_)));
+        for (place, acts) in keys {
+            let at = number(place).filter(|_| acts.fits())?;
+            let now = self.keys[at];
+            if acts.switch != now.switch {
+                together.entry(acts.switch).or_default().push(place);
+            }
+            if acts.extra == now.extra {
+                continue;
+            }
+            let (row, column) = place;
+            let mut sent = report(&[MAGNETIC, EXTRA, profile, 0, row, column]);
+            match acts.extra {
+                Extra::None => slots[at] = None,
+                Extra::Pad(place) => {
+                    slots[at] = None;
+                    (sent[4], sent[7]) = (2, place);
+                }
+                Extra::Toggle => {
+                    slots[at] = None;
+                    sent[4] = 3;
+                }
+                Extra::Steps(steps) => {
+                    let free = |slot: &u8| !slots.contains(&Some(*slot));
+                    let slot = slots[at].or_else(|| (0..self.steps).find(free))?;
+                    slots[at] = Some(slot);
+                    (sent[4], sent[7]) = (1, slot);
+                    let told = steps.told();
+                    sent[8..8 + told.len()].copy_from_slice(&told);
+                }
+                Extra::Other(..) => return None,
+            }
+            extras.push(sent);
+        }
+        let depths = together
+            .into_iter()
+            .map(|(switch, places)| tell(profile, switch, &places));
+        let mut all: Vec<Report> = depths.chain(extras).collect();
+        if let Some(pairs) = pairs {
+            all.extend(self.change_pairs(profile, pairs)?);
+        }
+        Some(all)
+    }
+
+    fn change_pairs(&self, profile: u8, pairs: &[Pair]) -> Option<Vec<Report>> {
+        let gone = |slot: &Option<Pair>| slot.is_none_or(|pair| !pairs.contains(&pair));
+        let mut new = pairs
+            .iter()
+            .filter(|pair| !self.pairs.contains(&Some(**pair)));
+        let mut all = Vec::new();
+        for (slot, now) in self.pairs.iter().enumerate().filter(|(_, now)| gone(now)) {
+            let pair = new.next();
+            if pair.is_none() && now.is_none() {
+                continue;
+            }
+            let [(row, column), (other_row, other_column)] =
+                pair.or(now.as_ref()).map(|pair| pair.keys)?;
+            all.push(report(&[
+                MAGNETIC,
+                PAIRS,
+                profile,
+                row,
+                column,
+                other_row,
+                other_column,
+                slot as u8,
+                pair.map_or(0, |pair| pair.wins as u8),
+            ]));
+        }
+        new.next().is_none().then_some(all)
+    }
+
+    /// Whether these keys and these pairs are so.
+    pub fn has(&self, model: Model, keys: &[(Place, Acts)], pairs: Option<&[Pair]>) -> bool {
+        let mut now: Vec<Pair> = self.pairs.iter().copied().flatten().collect();
+        now.sort_unstable();
+        keys.iter().all(|((row, column), acts)| {
+            let at = usize::from(*row) * usize::from(model.columns) + usize::from(*column);
+            self.keys.get(at) == Some(acts)
+        }) && pairs.is_none_or(|pairs| {
+            let mut pairs = pairs.to_vec();
+            pairs.sort_unstable();
+            pairs == now
+        })
+    }
 }
 
 const MAGNETIC: u8 = 0xa9;
 const INFO: u8 = 0x10;
+const CHOOSE: u8 = 0x11;
 const RAW: u8 = 0x12;
 const SET: u8 = 0x14;
+const EXTRA: u8 = 0x15;
+const PAIRS: u8 = 0x16;
 const SAVE: u8 = 0x1f;
-const LAYER: u8 = 0xa3;
-const KEYS: u8 = 0x12;
+const PAD: u8 = 0x22;
+const SET_PAD: u8 = 0x23;
 
 /// Everything one keyboard remembers of a way of being set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
     /// The one in use, of three.
     pub profile: u8,
+    /// How many there are.
+    pub profiles: u8,
     size: u16,
     /// How many of two other functions fit in it.
     others: [u8; 2],
@@ -188,6 +632,12 @@ impl Info {
         let [first, second] = self.others.map(u16::from);
         self.size == 4 + model.keys() * 4 + first * 19 + second * 3 + NAME + CHECK
     }
+
+    /// How many bytes `Profile::read` needs.
+    pub fn bytes(&self, model: Model) -> u16 {
+        let [steps, pairs] = self.others.map(usize::from);
+        4 + model.keys() * 4 + (steps * STEPS + pairs * PAIR) as u16
+    }
 }
 
 pub fn ask_info() -> Report {
@@ -198,25 +648,29 @@ pub fn info(sent: &Report, heard: &[u8]) -> Option<Info> {
     let heard = echoed(sent, heard, 2)?;
     Some(Info {
         profile: heard[3],
+        profiles: heard[4],
         size: u16::from_le_bytes([heard[5], heard[6]]),
         others: [heard[7], heard[8]],
     })
 }
 
-/// How many keys fit in an answer.
-pub const AT_ONCE: u16 = 6;
+/// How many bytes fit in an answer.
+pub const AT_ONCE: u16 = 24;
 
-/// The values from the key number `from`; the first are those of the whole
-/// keyboard, then the keys row by row.
-pub fn ask_switches(profile: u8, from: u16, count: u16) -> Report {
-    let [low, high] = (from * 4).to_le_bytes();
-    report(&[MAGNETIC, RAW, profile, low, high, count as u8 * 4])
+/// What the keyboard keeps of a set of values, from a byte on.
+pub fn ask_bytes(profile: u8, from: u16, count: u16) -> Report {
+    let [low, high] = from.to_le_bytes();
+    report(&[MAGNETIC, RAW, profile, low, high, count as u8])
 }
 
-pub fn switches(sent: &Report, heard: &[u8]) -> Option<Vec<[u8; 4]>> {
+pub fn bytes(sent: &Report, heard: &[u8]) -> Option<Vec<u8>> {
     let heard = echoed(sent, heard, 6)?;
-    let bytes = &heard[7..7 + usize::from(sent[6])];
-    Some(bytes.as_chunks().0.to_vec())
+    Some(heard[7..7 + usize::from(sent[6])].to_vec())
+}
+
+/// Uses another set of values.
+pub fn choose(profile: u8) -> Report {
+    report(&[MAGNETIC, CHOOSE, profile])
 }
 
 /// Gives the same values to some keys.
@@ -242,82 +696,45 @@ pub fn save(profile: u8) -> Report {
     report(&[MAGNETIC, SAVE, profile])
 }
 
+/// How the keyboard works as a game controller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PadMode {
+    /// As the one of an Xbox; otherwise as an older controller.
+    pub xbox: bool,
+    /// The keys also type.
+    pub types: bool,
+}
+
+pub fn ask_pad() -> Report {
+    report(&[MAGNETIC, PAD])
+}
+
+pub fn pad(sent: &Report, heard: &[u8]) -> Option<PadMode> {
+    echoed(sent, heard, 2).map(|heard| PadMode {
+        xbox: heard[4] & 1 != 0,
+        types: heard[4] & 2 != 0,
+    })
+}
+
+/// It doesn't say whether it was taken: `ask_pad` does.
+pub fn tell_pad(mode: PadMode) -> Report {
+    let mode = u8::from(mode.xbox) | u8::from(mode.types) << 1;
+    report(&[MAGNETIC, SET_PAD, mode])
+}
+
+pub fn pad_told(sent: &Report, heard: &[u8]) -> Option<()> {
+    echoed(sent, heard, 2).map(|_| ())
+}
+
 /// `None` when it is not the answer to `sent`; false when it said no.
 pub fn done(sent: &Report, heard: &[u8]) -> Option<bool> {
     echoed(sent, heard, 2).map(|heard| heard[3] == 0)
 }
 
-/// Which set of keys is in use: there is one for each system.
-pub fn ask_layer() -> Report {
-    report(&[LAYER])
-}
-
-pub fn layer(sent: &Report, heard: &[u8]) -> Option<u8> {
-    echoed(sent, heard, 1).map(|heard| heard[2])
-}
-
-/// How many meanings of keys fit in an answer.
-pub const MEANINGS: u16 = 14;
-
-/// What the keys from the number `from` mean.
-pub fn ask_keys(model: Model, layer: u8, from: u16, count: u16) -> Report {
-    let [high, low] = ((u16::from(layer) * model.keys() + from) * 2).to_be_bytes();
-    report(&[KEYS, high, low, count as u8 * 2])
-}
-
-pub fn keys(sent: &Report, heard: &[u8]) -> Option<Vec<u16>> {
-    let heard = echoed(sent, heard, 4)?;
-    let bytes = &heard[5..5 + usize::from(sent[4])];
-    Some(
-        bytes
-            .as_chunks()
-            .0
-            .iter()
-            .map(|one| u16::from_be_bytes(*one))
-            .collect(),
-    )
-}
-
-/// The answer that begins with the first `count` bytes of what was sent.
-fn echoed<'a>(sent: &Report, heard: &'a [u8], count: usize) -> Option<&'a [u8; VIA_REPORT]> {
-    let heard: &Report = heard.first_chunk()?;
-    (heard[1..=count] == sent[1..=count]).then_some(heard)
-}
-
-/// The key of the drawing for the number a keyboard gives it, the same of USB.
-pub fn drawn(meaning: u16) -> Option<Key> {
-    /// From A to the comma of the numbers, in the order of USB.
-    const FIRST: [Key; 0x62] = [
-        0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18,
-        0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c, 0x02, 0x03, 0x04, 0x05,
-        0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x1c, 0x01, 0x0e, 0x0f, 0x39, 0x0c, 0x0d, 0x1a, 0x1b,
-        0x2b, 0x2b, 0x27, 0x28, 0x29, 0x33, 0x34, 0x35, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40,
-        0x41, 0x42, 0x43, 0x44, 0x57, 0x58, 0x137, 0x46, PAUSE, 0x152, 0x147, 0x149, 0x153, 0x14f,
-        0x151, 0x14d, 0x14b, 0x150, 0x148, 0x45, 0x135, 0x37, 0x4a, 0x4e, 0x11c, 0x4f, 0x50, 0x51,
-        0x4b, 0x4c, 0x4d, 0x47, 0x48, 0x49, 0x52, 0x53, 0x56, 0x15d,
-    ];
-    /// Left Ctrl, Shift, Alt and Win, then the right ones.
-    const HELD: [Key; 8] = [
-        0x1d,
-        0x2a,
-        0x38,
-        EXTENDED | 0x5b,
-        EXTENDED | 0x1d,
-        0x36,
-        EXTENDED | 0x38,
-        EXTENDED | 0x5c,
-    ];
-    match meaning {
-        0x04..=0x65 => Some(FIRST[usize::from(meaning - 4)]),
-        0xe0..=0xe7 => Some(HELD[usize::from(meaning - 0xe0)]),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::board::{Shape, has, rows};
+    use crate::key_lights::VIA_REPORT;
 
     const ONE: Switch = Switch {
         mode: Mode::Rapid,
@@ -361,14 +778,217 @@ mod tests {
         assert!(ONE.fits() && !Switch { depth: 40, ..ONE }.fits());
     }
 
+    fn acts(extra: Extra) -> Acts {
+        Acts { switch: ONE, extra }
+    }
+
     #[test]
-    fn keys_come_back_from_the_list_of_originals() {
-        let keys = vec![((0, 3), ONE), ((5, 20), Switch { depth: 0, ..ONE })];
-        assert_eq!(to_text(&keys), "0.3.2.12.3.5 5.20.2.0.3.5");
-        assert_eq!(from_text(&to_text(&keys)), Some(keys));
-        for wrong in ["1.2.2.12.3", "0.0.3.1.1.1", "0.0.2.999.3.5", "x"] {
-            assert_eq!(from_text(wrong), None, "{wrong}");
+    fn a_setup_comes_back_from_the_list_of_originals() {
+        let mut steps = Steps::new(0x1a);
+        steps.keys[1] = 0xe1;
+        let all = Setup {
+            keys: vec![
+                ((0, 3), acts(Extra::None)),
+                ((5, 20), acts(Extra::Pad(14))),
+                ((1, 1), acts(Extra::Toggle)),
+                ((1, 2), acts(Extra::Other(9, 200))),
+                ((2, 2), acts(Extra::Steps(steps))),
+            ],
+            pairs: vec![Pair {
+                keys: [(3, 1), (3, 3)],
+                wins: Wins::Last,
+            }],
+        };
+        let text = all.to_text();
+        assert!(text.starts_with("0.3.2.12.3.5 5.20.2.12.3.5+p14 1.1.2.12.3.5+t "));
+        assert!(text.ends_with(" x3.1.3.3.3"));
+        assert_eq!(Setup::from_text(&text), Some(all));
+        for wrong in [
+            "1.2.2.12.3",
+            "0.0.3.1.1.1",
+            "0.0.2.999.3.5",
+            "x",
+            "x1.1.2.2.9",
+            "0.3.2.12.3.5+z",
+            "0.3.2.12.3.5+s1.2",
+        ] {
+            assert_eq!(Setup::from_text(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn steps_are_packed_as_the_keyboard_keeps_them() {
+        let mut steps = Steps::new(0x04);
+        steps.keys[1] = 0x05;
+        steps.acts[2] = [Act::Tap, Act::Again, Act::None, Act::Release];
+        assert!(steps.fits());
+        let told = steps.told();
+        // Down, end, bottom and up; the keys; two points in each byte.
+        assert_eq!(told[..8], [15, 15, 35, 34, 4, 0, 5, 0]);
+        assert_eq!(told[12..18], [0x12, 0, 0, 0x12, 0x16, 0x07]);
+        // Kept with the same keys, and the depths in six bits each.
+        let depths: u32 = 15 | 15 << 6 | 35 << 12 | 34 << 18;
+        let mut kept = [0; STEPS];
+        kept[..3].copy_from_slice(&depths.to_le_bytes()[..3]);
+        kept[3..].copy_from_slice(&told[4..]);
+        assert_eq!(Steps::read(&kept), steps);
+        steps.depths = [20, 20, 10, 10];
+        assert!(!steps.fits());
+    }
+
+    #[test]
+    fn the_points_stay_in_their_order() {
+        for start in [Steps::new(4), {
+            let mut one = Steps::new(4);
+            one.depths = [1, 2, 1, 1];
+            one
+        }] {
+            for point in 0..POINTS {
+                for depth in LEAST..=MOST {
+                    let mut steps = start;
+                    steps.move_point(point, depth);
+                    assert!(steps.fits(), "{point} {depth} {:?}", steps.depths);
+                }
+            }
+        }
+        let mut steps = Steps::new(4);
+        steps.move_point(1, 10);
+        assert_eq!(steps.depths, [9, 10, 10, 10]);
+    }
+
+    /// The keyboard of the maker's published firmware, only what it keeps.
+    pub struct Fake {
+        pub model: Model,
+        pub kept: Vec<u8>,
+    }
+
+    impl Fake {
+        const SLOTS: [u8; 2] = [20, 20];
+
+        fn new() -> Self {
+            let model = model(0x3434, 0x0e60).unwrap();
+            let mut kept = vec![0; 4 + 75 * 4 + 20 * STEPS + 20 * PAIR];
+            kept[0] = 1 | 20 << 2;
+            Self { model, kept }
+        }
+
+        fn info(&self) -> Info {
+            Info {
+                profile: 0,
+                profiles: 3,
+                size: self.kept.len() as u16 + 32,
+                others: Self::SLOTS,
+            }
+        }
+
+        fn profile(&self) -> Profile {
+            Profile::read(&self.info(), self.model, &self.kept).unwrap()
+        }
+
+        fn hear(&mut self, sent: &Report) {
+            let data = &sent[1..];
+            let steps = 4 + 75 * 4;
+            let pairs = steps + 20 * STEPS;
+            match data[1] {
+                SET => {
+                    let values = u32::from(data[3])
+                        | u32::from(data[4]) << 2
+                        | u32::from(data[5]) << 8
+                        | u32::from(data[6]) << 14;
+                    for at in 0..75 {
+                        let (row, column) = (at / 15, at % 15);
+                        if data[8 + row * 3 + column / 8] >> (column % 8) & 1 == 1 {
+                            let key = &mut self.kept[4 + at * 4..8 + at * 4];
+                            let more = key[2] & 0xf0;
+                            key[..3].copy_from_slice(&values.to_le_bytes()[..3]);
+                            key[2] |= more;
+                        }
+                    }
+                }
+                EXTRA => {
+                    let at = 4 + (usize::from(data[4]) * 15 + usize::from(data[5])) * 4;
+                    let (mode, about) =
+                        [(0, 0), (3, data[6]), (4, data[6]), (5, 0)][usize::from(data[3])];
+                    if mode == 3 {
+                        let slot = steps + usize::from(about) * STEPS;
+                        let [a, b, c, d] = [data[7], data[8], data[9], data[10]].map(u32::from);
+                        let depths = a | b << 6 | c << 12 | d << 18;
+                        self.kept[slot..slot + 3].copy_from_slice(&depths.to_le_bytes()[..3]);
+                        self.kept[slot + 3..slot + STEPS].copy_from_slice(&data[11..27]);
+                    }
+                    self.kept[at + 2] = self.kept[at + 2] & 0xf | mode << 4;
+                    self.kept[at + 3] = about;
+                }
+                PAIRS => {
+                    let at = pairs + usize::from(data[7]) * PAIR;
+                    let kept = [data[3] | data[4] << 3, data[5] | data[6] << 3, data[8]];
+                    let kept = if data[8] == 0 { [0; 3] } else { kept };
+                    self.kept[at..at + PAIR].copy_from_slice(&kept);
+                }
+                other => panic!("{other:x}"),
+            }
+        }
+
+        fn change(&mut self, keys: &[(Place, Acts)], pairs: Option<&[Pair]>) -> bool {
+            let Some(all) = self.profile().change(0, self.model, keys, pairs) else {
+                return false;
+            };
+            all.iter().for_each(|sent| self.hear(sent));
+            self.profile().has(self.model, keys, pairs)
+        }
+    }
+
+    #[test]
+    fn a_keyboard_takes_every_change_and_gives_it_back() {
+        let mut fake = Fake::new();
+        let empty = Acts {
+            switch: Switch {
+                mode: Mode::Whole,
+                depth: 0,
+                press: 0,
+                release: 0,
+            },
+            extra: Extra::None,
+        };
+        assert_eq!(fake.profile().keys[0], empty);
+        let steps = |key| acts(Extra::Steps(Steps::new(key)));
+        let keys = [
+            ((0, 0), steps(4)),
+            ((0, 1), steps(5)),
+            ((2, 3), acts(Extra::Pad(3))),
+            ((4, 14), acts(Extra::Toggle)),
+        ];
+        let pairs = [
+            Pair {
+                keys: [(2, 1), (2, 3)],
+                wins: Wins::Last,
+            },
+            Pair {
+                keys: [(1, 2), (2, 2)],
+                wins: Wins::Neither,
+            },
+        ];
+        assert!(fake.change(&keys, Some(&pairs)));
+        assert_eq!(fake.profile().slots[..2], [Some(0), Some(1)]);
+        // Changing one keeps its slot; leaving one frees it for another, also
+        // in the same change.
+        assert!(fake.change(&[((0, 1), steps(6))], None));
+        assert_eq!(fake.profile().slots[1], Some(1));
+        assert!(fake.change(&[((3, 3), steps(7)), ((0, 0), empty)], None));
+        let now = fake.profile();
+        assert_eq!((now.slots[0], now.slots[48]), (None, Some(0)));
+        // Only the pair that goes, and nothing about the other.
+        let sent = now.change(0, fake.model, &[], Some(&pairs[1..])).unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(fake.change(&[], Some(&pairs[1..])));
+        // The same values again: nothing to say.
+        let sent = fake.profile().change(0, fake.model, &keys[1..2], None);
+        assert_eq!(sent.map(|sent| sent.len()), Some(1));
+        // No room for one more.
+        let many: Vec<_> = (0..21).map(|at| ((at / 15, at % 15), steps(4))).collect();
+        assert!(!fake.change(&many, None));
+        assert!(!fake.change(&[((9, 0), empty)], None));
+        assert!(!fake.change(&[((0, 0), acts(Extra::Pad(12)))], None));
     }
 
     #[test]
@@ -382,26 +1002,25 @@ mod tests {
 
     #[test]
     fn answers_are_told_from_others() {
-        let sent = ask_switches(1, 43, 6);
-        assert_eq!(sent[..7], [0, 0xa9, 0x12, 1, 172, 0, 24]);
+        let sent = ask_bytes(1, 300, 24);
+        assert_eq!(sent[..7], [0, 0xa9, 0x12, 1, 44, 1, 24]);
         let mut heard = sent;
         heard[7..11].copy_from_slice(&[0x32, 0x43, 0x01, 0]);
-        let got = switches(&sent, &heard).unwrap();
-        assert_eq!((got.len(), got[0]), (6, [0x32, 0x43, 0x01, 0]));
-        assert_eq!(switches(&ask_switches(1, 49, 6), &heard), None);
-        assert_eq!(switches(&sent, &heard[..20]), None);
+        let got = bytes(&sent, &heard).unwrap();
+        assert_eq!((got.len(), &got[..4]), (24, &[0x32, 0x43, 0x01, 0][..]));
+        assert_eq!(bytes(&ask_bytes(1, 324, 24), &heard), None);
+        assert_eq!(bytes(&sent, &heard[..20]), None);
         let sent = save(2);
         let mut heard = sent;
         heard[3] = 0;
         assert_eq!(done(&sent, &heard), Some(true));
         heard[3] = 1;
         assert_eq!(done(&sent, &heard), Some(false));
-        let sent = ask_keys(model(0x3434, 0x0e60).unwrap(), 2, 14, 14);
-        // The third layer of 75 keys of two bytes, from the fifteenth key.
-        assert_eq!(sent[..5], [0, 0x12, 1, 72, 28]);
-        let mut heard = sent;
-        heard[5..7].copy_from_slice(&[0, 4]);
-        assert_eq!(keys(&sent, &heard).unwrap()[0], 4);
+        let mut heard = ask_pad();
+        heard[4] = 2;
+        let mode = pad(&ask_pad(), &heard).unwrap();
+        assert!(!mode.xbox && mode.types);
+        assert_eq!(tell_pad(mode)[..4], [0, 0xa9, 0x23, 2]);
     }
 
     #[test]
@@ -412,35 +1031,9 @@ mod tests {
         let size: u16 = 4 + 75 * 4 + 20 * 19 + 20 * 3 + 32;
         heard[3..9].copy_from_slice(&[1, 3, size as u8, (size >> 8) as u8, 20, 20]);
         let right = info(&sent, &heard).unwrap();
-        assert!(right.is_of(model) && right.profile == 1);
+        assert!(right.is_of(model) && right.profile == 1 && right.profiles == 3);
+        assert_eq!(right.bytes(model), size - 32);
         heard[5] += 1;
         assert!(!info(&sent, &heard).unwrap().is_of(model));
-    }
-
-    #[test]
-    fn the_numbers_of_usb_find_their_key() {
-        // A, 1, Enter, Space, F12, Delete, up, the numbers' Enter, Menu, right
-        // Win.
-        let pairs = [
-            (0x04, 0x1e),
-            (0x1e, 0x02),
-            (0x28, 0x1c),
-            (0x2c, 0x39),
-            (0x45, 0x58),
-            (0x4c, 0x153),
-            (0x52, 0x148),
-            (0x58, 0x11c),
-            (0x65, 0x15d),
-            (0xe7, 0x15c),
-        ];
-        for (meaning, key) in pairs {
-            assert_eq!(drawn(meaning), Some(key), "{meaning:x}");
-        }
-        assert_eq!(drawn(0), None);
-        assert_eq!(drawn(0x5220), None);
-        let whole = rows(Size::Full, Shape::Iso);
-        for meaning in 0x04..=0x65 {
-            assert!(has(&whole, drawn(meaning).unwrap()), "{meaning:x}");
-        }
     }
 }

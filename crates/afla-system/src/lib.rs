@@ -31,6 +31,7 @@ pub mod hid;
 pub mod input;
 pub mod install;
 pub mod installed;
+pub mod key_colors;
 pub mod key_lights;
 pub mod layouts;
 pub mod leftovers;
@@ -69,6 +70,7 @@ pub mod tray;
 pub mod tweaks;
 pub mod updates;
 pub mod usb;
+pub mod via;
 pub mod winget;
 
 use std::time::Instant;

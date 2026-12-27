@@ -36,6 +36,7 @@ use crate::widgets::*;
 mod board;
 pub mod device;
 mod games;
+mod key_colors;
 mod keyboard;
 mod keys;
 pub mod lights;
@@ -46,11 +47,20 @@ mod picker;
 mod places;
 mod ports;
 pub mod reel;
+mod wired;
 
 /// The settings of Windows among the originals.
 const PREFIX: &str = "input/";
 /// Everything these pages change that is among the originals.
-pub const PREFIXES: [&str; 4] = [PREFIX, device::PREFIX, lights::PREFIX, magnetic::PREFIX];
+pub const PREFIXES: [&str; 7] = [
+    PREFIX,
+    device::PREFIX,
+    lights::PREFIX,
+    key_colors::PREFIX,
+    magnetic::PREFIX,
+    wired::PREFIX,
+    wired::INSIDE,
+];
 /// How often the page follows a test.
 const TICK: Duration = Duration::from_millis(50);
 /// A recording ends by itself after this long.
@@ -111,7 +121,9 @@ pub struct InputState {
     picker: picker::Picker,
     ports: ports::Ports,
     lights: lights::Lights,
+    each: key_colors::Each,
     magnetic: magnetic::Magnetic,
+    wired: wired::Boards,
 }
 
 impl InputState {
@@ -132,7 +144,9 @@ impl InputState {
         self.device.asked = false;
         self.ports.asked = false;
         self.lights.asked = false;
+        self.each.asked = false;
         self.magnetic.asked = false;
+        self.wired.asked = false;
     }
 
     fn hush(&mut self) {
@@ -250,7 +264,9 @@ pub fn undo(key: &str, at: usize) -> Option<Result<(), String>> {
     Some(match prefix {
         device::PREFIX => device::undo(key, at),
         lights::PREFIX => lights::undo(key, at),
+        key_colors::PREFIX => key_colors::undo(key, at),
         magnetic::PREFIX => magnetic::undo(key, at),
+        wired::PREFIX | wired::INSIDE => wired::undo(key, at),
         _ => undo_setting(key),
     })
 }
@@ -261,7 +277,9 @@ pub fn change_title(prefix: &str, rest: &str, at: usize) -> (Page, String) {
     match prefix {
         device::PREFIX => (Page::Mouse, device::change_title(rest, at)),
         lights::PREFIX => (Page::Keyboard, lights::change_title(rest, at)),
+        key_colors::PREFIX => (Page::Keyboard, text::EACH_COLOR[at].into()),
         magnetic::PREFIX => (Page::Keyboard, magnetic::change_title(rest, at)),
+        wired::PREFIX | wired::INSIDE => (Page::Keyboard, wired::change_title(prefix, rest, at)),
         _ => match of_key(&format!("{prefix}{rest}")) {
             Some(setting) if setting.is_of_keys() => {
                 (Page::Keyboard, text::setting(setting)[at].into())
@@ -498,8 +516,12 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             device::made_up(state, false, false);
             keys::made_up(state, of);
         }
-        "lights" => lights::made_up(state),
-        "switches" => magnetic::made_up(state),
+        "lights" => {
+            lights::made_up(state);
+            key_colors::made_up(state);
+        }
+        "switches" | "steps" | "pad" | "pair" => magnetic::made_up(state, what),
+        "wired" => wired::made_up(state),
         "ports" => ports::made_up(state),
         "pick" => picker::toggle(app, picker::For::Profile, window, cx),
         "asleep" => device::made_up(state, true, false),
@@ -630,6 +652,7 @@ pub fn render(
     app.input.letters.follow(s.board);
     if page == Page::Keyboard {
         magnetic::follow(app, cx);
+        wired::follow(app, cx);
     }
     let subtitle = match page {
         Page::Keyboard => text::KEYBOARD_SUBTITLE,
@@ -727,7 +750,8 @@ enum Control {
 
 /// The grid of a panel's settings: two beside each other when there is room.
 fn tuners(id: &'static str, cx: &App) -> Div {
-    fitting_grid(id, 2, 340., cx).gap_x_8().gap_y_6()
+    let factor = settings_store::settings(cx).text_factor();
+    fitting_grid(id, 2, 340. * factor, cx).gap_x_8().gap_y_6()
 }
 
 /// A setting in a grid: its name, its control and, small, what it does.

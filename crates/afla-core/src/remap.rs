@@ -64,6 +64,10 @@ impl Keys {
             .filter_map(|(key, held)| held.then_some(key))
     }
 
+    pub fn is_held(self) -> bool {
+        self.held().next().is_some()
+    }
+
     /// Its keys by name, as "Ctrl + Shift + A".
     pub fn title(self, name: impl Fn(Key) -> String) -> String {
         let all: Vec<String> = self.held().chain([self.key]).map(name).collect();

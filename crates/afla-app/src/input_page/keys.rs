@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use afla_core::keymap::{Means, Place};
 use afla_core::remap::{Does, Keys as Pressed, MEDIA, Remaps, SPECIAL};
 
 use super::reel::{self, Back};
@@ -13,6 +14,10 @@ use super::*;
 pub enum Of {
     Key(Key),
     Button(Button),
+    /// A key inside the keyboard: its layer and its place.
+    Wired(u8, Place),
+    /// One of the keys that a magnetic key presses on its way.
+    Step(usize),
 }
 
 #[derive(Default)]
@@ -33,6 +38,7 @@ impl Keys {
         match of {
             Of::Key(key) => self.all.keys.get(&key).copied(),
             Of::Button(button) => self.all.buttons.get(&button).copied(),
+            Of::Wired(..) | Of::Step(_) => None,
         }
     }
 }
@@ -76,14 +82,12 @@ pub fn put(app: &mut AflaApp, all: Remaps, cx: &mut Context<AflaApp>) {
 
 fn set(app: &mut AflaApp, of: Of, does: Option<Does>, cx: &mut Context<AflaApp>) {
     hush(app);
-    edit(
-        app,
-        |all| match of {
-            Of::Key(key) => all.set_key(key, does),
-            Of::Button(button) => all.set_button(button, does),
-        },
-        cx,
-    );
+    match of {
+        Of::Key(key) => edit(app, |all| all.set_key(key, does), cx),
+        Of::Button(button) => edit(app, |all| all.set_button(button, does), cx),
+        Of::Wired(layer, place) => wired::set(app, layer, place, does.map(Means::Does), cx),
+        Of::Step(slot) => magnetic::set_pressed(app, slot, does, cx),
+    }
     cx.notify();
 }
 
@@ -141,23 +145,41 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
     let p = ui.p;
     let state = &app.input;
     let letters = &state.letters;
-    let does = state.keys_of.does(of);
+    // Inside a keyboard a key can also do what Windows knows nothing of.
+    let inside = match of {
+        Of::Wired(layer, place) => state.wired.means(layer, place),
+        _ => None,
+    };
+    let does = match inside {
+        Some((Means::Does(does), false)) => Some(does),
+        Some(_) => None,
+        None => state.keys_of.does(of),
+    };
+    let own = inside.map_or(does.is_none(), |(_, own)| own);
     let listens = state.hearing == Some(Hearing::Remap);
     let picking = state.keys_of.picking || listens;
     let title = match of {
         Of::Key(key) => text::THE_KEY[at].replace("{key}", &letters.name(key, at)),
         Of::Button(button) => text::click_of(button)[at].into(),
+        Of::Wired(layer, place) => {
+            let name = state.wired.title(letters, layer, place, at);
+            text::THE_KEY[at].replace("{key}", &name)
+        }
+        Of::Step(_) => String::new(),
     };
-    let words = match does {
-        None => text::DOES_OWN[at].into(),
-        Some(Does::Nothing) => text::DOES_NOTHING[at].into(),
-        Some(does) => text::DOES_THIS[at].replace("{what}", &name(letters, does, at)),
+    let words = match (does, inside) {
+        (Some(Does::Nothing), _) => text::DOES_NOTHING[at].into(),
+        (Some(does), _) => text::DOES_THIS[at].replace("{what}", &name(letters, does, at)),
+        (None, Some((means, false))) => {
+            text::DOES_THIS[at].replace("{what}", &wired::name(state, means, at))
+        }
+        (None, _) => text::DOES_OWN[at].into(),
     };
     let now = match does {
         _ if picking => 1,
-        None => 0,
+        _ if own => 0,
         Some(Does::Nothing) => 2,
-        Some(_) => 1,
+        _ => 1,
     };
     let this = cx.entity();
     let ways = text::DOES
@@ -304,90 +326,143 @@ pub fn panel(app: &AflaApp, of: Of, ui: &Ui, at: usize, cx: &mut Context<AflaApp
             )
         })
         .collect();
+    let only_here: Vec<_> = match of {
+        Of::Wired(layer, _) => wired::only_here(state, layer),
+        _ => Vec::new(),
+    };
+    let only_here: Vec<_> = (only_here.into_iter().enumerate())
+        .map(|(way, means)| {
+            let Of::Wired(layer, place) = of else {
+                return div().into_any_element();
+            };
+            small_button(
+                format!("keys-only-here-{way}"),
+                wired::name(state, means, at),
+                None,
+                ButtonKind::Choice(!own && inside.is_some_and(|(now, _)| now == means)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    hush(this);
+                    wired::set(this, layer, place, Some(means), cx);
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            )
+        })
+        .collect();
     whole
         .child(line(text::NEW_KEY[at], BUTTON, press, &p))
         .children(held)
         .child(line(text::SPECIAL_KEYS[at], CHIPS, chips(special), &p))
         .child(line(text::A_CLICK[at], CHIPS, chips(clicks), &p))
+        .when(!only_here.is_empty(), |whole| {
+            whole.child(line(text::ONLY_HERE[at], CHIPS, chips(only_here), &p))
+        })
 }
 
 fn chips(all: Vec<AnyElement>) -> Div {
     h_flex().flex_wrap().gap_2().children(all)
 }
 
+/// A key and what it became, with the button that takes it back.
+pub fn changed_row(
+    id: String,
+    from: String,
+    to: String,
+    back: &'static str,
+    remove: ClickHandler,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    h_flex()
+        .h(size_px(34.))
+        .pl_3()
+        .pr_1()
+        .gap_2()
+        .items_center()
+        .rounded(px(R_CONTROL))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.raised)
+        .text_sm()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(from))
+        .child(
+            Icon::new(IconName::ArrowRight)
+                .size(size_px(13.))
+                .text_color(p.dim),
+        )
+        .child(div().text_color(p.accent_text).child(to))
+        .child(icon_button(
+            id,
+            IconName::X,
+            back,
+            26.,
+            p.raised,
+            Some(remove),
+            ui,
+            cx,
+        ))
+}
+
+/// Which list of changes shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Changed {
+    /// By Windows, on every keyboard.
+    Keys,
+    /// By Windows, on every mouse.
+    Buttons,
+    /// Inside the keyboard that shows.
+    Inside,
+}
+
 /// All the keys, or the buttons, that do something else: each can go back, and
-/// a switch rests them all.
+/// a switch rests the ones of Windows.
 pub fn changed(
     state: &InputState,
-    of_mouse: bool,
+    what: Changed,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let p = ui.p;
     let (letters, all) = (&state.letters, &state.keys_of.all);
-    let rows: Vec<(Of, String, Does)> = if of_mouse {
-        (all.buttons.iter())
-            .map(|(one, does)| (Of::Button(*one), text::click_of(*one)[at].into(), *does))
-            .collect()
-    } else {
-        (all.keys.iter())
-            .map(|(one, does)| (Of::Key(*one), key_name(letters, *one, at), *does))
-            .collect()
+    let to = |does: &Does| name(letters, *does, at);
+    let rows: Vec<(Of, String, String)> = match what {
+        Changed::Buttons => (all.buttons.iter())
+            .map(|(one, does)| (Of::Button(*one), text::click_of(*one)[at].into(), to(does)))
+            .collect(),
+        Changed::Keys => (all.keys.iter())
+            .map(|(one, does)| (Of::Key(*one), key_name(letters, *one, at), to(does)))
+            .collect(),
+        Changed::Inside => wired::changed(state, at),
     };
     if rows.is_empty() {
         return None;
     }
-    let on = all.on;
-    let toggle = switch(
-        "keys-on",
-        on,
-        move |this, _, cx| edit(this, |all| all.on = !on, cx),
-        ui,
-        cx,
-    );
-    let rows = rows.into_iter().map(|(of, from, does)| {
+    let inside = what == Changed::Inside;
+    let on = all.on || inside;
+    let toggle = (!inside).then(|| {
+        switch(
+            "keys-on",
+            on,
+            move |this, _, cx| edit(this, |all| all.on = !on, cx),
+            ui,
+            cx,
+        )
+    });
+    let rows = rows.into_iter().map(|(of, from, to)| {
         let remove: ClickHandler =
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| set(this, of, None, cx)));
-        h_flex()
-            .h(size_px(34.))
-            .pl_3()
-            .pr_1()
-            .gap_2()
-            .items_center()
-            .rounded(px(R_CONTROL))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.raised)
-            .text_sm()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(from))
-            .child(
-                Icon::new(IconName::ArrowRight)
-                    .size(size_px(13.))
-                    .text_color(p.dim),
-            )
-            .child(
-                div()
-                    .text_color(p.accent_text)
-                    .child(name(letters, does, at)),
-            )
-            .child(icon_button(
-                format!("keys-back-{of:?}"),
-                IconName::X,
-                text::BACK[at],
-                26.,
-                p.raised,
-                Some(remove),
-                ui,
-                cx,
-            ))
+        let id = format!("keys-back-{of:?}");
+        changed_row(id, from, to, text::BACK[at], remove, ui, cx)
     });
     let rows = h_flex()
         .flex_wrap()
         .gap_2()
         .when(!on, |rows| rows.opacity(0.5))
         .children(rows);
-    let which = usize::from(of_mouse);
+    let which = what as usize;
     let card = card(&p)
         .child(
             h_flex()
@@ -403,15 +478,13 @@ pub fn changed(
                     .flex_1()
                     .min_w_0(),
                 )
-                .child(toggle),
+                .children(toggle),
         )
         .child(rows)
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.muted)
-                .child(text::REMAPS_NOTE[at]),
-        );
+        .when(!inside, |card| {
+            let note = text::REMAPS_NOTE[at];
+            card.child(div().text_xs().text_color(p.muted).child(note))
+        });
     Some(card.into_any_element())
 }
 

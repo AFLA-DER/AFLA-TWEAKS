@@ -254,6 +254,14 @@ pub fn millimeters(value: u32, at: usize) -> String {
     format!("{} mm", tenths(value, at))
 }
 
+pub fn lasts(seconds: u32) -> String {
+    match seconds {
+        0..60 => format!("{seconds} s"),
+        60..3600 => format!("{} min", seconds / 60),
+        _ => format!("{} h", seconds / 3600),
+    }
+}
+
 pub fn dial_value(dial: Dial, value: u16, at: usize) -> String {
     match dial {
         Dial::Rate => format!("{value} Hz"),
@@ -261,8 +269,7 @@ pub fn dial_value(dial: Dial, value: u16, at: usize) -> String {
         Dial::LiftOff => millimeters(value.into(), at),
         Dial::Debounce => format!("{value} ms"),
         Dial::Sleep if value == NEVER => text::NEVER[at].into(),
-        Dial::Sleep if value < 60 => format!("{value} s"),
-        Dial::Sleep => format!("{} min", value / 60),
+        Dial::Sleep => lasts(value.into()),
         _ if value == 0 => text::OFF[at].into(),
         _ => text::ON[at].into(),
     }

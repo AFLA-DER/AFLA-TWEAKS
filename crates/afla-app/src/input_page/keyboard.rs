@@ -17,21 +17,30 @@ pub fn render(
 ) -> Vec<AnyElement> {
     match shown(app, s) {
         KeyboardView::Keys => {
-            let mut blocks = vec![keys(app, s, ui, at, window, cx)];
-            blocks.extend(keys::changed(&app.input, false, ui, at, cx));
+            let inside = (s.keys_inside)
+                .then(|| wired::render(app, s, ui, at, window, cx))
+                .flatten();
+            let what = if inside.is_some() {
+                keys::Changed::Inside
+            } else {
+                keys::Changed::Keys
+            };
+            let mut blocks = vec![inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx))];
+            blocks.extend(keys::changed(&app.input, what, ui, at, cx));
             blocks.push(windows(app, true, ui, at, window, cx));
+            blocks.extend(wired::inside(app, ui, at, window, cx));
             let letters = &app.input.letters;
             blocks.push(board::choices(letters, s.board, ui, at, window, cx).into_any_element());
             blocks.push(makers(&app.input, ui, at, cx));
             blocks
         }
-        KeyboardView::Depth => (magnetic::render(app, ui, at, window, cx).into_iter())
-            .map(IntoElement::into_any_element)
-            .collect(),
-        KeyboardView::Lights => vec![
-            lights::render(app, s, ui, at, window, cx).into_any_element(),
-            makers(&app.input, ui, at, cx),
-        ],
+        KeyboardView::Depth => magnetic::render(app, ui, at, window, cx),
+        KeyboardView::Lights => {
+            let mut blocks = vec![lights::render(app, s, ui, at, window, cx).into_any_element()];
+            blocks.extend(key_colors::render(app, s, ui, at, window, cx));
+            blocks.push(makers(&app.input, ui, at, cx));
+            blocks
+        }
         KeyboardView::Test => test(&app.input, s.board, ui, at, window, cx),
     }
 }
@@ -79,6 +88,7 @@ fn keys(
         }
     });
     let chosen = (state.keys_of.chosen).filter(|of| matches!(of, Of::Key(_)));
+    let places = wired::places(app, s, ui, at, cx);
     card(&p)
         .gap_5()
         .child(headline(
@@ -87,6 +97,7 @@ fn keys(
             text::KEYS_HINT[at],
             &p,
         ))
+        .children(places)
         .child(drawing)
         .children(chosen.map(|of| keys::panel(app, of, ui, at, cx)))
         .into_any_element()

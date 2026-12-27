@@ -287,6 +287,16 @@ impl Skin {
         }
     }
 
+    /// With a light under it, which also comes through its sign.
+    pub fn lit(self, color: Hsla, p: &Palette) -> Self {
+        Self {
+            top: self.top.blend(color.opacity(color.a * 0.18)),
+            side: self.side.blend(color),
+            sign: p.text.blend(color.opacity(color.a * 0.6)),
+            ..self
+        }
+    }
+
     pub fn chosen(self, p: &Palette) -> Self {
         Self {
             top: p.accent_fill,

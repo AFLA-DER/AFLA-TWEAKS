@@ -755,6 +755,8 @@ pub struct Settings {
     pub disk_test: crate::disk_test::DiskTestView,
     /// The part of the Keyboard page (since 0.5.0).
     pub keyboard_view: crate::input::KeyboardView,
+    /// Its keys change inside the keyboard and not in Windows (since 0.5.0).
+    pub keys_inside: bool,
     /// The part of the Mouse page (since 0.5.0).
     pub mouse_view: crate::input::MouseView,
     /// The keyboard that page draws (since 0.5.0).
@@ -837,6 +839,7 @@ impl Default for Settings {
             storage: Default::default(),
             disk_test: Default::default(),
             keyboard_view: Default::default(),
+            keys_inside: false,
             mouse_view: Default::default(),
             board: Default::default(),
             asus_glow: None,
@@ -1078,6 +1081,7 @@ mod tests {
                 seconds: 300,
             },
             keyboard_view: crate::input::KeyboardView::Lights,
+            keys_inside: true,
             mouse_view: crate::input::MouseView::Games,
             battery_days: 7,
             asus_glow: Some(crate::key_lights::AsusGlow {

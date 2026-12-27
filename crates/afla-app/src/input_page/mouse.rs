@@ -16,7 +16,13 @@ pub fn render(
         MouseView::Settings => {
             device::follow(app, cx);
             let mut blocks = vec![buttons(app, ui, at, cx)];
-            blocks.extend(keys::changed(&app.input, true, ui, at, cx));
+            blocks.extend(keys::changed(
+                &app.input,
+                keys::Changed::Buttons,
+                ui,
+                at,
+                cx,
+            ));
             blocks.extend(device::settings(app, ui, at, window, cx));
             blocks.push(windows(app, false, ui, at, window, cx));
             blocks.extend(device::charge(app, s.battery_days, ui, at, cx));

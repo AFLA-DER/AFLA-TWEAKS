@@ -7,6 +7,7 @@ use std::time::Duration;
 use afla_core::key_lights::*;
 
 use crate::hid::{self, Part, Trouble};
+use crate::via::{id, is_via};
 
 const WITHIN: Duration = Duration::from_millis(250);
 /// The page of the devices whose lights Windows itself manages.
@@ -31,16 +32,6 @@ pub struct Light {
     pub kind: Kind,
 }
 
-fn id(part: &Part) -> String {
-    format!("{:04x}-{:04x}", part.vendor, part.product)
-}
-
-fn is_via(part: &Part) -> bool {
-    part.usage == VIA_USAGE
-        && usize::from(part.lengths.output) == VIA_REPORT
-        && usize::from(part.lengths.input) == VIA_REPORT
-}
-
 fn is_asus(part: &Part) -> bool {
     part.vendor == ASUS
         && part.usage.0 == ASUS_PAGE
@@ -50,6 +41,7 @@ fn is_asus(part: &Part) -> bool {
 
 /// The lights this app can change, and those Windows can.
 pub fn lights() -> Vec<Light> {
+    let _one = crate::via::alone();
     let mut lights: Vec<Light> = Vec::new();
     let parts = hid::parts();
     for part in &parts {
@@ -99,8 +91,9 @@ fn via(part: &Part) -> Option<Kind> {
 
 /// Changes one value of the VIA keyboard `id` and reads it again.
 pub fn change(id: &str, value: Value, to: u16) -> Result<(), Trouble> {
+    let _one = crate::via::alone();
     let part = (hid::parts().into_iter())
-        .find(|part| is_via(part) && self::id(part) == id)
+        .find(|part| is_via(part) && crate::via::id(part) == id)
         .ok_or(Trouble::Asleep)?;
     let Some(Kind::Via(channel, _)) = via(&part) else {
         return Err(Trouble::Refused);

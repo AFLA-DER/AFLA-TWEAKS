@@ -76,6 +76,16 @@ pub(crate) fn report(bytes: &[u8]) -> Report {
     report
 }
 
+/// The answer that begins with the first `count` bytes of what was sent.
+pub(crate) fn echoed<'a>(
+    sent: &Report,
+    heard: &'a [u8],
+    count: usize,
+) -> Option<&'a [u8; VIA_REPORT]> {
+    let heard: &Report = heard.first_chunk()?;
+    (heard[1..=count] == sent[1..=count]).then_some(heard)
+}
+
 pub fn ask(channel: Channel, value: Value) -> Report {
     report(&[GET, channel as u8, value as u8])
 }

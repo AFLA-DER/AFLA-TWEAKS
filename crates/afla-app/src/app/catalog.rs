@@ -1263,6 +1263,7 @@ const ICONS: &[IconName] = &[
     IconName::ArrowUp,
     IconName::ArrowUpDown,
     IconName::ArrowUpRight,
+    IconName::ArrowUpToLine,
     IconName::BadgeCheck,
     IconName::Ban,
     IconName::BatteryCharging,

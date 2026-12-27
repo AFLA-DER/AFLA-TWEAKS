@@ -31,7 +31,7 @@ pub struct Lights {
     asus: Option<u8>,
 }
 
-fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.input.lights.asked = true;
     let task = (cx.background_executor()).spawn(async { key_lights::lights() });
     cx.spawn(async move |this, cx| {
@@ -78,6 +78,18 @@ pub fn set(app: &mut AflaApp, id: &str, value: Value, to: u16, cx: &mut Context<
     Told::Sent
 }
 
+/// The effect of a keyboard's lights: its key in the originals, and what it is
+/// now.
+pub fn effect_of(app: &AflaApp, id: &str) -> (String, Option<Original>) {
+    let light = (app.input.lights.list.iter()).find(|light| light.id == id);
+    let now = light.and_then(|light| match &light.kind {
+        Kind::Via(_, now) => now.get(&Value::Effect).copied(),
+        _ => None,
+    });
+    let key = format!("{PREFIX}{id}/{}", Value::Effect.key());
+    (key, now.map(|now| Original::Number(now.into())))
+}
+
 /// Puts back one value of a keyboard's lights, by its key in the originals.
 pub fn undo(key: &str, at: usize) -> Result<(), String> {
     let originals = settings_store::originals();
@@ -117,7 +129,7 @@ fn color_of(light: &Light, glow: Option<AsusGlow>) -> Option<Hsla> {
 }
 
 /// A keyboard's hue and saturation, as a color of the screen.
-fn shade(color: u16) -> Hsla {
+pub fn shade(color: u16) -> Hsla {
     let [hue, saturation] = color.to_be_bytes().map(|one| f32::from(one) / 255.);
     hsla(hue, saturation, 1. - saturation / 2., 1.)
 }
@@ -153,13 +165,7 @@ pub fn render(
         shown = shown.child(board::draw(letters, &rows, window, at, &p, |key| {
             let skin = board::Skin::plain(key, &p);
             match color {
-                // The light comes from under the keys and through their signs.
-                Some(color) => board::Skin {
-                    top: skin.top.blend(color.opacity(color.a * 0.18)),
-                    side: skin.side.blend(color),
-                    sign: p.text.blend(color.opacity(color.a * 0.6)),
-                    ..skin
-                },
+                Some(color) => skin.lit(color, &p),
                 None => skin,
             }
         }));
@@ -249,8 +255,11 @@ pub fn color(color: u16, cx: &mut Context<AflaApp>) -> Told {
 }
 
 /// The colors to click and, below, the exact shade.
-#[expect(clippy::too_many_arguments, reason = "one part of two kinds of lights")]
-fn colors(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one part of three kinds of lights"
+)]
+pub fn colors(
     id: &str,
     target: Target,
     chosen: Option<u16>,
