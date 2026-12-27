@@ -21,7 +21,7 @@ use crate::resident_link::{Long, TweakError};
 use crate::settings_store;
 use crate::widgets::*;
 
-mod plan;
+pub(crate) mod plan;
 
 const STATE_COLUMN: f32 = 130.;
 const START_COLUMN: f32 = 170.;

@@ -278,9 +278,6 @@ fn wake(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let mut plan = settings_store::service_plan();
     plan.uses
         .insert(afla_core::service_plan::Use::Virtual, true);
-    for name in &names {
-        plan.set.remove(&name.to_lowercase());
-    }
     settings_store::save_service_plan(&plan);
     app.linux.work = Some(Work::Services);
     cx.notify();
@@ -296,6 +293,7 @@ fn wake(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 failed = Some((text::NOT_ON_MANUAL, name, error));
                 break;
             }
+            crate::services_page::plan::forget(&name);
             let run = this.update(cx, |_, cx| resident_link::service_run(cx, &name, true));
             let Ok(run) = run else { return };
             if let Err(error) = run.answer.await.unwrap_or(Err(TweakError::NoResident)) {

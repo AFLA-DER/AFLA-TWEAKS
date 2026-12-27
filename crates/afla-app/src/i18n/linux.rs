@@ -321,8 +321,8 @@ pub fn about(family: Family) -> Both {
             "Used like Red Hat Enterprise Linux, but free: for those who prepare or test programs for companies' servers. Each version lasts ten years. Kitten is the preview of the next one.",
         ],
         Family::Rocky => [
-            "Rocky Linux preparata da CIQ, per lavori pesanti e intelligenza artificiale sui server. È la più grande da scaricare di questo elenco: se vuoi solo provare Linux, scegline un'altra.",
-            "Rocky Linux prepared by CIQ, for heavy work and artificial intelligence on servers. It is the largest download of this list: if you only want to try Linux, choose another one.",
+            "Rocky Linux preparata e firmata da CIQ, gratuita e pensata per i server delle aziende. È tra le più grandi da scaricare di questo elenco: se vuoi solo provare Linux, scegline un'altra.",
+            "Rocky Linux prepared and signed by CIQ, free and meant for companies' servers. It is among the largest downloads of this list: if you only want to try Linux, choose another one.",
         ],
         Family::OpenSuse => [
             "Tumbleweed si aggiorna di continuo, Leap è la versione che cambia poco e dura di più. Sono tra le più piccole da scaricare.",

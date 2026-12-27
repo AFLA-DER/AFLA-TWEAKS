@@ -57,7 +57,7 @@ pub(super) fn made_up(list: &mut [Service], originals: &mut HashMap<String, Star
 }
 
 /// The user changed it on the page: from now on it is their own choice.
-pub(super) fn forget(name: &str) {
+pub(crate) fn forget(name: &str) {
     let mut saved = settings_store::service_plan();
     if saved.set.remove(&name.to_lowercase()).is_some() {
         settings_store::save_service_plan(&saved);
