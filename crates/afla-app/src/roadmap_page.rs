@@ -98,8 +98,8 @@ const GROUPS: [Group; 2] = [
                 IconName::Trophy,
                 ["Riepilogo della partita", "Game summary"],
                 [
-                    "Alla fine del gioco: FPS medi, momenti peggiori, temperature e confronto con la volta prima.",
-                    "When the game ends: average FPS, worst moments, temperatures and a comparison with the last time.",
+                    "Alla fine del gioco: FPS medi, momenti peggiori e confronto con la volta prima. Oggi Monitor live misura già uso e temperature mentre giochi.",
+                    "When the game ends: average FPS, worst moments and a comparison with the last time. Today Live monitor already measures usage and temperatures while you play.",
                 ],
             ),
             item(

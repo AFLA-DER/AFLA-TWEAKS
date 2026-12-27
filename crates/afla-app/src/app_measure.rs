@@ -32,6 +32,10 @@ use crate::switch::switch;
 use crate::theme::Palette;
 use crate::widgets::*;
 
+/// The keys of a new shortcut are still down when it starts to work, and
+/// Windows repeats them after a second at most: that isn't a press.
+const STILL_DOWN: f64 = 1.5;
+
 /// A number of the plan, turned with a reel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Number {
@@ -63,6 +67,8 @@ pub struct Follow {
     watch: Option<AppWatch>,
     /// Tells a watch from the ones before it.
     turn: u32,
+    /// When it started.
+    armed: f64,
     since: Instant,
 }
 
@@ -75,6 +81,7 @@ impl Follow {
             open: false,
             watch: None,
             turn: 0,
+            armed: 0.,
             since: Instant::now(),
         }
     }
@@ -114,6 +121,7 @@ impl Monitor {
         // The old one first: its shortcut has to be free.
         follow.watch = None;
         follow.turn += 1;
+        follow.armed = follow.now();
         follow.course.taken = false;
         // After one that ended, another starts only when the app opens again.
         if !matches!(follow.course.stage, Stage::Measuring | Stage::Done(_)) {
@@ -144,13 +152,15 @@ impl Monitor {
     }
 
     fn hear(&mut self, seen: Seen, cx: &mut Context<Self>) {
-        // The key is being chosen.
-        if seen == Seen::Pressed && afla_system::input::listening() {
-            return;
-        }
         let follow = &mut self.follow;
         let now = follow.now();
+        // The key is being chosen.
+        let chosen_now = now - follow.armed < STILL_DOWN || afla_system::input::listening();
+        if seen == Seen::Pressed && chosen_now {
+            return;
+        }
         let step = follow.course.hear(seen, &follow.plan, now);
+        cx.notify();
         if let (Seen::Opened, Stage::Soon(at)) = (seen, follow.course.stage) {
             let turn = follow.turn;
             cx.spawn(async move |this, cx| {
@@ -171,8 +181,8 @@ impl Monitor {
 
     /// Does what the plan asks for now, and tells it: the user is in the app.
     fn take(&mut self, step: Option<Step>, by_key: bool, cx: &mut Context<Self>) {
-        cx.notify();
         let Some(step) = step else { return };
+        cx.notify();
         let at = crate::i18n::at(cx);
         let app = self.follow.app_name();
         let key = || key_name(self.follow.plan.key, cx);
@@ -396,8 +406,8 @@ fn said(monitor: &Monitor, at: usize, cx: &App) -> String {
             let left = (when - monitor.follow.now()).max(0.).ceil();
             text::SOON[at].replace("{time}", &clock(left))
         }
-        Stage::Waiting if !plan.by_key => text::WAITING[at].into(),
         Stage::Waiting if course.open => text::PRESS[at].into(),
+        Stage::Waiting if !plan.by_key => text::WAITING[at].into(),
         Stage::Waiting => text::WAITING_KEY[at].into(),
     };
     // The one measured, also after another was chosen.
@@ -745,30 +755,26 @@ pub fn dialog(
         cx,
     ));
     let stays = crate::app::stays_behind(cx);
-    let (on, none) = (plan.on, plan.app.is_none());
-    let main = button(
-        "measure-turn",
-        match (on, none) {
-            (true, _) => text::TURN_OFF,
-            (false, false) => text::TURN_ON,
-            (false, true) => text::CHOOSE_APP,
-        }[at],
-        Some(if on { IconName::Power } else { IconName::Play }),
-        if on {
-            ButtonKind::Secondary
-        } else {
-            ButtonKind::Primary
-        },
-        cx.listener(move |this, _: &ClickEvent, window, cx| {
-            if none {
-                return picker::toggle(this, For::Measure, window, cx);
-            }
-            turn(this, !on, cx);
-            show(this, false, cx);
-        }),
-        ui,
-        cx,
-    );
+    let on = plan.on;
+    // Nothing to turn on before an app is chosen.
+    let main = plan.app.is_some().then(|| {
+        button(
+            "measure-turn",
+            if on { text::TURN_OFF } else { text::TURN_ON }[at],
+            Some(if on { IconName::Power } else { IconName::Play }),
+            if on {
+                ButtonKind::Secondary
+            } else {
+                ButtonKind::Primary
+            },
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                turn(this, !on, cx);
+                show(this, false, cx);
+            }),
+            ui,
+            cx,
+        )
+    });
     let foot = h_flex()
         .flex_wrap()
         .gap_3()
@@ -796,7 +802,7 @@ pub fn dialog(
             ui,
             cx,
         ))
-        .child(main);
+        .children(main);
     let panel = crate::details::panel("measure-setup", text::TITLE[at], 750., &p)
         .child(head)
         .child(crate::app::dialog_body("measure-setup-body", body))
