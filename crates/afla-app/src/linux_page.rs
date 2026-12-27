@@ -1,16 +1,18 @@
 //! Linux (Pro): Windows Subsystem for Linux with Microsoft's own commands.
-//! What is missing, the distributions on this PC and the ones to install.
-//! The PC restarts, and a distribution goes away, only after a question.
+//! What is missing, the distributions on this PC, how much of it they may use
+//! and the ones to install. The PC restarts, every Linux closes and a
+//! distribution goes away only after a question.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
+use afla_core::distributions::Family;
 use afla_core::linux::{Distribution, Facts, Online, Stage};
 use afla_core::log::LogTag;
 use afla_core::services::StartKind;
-use afla_core::settings::{InternetUse, Settings};
-use afla_system::linux;
+use afla_core::settings::{InternetUse, Language, Settings};
+use afla_system::linux::{self, Shut};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -24,10 +26,70 @@ use crate::resident_link::{self, TweakError};
 use crate::settings_store;
 use crate::widgets::*;
 
+pub mod setup;
 mod sheet;
 
 /// How often the page follows an installation.
 const TICK: Duration = Duration::from_millis(250);
+
+/// What an installation does, in this order.
+#[derive(Clone, Default)]
+struct Plan {
+    install: bool,
+    account: Option<Account>,
+    desktop: bool,
+}
+
+/// The person's account in Linux: from here it only goes to Linux.
+#[derive(Clone)]
+struct Account {
+    user: String,
+    pass: String,
+}
+
+const ACCOUNT: u8 = 1;
+const DESKTOP: u8 = 2;
+
+/// How far an installation is.
+struct Progress {
+    /// 0: Linux itself.
+    step: AtomicU8,
+    /// Above 100: not known.
+    percent: AtomicU8,
+}
+
+impl Progress {
+    fn at(step: u8, percent: u8) -> Arc<Self> {
+        Arc::new(Self {
+            step: AtomicU8::new(step),
+            percent: AtomicU8::new(percent),
+        })
+    }
+
+    fn go(&self, step: u8) {
+        self.percent.store(u8::MAX, Ordering::Relaxed);
+        self.step.store(step, Ordering::Relaxed);
+    }
+
+    fn percent(&self) -> Option<u8> {
+        Some(self.percent.load(Ordering::Relaxed)).filter(|done| *done <= 100)
+    }
+
+    fn step(&self) -> usize {
+        usize::from(self.step.load(Ordering::Relaxed)).min(text::STEPS.len() - 1)
+    }
+}
+
+/// How the desktop of a distribution opens.
+#[derive(Clone)]
+struct Opening {
+    name: String,
+    title: String,
+    size: String,
+    dpi: u32,
+    layout: &'static str,
+    locale: &'static str,
+}
 
 #[derive(Clone)]
 enum Work {
@@ -37,15 +99,35 @@ enum Work {
     Install {
         name: String,
         title: String,
-        /// Above 100: not known yet.
-        percent: Arc<AtomicU8>,
+        plan: Plan,
+        progress: Arc<Progress>,
         stop: Arc<AtomicBool>,
     },
+    /// Opens its desktop.
+    Open(String),
+    /// Closes every Linux.
+    Close,
     Remove(String),
+}
+
+impl Work {
+    fn install(name: String, title: String, plan: Plan) -> Self {
+        Work::Install {
+            name,
+            title,
+            progress: Progress::at(if plan.install { 0 } else { DESKTOP }, u8::MAX),
+            plan,
+            stop: Default::default(),
+        }
+    }
 }
 
 enum Ask {
     Restart,
+    /// Whether to close every Linux, and what opens after.
+    Close(Option<Opening>),
+    /// Whether to add a desktop: its name and its title.
+    Desktop(String, String),
     /// Its name, and where the user types it.
     Remove(String, Entity<InputState>),
 }
@@ -60,8 +142,14 @@ pub struct LinuxState {
     list_asked: bool,
     /// The distribution whose sheet is open.
     open: Option<String>,
+    /// The questions before an installation.
+    setup: Option<setup::Setup>,
     work: Option<Work>,
     ask: Option<Ask>,
+    /// The distributions the app put a desktop in.
+    desktops: Vec<String>,
+    /// The limits changed while something was open.
+    limits_wait: bool,
     /// Windows was made ready in this run: the restart is still to do.
     restart: bool,
 }
@@ -69,13 +157,13 @@ pub struct LinuxState {
 impl LinuxState {
     /// Closes the question or the sheet; false when none was open.
     pub fn close_dialog(&mut self) -> bool {
-        self.ask.take().is_some() || self.open.take().is_some()
+        self.ask.take().is_some() || self.setup.take().is_some() || self.open.take().is_some()
     }
 
     /// The page opens: its data is read again.
     pub fn opened(&mut self) {
         self.asked = false;
-        (self.ask, self.open) = (None, None);
+        (self.ask, self.setup, self.open) = (None, None, None);
     }
 
     fn listed(&self, name: &str) -> Option<&Online> {
@@ -87,6 +175,11 @@ impl LinuxState {
     fn here(&self, name: &str) -> bool {
         let facts = self.facts.as_ref();
         facts.is_some_and(|facts| facts.distributions.iter().any(|one| one.name == name))
+    }
+
+    /// Its name on Microsoft's list, or the one it has here.
+    fn title(&self, name: &str) -> String {
+        self.listed(name).map_or(name, |one| &one.title).to_string()
     }
 
     /// Windows has all it takes to install one.
@@ -107,23 +200,33 @@ impl LinuxState {
 pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.linux.asked = true;
     let first = app.linux.list.is_none();
-    let task = cx
-        .background_executor()
-        .spawn(async move { (linux::facts(), first.then(settings_store::linux_list)) });
+    let task = cx.background_executor().spawn(async move {
+        let kept = first.then(settings_store::linux_list);
+        (linux::facts(), kept, settings_store::linux_desktops())
+    });
     cx.spawn(async move |this, cx| {
-        let (mut facts, kept) = task.await;
+        let (mut facts, kept, desktops) = task.await;
         let _ = this.update(cx, |this, cx| {
+            this.linux.desktops = desktops;
+            // Whatever starts now has the new limits.
+            this.linux.limits_wait &= !facts.running.is_empty();
             // Development builds only: AFLA_DEV_LINUX=<stage>, installing or
             // removing shows the page in that state.
             if let Some(state) = dev_env("AFLA_DEV_LINUX") {
                 made_up(&mut facts, &state);
+                this.linux.desktops = vec!["Ubuntu".into()];
+                let working = |name: &str, title: &str, step| Work::Install {
+                    name: name.into(),
+                    title: title.into(),
+                    plan: Default::default(),
+                    progress: Progress::at(step, 42),
+                    stop: Default::default(),
+                };
+                this.linux.limits_wait = state == "limits";
                 this.linux.work = match state.as_str() {
-                    "installing" => Some(Work::Install {
-                        name: "Debian".into(),
-                        title: "Debian GNU/Linux".into(),
-                        percent: Arc::new(AtomicU8::new(42)),
-                        stop: Default::default(),
-                    }),
+                    "installing" => Some(working("Debian", "Debian GNU/Linux", 0)),
+                    "adding" => Some(working("kali-linux", "Kali Linux Rolling", DESKTOP)),
+                    "opening" => Some(Work::Open("Ubuntu".into())),
                     "enabling" => Some(Work::Enable),
                     "waking" => Some(Work::Services),
                     _ => None,
@@ -154,10 +257,14 @@ fn made_up(facts: &mut Facts, state: &str) {
         virtualization: true,
         hypervisor: true,
         memory: facts.memory,
+        processors: facts.processors,
         distributions: vec![
+            have("AlmaLinux-9", 640_000_000, false),
             have("docker-desktop", 312_000_000, false),
+            have("kali-linux", 910_000_000, false),
             have("Ubuntu", 3_420_000_000, true),
         ],
+        running: vec!["docker-desktop".into(), "Ubuntu".into()],
         ..Default::default()
     };
     match state {
@@ -166,6 +273,7 @@ fn made_up(facts: &mut Facts, state: &str) {
         "restart" => (facts.platform, facts.restart) = (false, true),
         "services" | "waking" => facts.disabled = vec!["hns".into(), "WSLService".into()],
         "hypervisor" => facts.hypervisor = false,
+        "limits" => (facts.limits.processors, facts.limits.memory) = (Some(4), Some(1024)),
         _ => {}
     }
     if !facts.platform {
@@ -212,19 +320,26 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
     }
     app.linux.work = Some(work.clone());
     cx.notify();
+    let language = settings_store::settings(cx).language;
     let job = std::thread::spawn({
         let work = work.clone();
         move || match work {
             Work::Enable => linux::enable(),
-            // The resident does it: see `wake`.
-            Work::Services => Ok(()),
-            Work::Remove(name) => linux::remove(&name),
+            // The resident does it: see `wake`. A desktop: see `show`.
+            Work::Services | Work::Open(_) => Ok(()),
+            Work::Close => linux::shutdown(),
+            Work::Remove(name) => {
+                linux::remove(&name)?;
+                settings_store::keep_linux_desktop(&name, false);
+                Ok(())
+            }
             Work::Install {
                 name,
-                percent,
+                plan,
+                progress,
                 stop,
                 ..
-            } => linux::install(&name, stop, |done| percent.store(done, Ordering::Relaxed)),
+            } => set_up(&name, plan, &progress, stop, language),
         }
     });
     cx.spawn(async move |this, cx| {
@@ -238,9 +353,23 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
             let at = crate::i18n::at(cx);
             let named = |what: crate::i18n::Both, name: &str| what[at].replace("{name}", name);
             match (&work, result) {
-                (Work::Install { stop, title, .. }, Err(_)) if stop.load(Ordering::Relaxed) => {
-                    let said = named(text::STOPPED, title);
-                    settings_store::set_notice_in(cx, LogTag::Install, said, true);
+                (
+                    Work::Install {
+                        stop,
+                        title,
+                        progress,
+                        ..
+                    },
+                    Err(error),
+                ) => {
+                    let step = progress.step();
+                    if stop.load(Ordering::Relaxed) && step != usize::from(ACCOUNT) {
+                        let said = named(text::STOPPED[step], title);
+                        settings_store::set_notice_in(cx, LogTag::Install, said, true);
+                    } else {
+                        let said = named(text::FAILED[step], title).replace("{error}", &error);
+                        settings_store::set_failure_in(cx, LogTag::Install, said);
+                    }
                 }
                 (_, Err(error)) => {
                     settings_store::set_failure_in(cx, LogTag::Install, format!("WSL: {error}"));
@@ -251,12 +380,121 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
                             this.linux.restart = true;
                             text::ENABLED[at].to_string()
                         }
-                        Work::Services => return,
-                        Work::Install { title, .. } => named(text::DONE, title),
+                        Work::Services | Work::Open(_) => return,
+                        Work::Close => text::CLOSED[at].to_string(),
+                        Work::Install { title, plan, .. } if plan.install => {
+                            named(text::DONE, title)
+                        }
+                        Work::Install { title, .. } => named(text::ADDED, title),
                         Work::Remove(name) => named(text::REMOVED, name),
                     };
                     settings_store::set_notice_in(cx, LogTag::Install, said, true);
                 }
+            }
+            open(this, cx);
+        });
+    })
+    .detach();
+}
+
+/// Downloads, makes the account, adds the desktop. The step that failed stays
+/// in `progress`: what was done before it is there to stay.
+fn set_up(
+    name: &str,
+    plan: Plan,
+    progress: &Progress,
+    stop: Arc<AtomicBool>,
+    language: Language,
+) -> Result<(), String> {
+    let percent = |done| progress.percent.store(done, Ordering::Relaxed);
+    if plan.install {
+        // One of the same name may have been here before.
+        settings_store::keep_linux_desktop(name, false);
+        linux::install(name, stop.clone(), percent)?;
+    }
+    if let Some(Account { user, pass }) = &plan.account {
+        progress.go(ACCOUNT);
+        linux::account(name, user, pass)?;
+    }
+    if !plan.desktop {
+        return linux::rest(name);
+    }
+    progress.go(DESKTOP);
+    let italian = language == Language::It;
+    linux::desktop(name, italian, locale(language), &stop, percent)?;
+    settings_store::keep_linux_desktop(name, true);
+    Ok(())
+}
+
+fn locale(language: Language) -> &'static str {
+    match language {
+        Language::It => "it_IT.UTF-8",
+        Language::En => "en_US.UTF-8",
+    }
+}
+
+/// How the desktop opens from this window: most of its screen, with letters
+/// as large as Windows' and Windows' keyboard.
+fn opening(app: &AflaApp, name: &str, window: &Window, cx: &App) -> Opening {
+    let scale = window.scale_factor();
+    let screen = window.display(cx).map(|display| display.bounds().size);
+    let screen = screen.unwrap_or_else(|| window.bounds().size);
+    let [width, height] = [screen.width, screen.height].map(|length| f32::from(length) * scale);
+    let (size, dpi) = afla_core::linux::screen(width, height, scale);
+    Opening {
+        name: name.to_string(),
+        title: app.linux.title(name),
+        size,
+        dpi,
+        layout: afla_core::linux::layout(afla_system::layouts::in_use()),
+        locale: locale(settings_store::settings(cx).language),
+    }
+}
+
+/// Opens a desktop; `close_all`: after closing every Linux, which the user
+/// said yes to.
+fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<AflaApp>) {
+    if app.linux.work.is_some() {
+        return;
+    }
+    app.linux.work = Some(Work::Open(what.name.clone()));
+    cx.notify();
+    // A thread of its own: it waits for a window.
+    let (send, opened) = futures::channel::oneshot::channel();
+    let one = what.clone();
+    std::thread::spawn(move || {
+        let look = linux::Look {
+            title: &one.title,
+            size: one.size,
+            dpi: one.dpi,
+            layout: one.layout,
+            locale: one.locale,
+        };
+        let _ = send.send(linux::open_desktop(&one.name, &look, close_all));
+    });
+    cx.spawn(async move |this, cx| {
+        let opened = opened.await.unwrap_or(Err(Shut::Failed("panic".into())));
+        let _ = this.update(cx, |this, cx| {
+            this.linux.work = None;
+            let at = crate::i18n::at(cx);
+            let failed = match opened {
+                Ok(()) => None,
+                Err(Shut::Stale) => {
+                    this.linux.ask = Some(Ask::Close(Some(what)));
+                    None
+                }
+                Err(Shut::Windowless) => Some(text::WINDOWLESS[at].to_string()),
+                Err(Shut::Missing) => {
+                    settings_store::keep_linux_desktop(&what.name, false);
+                    Some(text::NO_DESKTOP[at].replace("{name}", &what.title))
+                }
+                Err(Shut::Failed(error)) => {
+                    let said = text::NOT_OPEN[at].replace("{name}", &what.title);
+                    Some(said.replace("{error}", &error))
+                }
+            };
+            if let Some(said) = failed {
+                settings_store::set_failure_in(cx, LogTag::Install, said);
             }
             open(this, cx);
         });
@@ -328,9 +566,11 @@ fn name_input(window: &mut Window, cx: &mut Context<AflaApp>) -> Entity<InputSta
     })
 }
 
-/// The questions: the restart, and a distribution's files.
+/// The questions: the restart, what to close, a distribution's files; or the
+/// questions before an installation, or a distribution's sheet.
 pub fn dialog(
     app: &AflaApp,
+    window: &mut Window,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -342,6 +582,9 @@ pub fn dialog(
         this.linux.close_dialog();
     };
     let Some(ask) = app.linux.ask.as_ref() else {
+        if app.linux.setup.is_some() {
+            return setup::dialog(app, ui, tr, at, window, cx);
+        }
         let name = app.linux.open.clone()?;
         return Some(sheet::dialog(app, &name, ui, tr, at, cx));
     };
@@ -360,6 +603,62 @@ pub fn dialog(
                 this.linux.ask = None;
                 settings_store::restart_pc(cx);
                 cx.notify();
+            },
+            ui,
+            tr,
+            cx,
+        ),
+        Ask::Close(after) => {
+            let running = (app.linux.facts.as_ref()).map(|facts| facts.running.join(", "));
+            let why = after.as_ref().map(|one| {
+                let said = text::CLOSE_WHY[at].replace("{name}", &one.title);
+                body_text(said, &p)
+            });
+            let body = v_flex()
+                .gap_3()
+                .children(why)
+                .child(body_text(text::CLOSE_TEXT[at], &p))
+                .children(running.filter(|names| !names.is_empty()).map(|names| {
+                    let said = text::RUNNING[at].replace("{names}", &names);
+                    div().text_sm().child(said)
+                }));
+            crate::app::ask(
+                Question {
+                    id: "linux-close-ask",
+                    icon: IconName::Power,
+                    title: text::CLOSE_TITLE[at].into(),
+                    yes: text::CLOSE_YES[at].into(),
+                    kind: ButtonKind::Danger,
+                },
+                body,
+                close,
+                |this, cx| match this.linux.ask.take() {
+                    Some(Ask::Close(Some(after))) => show(this, after, true, cx),
+                    _ => start(this, Work::Close, cx),
+                },
+                ui,
+                tr,
+                cx,
+            )
+        }
+        Ask::Desktop(_, title) => crate::app::ask(
+            Question {
+                id: "linux-desktop-ask",
+                icon: IconName::Monitor,
+                title: text::ADD_TITLE[at].replace("{name}", title).into(),
+                yes: text::ADD_YES[at].into(),
+                kind: ButtonKind::Primary,
+            },
+            body_text(text::ADD_TEXT[at], &p),
+            close,
+            |this, cx| {
+                if let Some(Ask::Desktop(name, title)) = this.linux.ask.take() {
+                    let plan = Plan {
+                        desktop: true,
+                        ..Default::default()
+                    };
+                    start(this, Work::install(name, title, plan), cx);
+                }
             },
             ui,
             tr,
@@ -416,10 +715,18 @@ pub fn render(
     if !app.linux.asked {
         open(app, cx);
     }
-    // Development builds only: AFLA_DEV_LINUX=ask or restart-ask shows a question.
+    // Development builds only: AFLA_DEV_LINUX=ask, restart-ask, close-ask,
+    // desktop-ask or setup shows a question.
     if app.linux.facts.is_none() {
-        app.linux.ask = match dev_env("AFLA_DEV_LINUX").as_deref() {
+        let state = dev_env("AFLA_DEV_LINUX");
+        if state.as_deref() == Some("setup") && app.linux.setup.is_none() {
+            let name = dev_env("AFLA_DEV_DISTRIBUTION").unwrap_or("Debian".into());
+            setup::begin(app, &name, "Debian GNU/Linux", window, cx);
+        }
+        app.linux.ask = match state.as_deref() {
             Some("restart-ask") => Some(Ask::Restart),
+            Some("close-ask") => Some(Ask::Close(Some(opening(app, "Ubuntu", window, cx)))),
+            Some("desktop-ask") => Some(Ask::Desktop("Ubuntu".into(), "Ubuntu".into())),
             Some("ask") => Some(Ask::Remove("Ubuntu".into(), name_input(window, cx))),
             _ => None,
         };
@@ -438,6 +745,8 @@ pub fn render(
         state_card(&app.linux, allowed, ui, at, cx).into_any_element(),
         mine(&app.linux, ui, at, cx).into_any_element(),
     ];
+    let limits = setup::limits_card(&app.linux, ui, at, window, cx);
+    blocks.extend(limits.map(IntoElement::into_any_element));
     if allowed {
         blocks.push(list(&app.linux, ui, at, cx).into_any_element());
     } else {
@@ -583,10 +892,24 @@ fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             let size = afla_core::format::bytes(bytes);
             about.push(text::TAKES[at].replace("{size}", &size));
         }
+        let has_desktop = state.desktops.contains(&one.name);
+        let can_have = one.version == 2
+            && Family::of(&one.name).is_some_and(|family| family.desktop(false).is_some());
         if one.owned() {
             about.push(text::OWNED[at].to_string());
+        } else if has_desktop {
+            about.push(text::HAS_DESKTOP[at].to_string());
+        } else if !can_have {
+            about.push(text::HAS_TERMINAL[at].to_string());
         }
-        let removing = matches!(&state.work, Some(Work::Remove(name)) if *name == one.name);
+        let doing = match &state.work {
+            Some(Work::Remove(name)) if *name == one.name => Some(text::REMOVING),
+            Some(Work::Open(name)) if *name == one.name => Some(text::OPENING),
+            Some(Work::Install { name, progress, .. }) if *name == one.name => {
+                Some(text::STEPS[progress.step()])
+            }
+            _ => None,
+        };
         let mut row = h_flex()
             .flex_wrap()
             .gap_3()
@@ -616,17 +939,49 @@ fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
                     )
                     .child(div().text_xs().text_color(p.muted).child(about.join(" · "))),
             );
-        if removing {
-            row = row.child(body_text(
-                text::REMOVING[at].replace("{name}", &one.name),
-                &p,
-            ));
+        if let Some(doing) = doing {
+            row = row
+                .child(body_text(doing[at].replace("{name}", &one.name), &p))
+                .children(following(&state.work, "mine", ui, at, cx));
         } else if !one.owned() {
             let (opened, removed) = (one.name.clone(), one.name.clone());
+            let shown = one.name.clone();
             row = row
+                .children(has_desktop.then(|| {
+                    small_button(
+                        format!("linux-open-{}", one.name),
+                        text::OPEN[at],
+                        Some(IconName::Monitor),
+                        ButtonKind::Primary,
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            let what = opening(this, &shown, window, cx);
+                            show(this, what, false, cx);
+                        }),
+                        ui,
+                        cx,
+                    )
+                }))
+                .children((!has_desktop && can_have).then(|| {
+                    let name = one.name.clone();
+                    small_button(
+                        format!("linux-add-{}", one.name),
+                        text::ADD[at],
+                        Some(IconName::Monitor),
+                        ButtonKind::Secondary,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if this.linux.work.is_none() {
+                                let title = this.linux.title(&name);
+                                this.linux.ask = Some(Ask::Desktop(name.clone(), title));
+                                cx.notify();
+                            }
+                        }),
+                        ui,
+                        cx,
+                    )
+                }))
                 .child(small_button(
-                    format!("linux-open-{}", one.name),
-                    text::OPEN[at],
+                    format!("linux-terminal-{}", one.name),
+                    text::TERMINAL[at],
                     Some(IconName::Terminal),
                     ButtonKind::Secondary,
                     cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -659,6 +1014,39 @@ fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
     panel.child(body_text(text::FIRST_TIME[at], &p).text_xs())
 }
 
+/// How far the installation is, and the button that stops it.
+fn following(
+    work: &Option<Work>,
+    place: &str,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Vec<AnyElement> {
+    let Some(Work::Install { progress, stop, .. }) = work else {
+        return Vec::new();
+    };
+    let done = progress.percent();
+    let done = done.map(|done| badge(format!("{done}%"), Tone::Accent, &ui.p).into_any_element());
+    // The account takes a moment and is not left halfway.
+    let stop = (progress.step() != usize::from(ACCOUNT)).then(|| {
+        let stop = stop.clone();
+        small_button(
+            format!("linux-stop-{place}"),
+            text::STOP[at],
+            Some(IconName::X),
+            ButtonKind::Secondary,
+            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                stop.store(true, Ordering::Relaxed);
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )
+    });
+    done.into_iter().chain(stop).collect()
+}
+
 /// What can be done with a distribution of the list, in its row (`small`)
 /// and in its sheet: install it, follow it, stop it.
 fn actions(
@@ -672,48 +1060,17 @@ fn actions(
     let p = ui.p;
     let place = if small { "row" } else { "sheet" };
     match &state.work {
-        Some(Work::Install {
-            name,
-            percent,
-            stop,
-            ..
-        }) if *name == one.name => {
-            let done = percent.load(Ordering::Relaxed);
-            let stop = stop.clone();
-            let badge = (done <= 100).then(|| badge(format!("{done}%"), Tone::Accent, &p));
-            let stop = small_button(
-                format!("linux-stop-{place}"),
-                text::STOP[at],
-                Some(IconName::X),
-                ButtonKind::Secondary,
-                cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    stop.store(true, Ordering::Relaxed);
-                    cx.notify();
-                }),
-                ui,
-                cx,
-            );
-            badge
-                .map(IntoElement::into_any_element)
-                .into_iter()
-                .chain([stop])
-                .collect()
+        Some(Work::Install { name, .. }) if *name == one.name => {
+            following(&state.work, place, ui, at, cx)
         }
         _ if state.here(&one.name) => {
             vec![badge(text::INSTALLED[at], Tone::Success, &p).into_any_element()]
         }
         None if state.ready() => {
             let (name, title) = (one.name.clone(), one.title.clone());
-            let install = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let install = cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let work = Work::Install {
-                    name: name.clone(),
-                    title: title.clone(),
-                    percent: Arc::new(AtomicU8::new(u8::MAX)),
-                    stop: Default::default(),
-                };
-                start(this, work, cx);
+                setup::begin(this, &name, &title, window, cx);
             });
             let (key, icon) = (
                 format!("linux-install-{place}-{}", one.name),
@@ -808,14 +1165,16 @@ fn list(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         );
     }
     let installing = match &state.work {
-        Some(Work::Install { title, percent, .. }) => {
-            let done = percent.load(Ordering::Relaxed);
-            let said = text::INSTALLING[at].replace("{name}", title);
+        Some(Work::Install {
+            title, progress, ..
+        }) => {
+            let done = progress.percent();
+            let said = text::STEPS[progress.step()][at].replace("{name}", title);
             Some(
                 v_flex()
                     .gap_2()
                     .child(div().text_sm().child(said))
-                    .children((done <= 100).then(|| usage_bar(f32::from(done), p.accent, 5., &p))),
+                    .children(done.map(|done| usage_bar(f32::from(done), p.accent, 5., &p))),
             )
         }
         _ => None,

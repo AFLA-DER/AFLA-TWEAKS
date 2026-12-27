@@ -10,6 +10,7 @@ use afla_core::key_colors::{Color, Kind};
 use afla_core::key_inside::Inside;
 use afla_core::key_lights::{AsusGlow, Value};
 use afla_core::keymap::Place;
+use afla_core::linux::Limit;
 use afla_core::magnetic::{Acts, Pair};
 use afla_core::mouse::{Change, Dial};
 use afla_core::mouse_profiles::Profiles;
@@ -17,6 +18,7 @@ use gpui_kit::component::input::{InputEvent, InputState as Field};
 
 use super::*;
 use crate::hardware_page::colors::{self, Knob};
+use crate::linux_page::setup;
 use crate::motion::{Motion, REEL_MS, REEL_SHIFT, ease_out_strong};
 
 /// How long the wheel rests before the value is told.
@@ -54,6 +56,8 @@ pub enum Target {
     Macro(Part),
     /// A number of Windows' color filter.
     Filter(Knob),
+    /// How much of the PC Linux may use; true in the dialog of an installation.
+    Linux(Limit, bool),
 }
 
 /// A number of a macro; the ones of a step, by its place.
@@ -96,6 +100,10 @@ fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<AflaApp
         }
         Target::Filter(knob) => {
             colors::set_knob(app, *knob, value, cx);
+            Told::Done
+        }
+        Target::Linux(limit, dialog) => {
+            setup::set_limit(app, *limit, *dialog, value, cx);
             Told::Done
         }
     }
@@ -161,6 +169,7 @@ pub enum Back {
     Macros(Macros),
     Remaps(afla_core::remap::Remaps),
     Filter(Knob, u32),
+    Linux(Limit, Option<u32>),
 }
 
 struct Step {
@@ -290,6 +299,10 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         }
         Back::Filter(knob, value) => {
             colors::set_knob(app, knob, value, cx);
+            Told::Done
+        }
+        Back::Linux(limit, value) => {
+            setup::put_limit(app, limit, value, cx);
             Told::Done
         }
     };

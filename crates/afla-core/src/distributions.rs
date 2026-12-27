@@ -113,6 +113,90 @@ impl Family {
         }
     }
 
+    /// What a desktop in a window takes, for those the app knows the names of:
+    /// XFCE, a browser, and the screen that holds them. `None`: only the
+    /// terminal, as on those made for servers.
+    pub fn desktop(self, italian: bool) -> Option<Vec<&'static str>> {
+        const DEBIAN: &[&str] = &[
+            "xfce4",
+            "xfce4-terminal",
+            "mousepad",
+            "xserver-xephyr",
+            "x11-xkb-utils",
+            "dbus-x11",
+            "xclip",
+            "librsvg2-common",
+            "locales",
+        ];
+        const FEDORA: &[&str] = &[
+            "xfce4-session",
+            "xfce4-panel",
+            "xfce4-settings",
+            "xfce4-appfinder",
+            "xfce4-terminal",
+            "xfdesktop",
+            "xfwm4",
+            "Thunar",
+            "mousepad",
+            "firefox",
+            "xorg-x11-server-Xephyr",
+            "setxkbmap",
+            "dbus-daemon",
+            "xclip",
+            "librsvg2",
+        ];
+        const SUSE: &[&str] = &[
+            "xfce4-session",
+            "xfce4-panel",
+            "xfce4-settings",
+            "xfce4-appfinder",
+            "xfce4-terminal",
+            "xfdesktop",
+            "xfwm4",
+            "thunar",
+            "mousepad",
+            "MozillaFirefox",
+            "xorg-x11-server-extra",
+            "setxkbmap",
+            "dbus-1-daemon",
+            "dbus-1-tools",
+            "xclip",
+            "glibc-locale",
+        ];
+        const ARCH: &[&str] = &[
+            "xfce4-session",
+            "xfce4-panel",
+            "xfce4-settings",
+            "xfce4-appfinder",
+            "xfce4-terminal",
+            "xfdesktop",
+            "xfwm4",
+            "thunar",
+            "mousepad",
+            "firefox",
+            "xorg-server-xephyr",
+            "xorg-setxkbmap",
+            "xclip",
+            "librsvg",
+            "ttf-dejavu",
+            "sudo",
+        ];
+        // The last ones: the browser, where it isn't above, and what speaks
+        // Italian. Ubuntu's Firefox is a snap, which takes more than a package.
+        let (all, more, own): (_, &[&str], &[&str]) = match self {
+            Family::Debian | Family::Kali => (DEBIAN, &["firefox-esr"], &["firefox-esr-l10n-it"]),
+            Family::Ubuntu => (DEBIAN, &["epiphany-browser"], &["language-pack-gnome-it"]),
+            Family::Fedora => (FEDORA, &[], &["glibc-langpack-it"]),
+            Family::OpenSuse => (SUSE, &[], &["MozillaFirefox-translations-common"]),
+            Family::Arch => (ARCH, &[], &["firefox-i18n-it"]),
+            Family::Alma | Family::Rocky | Family::Suse | Family::Elxr | Family::Azure => {
+                return None;
+            }
+        };
+        let own = if italian { own } else { &[] };
+        Some([all, more, own].concat())
+    }
+
     /// The two commands of the first day: its updates, and a program.
     pub fn commands(self) -> [&'static str; 2] {
         match self.packages() {
@@ -315,6 +399,23 @@ mod tests {
         // Unpacked it is never lighter.
         assert!(KNOWN.iter().all(|one| one.unpacked > one.weight));
         assert!(KNOWN.iter().all(|one| one.sha == short(one.sha)));
+    }
+
+    #[test]
+    fn a_desktop_is_only_where_its_programs_are_known() {
+        for family in Family::ALL {
+            let servers = matches!(
+                family,
+                Family::Alma | Family::Rocky | Family::Suse | Family::Elxr | Family::Azure
+            );
+            assert_eq!(family.desktop(true).is_none(), servers, "{family:?}");
+            let Some(names) = family.desktop(true) else {
+                continue;
+            };
+            // They reach a command line as they are.
+            assert!(names.iter().all(|name| crate::linux::valid_name(name)));
+            assert_eq!(family.desktop(false).unwrap().len(), names.len() - 1);
+        }
     }
 
     #[test]

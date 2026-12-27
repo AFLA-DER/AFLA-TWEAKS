@@ -432,7 +432,7 @@ fn page_keywords(page: Page) -> &'static str {
             "usb porta porte port ports hub ricevitore receiver chiavetta stick dongle disco esterno external drive connettore connector chipset processore processor velocita speed lento slow dispositivi devices collegati connected"
         }
         Page::Linux => {
-            "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker"
+            "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker scrivania desktop finestra window xfce utente user password ram memoria memory processori processors prestazioni performance limiti limits"
         }
         Page::Repairs => {
             "ripara riparazioni repair fix sfc dism wmi defender antivirus ricerca search icone icons cache microsoft store dns hosts tcp ip winsock schede di rete network adapters reset spooler stampa print bluetooth audio suono sound"

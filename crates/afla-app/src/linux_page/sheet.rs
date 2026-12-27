@@ -2,7 +2,7 @@
 //! its maker's site.
 
 use afla_core::distributions::{Family, needs_avx2, unpacked, updates_until};
-use afla_core::linux::Online;
+use afla_core::linux::{Limit, Online};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
@@ -57,7 +57,116 @@ pub fn weight(one: &Online, at: usize) -> Option<String> {
     Some(text::DOWNLOAD_SHORT[at].replace("{size}", &bytes))
 }
 
-/// The picture at the top: the terminal as it opens, with the first commands.
+/// Of the desktop in the picture: XFCE's own light panels, on a light theme
+/// and on a dark one.
+const PANEL: u32 = 0xF4F4F2;
+const PANEL_TEXT: u32 = 0x2E3436;
+
+/// The desktop in its window, with something open on it.
+fn desktop(title: &str, color: Hsla, open: Div, at: usize) -> Div {
+    let light: Hsla = rgb(PANEL).into();
+    let dark: Hsla = rgb(PANEL_TEXT).into();
+    let bar = || {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .px_2()
+            .py(size_px(3.))
+            .bg(light)
+            .text_size(text_px(10.))
+            .text_color(dark)
+    };
+    let shape = |icon, size: f32, color: Hsla| {
+        Icon::new(icon)
+            .size(size_px(size))
+            .flex_shrink_0()
+            .text_color(color)
+    };
+    let icon = |icon, name: Both| {
+        v_flex()
+            .gap(size_px(2.))
+            .items_center()
+            .child(shape(icon, 20., light))
+            .child(div().text_size(text_px(9.)).child(name[at]))
+    };
+    let dock = [
+        IconName::Terminal,
+        IconName::Folder,
+        IconName::Globe,
+        IconName::Search,
+    ];
+    v_flex()
+        .flex_1()
+        .min_w(size_px(330.))
+        .rounded(px(R_INNER))
+        .overflow_hidden()
+        .border_1()
+        .border_color(light.opacity(0.3))
+        .shadow_lg()
+        .child(
+            bar()
+                .rounded_t(px(R_INNER))
+                .child(div().w(size_px(33.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .child(shape(IconName::Minus, 11., dark))
+                .child(shape(IconName::Square, 9., dark))
+                .child(shape(IconName::X, 11., dark)),
+        )
+        .child(
+            bar()
+                .border_t_1()
+                .border_color(dark.opacity(0.15))
+                .child(shape(IconName::LayoutGrid, 11., dark))
+                .child(div().flex_1().child(text::DRAWN[0][at]))
+                .child("10:24"),
+        )
+        .child(
+            v_flex()
+                .gap_3()
+                .p_3()
+                .rounded_b(px(R_INNER))
+                .bg(linear_gradient(
+                    135.,
+                    linear_color_stop(color.blend(black().opacity(0.72)), 0.),
+                    linear_color_stop(color.blend(black().opacity(0.38)), 1.),
+                ))
+                .text_color(light)
+                .child(
+                    h_flex()
+                        .gap_4()
+                        .items_start()
+                        .child(
+                            v_flex()
+                                .gap_3()
+                                .child(icon(IconName::Folder, text::DRAWN[1]))
+                                .child(icon(IconName::Trash, text::DRAWN[2])),
+                        )
+                        .child(open),
+                )
+                .child(
+                    h_flex().justify_center().child(
+                        h_flex()
+                            .gap_2()
+                            .px_2()
+                            .py(size_px(3.))
+                            .rounded(px(R_INNER / 2.))
+                            .bg(light)
+                            .children(dock.map(|icon| shape(icon, 13., dark))),
+                    ),
+                ),
+        )
+}
+
+/// The picture at the top: the desktop, or the terminal as it opens, with the
+/// first commands.
 fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -> Div {
     let p = ui.p;
     let color: Hsla = (family.and_then(Family::color)).map_or(p.accent, |color| rgb(color).into());
@@ -85,9 +194,10 @@ fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -
             )
     };
     let commands = family.map_or(["uname -a", "cat /etc/os-release"], Family::commands);
+    let has_desktop = has_desktop(family);
     let terminal = v_flex()
         .flex_1()
-        .min_w(size_px(270.))
+        .min_w(size_px(if has_desktop { 200. } else { 270. }))
         .rounded(px(R_INNER))
         .overflow_hidden()
         .bg(rgb(TERMINAL))
@@ -100,6 +210,7 @@ fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -
                 .items_center()
                 .px_3()
                 .py(size_px(6.))
+                .rounded_t(px(R_INNER))
                 .bg(rgb(TERMINAL_BAR))
                 .text_xs()
                 .text_color(light)
@@ -127,6 +238,10 @@ fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -
                 .child(line(Some(commands[1])))
                 .child(line(None)),
         );
+    let picture = match has_desktop {
+        true => desktop(title, color, terminal, at),
+        false => terminal,
+    };
     v_flex()
         .gap_2()
         .child(
@@ -144,9 +259,18 @@ fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -
                     linear_color_stop(color.opacity(0.14), 1.),
                 ))
                 .child(mark(name, title, 72., ui))
-                .child(terminal),
+                .child(picture),
         )
-        .child(div().text_xs().text_color(p.muted).child(text::PREVIEW[at]))
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.muted)
+                .child(text::PREVIEW[usize::from(!has_desktop)][at]),
+        )
+}
+
+fn has_desktop(family: Option<Family>) -> bool {
+    family.is_some_and(|family| family.desktop(false).is_some())
 }
 
 fn this_year() -> i64 {
@@ -178,12 +302,15 @@ fn facts(
         facts.push((IconName::MemoryStick, text::MEMORY, said));
     }
     if let Some(memory) = memory {
-        let said = text::UP_TO[at].replace("{size}", &size(memory / 2));
+        let said = text::UP_TO[at].replace("{size}", &size(memory));
         facts.push((IconName::Gauge, text::MEMORY_HERE, said));
     }
     if needs_avx2(name) {
         let here = text::AVX2[usize::from(!afla_system::linux::has_avx2())];
         facts.push((IconName::Cpu, text::PROCESSOR, here[at].to_string()));
+    }
+    if has_desktop(family) {
+        facts.push((IconName::Monitor, text::USED, text::IN_A_WINDOW[at].into()));
     }
     if let Some(family) = family {
         let updates = match updates_until(name) {
@@ -223,7 +350,7 @@ pub fn dialog(
             cx.notify();
         };
     let memory = (state.facts.as_ref())
-        .map(|facts| facts.memory)
+        .map(|facts| u64::from(facts.may_use(Limit::Memory)) << 20)
         .filter(|bytes| *bytes > 0);
     let head = h_flex()
         .gap_4()

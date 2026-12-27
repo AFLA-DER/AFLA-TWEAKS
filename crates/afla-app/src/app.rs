@@ -42,7 +42,7 @@ use crate::widgets::{
 };
 use crate::{backup_page, home, optimize_page, settings_page};
 pub(crate) use autoscroll::{dialog_body, scroll_area, scroll_list, wheel_scrolls};
-pub(crate) use title_bar::{Question, ask, modal};
+pub(crate) use title_bar::{Question, ask, field_label, modal};
 pub(crate) use title_bar::{TitlePanel, window_buttons};
 use welcome::WelcomeStep;
 pub(crate) use welcome::update_choices;
@@ -1753,7 +1753,7 @@ impl AflaApp {
     /// The dialog of the open page, for the pages that have their own.
     fn page_dialog(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         ui: &Ui,
         tr: &'static crate::i18n::Tr,
         s: Settings,
@@ -1768,7 +1768,7 @@ impl AflaApp {
             Page::Storage => crate::storage_page::dialog(self, window, ui, tr, cx),
             Page::Drivers => crate::drivers_page::dialog(self, window, ui, tr, &s, cx),
             Page::Network => crate::network_page::dialog(self, ui, tr, cx),
-            Page::Linux => crate::linux_page::dialog(self, ui, tr, s, cx),
+            Page::Linux => crate::linux_page::dialog(self, window, ui, tr, s, cx),
             page if page.is_input() => crate::input_page::dialog(self, ui, tr, s, cx),
             _ => None,
         }

@@ -197,10 +197,11 @@ Add-Case 'tailored services, apps' $pro @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_
 Add-Case 'tailored services, changes' $tailored @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'done' }
 Add-Case 'tailored services, big text' $bigText @{ AFLA_DEV_PAGE = 'services'; AFLA_DEV_SERVICE_PLAN = 'ask' }
 # Linux (0.5.0) with made-up states: no command runs.
-foreach ($state in 'firmware', 'install', 'enabling', 'restart', 'services', 'hypervisor', 'installing', 'ask', 'restart-ask') {
+foreach ($state in 'firmware', 'install', 'enabling', 'restart', 'services', 'hypervisor', 'installing', 'ask', 'restart-ask', 'adding', 'opening', 'limits', 'setup', 'close-ask', 'desktop-ask') {
     Add-Case "linux, $state" $pro @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = $state }
 }
 Add-Case 'linux, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'services' }
+Add-Case 'linux, setup, big text' $bigText @{ AFLA_DEV_PAGE = 'linux'; AFLA_DEV_LINUX = 'setup' }
 # Disk test (0.5.0) with made-up numbers: nothing is written on the drive.
 foreach ($state in 'results', 'running') {
     Add-Case "disk test, $state" $pro @{ AFLA_DEV_PAGE = 'disk-test'; AFLA_DEV_DISK_TEST = $state }

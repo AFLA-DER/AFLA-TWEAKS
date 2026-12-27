@@ -43,6 +43,168 @@ pub struct Facts {
     pub distributions: Vec<Distribution>,
     /// The PC's memory, in bytes: Linux takes up to half of it.
     pub memory: u64,
+    /// The processors the PC has, as Windows counts them.
+    pub processors: u32,
+    pub limits: Limits,
+    /// The distributions running now.
+    pub running: Vec<String>,
+}
+
+impl Facts {
+    /// What Linux may use without a limit: every processor, half the memory.
+    pub fn usual(&self, limit: Limit) -> u32 {
+        match limit {
+            Limit::Processors => self.processors,
+            Limit::Memory => self.memory_mb() / 2,
+        }
+    }
+
+    /// What it may use now.
+    pub fn may_use(&self, limit: Limit) -> u32 {
+        let mut limits = self.limits;
+        limit.place(&mut limits).unwrap_or(self.usual(limit))
+    }
+
+    /// Every value the person can choose, up to all the PC has.
+    pub fn choices(&self, limit: Limit) -> Vec<u32> {
+        match limit {
+            Limit::Processors => (1..=self.processors.max(1)).collect(),
+            Limit::Memory => memories(self.memory_mb()),
+        }
+    }
+
+    fn memory_mb(&self) -> u32 {
+        (self.memory >> 20) as u32
+    }
+}
+
+/// How much of the PC Linux may use. It is one setting for every distribution:
+/// they share one virtual machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// `None`: all of them.
+    pub processors: Option<u32>,
+    /// In MB; `None`: half of the PC's.
+    pub memory: Option<u32>,
+}
+
+/// One of the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Limit {
+    Processors,
+    Memory,
+}
+
+impl Limit {
+    pub const ALL: [Limit; 2] = [Limit::Processors, Limit::Memory];
+
+    /// Its name in `.wslconfig`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Limit::Processors => "processors",
+            Limit::Memory => "memory",
+        }
+    }
+
+    pub fn place(self, limits: &mut Limits) -> &mut Option<u32> {
+        match self {
+            Limit::Processors => &mut limits.processors,
+            Limit::Memory => &mut limits.memory,
+        }
+    }
+}
+
+/// The least memory the app offers, and the least for a desktop, in MB.
+pub const LEAST_MEMORY: u32 = 1024;
+pub const DESKTOP_MEMORY: u32 = 2048;
+
+/// What can be chosen, in MB: finer where there is little.
+pub fn memories(total: u32) -> Vec<u32> {
+    let mut all = vec![LEAST_MEMORY, 1536, 2048, 3072];
+    all.extend((4..).map(|gb| gb * 1024).take_while(|mb| *mb < total));
+    all.retain(|mb| *mb < total);
+    all.push(total);
+    all
+}
+
+/// A size as WSL reads it: "8GB", "512MB", or bytes.
+fn megabytes(text: &str) -> Option<u32> {
+    let digits = text.find(|c: char| !c.is_ascii_digit());
+    let (number, unit) = text.split_at(digits.unwrap_or(text.len()));
+    let number: u64 = number.parse().ok()?;
+    let bytes = match unit.trim().to_uppercase().as_str() {
+        "" | "B" => 1,
+        "K" | "KB" => 1 << 10,
+        "M" | "MB" => 1 << 20,
+        "G" | "GB" => 1 << 30,
+        "T" | "TB" => 1 << 40,
+        _ => return None,
+    };
+    u32::try_from(number.checked_mul(bytes)? >> 20).ok()
+}
+
+/// The section a line of `.wslconfig` opens.
+fn section(line: &str) -> Option<String> {
+    let name = line.trim().strip_prefix('[')?.split(']').next()?;
+    Some(name.trim().to_lowercase())
+}
+
+/// The name and the value of a line, without the comment after it.
+fn setting(line: &str) -> Option<(String, &str)> {
+    let (name, value) = line.split('#').next()?.split_once('=')?;
+    Some((name.trim().to_lowercase(), value.trim()))
+}
+
+/// Reads the two limits in `.wslconfig`.
+pub fn limits(text: &str) -> Limits {
+    let mut limits = Limits::default();
+    let mut inside = false;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if let Some(name) = section(line) {
+            inside = name == "wsl2";
+        } else if let Some((name, value)) = setting(line).filter(|_| inside) {
+            match name.as_str() {
+                "processors" => limits.processors = value.parse().ok(),
+                "memory" => limits.memory = megabytes(value),
+                _ => {}
+            }
+        }
+    }
+    limits
+}
+
+/// The same file with one of the limits changed, or without it: everything
+/// else in it stays as it is.
+pub fn with_limit(text: &str, limit: Limit, value: Option<u32>) -> String {
+    let line = value.map(|value| match limit {
+        Limit::Processors => format!("processors={value}"),
+        Limit::Memory => format!("memory={value}MB"),
+    });
+    let mut lines: Vec<String> = Vec::new();
+    let (mut inside, mut place) = (false, None);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if let Some(name) = section(line) {
+            inside = name == "wsl2";
+            if inside && place.is_none() {
+                place = Some(lines.len() + 1);
+            }
+        } else if inside && setting(line).is_some_and(|(name, _)| name == limit.key()) {
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    match (line, place) {
+        (Some(line), Some(place)) => lines.insert(place, line),
+        (Some(line), None) => lines.extend(["[wsl2]".to_string(), line]),
+        // A section the app made and nobody else uses.
+        (None, _) if lines == ["[wsl2]"] => lines.clear(),
+        (None, _) => {}
+    }
+    let mut text = lines.join("\r\n");
+    if !text.is_empty() {
+        text += "\r\n";
+    }
+    text
 }
 
 /// The one thing to do next.
@@ -98,6 +260,100 @@ pub fn valid_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Names Linux already uses for itself, or for its groups.
+const TAKEN: [&str; 40] = [
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp", "proxy",
+    "backup", "list", "irc", "nobody", "adm", "operator", "ftp", "shutdown", "halt", "http",
+    "wheel", "sudo", "users", "audio", "video", "disk", "tty", "kvm", "input", "render", "network",
+    "storage", "power", "optical", "log", "rfkill", "docker", "admin",
+];
+
+/// A user name every distribution takes.
+pub fn valid_user(name: &str) -> bool {
+    name.len() <= 32
+        && !TAKEN.contains(&name)
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && (name.chars())
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+}
+
+/// A user name to begin with, from the one in Windows.
+pub fn user_like(name: &str) -> String {
+    let name = name.to_lowercase();
+    let name = name.chars().filter(char::is_ascii_alphanumeric);
+    let name: String = name.skip_while(char::is_ascii_digit).take(32).collect();
+    if valid_user(&name) {
+        name
+    } else {
+        "linux".into()
+    }
+}
+
+/// A text as one word of a shell script, whatever is in it.
+pub fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// How far `apt` is, from one of its status lines: the first half is the
+/// download.
+pub fn progress(line: &str) -> Option<u8> {
+    let mut parts = line.split(':');
+    let start = match parts.next()? {
+        "dlstatus" => 0.,
+        "pmstatus" => 50.,
+        _ => return None,
+    };
+    let done: f32 = parts.nth(1)?.parse().ok()?;
+    Some((start + done.clamp(0., 100.) / 2.) as u8)
+}
+
+/// The keyboard layout Linux knows for one of Windows, by the language of its
+/// number.
+pub fn layout(windows: u32) -> &'static str {
+    match windows & 0xffff {
+        0x0410 | 0x0810 => "it",
+        0x0809 => "gb",
+        0x0407 | 0x0c07 => "de",
+        0x0807 | 0x100c => "ch",
+        0x040c => "fr",
+        0x080c | 0x0813 => "be",
+        0x0c0c | 0x1009 => "ca",
+        0x040a | 0x0c0a => "es",
+        0x080a => "latam",
+        0x0416 => "br",
+        0x0816 => "pt",
+        0x0413 => "nl",
+        0x0406 => "dk",
+        0x0414 | 0x0814 => "no",
+        0x041d => "se",
+        0x040b => "fi",
+        0x0415 => "pl",
+        0x0405 => "cz",
+        0x041b => "sk",
+        0x040e => "hu",
+        0x0418 => "ro",
+        0x0424 => "si",
+        0x041a => "hr",
+        0x0408 => "gr",
+        0x041f => "tr",
+        0x0419 => "ru",
+        0x0422 => "ua",
+        0x0411 => "jp",
+        _ => "us",
+    }
+}
+
+/// The desktop's first size and its letters: most of a screen of `width` by
+/// `height` pixels, seen at `scale`. WSL enlarges its windows only by whole
+/// numbers, so the letters do the rest.
+pub fn screen(width: f32, height: f32, scale: f32) -> (String, u32) {
+    let whole = scale.floor().max(1.);
+    // Even numbers, and room for the title and the taskbar.
+    let part = |length: f32| ((length / whole * 0.78 / 2.) as u32 * 2).max(480);
+    let size = format!("{}x{}", part(width), part(height));
+    (size, (96. * scale / whole).round() as u32)
 }
 
 /// How curl writes the weight of each address it asked: see `weights`.
@@ -207,6 +463,73 @@ mod tests {
         for name in ["", "--shutdown", "a b", "a\"b", "a&b", "è"] {
             assert!(!valid_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn limits_change_and_the_rest_of_the_file_stays() {
+        let file = "# mine\r\n[wsl2]\r\nmemory = 8GB # half\r\nswap=0\r\n\r\n[experimental]\r\n\
+            memory=1\r\nsparseVhd=true\r\n";
+        let now = limits(file);
+        assert_eq!((now.processors, now.memory), (None, Some(8192)));
+        let (count, memory) = (Limit::Processors, Limit::Memory);
+        let new = with_limit(file, memory, Some(6144));
+        assert_eq!(limits(&new).memory, Some(6144));
+        assert_eq!(
+            with_limit(&new, count, Some(4)),
+            "# mine\r\n[wsl2]\r\nprocessors=4\r\nmemory=6144MB\r\nswap=0\r\n\r\n\
+            [experimental]\r\nmemory=1\r\nsparseVhd=true\r\n"
+        );
+        // Changing one leaves the other as it was written.
+        assert!(with_limit(file, count, Some(4)).contains("memory = 8GB # half"));
+        let none = with_limit(file, memory, None);
+        assert_eq!(limits(&none), Limits::default());
+        assert!(none.contains("swap=0") && none.contains("memory=1"));
+        // Without a file, and back to none.
+        let new = with_limit("", count, Some(2));
+        assert_eq!(new, "[wsl2]\r\nprocessors=2\r\n");
+        assert_eq!(with_limit(&new, count, None), "");
+        assert_eq!(with_limit("", count, None), "");
+        assert_eq!(limits("[wsl2]\nmemory=1073741824").memory, Some(1024));
+        assert_eq!(limits("[wsl2]\nmemory=lots").memory, None);
+    }
+
+    #[test]
+    fn memory_goes_from_the_least_to_all_of_it() {
+        let all = memories(15_800);
+        assert_eq!((all[0], all.last()), (LEAST_MEMORY, Some(&15_800)));
+        assert!(all.is_sorted() && all.contains(&8192));
+        assert_eq!(memories(2048), [1024, 1536, 2048]);
+    }
+
+    #[test]
+    fn names_and_passwords_are_one_word_each() {
+        for name in ["gio", "mario-2", "a_b"] {
+            assert!(valid_user(name), "{name}");
+        }
+        for name in ["", "2fast", "Mario", "a b", "è", "-x", "a;b", "root"] {
+            assert!(!valid_user(name), "{name}");
+        }
+        assert_eq!(user_like("Mario Rossi 2"), "mariorossi2");
+        assert_eq!(user_like("42"), "linux");
+        assert_eq!(quoted("it's $x"), r"'it'\''s $x'");
+    }
+
+    #[test]
+    fn apt_says_how_far_it_is() {
+        assert_eq!(progress("dlstatus:5:50.5:Retrieving file 5 of 9"), Some(25));
+        assert_eq!(progress("pmstatus:locales:47.6190:Installing"), Some(73));
+        assert_eq!(progress("pmstatus:dpkg-exec:100:x"), Some(100));
+        assert_eq!(progress("Setting up locales (2.41)"), None);
+    }
+
+    #[test]
+    fn a_desktop_fits_the_screen() {
+        assert_eq!(screen(1920., 1080., 1.25), ("1496x842".into(), 120));
+        assert_eq!(screen(3840., 2160., 2.), ("1496x842".into(), 96));
+        assert_eq!(layout(0x0410), "it");
+        // A second Italian layout is still Italian.
+        assert_eq!(layout(0x0001_0410), "it");
+        assert_eq!(layout(0x0409), "us");
     }
 
     #[test]

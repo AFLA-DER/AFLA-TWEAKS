@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::hardware_page::colors;
 use crate::i18n::system_backup as text;
+use crate::linux_page::setup;
 use crate::pages::Page;
 use crate::power_page::in_background;
 use crate::resident_link::{Long, TaskAction, TweakError, driver_copy, restore_point};
@@ -129,6 +130,16 @@ fn read_changes(tweaks: Vec<(TweakId, u64)>, at: usize, language: Language) -> V
             what: What::Original(format!("{}{rest}", colors::PREFIX)),
             page: Page::Hardware,
             place: crate::i18n::graphics::PLACE[at].to_string(),
+            at_unix: None,
+            admin: false,
+        });
+    }
+    for (rest, _) in originals.under(setup::PREFIX) {
+        changes.push(Change {
+            title: setup::change_title(rest, at),
+            what: What::Original(format!("{}{rest}", setup::PREFIX)),
+            page: Page::Linux,
+            place: Page::Linux.info(language, UiMode::Pro).title.to_string(),
             at_unix: None,
             admin: false,
         });
@@ -354,6 +365,8 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
                     crate::power_page::undo(&key)
                 } else if key.starts_with(colors::PREFIX) {
                     colors::undo(&key)
+                } else if key.starts_with(setup::PREFIX) {
+                    setup::undo(&key)
                 } else if let Some(done) = crate::input_page::undo(&key, at) {
                     done
                 } else {

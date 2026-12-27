@@ -1,23 +1,23 @@
 //! Texts of the Linux page (Windows Subsystem for Linux, Pro).
 
 use afla_core::distributions::Family;
-use afla_core::linux::Stage;
+use afla_core::linux::{Limit, Stage};
 
 use super::Both;
 
 /// Simple, normal, technical.
 pub const SUBTITLE: [Both; 3] = [
     [
-        "Linux dentro Windows, in una finestra. Non tocca il tuo Windows e si toglie quando vuoi.",
-        "Linux inside Windows, in a window. It leaves your Windows alone and you can remove it whenever you want.",
+        "Un vero Linux dentro Windows, con la sua scrivania in una finestra. Non tocca il tuo Windows e si toglie quando vuoi.",
+        "A real Linux inside Windows, with its desktop in a window. It leaves your Windows alone and you can remove it whenever you want.",
     ],
     [
-        "Usa Linux dentro Windows, senza un altro PC e senza dividere il disco. L'app usa i comandi ufficiali di Microsoft.",
-        "Use Linux inside Windows, without another PC and without splitting the disk. The app uses Microsoft's official commands.",
+        "Usa Linux dentro Windows, con la sua scrivania in una finestra o nel terminale: senza un altro PC e senza dividere il disco. L'app usa i comandi ufficiali di Microsoft.",
+        "Use Linux inside Windows, with its desktop in a window or in the terminal: without another PC and without splitting the disk. The app uses Microsoft's official commands.",
     ],
     [
-        "Sottosistema Windows per Linux (WSL 2). Stato letto dal registro (Lxss) e dai servizi; modifiche solo con wsl.exe.",
-        "Windows Subsystem for Linux (WSL 2). State read from the registry (Lxss) and the services; changes only through wsl.exe.",
+        "Sottosistema Windows per Linux (WSL 2). Installazione con wsl.exe, scrivania XFCE in Xephyr mostrata da WSLg, limiti nel file .wslconfig.",
+        "Windows Subsystem for Linux (WSL 2). Installed with wsl.exe, an XFCE desktop in Xephyr shown by WSLg, limits in the .wslconfig file.",
     ],
 ];
 pub const STATE: Both = ["Stato", "State"];
@@ -146,10 +146,97 @@ pub const OWNED: Both = [
     "It belongs to another program: remove it from there.",
 ];
 pub const OPEN: Both = ["Apri", "Open"];
-pub const FIRST_TIME: Both = [
-    "La prima volta Linux chiede un nome utente e una password: si scrivono nella sua finestra e l'app non li vede.",
-    "The first time Linux asks for a user name and a password: you type them in its own window and the app doesn't see them.",
+pub const TERMINAL: Both = ["Terminale", "Terminal"];
+pub const HAS_DESKTOP: Both = ["Con la scrivania", "With a desktop"];
+pub const HAS_TERMINAL: Both = ["Solo terminale", "Terminal only"];
+/// "{name}": the distribution, here and in all that follows.
+pub const OPENING: Both = [
+    "Apro la scrivania di {name}…",
+    "Opening the desktop of {name}…",
 ];
+pub const NOT_OPEN: Both = [
+    "La scrivania di {name} non si è aperta: {error}",
+    "The desktop of {name} didn't open: {error}",
+];
+pub const NO_DESKTOP: Both = [
+    "In {name} non c'è una scrivania: puoi aggiungerla dalla sua riga.",
+    "There is no desktop in {name}: you can add it from its row.",
+];
+pub const WINDOWLESS: Both = [
+    "WSL ha le finestre di Linux spente: nel file .wslconfig della tua cartella utente c'è guiApplications=false. Toglilo e riprova.",
+    "WSL has Linux's windows turned off: the .wslconfig file in your user folder has guiApplications=false. Remove it and try again.",
+];
+pub const FIRST_TIME: Both = [
+    "Una distribuzione senza un tuo utente chiede nome e password la prima volta che apri il terminale.",
+    "A distribution without a user of yours asks for a name and a password the first time you open its terminal.",
+];
+
+// A desktop for a distribution already here.
+pub const ADD: Both = ["Aggiungi la scrivania…", "Add a desktop…"];
+pub const ADD_TITLE: Both = [
+    "Aggiungere la scrivania a {name}?",
+    "Add a desktop to {name}?",
+];
+pub const ADD_TEXT: Both = [
+    "L'app installa dentro Linux la scrivania XFCE e un browser, dai siti ufficiali della distribuzione: circa 220 MB da scaricare e 900 MB sul disco. I tuoi file in Linux restano come sono e il terminale continua a funzionare.",
+    "The app installs the XFCE desktop and a browser inside Linux, from the distribution's official sites: about 220 MB to download and 900 MB on the disk. Your files in Linux stay as they are and the terminal keeps working.",
+];
+pub const ADD_YES: Both = ["Aggiungi la scrivania", "Add the desktop"];
+pub const ADDED: Both = [
+    "Scrivania aggiunta a {name}: ora si apre in una finestra",
+    "Desktop added to {name}: it now opens in a window",
+];
+
+// Closing every Linux.
+pub const CLOSE_TITLE: Both = ["Chiudere tutto Linux?", "Close all of Linux?"];
+pub const CLOSE_WHY: Both = [
+    "WSL non riesce a mostrare la scrivania di {name} finché non riparte da zero.",
+    "WSL can't show the desktop of {name} until it starts again from scratch.",
+];
+pub const CLOSE_TEXT: Both = [
+    "Si chiudono tutte le distribuzioni aperte, anche quelle di Docker, con i programmi che stanno usando: salva prima il lavoro che hai lì dentro. Windows e le sue app non si toccano.",
+    "Every open distribution closes, Docker's too, with the programs running in it: save the work you have in there first. Windows and its apps are left alone.",
+];
+/// "{names}": the distributions running now.
+pub const RUNNING: Both = ["Aperte adesso: {names}", "Open now: {names}"];
+pub const CLOSE_YES: Both = ["Chiudi Linux", "Close Linux"];
+pub const CLOSED: Both = [
+    "Linux chiuso: i nuovi limiti valgono dalla prossima apertura",
+    "Linux closed: the new limits hold from the next time you open it",
+];
+
+// How much of the PC it may use.
+pub const LIMITS: Both = ["Prestazioni", "Performance"];
+pub const LIMITS_TEXT: Both = [
+    "Quanto del tuo PC può usare Linux al massimo. Vale per tutte le distribuzioni, anche per Docker.",
+    "The most of your PC Linux may use. It holds for every distribution, Docker's too.",
+];
+pub fn limit(limit: Limit) -> Both {
+    match limit {
+        Limit::Processors => ["Processori", "Processors"],
+        Limit::Memory => ["RAM", "RAM"],
+    }
+}
+/// "{all}": how many the PC has.
+pub const PROCESSORS_NOTE: Both = [
+    "Il tuo PC ne ha {all}, contati come fa Windows. Quelli che non dai restano liberi per le altre app.",
+    "Your PC has {all}, counted as Windows does. The ones you don't give stay free for the other apps.",
+];
+/// "{half}": half of the PC's, the usual value.
+pub const MEMORY_ROW: Both = [
+    "Di norma {half}, metà di quella del PC. Linux la prende solo quando gli serve.",
+    "Normally {half}, half of the PC's. Linux takes it only when it needs it.",
+];
+pub const MEMORY_LOW: Both = [
+    "Basta per il terminale. Per la scrivania servono almeno 2 GB, meglio 4 col browser.",
+    "Enough for the terminal. The desktop needs at least 2 GB, better 4 with the browser.",
+];
+pub const USUAL: Both = ["Valori di WSL", "WSL's own values"];
+pub const LIMITS_WAIT: Both = [
+    "Linux è aperto: i nuovi limiti valgono da quando lo chiudi e lo riapri.",
+    "Linux is open: the new limits hold once you close it and open it again.",
+];
+pub const CLOSE_ALL: Both = ["Chiudi Linux ora…", "Close Linux now…"];
 pub const REMOVE: Both = ["Rimuovi", "Remove"];
 /// "{name}": the distribution.
 pub const REMOVE_TITLE: Both = ["Rimuovere {name}?", "Remove {name}?"];
@@ -188,12 +275,90 @@ pub const LIST_FAILED: Both = [
 ];
 pub const INSTALL: Both = ["Installa", "Install"];
 pub const INSTALLED: Both = ["Installata", "Installed"];
-pub const INSTALLING: Both = ["Installo {name}…", "Installing {name}…"];
+/// Linux itself, the account, the desktop: what is being done, what a stop
+/// leaves and what a failure does ("{error}").
+pub const STEPS: [Both; 3] = [
+    ["Installo {name}…", "Installing {name}…"],
+    [
+        "Creo il tuo utente in {name}…",
+        "Making your user in {name}…",
+    ],
+    [
+        "Aggiungo la scrivania a {name}: può volerci qualche minuto…",
+        "Adding the desktop to {name}: it can take a few minutes…",
+    ],
+];
+pub const STOPPED: [Both; 3] = [
+    [
+        "Installazione annullata: {name}",
+        "Installation cancelled: {name}",
+    ],
+    ["", ""],
+    [
+        "Scrivania non aggiunta: {name} si apre nel terminale",
+        "Desktop not added: {name} opens in the terminal",
+    ],
+];
+pub const FAILED: [Both; 3] = [
+    [
+        "{name} non è stata installata: {error}",
+        "{name} was not installed: {error}",
+    ],
+    [
+        "{name} è installata, ma il tuo utente non è stato creato: {error}. Te lo chiede Linux la prima volta che apri il terminale.",
+        "{name} is installed, but your user was not made: {error}. Linux asks for it the first time you open the terminal.",
+    ],
+    [
+        "{name} si apre nel terminale, ma la scrivania non è stata aggiunta: {error}. Puoi riprovare dalla sua riga.",
+        "{name} opens in the terminal, but the desktop was not added: {error}. You can try again from its row.",
+    ],
+];
 pub const DONE: Both = ["Linux installato: {name}", "Linux installed: {name}"];
 pub const STOP: Both = ["Annulla", "Cancel"];
-pub const STOPPED: Both = [
-    "Installazione annullata: {name}",
-    "Installation cancelled: {name}",
+
+// Before an installation.
+pub const SETUP: Both = ["Installa {name}", "Install {name}"];
+pub const HOW: Both = ["Come vuoi usarlo", "How you want to use it"];
+/// The name of the choice, and what it means.
+pub const WITH_DESKTOP: [Both; 2] = [
+    ["Con la scrivania", "With a desktop"],
+    [
+        "Menu, icone, file e un browser, in una finestra di Windows. Circa 220 MB in più da scaricare e 900 MB sul disco.",
+        "Menu, icons, files and a browser, in a window of Windows. About 220 MB more to download and 900 MB on the disk.",
+    ],
+];
+pub const WITHOUT_DESKTOP: [Both; 2] = [
+    ["Solo il terminale", "Only the terminal"],
+    [
+        "Si usa scrivendo i comandi e occupa meno. La scrivania puoi aggiungerla anche dopo.",
+        "You use it by typing commands and it takes less room. You can also add the desktop later.",
+    ],
+];
+pub const ONLY_TERMINAL: Both = [
+    "Nel terminale: è pensata per i server, e l'app non le aggiunge una scrivania. Se vuoi le finestre scegli Ubuntu, Debian, Fedora, openSUSE, Arch o Kali.",
+    "In the terminal: it is made for servers, and the app doesn't add a desktop to it. If you want windows choose Ubuntu, Debian, Fedora, openSUSE, Arch or Kali.",
+];
+pub const ACCOUNT: Both = ["Il tuo utente in Linux", "Your user in Linux"];
+pub const ACCOUNT_NOTE: Both = [
+    "La password serve per installare programmi dentro Linux. L'app la passa a Linux e non la salva da nessuna parte: non dimenticarla.",
+    "The password is for installing programs inside Linux. The app hands it to Linux and saves it nowhere: don't forget it.",
+];
+pub const USER: Both = ["Nome utente", "User name"];
+pub const PASSWORD: Both = ["Password", "Password"];
+pub const PASSWORD_AGAIN: Both = ["Ripeti la password", "Repeat the password"];
+pub const USER_WRONG: Both = [
+    "Lettere minuscole senza accenti, numeri, _ e -. Comincia con una lettera. Alcuni nomi, come root, sono già di Linux.",
+    "Lowercase letters without accents, numbers, _ and -. It starts with a letter. Some names, such as root, are Linux's own.",
+];
+pub const PASSWORD_WRONG: Both = ["Scrivi una password", "Type a password"];
+pub const NOT_THE_SAME: Both = [
+    "Le due password non sono uguali",
+    "The two passwords are not the same",
+];
+/// After what there is to download.
+pub const AND_DESKTOP: Both = [
+    ", più circa 220 MB per la scrivania",
+    ", plus about 220 MB for the desktop",
 ];
 
 /// In the catalog of Programs, and in "Tailored services".
@@ -203,9 +368,27 @@ pub const IN_THE_APP: Both = ["Si apre nella pagina Linux", "Opens on the Linux 
 pub const DOWNLOAD_SHORT: Both = ["{size} da scaricare", "{size} to download"];
 
 // The sheet of a distribution.
-pub const PREVIEW: Both = [
-    "Anteprima: in Windows si usa così, scrivendo i comandi nella sua finestra. Non ha una scrivania sua, ma i programmi Linux con finestre si aprono tra quelle di Windows.",
-    "Preview: inside Windows you use it like this, typing commands in its window. It has no desktop of its own, but Linux programs with windows open among those of Windows.",
+/// The desktop, or only the terminal.
+pub const PREVIEW: [Both; 2] = [
+    [
+        "Disegno: la scrivania XFCE in una finestra di Windows, con il terminale aperto. Se preferisci puoi installare solo il terminale.",
+        "A drawing: the XFCE desktop in a window of Windows, with the terminal open. If you prefer you can install only the terminal.",
+    ],
+    [
+        "Disegno: si usa così, scrivendo i comandi nella sua finestra. È pensata per i server: l'app non le aggiunge una scrivania.",
+        "A drawing: you use it like this, typing commands in its window. It is made for servers: the app doesn't add a desktop to it.",
+    ],
+];
+/// On the drawn desktop.
+pub const DRAWN: [Both; 3] = [
+    ["Applicazioni", "Applications"],
+    ["Home", "Home"],
+    ["Cestino", "Rubbish bin"],
+];
+pub const USED: Both = ["Come si usa", "How it is used"];
+pub const IN_A_WINDOW: Both = [
+    "Scrivania in una finestra, o terminale",
+    "Desktop in a window, or terminal",
 ];
 pub const DOWNLOAD: Both = ["Da scaricare", "To download"];
 pub const ON_DISK: Both = [
@@ -242,8 +425,8 @@ pub const UPDATES_ENDED: Both = [
 pub const PROGRAMS: Both = ["I programmi si installano con", "Programs install with"];
 pub const WSL_NAME: Both = ["Nome per il comando wsl", "Name for the wsl command"];
 pub const MEMORY_NOTE: Both = [
-    "La RAM minima vale per un PC intero con solo quel sistema. Dentro Windows Linux prende la memoria che gli serve e, se non cambi le impostazioni di WSL, al massimo metà di quella del PC.",
-    "The least RAM is for a whole PC with only that system. Inside Windows, Linux takes the memory it needs and, unless you change WSL's settings, at most half of the PC's.",
+    "La RAM minima vale per un PC intero con solo quel sistema. Dentro Windows Linux prende la memoria che gli serve, fino al limite scelto in Prestazioni.",
+    "The least RAM is for a whole PC with only that system. Inside Windows, Linux takes the memory it needs, up to the limit chosen in Performance.",
 ];
 pub const LOGO_NOTE: Both = [
     "Il nome e il logo sono dei loro proprietari e servono solo a riconoscerla: AFLA TWEAKS non è collegata a loro.",

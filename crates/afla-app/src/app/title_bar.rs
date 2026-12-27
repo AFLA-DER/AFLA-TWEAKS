@@ -2588,7 +2588,7 @@ fn empty_state(icon: IconName, title: &'static str, text: &'static str, p: &Pale
         .into_any_element()
 }
 
-pub(super) fn field_label(text: &'static str) -> Div {
+pub(crate) fn field_label(text: &'static str) -> Div {
     div()
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
