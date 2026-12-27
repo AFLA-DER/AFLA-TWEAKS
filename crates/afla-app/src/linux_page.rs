@@ -523,6 +523,7 @@ fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<Afla
     let (send, opened) = futures::channel::oneshot::channel();
     let one = what.clone();
     let limits = app.linux.own.get(&what.name).copied();
+    let at = crate::i18n::at(cx);
     std::thread::spawn(move || {
         let family = Family::of(&one.name);
         let color = family.and_then(Family::color).unwrap_or_default();
@@ -535,6 +536,8 @@ fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<Afla
             dark: one.dark,
             color: &format!("#{color:06x}"),
             logo: &family.map(distribution_logo).unwrap_or_default(),
+            full: text::FULL_SCREEN[at],
+            leave: text::LEAVE_FULL_SCREEN[at],
         };
         let _ = send.send(linux::open_desktop(&one.name, &look, limits, close_all));
     });

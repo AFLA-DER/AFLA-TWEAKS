@@ -122,6 +122,9 @@ pub struct Look<'a> {
     /// The distribution's own: "#E95420", and its logo as an SVG.
     pub color: &'a str,
     pub logo: &'a str,
+    /// What its window says of the full screen, and of how to leave it.
+    pub full: &'a str,
+    pub leave: &'a str,
 }
 
 /// Why the desktop did not open.
@@ -617,6 +620,8 @@ pub fn open_desktop(
             ("color", look.color),
             ("drawing", look.logo),
             ("areas", &areas),
+            ("full", look.full),
+            ("leave", look.leave),
             ("window", include_str!("linux/window.py")),
             ("anyway", anyway),
         ];
@@ -791,6 +796,8 @@ mod tests {
             dark: true,
             color: "#E95420",
             logo: include_str!("../../../assets/icons/ubuntu.svg"),
+            full: "Full screen",
+            leave: "Ctrl + Alt + Enter to leave",
         };
         println!("{} | {:?}", areas(), whole());
         println!("before: {:?}", running());

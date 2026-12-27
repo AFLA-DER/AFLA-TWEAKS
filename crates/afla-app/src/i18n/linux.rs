@@ -146,6 +146,14 @@ pub const OWNED: Both = [
     "It belongs to another program: remove it from there.",
 ];
 pub const OPEN: Both = ["Apri in finestra", "Open desktop"];
+pub const FULL_SCREEN: Both = [
+    "Schermo intero (Ctrl + Alt + Invio)",
+    "Full screen (Ctrl + Alt + Enter)",
+];
+pub const LEAVE_FULL_SCREEN: Both = [
+    "Per uscire dallo schermo intero premi Ctrl + Alt + Invio",
+    "Press Ctrl + Alt + Enter to leave the full screen",
+];
 pub const TERMINAL: Both = ["Terminale", "Terminal"];
 pub const HAS_DESKTOP: Both = ["Con la scrivania", "With a desktop"];
 pub const HAS_TERMINAL: Both = ["Solo terminale", "Terminal only"];

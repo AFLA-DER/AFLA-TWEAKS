@@ -12,7 +12,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GdkX11, GLib, Gtk
 
-name, size, number, dark, areas, logo = sys.argv[1:7]
+name, size, number, dark, areas, logo, full_words, leave_words = sys.argv[1:9]
 back, text = ("#1b1b1e", "#f4f4f5") if dark == "yes" else ("#f1f1f2", "#18181a")
 CSS = """
 * { font-family: "Inter", "Noto Sans", sans-serif; }
@@ -28,7 +28,8 @@ headerbar button { min-width: 46px; min-height: 40px; padding: 0; margin: 0; bor
   border-radius: 0; background: none; box-shadow: none; text-shadow: none;
   -gtk-icon-shadow: none; color: TEXT; }
 headerbar button:hover { background: alpha(TEXT, 0.1); }
-headerbar button.close:hover { background: #c42b1c; color: #ffffff; }
+headerbar button.window-close:hover { background: #c42b1c; color: #ffffff; }
+.hint label { padding: 10px 18px; font-size: 13px; color: TEXT; }
 """
 
 pointer = ctypes.c_void_p
@@ -66,11 +67,15 @@ except GLib.Error:
     pass
 
 
+def monitor():
+    return Gdk.Display.get_default().get_monitor_at_window(window.get_window())
+
+
 def work_area():
     """The part of the monitor Windows' taskbar leaves free: WSL doesn't say it."""
     display = Gdk.Display.get_default()
     all = [display.get_monitor(at) for at in range(display.get_n_monitors())]
-    here = display.get_monitor_at_window(window.get_window())
+    here = monitor()
     rect = here.get_geometry()
     all.sort(key=lambda one: (one.get_geometry().x, one.get_geometry().y))
     insets = [[float(part) for part in one.split(",")] for one in areas.split(";") if one]
@@ -84,6 +89,9 @@ def work_area():
 
 
 before = None
+# It was as large as the monitor when it went full screen.
+was_whole = False
+full = False
 
 
 def whole(on):
@@ -91,20 +99,50 @@ def whole(on):
     global before
     classes = window.get_style_context()
     if on:
-        before = window.get_position() + window.get_size()
+        before = before or window.get_position() + window.get_size()
         classes.add_class("whole")
         x, y, wide, high = work_area()
-        rect = (x, y, wide, high - bar.get_allocated_height())
+        rect = (x, y, wide, high - bar.get_preferred_height()[1])
     else:
         classes.remove_class("whole")
         rect, before = before, None
     window.move(rect[0], rect[1])
     window.resize(rect[2], rect[3])
-    largest.set_image(symbol("restore" if on else "maximize"))
+    largest.set_image(symbol("window-restore" if on else "window-maximize"))
+
+
+def full_screen():
+    """Only the desktop, over Windows' taskbar too; the second time, as it was."""
+    global before, was_whole, full
+    full = not full
+    if full:
+        was_whole = before is not None
+        before = before or window.get_position() + window.get_size()
+        window.get_style_context().add_class("whole")
+        bar.hide()
+        rect = monitor().get_geometry()
+        window.move(rect.x, rect.y)
+        window.resize(rect.width, rect.height)
+        window.set_keep_above(True)
+        hint(rect)
+    else:
+        window.set_keep_above(False)
+        bar.show()
+        whole(was_whole)
+
+
+def hint(rect):
+    """How to leave, for a moment: the bar with the button is away."""
+    one = Gtk.Window(type=Gtk.WindowType.POPUP)
+    one.get_style_context().add_class("hint")
+    one.add(Gtk.Label(label=leave_words))
+    one.show_all()
+    one.move(rect.x + (rect.width - one.get_size()[0]) // 2, rect.y + 24)
+    GLib.timeout_add(3500, one.destroy)
 
 
 def symbol(what):
-    return Gtk.Image.new_from_icon_name("window-%s-symbolic" % what, Gtk.IconSize.MENU)
+    return Gtk.Image.new_from_icon_name(what + "-symbolic", Gtk.IconSize.MENU)
 
 
 def button(what, act):
@@ -115,9 +153,33 @@ def button(what, act):
     return one
 
 
-button("close", window.close)
-largest = button("maximize", lambda: whole(before is None))
-button("minimize", window.iconify)
+button("window-close", window.close)
+largest = button("window-maximize", lambda: whole(before is None))
+button("window-minimize", window.iconify)
+button("view-fullscreen", full_screen).set_tooltip_text(full_words)
+
+# Ctrl + Alt + Enter: the keys go to the screen inside, so it is asked to the
+# display. With Num and Caps Lock on it is another shortcut for it.
+RETURN, CTRL_ALT, LOCKS = 0xFF0D, 4 | 8, (0, 2, 16, 2 | 16)
+
+
+def take_shortcut():
+    code = x11.XKeysymToKeycode(host, ctypes.c_ulong(RETURN))
+    mine = ctypes.c_ulong(window.get_window().get_xid())
+    for lock in LOCKS:
+        x11.XGrabKey(host, code, CTRL_ALT | lock, mine, 0, 1, 1)
+    x11.XFlush(host)
+    GLib.io_add_watch(x11.XConnectionNumber(host), GLib.IO_IN, shortcut)
+
+
+def shortcut(*_):
+    event = (ctypes.c_long * 24)()
+    while x11.XPending(host):
+        x11.XNextEvent(host, event)
+        # KeyPress: only the shortcut is asked for.
+        if ctypes.cast(event, ctypes.POINTER(ctypes.c_int))[0] == 2:
+            full_screen()
+    return True
 
 
 def pressed(_, event):
@@ -129,7 +191,7 @@ def pressed(_, event):
 
 
 def changed(_, event):
-    if event.new_window_state & Gdk.WindowState.MAXIMIZED:
+    if event.new_window_state & Gdk.WindowState.MAXIMIZED and not full:
         window.unmaximize()
         GLib.timeout_add(100, lambda: before is None and whole(True))
     return False
@@ -207,6 +269,7 @@ window.connect("notify::is-active", lambda *_: GLib.timeout_add(30, focus))
 window.connect("button-press-event", pressed)
 window.connect("destroy", lambda *_: server.terminate())
 GLib.timeout_add(500, focus)
+take_shortcut()
 GLib.child_watch_add(GLib.PRIORITY_DEFAULT, server.pid, lambda *_: Gtk.main_quit())
 signal.signal(signal.SIGTERM, lambda *_: server.terminate())
 GLib.timeout_add(500, lambda: True)
