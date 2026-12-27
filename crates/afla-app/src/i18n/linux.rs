@@ -16,8 +16,8 @@ pub const SUBTITLE: [Both; 3] = [
         "Use Linux inside Windows, with its desktop in a window or in the terminal: without another PC and without splitting the disk. The app uses Microsoft's official commands.",
     ],
     [
-        "Sottosistema Windows per Linux (WSL 2). Installazione con wsl.exe, scrivania XFCE in Xephyr mostrata da WSLg, limiti nel file .wslconfig.",
-        "Windows Subsystem for Linux (WSL 2). Installed with wsl.exe, an XFCE desktop in Xephyr shown by WSLg, limits in the .wslconfig file.",
+        "Sottosistema Windows per Linux (WSL 2). Installazione con wsl.exe, scrivania XFCE in Xephyr mostrata da WSLg, limiti di tutto Linux nel file .wslconfig e di ogni distribuzione con un cgroup.",
+        "Windows Subsystem for Linux (WSL 2). Installed with wsl.exe, an XFCE desktop in Xephyr shown by WSLg, limits of all of Linux in the .wslconfig file and of each distribution with a cgroup.",
     ],
 ];
 pub const STATE: Both = ["Stato", "State"];
@@ -145,7 +145,7 @@ pub const OWNED: Both = [
     "Appartiene a un altro programma: si toglie da lì.",
     "It belongs to another program: remove it from there.",
 ];
-pub const OPEN: Both = ["Apri", "Open"];
+pub const OPEN: Both = ["Apri in finestra", "Open desktop"];
 pub const TERMINAL: Both = ["Terminale", "Terminal"];
 pub const HAS_DESKTOP: Both = ["Con la scrivania", "With a desktop"];
 pub const HAS_TERMINAL: Both = ["Solo terminale", "Terminal only"];
@@ -158,10 +158,8 @@ pub const NOT_OPEN: Both = [
     "La scrivania di {name} non si è aperta: {error}",
     "The desktop of {name} didn't open: {error}",
 ];
-pub const NO_DESKTOP: Both = [
-    "In {name} non c'è una scrivania: puoi aggiungerla dalla sua riga.",
-    "There is no desktop in {name}: you can add it from its row.",
-];
+/// Something of it runs now.
+pub const IS_OPEN: Both = ["Aperta", "Open"];
 pub const WINDOWLESS: Both = [
     "WSL ha le finestre di Linux spente: nel file .wslconfig della tua cartella utente c'è guiApplications=false. Toglilo e riprova.",
     "WSL has Linux's windows turned off: the .wslconfig file in your user folder has guiApplications=false. Remove it and try again.",
@@ -172,19 +170,15 @@ pub const FIRST_TIME: Both = [
 ];
 
 // A desktop for a distribution already here.
-pub const ADD: Both = ["Aggiungi la scrivania…", "Add a desktop…"];
-pub const ADD_TITLE: Both = [
-    "Aggiungere la scrivania a {name}?",
-    "Add a desktop to {name}?",
-];
+pub const ADD_TITLE: Both = ["Aprire {name} in una finestra?", "Open {name} in a window?"];
 pub const ADD_TEXT: Both = [
-    "L'app installa dentro Linux la scrivania XFCE e un browser, dai siti ufficiali della distribuzione: circa 220 MB da scaricare e 900 MB sul disco. I tuoi file in Linux restano come sono e il terminale continua a funzionare.",
-    "The app installs the XFCE desktop and a browser inside Linux, from the distribution's official sites: about 220 MB to download and 900 MB on the disk. Your files in Linux stay as they are and the terminal keeps working.",
+    "Per aprirla in una finestra manca la scrivania: l'app la installa dentro Linux con un browser, dai siti ufficiali della distribuzione. Di solito sono da 200 a 400 MB da scaricare e da 1 a 2 GB sul disco. Quando ha finito si apre da sola. I tuoi file in Linux restano come sono e il terminale continua a funzionare.",
+    "To open it in a window it needs a desktop: the app installs it inside Linux with a browser, from the distribution's official sites. It is usually 200 to 400 MB to download and 1 to 2 GB on the disk. When it is done it opens by itself. Your files in Linux stay as they are and the terminal keeps working.",
 ];
-pub const ADD_YES: Both = ["Aggiungi la scrivania", "Add the desktop"];
+pub const ADD_YES: Both = ["Aggiungi e apri", "Add and open"];
 pub const ADDED: Both = [
-    "Scrivania aggiunta a {name}: ora si apre in una finestra",
-    "Desktop added to {name}: it now opens in a window",
+    "Scrivania aggiunta a {name}: la apro",
+    "Desktop added to {name}: opening it",
 ];
 
 // Closing every Linux.
@@ -208,9 +202,31 @@ pub const CLOSED: Both = [
 // How much of the PC it may use.
 pub const LIMITS: Both = ["Prestazioni", "Performance"];
 pub const LIMITS_TEXT: Both = [
-    "Quanto del tuo PC può usare Linux al massimo. Vale per tutte le distribuzioni, anche per Docker.",
-    "The most of your PC Linux may use. It holds for every distribution, Docker's too.",
+    "Quanto del tuo PC usa adesso tutto Linux e quanto può usarne al massimo, con ogni distribuzione aperta e anche Docker. Dalla sua riga puoi dare di meno a una sola distribuzione.",
+    "How much of your PC all of Linux uses now and the most it may use, with every open distribution and Docker too. From its row you can give less to a single distribution.",
 ];
+/// Of a single distribution.
+pub const ONE_TEXT: Both = [
+    "Quanto del tuo PC può usare al massimo questa distribuzione. La puoi cambiare quando vuoi dalla sua riga.",
+    "The most of your PC this distribution may use. You can change it whenever you want from its row.",
+];
+/// "{all}": what all of Linux may use.
+pub const ONE_NOTE: Both = [
+    "Al massimo {all}, quanto può usarne tutto Linux.",
+    "At most {all}, as much as all of Linux may use.",
+];
+pub const ONE_WHEN: Both = [
+    "Vale per quello che apri da questa pagina. I processori cambiano subito, la RAM dalla prossima apertura.",
+    "It holds for what you open from this page. The processors change at once, the RAM from the next time you open it.",
+];
+pub const ALL_CLOSED: Both = [
+    "Linux è chiuso: non usa niente del tuo PC.",
+    "Linux is closed: it uses nothing of your PC.",
+];
+pub const RAM_NOW: Both = ["RAM usata ora", "RAM in use now"];
+pub const CPU_NOW: Both = ["Processore usato ora", "Processor in use now"];
+/// "{size}" in use of "{all}".
+pub const OF: Both = ["{size} di {all}", "{size} of {all}"];
 pub fn limit(limit: Limit) -> Both {
     match limit {
         Limit::Processors => ["Processori", "Processors"],
@@ -323,8 +339,8 @@ pub const HOW: Both = ["Come vuoi usarlo", "How you want to use it"];
 pub const WITH_DESKTOP: [Both; 2] = [
     ["Con la scrivania", "With a desktop"],
     [
-        "Menu, icone, file e un browser, in una finestra di Windows. Circa 220 MB in più da scaricare e 900 MB sul disco.",
-        "Menu, icons, files and a browser, in a window of Windows. About 220 MB more to download and 900 MB on the disk.",
+        "Menu, icone, file e un browser, in una finestra di Windows. Di solito da 200 a 400 MB in più da scaricare e da 1 a 2 GB sul disco.",
+        "Menu, icons, files and a browser, in a window of Windows. Usually 200 to 400 MB more to download and 1 to 2 GB on the disk.",
     ],
 ];
 pub const WITHOUT_DESKTOP: [Both; 2] = [
@@ -357,8 +373,8 @@ pub const NOT_THE_SAME: Both = [
 ];
 /// After what there is to download.
 pub const AND_DESKTOP: Both = [
-    ", più circa 220 MB per la scrivania",
-    ", plus about 220 MB for the desktop",
+    ", più da 200 a 400 MB per la scrivania",
+    ", plus 200 to 400 MB for the desktop",
 ];
 
 /// In the catalog of Programs, and in "Tailored services".
@@ -380,11 +396,7 @@ pub const PREVIEW: [Both; 2] = [
     ],
 ];
 /// On the drawn desktop.
-pub const DRAWN: [Both; 3] = [
-    ["Applicazioni", "Applications"],
-    ["Home", "Home"],
-    ["Cestino", "Rubbish bin"],
-];
+pub const DRAWN: Both = ["Home", "Home"];
 pub const USED: Both = ["Come si usa", "How it is used"];
 pub const IN_A_WINDOW: Both = [
     "Scrivania in una finestra, o terminale",

@@ -114,8 +114,8 @@ impl Family {
     }
 
     /// What a desktop in a window takes, for those the app knows the names of:
-    /// XFCE, a browser, and the screen that holds them. `None`: only the
-    /// terminal, as on those made for servers.
+    /// XFCE, a browser, the window that holds them and what makes them look of
+    /// today. `None`: only the terminal, as on those made for servers.
     pub fn desktop(self, italian: bool) -> Option<Vec<&'static str>> {
         const DEBIAN: &[&str] = &[
             "xfce4",
@@ -127,6 +127,12 @@ impl Family {
             "xclip",
             "librsvg2-common",
             "locales",
+            "python3-gi",
+            "gir1.2-gtk-3.0",
+            "arc-theme",
+            "papirus-icon-theme",
+            "xfce4-whiskermenu-plugin",
+            "fonts-inter",
         ];
         const FEDORA: &[&str] = &[
             "xfce4-session",
@@ -144,6 +150,12 @@ impl Family {
             "dbus-daemon",
             "xclip",
             "librsvg2",
+            "python3-gobject",
+            "gtk3",
+            "arc-theme",
+            "papirus-icon-theme",
+            "xfce4-whiskermenu-plugin",
+            "rsms-inter-fonts",
         ];
         const SUSE: &[&str] = &[
             "xfce4-session",
@@ -162,6 +174,13 @@ impl Family {
             "dbus-1-tools",
             "xclip",
             "glibc-locale",
+            "python3-gobject",
+            "python3-gobject-Gdk",
+            "typelib-1_0-Gtk-3_0",
+            "materia-gtk-theme",
+            "papirus-icon-theme",
+            "xfce4-whiskermenu-plugin",
+            "inter-fonts",
         ];
         const ARCH: &[&str] = &[
             "xfce4-session",
@@ -180,6 +199,12 @@ impl Family {
             "librsvg",
             "ttf-dejavu",
             "sudo",
+            "python-gobject",
+            "gtk3",
+            "materia-gtk-theme",
+            "papirus-icon-theme",
+            "xfce4-whiskermenu-plugin",
+            "inter-font",
         ];
         // The last ones: the browser, where it isn't above, and what speaks
         // Italian. Ubuntu's Firefox is a snap, which takes more than a package.

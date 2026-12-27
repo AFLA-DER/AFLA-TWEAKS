@@ -57,8 +57,8 @@ pub enum Target {
     Macro(Part),
     /// A number of Windows' color filter.
     Filter(Knob),
-    /// How much of the PC Linux may use; true in the dialog of an installation.
-    Linux(Limit, bool),
+    /// How much of the PC a distribution may use, or all of Linux.
+    Linux(Option<String>, Limit),
     /// A number of the measurement made while an app is open.
     Measure(Number),
     /// How long a key stays down to be held.
@@ -115,8 +115,8 @@ pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<Afl
             keys::set_hold(app, value, cx);
             Told::Done
         }
-        Target::Linux(limit, dialog) => {
-            setup::set_limit(app, *limit, *dialog, value, cx);
+        Target::Linux(name, limit) => {
+            setup::set_limit(app, name.as_deref(), *limit, value, cx);
             Told::Done
         }
     }
@@ -182,7 +182,7 @@ pub enum Back {
     Macros(Macros),
     Remaps(afla_core::remap::Remaps),
     Filter(Knob, u32),
-    Linux(Limit, Option<u32>),
+    Linux(Option<String>, Limit, Option<u32>),
     Measure(Number, u32),
 }
 
@@ -319,8 +319,8 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
             app_measure::set(app, number, value, true, cx);
             Told::Done
         }
-        Back::Linux(limit, value) => {
-            setup::put_limit(app, limit, value, cx);
+        Back::Linux(name, limit, value) => {
+            setup::put_limit(app, name.as_deref(), limit, value, cx);
             Told::Done
         }
     };

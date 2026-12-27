@@ -57,56 +57,46 @@ pub fn weight(one: &Online, at: usize) -> Option<String> {
     Some(text::DOWNLOAD_SHORT[at].replace("{size}", &bytes))
 }
 
-/// Of the desktop in the picture: XFCE's own light panels, on a light theme
-/// and on a dark one.
-const PANEL: u32 = 0xF4F4F2;
-const PANEL_TEXT: u32 = 0x2E3436;
+/// Of the desktop in the picture: its bars and what is written on them, as
+/// `window.py` and `look.sh` draw them on a light theme and on a dark one.
+const PANELS: [(u32, u32); 2] = [(0xF1F1F2, 0x18181A), (0x1B1B1E, 0xF4F4F5)];
+const GROUNDS: [u32; 2] = [0xECEEF2, 0x121215];
 
 /// The desktop in its window, with something open on it.
-fn desktop(title: &str, color: Hsla, open: Div, at: usize) -> Div {
-    let light: Hsla = rgb(PANEL).into();
-    let dark: Hsla = rgb(PANEL_TEXT).into();
+fn desktop(name: &str, title: &str, color: Hsla, open: Div, ui: &Ui, at: usize) -> Div {
+    let look = usize::from(ui.p.is_dark);
+    let (panel, ink) = PANELS[look];
+    let ink: Hsla = rgb(ink).into();
+    let ground: Hsla = rgb(GROUNDS[look]).into();
     let bar = || {
         h_flex()
             .gap_2()
             .items_center()
             .px_2()
-            .py(size_px(3.))
-            .bg(light)
+            .py(size_px(4.))
+            .bg(rgb(panel))
             .text_size(text_px(10.))
-            .text_color(dark)
+            .text_color(ink)
     };
-    let shape = |icon, size: f32, color: Hsla| {
+    let shape = |icon, size: f32| {
         Icon::new(icon)
             .size(size_px(size))
             .flex_shrink_0()
-            .text_color(color)
+            .text_color(ink)
     };
-    let icon = |icon, name: Both| {
-        v_flex()
-            .gap(size_px(2.))
-            .items_center()
-            .child(shape(icon, 20., light))
-            .child(div().text_size(text_px(9.)).child(name[at]))
-    };
-    let dock = [
-        IconName::Terminal,
-        IconName::Folder,
-        IconName::Globe,
-        IconName::Search,
-    ];
+    let programs = [IconName::Folder, IconName::Globe, IconName::Terminal];
     v_flex()
         .flex_1()
         .min_w(size_px(330.))
         .rounded(px(R_INNER))
         .overflow_hidden()
         .border_1()
-        .border_color(light.opacity(0.3))
+        .border_color(ink.opacity(0.2))
         .shadow_lg()
         .child(
             bar()
                 .rounded_t(px(R_INNER))
-                .child(div().w(size_px(33.)))
+                .child(mark(name, title, 14., ui))
                 .child(
                     div()
                         .flex_1()
@@ -116,52 +106,38 @@ fn desktop(title: &str, color: Hsla, open: Div, at: usize) -> Div {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.to_string()),
                 )
-                .child(shape(IconName::Minus, 11., dark))
-                .child(shape(IconName::Square, 9., dark))
-                .child(shape(IconName::X, 11., dark)),
+                .child(shape(IconName::Minus, 11.))
+                .child(shape(IconName::Square, 9.))
+                .child(shape(IconName::X, 11.)),
+        )
+        .child(
+            h_flex()
+                .gap_4()
+                .items_start()
+                .p_3()
+                .bg(linear_gradient(
+                    45.,
+                    linear_color_stop(ground, 0.25),
+                    linear_color_stop(ground.blend(color.opacity(0.5)), 1.),
+                ))
+                .text_color(ink)
+                .child(
+                    v_flex()
+                        .gap(size_px(2.))
+                        .items_center()
+                        .child(shape(IconName::Folder, 20.))
+                        .child(div().text_size(text_px(9.)).child(text::DRAWN[at])),
+                )
+                .child(open),
         )
         .child(
             bar()
-                .border_t_1()
-                .border_color(dark.opacity(0.15))
-                .child(shape(IconName::LayoutGrid, 11., dark))
-                .child(div().flex_1().child(text::DRAWN[0][at]))
-                .child("10:24"),
-        )
-        .child(
-            v_flex()
                 .gap_3()
-                .p_3()
                 .rounded_b(px(R_INNER))
-                .bg(linear_gradient(
-                    135.,
-                    linear_color_stop(color.blend(black().opacity(0.72)), 0.),
-                    linear_color_stop(color.blend(black().opacity(0.38)), 1.),
-                ))
-                .text_color(light)
-                .child(
-                    h_flex()
-                        .gap_4()
-                        .items_start()
-                        .child(
-                            v_flex()
-                                .gap_3()
-                                .child(icon(IconName::Folder, text::DRAWN[1]))
-                                .child(icon(IconName::Trash, text::DRAWN[2])),
-                        )
-                        .child(open),
-                )
-                .child(
-                    h_flex().justify_center().child(
-                        h_flex()
-                            .gap_2()
-                            .px_2()
-                            .py(size_px(3.))
-                            .rounded(px(R_INNER / 2.))
-                            .bg(light)
-                            .children(dock.map(|icon| shape(icon, 13., dark))),
-                    ),
-                ),
+                .child(mark(name, title, 14., ui))
+                .children(programs.map(|icon| shape(icon, 12.)))
+                .child(div().flex_1())
+                .child("10:24"),
         )
 }
 
@@ -239,7 +215,7 @@ fn banner(family: Option<Family>, name: &str, title: &str, ui: &Ui, at: usize) -
                 .child(line(None)),
         );
     let picture = match has_desktop {
-        true => desktop(title, color, terminal, at),
+        true => desktop(name, title, color, terminal, ui, at),
         false => terminal,
     };
     v_flex()

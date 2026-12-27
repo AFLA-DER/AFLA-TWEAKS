@@ -13,8 +13,8 @@ use std::time::Duration;
 use afla_core::distributions::Family;
 use afla_core::install_progress::{ConsoleReader, InstallEvent};
 use afla_core::linux::{
-    Facts, Limit, Limits, Online, WEIGHT_LINE, online as read_list, progress, quoted, valid_name,
-    valid_user, weights,
+    Facts, Limit, Limits, Online, Reading, Steps, WEIGHT_LINE, online as read_list, quoted,
+    valid_name, valid_user, weights,
 };
 
 /// The list `wsl --list --online` reads.
@@ -118,6 +118,10 @@ pub struct Look<'a> {
     pub layout: &'a str,
     /// "it_IT.UTF-8".
     pub locale: &'a str,
+    pub dark: bool,
+    /// The distribution's own: "#E95420", and its logo as an SVG.
+    pub color: &'a str,
+    pub logo: &'a str,
 }
 
 /// Why the desktop did not open.
@@ -351,7 +355,9 @@ fn script(
     for (word, value) in words {
         text += &format!("{word}={}\n", quoted(value));
     }
-    text += &script.replace('\r', "");
+    text += script;
+    // As the files may be on Windows.
+    let text = text.replace('\r', "");
     let mut input = child.stdin.take().ok_or("stdin")?;
     let output = child.stdout.take().ok_or("stdout")?;
     // Closed right after: the script has it all.
@@ -376,6 +382,13 @@ fn script(
     Ok((child, lines))
 }
 
+/// Whether a program that installs packages says there what went wrong.
+#[cfg(windows)]
+fn wrong(line: &str) -> bool {
+    let starts = ["error:", "Error:", "E: "];
+    starts.iter().any(|start| line.starts_with(start))
+}
+
 /// Runs a script to its end. The error is the last thing it said.
 #[cfg(windows)]
 fn finish(
@@ -388,11 +401,13 @@ fn finish(
     use std::sync::mpsc::RecvTimeoutError;
     let (mut child, lines) = script(name, true, words, text)?;
     let mut last = String::new();
+    let mut steps = Steps::default();
     loop {
         match lines.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => match progress(&line) {
+            Ok(line) => match steps.read(&line) {
                 Some(done) => percent(done),
-                None if !line.is_empty() => last = line,
+                // What went wrong tells more than the goodbye after it.
+                None if wrong(&line) || !(line.is_empty() || wrong(&last)) => last = line,
                 None => {}
             },
             Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
@@ -407,6 +422,7 @@ fn finish(
         }
     }
     let code = child.wait().map_err(|error| error.to_string())?;
+    let last = last.trim_end_matches('.').to_string();
     code.success().then_some(()).ok_or(last)
 }
 
@@ -478,11 +494,105 @@ pub fn rest(name: &str) -> Result<(), String> {
     }
 }
 
+/// What all of Linux used until now; none while it is off. Windows tells it
+/// of the virtual machine they share.
+#[cfg(windows)]
+pub fn whole() -> Option<Reading> {
+    use std::sync::LazyLock;
+    use std::time::Instant;
+    static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
+    let at = BEGAN.elapsed().as_secs_f64();
+    let (memory, used) = crate::sensors::process("vmmemWSL")?;
+    Some(Reading { at, used, memory })
+}
+
+/// Gives a running distribution, or one that starts with this, its own part of
+/// what Linux may use: whatever Windows opens in it from now on is inside.
+#[cfg(windows)]
+pub fn limit(name: &str, limits: Limits) -> Result<(), String> {
+    let word = |value: Option<u32>| value.map_or(String::new(), |value| value.to_string());
+    let words = [
+        ("name", name),
+        ("processors", &word(limits.processors)),
+        ("memory", &word(limits.memory)),
+    ];
+    let text = include_str!("linux/limit.sh");
+    finish(name, &words, text, &AtomicBool::new(false), |_| {})
+}
+
+/// Follows how much a distribution uses, every few seconds. It ends by itself
+/// when nothing else is open in there, or at `stop`.
+#[cfg(windows)]
+pub fn watch(name: &str, stop: &AtomicBool, mut said: impl FnMut(Reading)) {
+    let Ok((mut child, lines)) = script(name, true, &[], include_str!("linux/watch.sh")) else {
+        return;
+    };
+    while !stop.load(Ordering::Relaxed) {
+        // It speaks every three seconds.
+        match lines.recv_timeout(Duration::from_secs(20)) {
+            Ok(line) => _ = Reading::of(&line).map(&mut said),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// What the taskbar takes from each screen, from its left, top, right and
+/// bottom: the only thing of Windows' screens that WSL doesn't tell Linux.
+#[cfg(windows)]
+fn areas() -> String {
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    };
+    use windows::core::BOOL;
+
+    unsafe extern "system" fn each(screen: HMONITOR, _: HDC, _: *mut RECT, all: LPARAM) -> BOOL {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `all` is the list below, alive and not used until the end.
+        unsafe {
+            if GetMonitorInfoW(screen, &mut info).as_bool() {
+                (*(all.0 as *mut Vec<(RECT, RECT)>)).push((info.rcMonitor, info.rcWork));
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut all: Vec<(RECT, RECT)> = Vec::new();
+    // SAFETY: `each` runs before this returns, with the list it is given.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut all as isize));
+    }
+    // The order the window finds them in.
+    all.sort_by_key(|(whole, _)| (whole.left, whole.top));
+    let part = |(whole, free): &(RECT, RECT)| {
+        let wide = (whole.right - whole.left).max(1) as f32;
+        let high = (whole.bottom - whole.top).max(1) as f32;
+        format!(
+            "{:.4},{:.4},{:.4},{:.4}",
+            (free.left - whole.left) as f32 / wide,
+            (free.top - whole.top) as f32 / high,
+            (whole.right - free.right) as f32 / wide,
+            (whole.bottom - free.bottom) as f32 / high,
+        )
+    };
+    all.iter().map(part).collect::<Vec<_>>().join(";")
+}
+
 /// Opens the desktop in a window of its own and brings it to the front; one
 /// already open only comes to the front. `close_all` closes every Linux
-/// before.
+/// before. The distribution starts with its own `limits`.
 #[cfg(windows)]
-pub fn open_desktop(name: &str, look: &Look, close_all: bool) -> Result<(), Shut> {
+pub fn open_desktop(
+    name: &str,
+    look: &Look,
+    limits: Option<Limits>,
+    close_all: bool,
+) -> Result<(), Shut> {
     let failed = |error: String| Shut::Failed(error);
     let alone = close_all || running().is_empty();
     // Its virtual machine may still be on: started again in there, WSL can
@@ -491,17 +601,29 @@ pub fn open_desktop(name: &str, look: &Look, close_all: bool) -> Result<(), Shut
         shutdown().map_err(failed)?;
     }
     let dpi = look.dpi.to_string();
+    let areas = areas();
     let mut anyway = "";
     loop {
+        if let Some(limits) = limits {
+            limit(name, limits).map_err(failed)?;
+        }
         let words = [
             ("size", look.size.as_str()),
             ("dpi", &dpi),
             ("layout", look.layout),
             ("locale", look.locale),
             ("title", look.title),
+            ("dark", if look.dark { "yes" } else { "" }),
+            ("color", look.color),
+            ("drawing", look.logo),
+            ("areas", &areas),
+            ("window", include_str!("linux/window.py")),
             ("anyway", anyway),
         ];
-        let text = include_str!("linux/session.sh");
+        let text = concat!(
+            include_str!("linux/look.sh"),
+            include_str!("linux/session.sh")
+        );
         // The window lives as long as this program: it is left running.
         let (_session, lines) = script(name, false, &words, text).map_err(failed)?;
         let mut last = String::new();
@@ -552,14 +674,17 @@ fn raise(title: &str) {
     }
 }
 
-/// Opens a distribution's terminal in a window of its own. One without an
-/// account asks there for a user name and a password.
+/// Opens a distribution's terminal in a window of its own, with its limits.
+/// One without an account asks there for a user name and a password.
 #[cfg(windows)]
-pub fn open(name: &str) -> Result<(), String> {
+pub fn open(name: &str, limits: Option<Limits>) -> Result<(), String> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NEW_CONSOLE: u32 = 0x10;
     if !valid_name(name) {
         return Err(name.to_string());
+    }
+    if let Some(limits) = limits {
+        limit(name, limits)?;
     }
     std::process::Command::new(program())
         .args(["-d", name, "--cd", "~"])
@@ -585,9 +710,16 @@ mod other {
     pub fn remove(_: &str) -> Result<(), String> {
         Err("Windows only".into())
     }
-    pub fn open(_: &str) -> Result<(), String> {
+    pub fn open(_: &str, _: Option<Limits>) -> Result<(), String> {
         Err("Windows only".into())
     }
+    pub fn whole() -> Option<Reading> {
+        None
+    }
+    pub fn limit(_: &str, _: Limits) -> Result<(), String> {
+        Err("Windows only".into())
+    }
+    pub fn watch(_: &str, _: &AtomicBool, _: impl FnMut(Reading)) {}
     pub fn running() -> Vec<String> {
         Vec::new()
     }
@@ -609,7 +741,7 @@ mod other {
     pub fn rest(_: &str) -> Result<(), String> {
         Err("Windows only".into())
     }
-    pub fn open_desktop(_: &str, _: &Look, _: bool) -> Result<(), Shut> {
+    pub fn open_desktop(_: &str, _: &Look, _: Option<Limits>, _: bool) -> Result<(), Shut> {
         Err(Shut::Failed("Windows only".into()))
     }
 }
@@ -625,7 +757,8 @@ mod tests {
         for name in ["", "--shutdown", "a & b"] {
             assert!(install(name, Default::default(), |_| {}).is_err());
             assert!(remove(name).is_err());
-            assert!(open(name).is_err());
+            assert!(open(name, None).is_err());
+            assert!(limit(name, Limits::default()).is_err());
             assert!(script(name, true, &[], "").is_err());
         }
         for (user, pass) in [
@@ -655,14 +788,37 @@ mod tests {
             dpi: 96,
             layout: "it",
             locale: "it_IT.UTF-8",
+            dark: true,
+            color: "#E95420",
+            logo: include_str!("../../../assets/icons/ubuntu.svg"),
         };
+        println!("{} | {:?}", areas(), whole());
         println!("before: {:?}", running());
         for _ in 0..2 {
             let began = std::time::Instant::now();
-            println!("{:?}", open_desktop(&name, &look, false));
+            println!("{:?}", open_desktop(&name, &look, None, false));
             println!("{:?} {:?}", began.elapsed(), running());
         }
-        println!("{:?}", account(&name, "gio", "x"));
+    }
+
+    #[test]
+    #[ignore = "limits and follows the distribution in AFLA_TEST_LINUX, open"]
+    fn a_distribution_says_what_it_weighs() {
+        let name = std::env::var("AFLA_TEST_LINUX").unwrap();
+        let one = Limits {
+            processors: Some(1),
+            memory: Some(2048),
+        };
+        println!("{:?}", limit(&name, one));
+        let (stop, mut before) = (AtomicBool::new(false), None::<Reading>);
+        let mut count = 0;
+        watch(&name, &stop, |now| {
+            println!("{:?}", before.and_then(|before| now.since(&before, 16)));
+            before = Some(now);
+            count += 1;
+            stop.store(count == 4, Ordering::Relaxed);
+        });
+        println!("{:?}", limit(&name, Limits::default()));
     }
 
     #[test]

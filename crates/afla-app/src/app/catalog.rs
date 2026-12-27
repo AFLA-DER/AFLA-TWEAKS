@@ -34,8 +34,8 @@ use crate::widgets::{
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
     choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, headline,
     headline_in, icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls,
-    menu_row, menu_row_pictured, menu_row_with, notice_banner, page, page_header, page_header_with,
-    row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
+    menu_row, menu_row_pictured, menu_row_with, moving_bar, notice_banner, page, page_header,
+    page_header_with, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
     segmented_with_counts, segmented_with_flags, segmented_with_fonts, segmented_with_icons,
     size_px, small_button, star_button, status_line, text_field, text_px, usage_bar,
 };
@@ -1353,6 +1353,7 @@ const ICONS: &[IconName] = &[
     IconName::ListClock,
     IconName::ListFilter,
     IconName::ListOrdered,
+    IconName::ListRestart,
     IconName::LoaderCircle,
     IconName::Lock,
     IconName::LockOpen,
@@ -1852,7 +1853,8 @@ fn components(
         .w(size_px(320.))
         .child(usage_bar(35., p.accent, 6., p))
         .child(usage_bar(70., p.green, 6., p))
-        .child(usage_bar(95., p.accent, 10., p));
+        .child(usage_bar(95., p.accent, 10., p))
+        .child(moving_bar("catalog-moving", p.accent, 6., ui));
     let rows = v_flex()
         .w(size_px(520.))
         .child(
@@ -2184,7 +2186,7 @@ fn components(
             "headline, status line, page header",
             starts.into_any_element(),
         ))
-        .child(group("usage_bar", bars.into_any_element()))
+        .child(group("usage_bar · moving_bar", bars.into_any_element()))
         .child(group("list_row · row_text", rows.into_any_element()))
         .child(group(
             "icon_badge · app_icon",

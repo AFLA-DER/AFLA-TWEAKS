@@ -8,6 +8,7 @@
 //! Every change of settings or optimization can be undone with Ctrl+Z (`undo`),
 //! and every result goes to the log (`crate::logs`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -216,6 +217,28 @@ pub fn keep_linux_desktop(name: &str, has: bool) {
     }
 }
 
+fn linux_limits_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("linux-limits.json"))
+}
+
+/// What each distribution may use, by name; one without limits is not there.
+pub fn linux_limits() -> BTreeMap<String, afla_core::linux::Limits> {
+    read(linux_limits_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn keep_linux_limits(name: &str, limits: afla_core::linux::Limits) {
+    let mut all = linux_limits();
+    match limits == Default::default() {
+        true => all.remove(name),
+        false => all.insert(name.to_string(), limits),
+    };
+    if let (Some(path), Ok(json)) = (linux_limits_path(), serde_json::to_string(&all)) {
+        let _ = write(&path, &json);
+    }
+}
+
 /// Settings › Data › "Delete the app's data": what the app keeps about the
 /// user and itself. Never here: the backups, the original values of Windows
 /// (`originali.json`, `tweaks.json`, `first-change.json`, `attivita.json`,
@@ -226,7 +249,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 31] = [
+    const FILES: [&str; 32] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -256,6 +279,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "boot.json",
         "linux-list.json",
         "linux-desktops.json",
+        "linux-limits.json",
         "missing.json",
         "notification-icon.png",
     ];

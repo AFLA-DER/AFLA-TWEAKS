@@ -3,12 +3,13 @@
 //! and the ones to install. The PC restarts, every Linux closes and a
 //! distribution goes away only after a question.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use afla_core::distributions::Family;
-use afla_core::linux::{Distribution, Facts, Online, Stage};
+use afla_core::linux::{Distribution, Facts, Limit, Limits, Online, Stage};
 use afla_core::log::LogTag;
 use afla_core::services::StartKind;
 use afla_core::settings::{InternetUse, Language, Settings};
@@ -16,18 +17,22 @@ use afla_system::linux::{self, Shut};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AflaApp, Question, dev_env};
+use crate::assets::distribution_logo;
 use crate::i18n::{Tr, linux as text};
 use crate::pages::Page;
 use crate::programs_page::{ask_once, consent_card};
 use crate::resident_link::{self, TweakError};
 use crate::settings_store;
+use crate::theme::Palette;
 use crate::widgets::*;
 
 pub mod setup;
 mod sheet;
+mod weight;
 
 /// How often the page follows an installation.
 const TICK: Duration = Duration::from_millis(250);
@@ -89,6 +94,7 @@ struct Opening {
     dpi: u32,
     layout: &'static str,
     locale: &'static str,
+    dark: bool,
 }
 
 #[derive(Clone)]
@@ -102,6 +108,8 @@ enum Work {
         plan: Plan,
         progress: Arc<Progress>,
         stop: Arc<AtomicBool>,
+        /// The desktop that opens when it is done.
+        opens: Option<Box<Opening>>,
     },
     /// Opens its desktop.
     Open(String),
@@ -118,6 +126,7 @@ impl Work {
             progress: Progress::at(if plan.install { 0 } else { DESKTOP }, u8::MAX),
             plan,
             stop: Default::default(),
+            opens: None,
         }
     }
 }
@@ -126,8 +135,8 @@ enum Ask {
     Restart,
     /// Whether to close every Linux, and what opens after.
     Close(Option<Opening>),
-    /// Whether to add a desktop: its name and its title.
-    Desktop(String, String),
+    /// Whether to add the desktop it is about to open.
+    Desktop(Opening),
     /// Its name, and where the user types it.
     Remove(String, Entity<InputState>),
 }
@@ -148,6 +157,11 @@ pub struct LinuxState {
     ask: Option<Ask>,
     /// The distributions the app put a desktop in.
     desktops: Vec<String>,
+    /// How much each distribution may use, by its name.
+    own: BTreeMap<String, Limits>,
+    /// The one whose limits show in its row.
+    tuned: Option<String>,
+    follow: weight::Follow,
     /// The limits changed while something was open.
     limits_wait: bool,
     /// Windows was made ready in this run: the restart is still to do.
@@ -182,6 +196,10 @@ impl LinuxState {
         self.listed(name).map_or(name, |one| &one.title).to_string()
     }
 
+    fn limits_of(&self, name: &str) -> Limits {
+        self.own.get(name).copied().unwrap_or_default()
+    }
+
     /// Windows has all it takes to install one.
     fn ready(&self) -> bool {
         matches!(self.stage(), Some(Stage::Ready | Stage::Hypervisor))
@@ -202,12 +220,14 @@ pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let first = app.linux.list.is_none();
     let task = cx.background_executor().spawn(async move {
         let kept = first.then(settings_store::linux_list);
-        (linux::facts(), kept, settings_store::linux_desktops())
+        let own = settings_store::linux_limits();
+        (linux::facts(), kept, settings_store::linux_desktops(), own)
     });
     cx.spawn(async move |this, cx| {
-        let (mut facts, kept, desktops) = task.await;
+        let (mut facts, kept, desktops, own) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.linux.desktops = desktops;
+            this.linux.own = own;
             // Whatever starts now has the new limits.
             this.linux.limits_wait &= !facts.running.is_empty();
             // Development builds only: AFLA_DEV_LINUX=<stage>, installing or
@@ -215,17 +235,30 @@ pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             if let Some(state) = dev_env("AFLA_DEV_LINUX") {
                 made_up(&mut facts, &state);
                 this.linux.desktops = vec!["Ubuntu".into()];
-                let working = |name: &str, title: &str, step| Work::Install {
+                this.linux.tuned = Some("Ubuntu".into());
+                let half = Limits {
+                    memory: Some(2048),
+                    ..Default::default()
+                };
+                this.linux.own = [("Ubuntu".into(), half)].into();
+                this.linux.follow.made_up();
+                let working = |name: &str, title: &str, step, percent| Work::Install {
                     name: name.into(),
                     title: title.into(),
                     plan: Default::default(),
-                    progress: Progress::at(step, 42),
+                    progress: Progress::at(step, percent),
                     stop: Default::default(),
+                    opens: None,
                 };
                 this.linux.limits_wait = state == "limits";
                 this.linux.work = match state.as_str() {
-                    "installing" => Some(working("Debian", "Debian GNU/Linux", 0)),
-                    "adding" => Some(working("kali-linux", "Kali Linux Rolling", DESKTOP)),
+                    "installing" => Some(working("Debian", "Debian GNU/Linux", 0, 42)),
+                    "adding" => Some(working(
+                        "kali-linux",
+                        "Kali Linux Rolling",
+                        DESKTOP,
+                        u8::MAX,
+                    )),
                     "opening" => Some(Work::Open("Ubuntu".into())),
                     "enabling" => Some(Work::Enable),
                     "waking" => Some(Work::Services),
@@ -331,6 +364,7 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
             Work::Remove(name) => {
                 linux::remove(&name)?;
                 settings_store::keep_linux_desktop(&name, false);
+                settings_store::keep_linux_limits(&name, Limits::default());
                 Ok(())
             }
             Work::Install {
@@ -350,6 +384,7 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
         let result = job.join().unwrap_or_else(|_| Err("panic".into()));
         let _ = this.update(cx, |this, cx| {
             this.linux.work = None;
+            let mut opens = None;
             let at = crate::i18n::at(cx);
             let named = |what: crate::i18n::Both, name: &str| what[at].replace("{name}", name);
             match (&work, result) {
@@ -375,6 +410,12 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
                     settings_store::set_failure_in(cx, LogTag::Install, format!("WSL: {error}"));
                 }
                 (work, Ok(())) => {
+                    if let Work::Install {
+                        opens: Some(what), ..
+                    } = work
+                    {
+                        opens = Some(what.clone());
+                    }
                     let said = match work {
                         Work::Enable => {
                             this.linux.restart = true;
@@ -392,6 +433,9 @@ fn start(app: &mut AflaApp, work: Work, cx: &mut Context<AflaApp>) {
                 }
             }
             open(this, cx);
+            if let Some(what) = opens {
+                show(this, *what, false, cx);
+            }
         });
     })
     .detach();
@@ -448,6 +492,22 @@ fn opening(app: &AflaApp, name: &str, window: &Window, cx: &App) -> Opening {
         dpi,
         layout: afla_core::linux::layout(afla_system::layouts::in_use()),
         locale: locale(settings_store::settings(cx).language),
+        dark: cx.global::<Palette>().is_dark,
+    }
+}
+
+/// Opens a distribution from its button: its desktop, put there first if it
+/// isn't.
+fn enter(app: &mut AflaApp, name: &str, window: &Window, cx: &mut Context<AflaApp>) {
+    if app.linux.work.is_some() {
+        return;
+    }
+    let what = opening(app, name, window, cx);
+    if app.linux.desktops.iter().any(|one| one == name) {
+        show(app, what, false, cx);
+    } else {
+        app.linux.ask = Some(Ask::Desktop(what));
+        cx.notify();
     }
 }
 
@@ -462,15 +522,21 @@ fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<Afla
     // A thread of its own: it waits for a window.
     let (send, opened) = futures::channel::oneshot::channel();
     let one = what.clone();
+    let limits = app.linux.own.get(&what.name).copied();
     std::thread::spawn(move || {
+        let family = Family::of(&one.name);
+        let color = family.and_then(Family::color).unwrap_or_default();
         let look = linux::Look {
             title: &one.title,
             size: one.size,
             dpi: one.dpi,
             layout: one.layout,
             locale: one.locale,
+            dark: one.dark,
+            color: &format!("#{color:06x}"),
+            logo: &family.map(distribution_logo).unwrap_or_default(),
         };
-        let _ = send.send(linux::open_desktop(&one.name, &look, close_all));
+        let _ = send.send(linux::open_desktop(&one.name, &look, limits, close_all));
     });
     cx.spawn(async move |this, cx| {
         let opened = opened.await.unwrap_or(Err(Shut::Failed("panic".into())));
@@ -486,7 +552,8 @@ fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<Afla
                 Err(Shut::Windowless) => Some(text::WINDOWLESS[at].to_string()),
                 Err(Shut::Missing) => {
                     settings_store::keep_linux_desktop(&what.name, false);
-                    Some(text::NO_DESKTOP[at].replace("{name}", &what.title))
+                    this.linux.ask = Some(Ask::Desktop(what));
+                    None
                 }
                 Err(Shut::Failed(error)) => {
                     let said = text::NOT_OPEN[at].replace("{name}", &what.title);
@@ -641,23 +708,27 @@ pub fn dialog(
                 cx,
             )
         }
-        Ask::Desktop(_, title) => crate::app::ask(
+        Ask::Desktop(what) => crate::app::ask(
             Question {
                 id: "linux-desktop-ask",
                 icon: IconName::Monitor,
-                title: text::ADD_TITLE[at].replace("{name}", title).into(),
+                title: text::ADD_TITLE[at].replace("{name}", &what.title).into(),
                 yes: text::ADD_YES[at].into(),
                 kind: ButtonKind::Primary,
             },
             body_text(text::ADD_TEXT[at], &p),
             close,
             |this, cx| {
-                if let Some(Ask::Desktop(name, title)) = this.linux.ask.take() {
+                if let Some(Ask::Desktop(what)) = this.linux.ask.take() {
                     let plan = Plan {
                         desktop: true,
                         ..Default::default()
                     };
-                    start(this, Work::install(name, title, plan), cx);
+                    let mut work = Work::install(what.name.clone(), what.title.clone(), plan);
+                    if let Work::Install { opens, .. } = &mut work {
+                        *opens = Some(Box::new(what));
+                    }
+                    start(this, work, cx);
                 }
             },
             ui,
@@ -726,13 +797,14 @@ pub fn render(
         app.linux.ask = match state.as_deref() {
             Some("restart-ask") => Some(Ask::Restart),
             Some("close-ask") => Some(Ask::Close(Some(opening(app, "Ubuntu", window, cx)))),
-            Some("desktop-ask") => Some(Ask::Desktop("Ubuntu".into(), "Ubuntu".into())),
+            Some("desktop-ask") => Some(Ask::Desktop(opening(app, "Ubuntu", window, cx))),
             Some("ask") => Some(Ask::Remove("Ubuntu".into(), name_input(window, cx))),
             _ => None,
         };
         // Development builds only: AFLA_DEV_DISTRIBUTION=<name> opens its sheet.
         app.linux.open = dev_env("AFLA_DEV_DISTRIBUTION");
     }
+    weight::follow(app, window, cx);
     // The same makers and the same data as WinGet's: its permission.
     let allowed = s.internet.programs.allowed();
     if !allowed {
@@ -743,7 +815,7 @@ pub fn render(
     let mut blocks = vec![
         page_header(info.title, s.explain.pick(text::SUBTITLE)[at], &p).into_any_element(),
         state_card(&app.linux, allowed, ui, at, cx).into_any_element(),
-        mine(&app.linux, ui, at, cx).into_any_element(),
+        mine(&app.linux, ui, at, window, cx).into_any_element(),
     ];
     let limits = setup::limits_card(&app.linux, ui, at, window, cx);
     blocks.extend(limits.map(IntoElement::into_any_element));
@@ -873,8 +945,14 @@ fn state_card(
         )
 }
 
-/// The distributions on this PC.
-fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// The distributions on this PC, and the one on its way in.
+fn mine(
+    state: &LinuxState,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
     let mut panel =
         card(&p)
@@ -883,135 +961,214 @@ fn mine(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
     let Some(facts) = &state.facts else {
         return panel;
     };
-    if facts.distributions.is_empty() {
+    let arriving = match &state.work {
+        Some(Work::Install { name, title, .. }) if !state.here(name) => Some((name, title)),
+        _ => None,
+    };
+    if let Some((name, title)) = arriving {
+        panel = panel.child(
+            v_flex()
+                .gap_3()
+                .pt_3()
+                .border_t_1()
+                .border_color(p.border)
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .items_center()
+                        .child(sheet::mark(name, title, 36., ui))
+                        .child(row_text(title.clone(), doing(state, name, at), &p))
+                        .children(following(&state.work, "new", ui, at, cx)),
+                )
+                .child(so_far(&state.work, "new", ui)),
+        );
+    } else if facts.distributions.is_empty() {
         return panel.child(status_line(IconName::SquareTerminal, text::NONE[at], &p));
     }
     for one in &facts.distributions {
-        let mut about = vec![format!("WSL {}", one.version)];
-        if let Some(bytes) = one.bytes {
-            let size = afla_core::format::bytes(bytes);
-            about.push(text::TAKES[at].replace("{size}", &size));
-        }
-        let has_desktop = state.desktops.contains(&one.name);
-        let can_have = one.version == 2
-            && Family::of(&one.name).is_some_and(|family| family.desktop(false).is_some());
-        if one.owned() {
-            about.push(text::OWNED[at].to_string());
-        } else if has_desktop {
-            about.push(text::HAS_DESKTOP[at].to_string());
-        } else if !can_have {
-            about.push(text::HAS_TERMINAL[at].to_string());
-        }
-        let doing = match &state.work {
-            Some(Work::Remove(name)) if *name == one.name => Some(text::REMOVING),
-            Some(Work::Open(name)) if *name == one.name => Some(text::OPENING),
-            Some(Work::Install { name, progress, .. }) if *name == one.name => {
-                Some(text::STEPS[progress.step()])
-            }
-            _ => None,
-        };
-        let mut row = h_flex()
-            .flex_wrap()
-            .gap_3()
-            .items_center()
-            .pt_3()
-            .border_t_1()
-            .border_color(p.border)
-            .child(sheet::mark(&one.name, &one.name, 36., ui))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w(size_px(220.))
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(one.name.clone()),
-                            )
-                            .children(
-                                one.default
-                                    .then(|| badge(text::DEFAULT[at], Tone::Neutral, &p)),
-                            ),
-                    )
-                    .child(div().text_xs().text_color(p.muted).child(about.join(" · "))),
-            );
-        if let Some(doing) = doing {
-            row = row
-                .child(body_text(doing[at].replace("{name}", &one.name), &p))
-                .children(following(&state.work, "mine", ui, at, cx));
-        } else if !one.owned() {
-            let (opened, removed) = (one.name.clone(), one.name.clone());
-            let shown = one.name.clone();
-            row = row
-                .children(has_desktop.then(|| {
-                    small_button(
-                        format!("linux-open-{}", one.name),
-                        text::OPEN[at],
-                        Some(IconName::Monitor),
-                        ButtonKind::Primary,
-                        cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            let what = opening(this, &shown, window, cx);
-                            show(this, what, false, cx);
-                        }),
-                        ui,
-                        cx,
-                    )
-                }))
-                .children((!has_desktop && can_have).then(|| {
-                    let name = one.name.clone();
-                    small_button(
-                        format!("linux-add-{}", one.name),
-                        text::ADD[at],
-                        Some(IconName::Monitor),
-                        ButtonKind::Secondary,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.linux.work.is_none() {
-                                let title = this.linux.title(&name);
-                                this.linux.ask = Some(Ask::Desktop(name.clone(), title));
-                                cx.notify();
-                            }
-                        }),
-                        ui,
-                        cx,
-                    )
-                }))
-                .child(small_button(
-                    format!("linux-terminal-{}", one.name),
-                    text::TERMINAL[at],
-                    Some(IconName::Terminal),
-                    ButtonKind::Secondary,
-                    cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        if let Err(error) = linux::open(&opened) {
-                            let said = format!("WSL: {error}");
-                            settings_store::set_failure_in(cx, LogTag::Install, said);
-                        }
-                    }),
-                    ui,
-                    cx,
-                ))
-                .child(small_button(
-                    format!("linux-remove-{}", one.name),
-                    text::REMOVE[at],
-                    Some(IconName::Trash),
-                    ButtonKind::Danger,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        if this.linux.work.is_none() {
-                            let input = name_input(window, cx);
-                            this.linux.ask = Some(Ask::Remove(removed.clone(), input));
-                            cx.notify();
-                        }
-                    }),
-                    ui,
-                    cx,
-                ));
-        }
-        panel = panel.child(row);
+        panel = panel.child(owned_row(state, facts, one, ui, at, window, cx));
     }
     panel.child(body_text(text::FIRST_TIME[at], &p).text_xs())
+}
+
+/// What is being done to a distribution; empty when nothing is.
+fn doing(state: &LinuxState, name: &str, at: usize) -> String {
+    let (said, title) = match &state.work {
+        Some(Work::Remove(one)) if one == name => (text::REMOVING, name),
+        Some(Work::Open(one)) if one == name => (text::OPENING, name),
+        Some(Work::Install {
+            name: one,
+            title,
+            progress,
+            ..
+        }) if one == name => (text::STEPS[progress.step()], title.as_str()),
+        _ => return String::new(),
+    };
+    said[at].replace("{name}", title)
+}
+
+/// One of the distributions on this PC: what it is, what it weighs now and
+/// what can be done with it.
+fn owned_row(
+    state: &LinuxState,
+    facts: &Facts,
+    one: &Distribution,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let mut about = vec![format!("WSL {}", one.version)];
+    if let Some(bytes) = one.bytes {
+        let size = afla_core::format::bytes(bytes);
+        about.push(text::TAKES[at].replace("{size}", &size));
+    }
+    let can_have = one.version == 2
+        && Family::of(&one.name).is_some_and(|family| family.desktop(false).is_some());
+    if one.owned() {
+        about.push(text::OWNED[at].to_string());
+    } else if !can_have {
+        about.push(text::HAS_TERMINAL[at].to_string());
+    } else if state.desktops.contains(&one.name) {
+        about.push(text::HAS_DESKTOP[at].to_string());
+    }
+    let running = facts.running.contains(&one.name);
+    let mut badges = Vec::new();
+    if one.default {
+        badges.push(badge(text::DEFAULT[at], Tone::Neutral, &p));
+    }
+    if running {
+        badges.push(badge(text::IS_OPEN[at], Tone::Success, &p));
+    }
+    let head = h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(sheet::mark(&one.name, &one.name, 36., ui))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(size_px(220.))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(one.name.clone()),
+                        )
+                        .children(badges),
+                )
+                .child(div().text_xs().text_color(p.muted).child(about.join(" · "))),
+        );
+    let row = v_flex().gap_3().pt_3().border_t_1().border_color(p.border);
+    let doing = doing(state, &one.name, at);
+    if !doing.is_empty() {
+        let head =
+            (head.child(body_text(doing, &p))).children(following(&state.work, "mine", ui, at, cx));
+        return row.child(head).child(so_far(&state.work, "mine", ui));
+    }
+    if one.owned() {
+        return row.child(head);
+    }
+    let tuned = state.tuned.as_ref() == Some(&one.name);
+    let own = state.limits_of(&one.name);
+    let [entered, opened, chosen, removed] = [(); 4].map(|_| one.name.clone());
+    let head = head
+        .children(can_have.then(|| {
+            small_button(
+                format!("linux-open-{}", one.name),
+                text::OPEN[at],
+                Some(IconName::Monitor),
+                ButtonKind::Primary,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    enter(this, &entered, window, cx);
+                }),
+                ui,
+                cx,
+            )
+        }))
+        .child(small_button(
+            format!("linux-terminal-{}", one.name),
+            text::TERMINAL[at],
+            Some(IconName::Terminal),
+            ButtonKind::Secondary,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let limits = this.linux.own.get(&opened).copied();
+                let name = opened.clone();
+                let log = format!("WSL: {name}");
+                let job = move || linux::open(&name, limits);
+                crate::power_page::in_background(job, None, log, |_, _| {}, cx);
+            }),
+            ui,
+            cx,
+        ))
+        .children((one.version == 2).then(|| {
+            small_button(
+                format!("linux-tune-{}", one.name),
+                text::LIMITS[at],
+                Some(IconName::Gauge),
+                ButtonKind::Choice(tuned),
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let open = this.linux.tuned.as_ref() == Some(&chosen);
+                    this.linux.tuned = (!open).then(|| chosen.clone());
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            )
+        }))
+        .child(small_button(
+            format!("linux-remove-{}", one.name),
+            text::REMOVE[at],
+            Some(IconName::Trash),
+            ButtonKind::Danger,
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this.linux.work.is_none() {
+                    let input = name_input(window, cx);
+                    this.linux.ask = Some(Ask::Remove(removed.clone(), input));
+                    cx.notify();
+                }
+            }),
+            ui,
+            cx,
+        ));
+    // Under the name, past the logo.
+    let under = || div().pl(size_px(48.));
+    let now = state.follow.of(&one.name).filter(|_| running);
+    row.child(head)
+        .children(now.map(|now| {
+            let most = facts.one_may_use(Limit::Memory, own);
+            under().child(weight::meters(now, most, ui, at))
+        }))
+        .when(tuned, |row| {
+            let limits = setup::limits(facts, Some((&one.name, own)), ui, at, window, cx);
+            row.child(
+                under().child(
+                    v_flex()
+                        .gap_3()
+                        .children(limits)
+                        .child(body_text(text::ONE_WHEN[at], &p).text_xs()),
+                ),
+            )
+        })
+}
+
+/// How much of the installation is done; without a number, that it goes on.
+fn so_far(work: &Option<Work>, place: &'static str, ui: &Ui) -> AnyElement {
+    let color = ui.p.accent;
+    let done = match work {
+        Some(Work::Install { progress, .. }) => progress.percent(),
+        _ => None,
+    };
+    match done {
+        Some(done) => usage_bar(f32::from(done), color, 5., &ui.p).into_any_element(),
+        None => moving_bar(place, color, 5., ui),
+    }
 }
 
 /// How far the installation is, and the button that stops it.
@@ -1139,10 +1296,16 @@ fn list(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
     .gap_y_1();
     for one in list {
         let opened = one.name.clone();
-        let about: Vec<String> = [Some(one.name.clone()), sheet::weight(one, at)]
-            .into_iter()
-            .flatten()
-            .collect();
+        let about: Vec<String> = match doing(state, &one.name, at) {
+            said if said.is_empty() => {
+                let weight = sheet::weight(one, at);
+                [Some(one.name.clone()), weight]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
+            said => vec![said],
+        };
         grid = grid.child(
             h_flex()
                 .id(ElementId::Name(format!("linux-row-{}", one.name).into()))
@@ -1164,23 +1327,7 @@ fn list(state: &LinuxState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
                 .children(actions(state, one, true, ui, at, cx)),
         );
     }
-    let installing = match &state.work {
-        Some(Work::Install {
-            title, progress, ..
-        }) => {
-            let done = progress.percent();
-            let said = text::STEPS[progress.step()][at].replace("{name}", title);
-            Some(
-                v_flex()
-                    .gap_2()
-                    .child(div().text_sm().child(said))
-                    .children(done.map(|done| usage_bar(f32::from(done), p.accent, 5., &p))),
-            )
-        }
-        _ => None,
-    };
     panel
         .children((!state.ready()).then(|| body_text(text::LIST_WAITS[at], &p)))
-        .children(installing)
         .child(grid)
 }

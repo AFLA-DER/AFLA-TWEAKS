@@ -97,6 +97,10 @@ pub const REEL_SHIFT: f32 = 8.;
 /// goes to its new place. Full only: with the others they are there at once.
 pub const SCREENS_GLIDE_MS: f32 = 240.;
 
+/// A bar for work whose length nobody knows (27/12/2026): a piece goes along it
+/// once in this time, evenly. Full only.
+pub const MOVING_BAR_MS: f32 = 1600.;
+
 impl Motion {
     /// A (Full, Minimal) duration pair at the current level and speed.
     pub fn pick(&self, (full, minimal): (f32, f32)) -> Duration {

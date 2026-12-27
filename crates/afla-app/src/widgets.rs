@@ -1464,6 +1464,34 @@ pub fn usage_bar(percent: f32, color: Hsla, height: f32, p: &Palette) -> Div {
         )
 }
 
+/// The same bar while nobody knows how much is left: a piece goes along it, or
+/// with fewer animations all of it is half lit.
+pub fn moving_bar(id: &'static str, color: Hsla, height: f32, ui: &Ui) -> AnyElement {
+    const PIECE: f32 = 0.3;
+    let bar = div()
+        .h(size_px(height))
+        .w_full()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(ui.p.track);
+    let piece = div().h_full().rounded_full().bg(color);
+    if !ui.m.full() {
+        return bar
+            .child(piece.w_full().bg(color.opacity(0.45)))
+            .into_any_element();
+    }
+    let goes = Animation::new(ui.m.ms(crate::motion::MOVING_BAR_MS)).repeat();
+    bar.child(
+        piece
+            .relative()
+            .w(relative(PIECE))
+            .with_animation(id, goes, |piece, t| {
+                piece.left(relative((1. + PIECE) * t - PIECE))
+            }),
+    )
+    .into_any_element()
+}
+
 // ---------------------------------------------------------------- Controls
 
 /// What a button is for; see the button rules in the archived DESIGN-2026-11.md (point 8.1).

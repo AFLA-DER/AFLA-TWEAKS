@@ -65,6 +65,22 @@ impl Facts {
         limit.place(&mut limits).unwrap_or(self.usual(limit))
     }
 
+    /// What one distribution may use with limits of its own: never more than
+    /// all of them together.
+    pub fn one_may_use(&self, limit: Limit, mut own: Limits) -> u32 {
+        let all = self.may_use(limit);
+        limit.place(&mut own).map_or(all, |own| own.min(all))
+    }
+
+    /// Every value one distribution can have.
+    pub fn one_choices(&self, limit: Limit) -> Vec<u32> {
+        let all = self.may_use(limit);
+        let mut choices = self.choices(limit);
+        choices.retain(|value| *value < all);
+        choices.push(all);
+        choices
+    }
+
     /// Every value the person can choose, up to all the PC has.
     pub fn choices(&self, limit: Limit) -> Vec<u32> {
         match limit {
@@ -78,9 +94,10 @@ impl Facts {
     }
 }
 
-/// How much of the PC Linux may use. It is one setting for every distribution:
-/// they share one virtual machine.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How much of the PC Linux may use: all the distributions together, which
+/// share one virtual machine, or one of them inside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Limits {
     /// `None`: all of them.
     pub processors: Option<u32>,
@@ -296,9 +313,73 @@ pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// How far `apt` is, from one of its status lines: the first half is the
-/// download.
-pub fn progress(line: &str) -> Option<u8> {
+/// How far an installation of programs is, from what `apt`, `dnf`, `zypper`
+/// or `pacman` write: the first half is the download. It never goes back.
+#[derive(Debug, Default)]
+pub struct Steps {
+    /// How many packages `pacman` said; it counts nothing by itself.
+    packages: Option<u32>,
+    got: u32,
+    put: u32,
+    /// The last "3 of 90", and whether it is of the second half.
+    count: u32,
+    second: bool,
+    done: u8,
+}
+
+impl Steps {
+    /// Reads a line; the percentage, when the line says one.
+    pub fn read(&mut self, line: &str) -> Option<u8> {
+        let done = (apt(line).or_else(|| self.pacman(line))).or_else(|| self.counted(line))?;
+        self.done = self.done.max(done.clamp(0., 100.) as u8);
+        Some(self.done)
+    }
+
+    fn pacman(&mut self, line: &str) -> Option<f32> {
+        // The second one is of a list with a package on each line.
+        let list = ["Packages (", "Package ("];
+        if let Some(count) = list.iter().find_map(|start| line.strip_prefix(start)) {
+            self.packages = count.split(')').next()?.parse().ok();
+            return None;
+        }
+        let packages = self.packages.filter(|count| *count > 0)?;
+        if line.ends_with(" downloading...") {
+            self.got += 1;
+        } else if ["installing ", "upgrading ", "reinstalling "]
+            .iter()
+            .any(|start| line.starts_with(start))
+        {
+            self.put += 1;
+        } else {
+            return None;
+        }
+        // Once it installs, the download is over whatever was counted.
+        let got = if self.put > 0 { packages } else { self.got };
+        let part = |count: u32| count.min(packages) as f32 / packages as f32 * 50.;
+        Some(part(got) + part(self.put))
+    }
+
+    /// "[ 3/90]" of `dnf`, "(3/90)" of `zypper`: once for the download and,
+    /// from the start again, once for the rest.
+    fn counted(&mut self, line: &str) -> Option<f32> {
+        if self.packages.is_some() {
+            return None;
+        }
+        let (count, all) = line.split(['[', '(']).skip(1).find_map(|rest| {
+            let (count, all) = rest.split([']', ')']).next()?.split_once('/')?;
+            let number = |text: &str| text.trim().parse::<u32>().ok();
+            Some((number(count)?, number(all)?)).filter(|(count, all)| count <= all && *all > 0)
+        })?;
+        // A few arrive out of order.
+        self.second |= count * 2 <= self.count;
+        self.count = count;
+        let start = if self.second { 50. } else { 0. };
+        Some(start + count as f32 / all as f32 * 50.)
+    }
+}
+
+/// One of the status lines of `apt`.
+fn apt(line: &str) -> Option<f32> {
     let mut parts = line.split(':');
     let start = match parts.next()? {
         "dlstatus" => 0.,
@@ -306,7 +387,46 @@ pub fn progress(line: &str) -> Option<u8> {
         _ => return None,
     };
     let done: f32 = parts.nth(1)?.parse().ok()?;
-    Some((start + done.clamp(0., 100.) / 2.) as u8)
+    Some(start + done.clamp(0., 100.) / 2.)
+}
+
+/// What a distribution, or all of Linux, used until a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    /// The moment and the processor time until then, in seconds.
+    pub at: f64,
+    pub used: f64,
+    /// In bytes, at that moment.
+    pub memory: u64,
+}
+
+/// How much of the PC is in use: bytes, and a percentage of every processor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Weight {
+    pub memory: u64,
+    pub cpu: f32,
+}
+
+impl Reading {
+    /// A line of `watch.sh`: seconds, hundredths of processor time and KB.
+    pub fn of(line: &str) -> Option<Self> {
+        let mut words = line.strip_prefix("afla:use ")?.split(' ');
+        let mut number = || words.next()?.parse::<f64>().ok();
+        Some(Self {
+            at: number()?,
+            used: number()? / 100.,
+            memory: number()? as u64 * 1024,
+        })
+    }
+
+    /// The weight since the reading `before`, on a PC with so many processors.
+    pub fn since(&self, before: &Self, processors: u32) -> Option<Weight> {
+        let time = (self.at - before.at) * f64::from(processors.max(1));
+        (time > 0.).then(|| Weight {
+            memory: self.memory,
+            cpu: ((self.used - before.used) / time * 100.).clamp(0., 100.) as f32,
+        })
+    }
 }
 
 /// The keyboard layout Linux knows for one of Windows, by the language of its
@@ -515,11 +635,78 @@ mod tests {
     }
 
     #[test]
-    fn apt_says_how_far_it_is() {
-        assert_eq!(progress("dlstatus:5:50.5:Retrieving file 5 of 9"), Some(25));
-        assert_eq!(progress("pmstatus:locales:47.6190:Installing"), Some(73));
-        assert_eq!(progress("pmstatus:dpkg-exec:100:x"), Some(100));
-        assert_eq!(progress("Setting up locales (2.41)"), None);
+    fn an_installation_says_how_far_it_is() {
+        let read = |lines: &[&str]| -> Vec<Option<u8>> {
+            let mut steps = Steps::default();
+            lines.iter().map(|line| steps.read(line)).collect()
+        };
+        let apt = [
+            "dlstatus:5:50.5:Retrieving file 5 of 9",
+            "pmstatus:locales:47.6190:Installing",
+            "Setting up locales (2.41)",
+            "pmstatus:dpkg-exec:100:x",
+        ];
+        assert_eq!(read(&apt), [Some(25), Some(73), None, Some(100)]);
+        let pacman = [
+            " core downloading...",
+            "Packages (2) firefox-1  xfwm4-4",
+            " firefox-1-x86_64 downloading...",
+            " xfwm4-4-x86_64 downloading...",
+            "installing firefox...",
+            "installing xfwm4...",
+            "( 1/12) Reloading system manager configuration...",
+        ];
+        let said = [None, None, Some(25), Some(50), Some(75), Some(100), None];
+        assert_eq!(read(&pacman), said);
+        let dnf = [
+            "Total size of inbound packages is 210 MiB.",
+            "[  1/300] xfwm4-0:4.20.0-1.fc45.x86_64 100% |   1.2 MiB/s | 600.0 KiB",
+            "[300/300] firefox-0:146.0-1.fc45.x86_64 100% |  12.2 MiB/s | 80.0 MiB",
+            "[  1/302] Verify package files          100% | 214.0   B/s | 300.0   B",
+            "[302/302] Installing firefox-0:146.0-1  100% |  80.0 MiB/s | 240.0 MiB",
+        ];
+        assert_eq!(read(&dnf), [None, Some(0), Some(50), Some(50), Some(100)]);
+        let zypper = [
+            "Retrieving: xfwm4-4.20.0-2.1.x86_64 (Main Repository (OSS)) (2/4), 600.0 KiB",
+            "Retrieving: thunar-4.20-1.1.x86_64 (Main Repository (OSS)) (4/4), 1.2 MiB",
+            "(1/4) Installing: xfwm4-4.20.0-2.1.x86_64 [...done]",
+            "(4/4) Installing: thunar-4.20-1.1.x86_64 [...done]",
+        ];
+        assert_eq!(read(&zypper), [Some(25), Some(50), Some(62), Some(100)]);
+    }
+
+    #[test]
+    fn a_distribution_weighs_what_it_used_meanwhile() {
+        let before = Reading::of("afla:use 100.00 5000 204800").unwrap();
+        // Two seconds later: one processor of eight busy with it.
+        let now = Reading::of("afla:use 102.00 5200 409600").unwrap();
+        let weight = now.since(&before, 8).unwrap();
+        assert_eq!((weight.memory, weight.cpu), (400 << 20, 12.5));
+        assert_eq!(now.since(&now, 8), None);
+        assert_eq!(Reading::of("afla:use 1 2"), None);
+        assert_eq!(Reading::of("hello"), None);
+    }
+
+    #[test]
+    fn one_distribution_never_has_more_than_all_of_them() {
+        let facts = Facts {
+            memory: 16 << 30,
+            processors: 8,
+            limits: Limits {
+                processors: Some(4),
+                memory: None,
+            },
+            ..Default::default()
+        };
+        assert_eq!(facts.one_choices(Limit::Processors), [1, 2, 3, 4]);
+        assert_eq!(facts.one_choices(Limit::Memory).last(), Some(&8192));
+        let own = Limits {
+            processors: Some(6),
+            memory: Some(2048),
+        };
+        assert_eq!(facts.one_may_use(Limit::Processors, own), 4);
+        assert_eq!(facts.one_may_use(Limit::Memory, own), 2048);
+        assert_eq!(facts.one_may_use(Limit::Memory, Limits::default()), 8192);
     }
 
     #[test]

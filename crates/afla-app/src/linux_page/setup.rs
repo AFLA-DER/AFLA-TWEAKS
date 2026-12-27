@@ -1,11 +1,11 @@
 //! What the person chooses before a Linux is installed: with or without a
-//! desktop, the account in it and how much of the PC it may use. The page has
-//! the same limits in a card of their own: they hold for every Linux.
+//! desktop, the account in it and how much of the PC it may use. The page
+//! shows the same limits in its row, and in a card those of all of Linux.
 
 use std::sync::{Mutex, PoisonError};
 
 use afla_core::distributions::Family;
-use afla_core::linux::{DESKTOP_MEMORY, Facts, Limit, user_like, valid_user};
+use afla_core::linux::{DESKTOP_MEMORY, Facts, Limit, Limits, user_like, valid_user};
 use afla_core::originals::Original;
 use afla_system::linux;
 use gpui_kit::assets::IconName;
@@ -13,7 +13,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{Account, LinuxState, Plan, Work, open, sheet, start};
+use super::{Account, LinuxState, Plan, Work, open, sheet, start, weight};
 use crate::app::{AflaApp, field_label};
 use crate::i18n::{Both, Tr, linux as text};
 use crate::input_page::reel::{self, Back, Look, Target};
@@ -127,41 +127,82 @@ fn install(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
     start(app, Work::install(setup.name, setup.title, plan), cx);
 }
 
-/// Changes a limit, from its slider; the usual value means none.
+/// Changes a limit, from its slider; the usual value means none. `name`: of
+/// one distribution, or of all of Linux.
 pub fn set_limit(
     app: &mut AflaApp,
+    name: Option<&str>,
     limit: Limit,
-    dialog: bool,
     value: u32,
     cx: &mut Context<AflaApp>,
 ) {
     let Some(facts) = &app.linux.facts else {
         return;
     };
-    let mut limits = facts.limits;
+    let (mut limits, usual) = match name {
+        Some(name) => (app.linux.limits_of(name), facts.may_use(limit)),
+        None => (facts.limits, facts.usual(limit)),
+    };
     let before = *limit.place(&mut limits);
-    let value = (value != facts.usual(limit)).then_some(value);
+    let value = (value != usual).then_some(value);
     if before != value {
-        let name = text::limit(limit)[crate::i18n::at(cx)];
-        let target = Some(Target::Linux(limit, dialog));
-        reel::remember(name, target, Back::Linux(limit, before), cx);
-        put_limit(app, limit, value, cx);
+        let of = name.map(str::to_string);
+        let target = Some(Target::Linux(of.clone(), limit));
+        let what = text::limit(limit)[crate::i18n::at(cx)];
+        reel::remember(what, target, Back::Linux(of, limit, before), cx);
+        put_limit(app, name, limit, value, cx);
     }
 }
 
-/// Writes a limit, with its original kept first. With no Linux open it holds
-/// at once; otherwise the page says from when.
-pub fn put_limit(app: &mut AflaApp, limit: Limit, value: Option<u32>, cx: &mut Context<AflaApp>) {
+pub fn put_limit(
+    app: &mut AflaApp,
+    name: Option<&str>,
+    limit: Limit,
+    value: Option<u32>,
+    cx: &mut Context<AflaApp>,
+) {
+    // Development builds only: a made-up page changes nothing.
+    let made_up = crate::app::dev_env("AFLA_DEV_LINUX").is_some();
+    let log = format!("{PREFIX}{}{} = {value:?}", name.unwrap_or(""), limit.key());
+    let Some(name) = name.map(str::to_string) else {
+        return put_whole(app, limit, value, made_up, log, cx);
+    };
+    let mut limits = app.linux.limits_of(&name);
+    *limit.place(&mut limits) = value;
+    app.linux.own.insert(name.clone(), limits);
+    if made_up {
+        return cx.notify();
+    }
+    crate::settings_store::keep_linux_limits(&name, limits);
+    let job = move || {
+        let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+        match linux::running().contains(&name) {
+            true => linux::limit(&name, limits),
+            // It gets them when it opens.
+            false => Ok(()),
+        }
+    };
+    in_background(job, None, log, |_, _| {}, cx);
+}
+
+/// Writes a limit of all of Linux, with its original kept first. With no Linux
+/// open it holds at once; otherwise the page says from when.
+fn put_whole(
+    app: &mut AflaApp,
+    limit: Limit,
+    value: Option<u32>,
+    made_up: bool,
+    log: String,
+    cx: &mut Context<AflaApp>,
+) {
     let Some(facts) = &mut app.linux.facts else {
         return;
     };
     *limit.place(&mut facts.limits) = value;
     app.linux.limits_wait = true;
-    // Development builds only: a made-up page changes nothing.
-    if crate::app::dev_env("AFLA_DEV_LINUX").is_some() {
+    if made_up {
         return cx.notify();
     }
-    let log = format!("{}{} = {value:?}", PREFIX, limit.key());
     let job = move || {
         write(limit, value)?;
         if linux::running().is_empty() {
@@ -199,10 +240,10 @@ pub fn change_title(rest: &str, at: usize) -> String {
     of_key(rest).map_or_else(|| rest.to_string(), |limit| text::limit(limit)[at].into())
 }
 
-/// The limits, one under the other; `dialog`: in the one of an installation.
-fn limits(
+/// The limits, one under the other: of one distribution, or of all of them.
+pub fn limits(
     facts: &Facts,
-    dialog: bool,
+    own: Option<(&str, Limits)>,
     ui: &Ui,
     at: usize,
     window: &mut Window,
@@ -211,43 +252,46 @@ fn limits(
     let p = ui.p;
     let size = |mb: u32| afla_core::format::bytes(u64::from(mb) << 20);
     Limit::ALL.map(|limit| {
-        let now = facts.may_use(limit);
-        let (icon, note) = match limit {
-            Limit::Processors => {
-                let all = facts.usual(limit).to_string();
-                (
-                    IconName::Cpu,
-                    text::PROCESSORS_NOTE[at].replace("{all}", &all),
-                )
+        let now = match own {
+            Some((_, own)) => facts.one_may_use(limit, own),
+            None => facts.may_use(limit),
+        };
+        let shown = |value: u32| match limit {
+            Limit::Processors => value.to_string(),
+            Limit::Memory => size(value),
+        };
+        let icon = match limit {
+            Limit::Processors => IconName::Cpu,
+            Limit::Memory => IconName::MemoryStick,
+        };
+        let note = match (limit, own) {
+            (Limit::Memory, _) if now < DESKTOP_MEMORY => text::MEMORY_LOW[at].to_string(),
+            (_, Some(_)) => text::ONE_NOTE[at].replace("{all}", &shown(facts.may_use(limit))),
+            (Limit::Processors, None) => {
+                text::PROCESSORS_NOTE[at].replace("{all}", &shown(facts.usual(limit)))
             }
-            Limit::Memory if now < DESKTOP_MEMORY => {
-                (IconName::MemoryStick, text::MEMORY_LOW[at].to_string())
-            }
-            Limit::Memory => {
-                let half = size(facts.usual(limit));
-                (
-                    IconName::MemoryStick,
-                    text::MEMORY_ROW[at].replace("{half}", &half),
-                )
+            (Limit::Memory, None) => {
+                text::MEMORY_ROW[at].replace("{half}", &shown(facts.usual(limit)))
             }
         };
         let name = text::limit(limit)[at];
         let look = Look {
             name,
-            values: facts.choices(limit),
+            values: match own {
+                Some(_) => facts.one_choices(limit),
+                None => facts.choices(limit),
+            },
             now,
             exact: false,
-            show: &|value| match limit {
-                Limit::Processors => value.to_string(),
-                Limit::Memory => size(value),
-            },
+            show: &shown,
         };
-        let reel = reel::render(Target::Linux(limit, dialog), look, ui, at, window, cx);
+        let of = own.map(|(name, _)| name.to_string());
+        let reel = reel::render(Target::Linux(of, limit), look, ui, at, window, cx);
         reel::row(icon, name, note, reel, &p)
     })
 }
 
-/// How much of the PC every Linux may use.
+/// How much of the PC Linux uses, and how much it may.
 pub fn limits_card(
     state: &LinuxState,
     ui: &Ui,
@@ -269,7 +313,7 @@ pub fn limits_card(
                     for limit in Limit::ALL {
                         let usual = this.linux.facts.as_ref().map(|facts| facts.usual(limit));
                         if let Some(usual) = usual {
-                            set_limit(this, limit, false, usual, cx);
+                            set_limit(this, None, limit, usual, cx);
                         }
                     }
                 }),
@@ -304,7 +348,11 @@ pub fn limits_card(
         card(&p)
             .gap_3()
             .child(head)
-            .children(limits(facts, false, ui, at, window, cx))
+            .child(match state.follow.whole() {
+                Some(now) => weight::meters(now, facts.may_use(Limit::Memory), ui, at),
+                None => status_line(IconName::Power, text::ALL_CLOSED[at], &p),
+            })
+            .children(limits(facts, None, ui, at, window, cx))
             .children(waits),
     )
 }
@@ -412,10 +460,11 @@ pub fn dialog(
                 )),
         );
     let resources = app.linux.facts.as_ref().map(|facts| {
+        let own = (setup.name.as_str(), app.linux.limits_of(&setup.name));
         v_flex()
             .gap_3()
-            .child(section(text::LIMITS, text::LIMITS_TEXT, at, &p))
-            .children(limits(facts, true, ui, at, window, cx))
+            .child(section(text::LIMITS, text::ONE_TEXT, at, &p))
+            .children(limits(facts, Some(own), ui, at, window, cx))
     });
     let shut =
         |this: &mut AflaApp, _: &ClickEvent, window: &mut Window, cx: &mut Context<AflaApp>| {

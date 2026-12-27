@@ -1,5 +1,6 @@
 # The desktop in a window: a screen inside a window, and XFCE on it.
-# Before it: size, dpi, layout, locale, title, and anyway: no more restarts.
+# Before it: look.sh and its words; window (window.py), title, size, areas,
+# layout, locale, drawing (the logo), and anyway: no more restarts.
 log=~/.cache/afla-desktop.log
 one=~/.cache/afla-desktop.pid
 
@@ -37,7 +38,8 @@ main() {
     cd ~ || return
     mkdir -p ~/.cache
     host=${DISPLAY:-:0}
-    if ! command -v Xephyr >/dev/null || ! command -v startxfce4 >/dev/null; then
+    if ! command -v Xephyr >/dev/null || ! command -v startxfce4 >/dev/null ||
+        ! python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
         echo afla:missing
         return 1
     fi
@@ -51,28 +53,21 @@ main() {
         echo afla:stale
         return 1
     fi
-    if [ "$(cat "/proc/$(cat "$one" 2>/dev/null)/comm" 2>/dev/null)" = Xephyr ]; then
+    if grep -q Xephyr "/proc/$(cat "$one" 2>/dev/null)/cmdline" 2>/dev/null; then
         echo afla:already
         return
     fi
-    # Letters as large as Windows' own, until the person chooses.
-    xfce=~/.config/xfce4/xfconf/xfce-perchannel-xml
-    if [ ! -e "$xfce" ]; then
-        mkdir -p "$xfce"
-        cat >"$xfce/xsettings.xml" <<END
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="xsettings" version="1.0">
-  <property name="Xft" type="empty">
-    <property name="DPI" type="int" value="$dpi"/>
-  </property>
-</channel>
-END
-    fi
+    logo=~/.local/share/icons/afla-linux.svg
+    mkdir -p ~/.local/share/icons
+    printf %s "$drawing" >"$logo"
+    first_look >"$log" 2>&1
+    # The network, and the screens on it, are the same for every distribution.
     number=1
-    while [ -e "/tmp/.X$number-lock" ] && kill -0 $(cat "/tmp/.X$number-lock") 2>/dev/null; do
+    while grep -q "/tmp/.X11-unix/X$number\$" /proc/net/unix ||
+        { [ -e "/tmp/.X$number-lock" ] && kill -0 $(cat "/tmp/.X$number-lock") 2>/dev/null; }; do
         number=$((number + 1))
     done
-    Xephyr ":$number" -screen "$size" -resizeable -title "$title" >"$log" 2>&1 &
+    GDK_BACKEND=x11 python3 -c "$window" "$title" "$size" "$number" "$dark" "$areas" "$logo" >>"$log" 2>&1 &
     screen=$!
     echo "$screen" >"$one"
     # Without this, some programs would open among Windows' own.
@@ -100,6 +95,14 @@ END
     echo afla:open
     dbus-run-session -- startxfce4 >>"$log" 2>&1
     kill "$screen" 2>/dev/null
+    # What the desktop leaves behind would keep Linux on for nothing: it is now
+    # a child of what started this script.
+    for one in /proc/[0-9]*; do
+        if [ "$(sed 's/.*) . //; s/ .*//' "$one/stat" 2>/dev/null)" = "$PPID" ] &&
+            [ "${one#/proc/}" != $$ ]; then
+            kill "${one#/proc/}"
+        fi
+    done 2>/dev/null
 }
 main 2>&1 </dev/null
 exit $?

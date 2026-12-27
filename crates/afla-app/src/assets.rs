@@ -56,6 +56,15 @@ pub fn distribution_icon(family: Family) -> &'static str {
     }
 }
 
+/// The same mark in the distribution's color, as a file for Linux itself.
+pub fn distribution_logo(family: Family) -> String {
+    let path = distribution_icon(family);
+    let drawing = BRAND_ICONS.iter().find(|(name, _)| *name == path);
+    let drawing = drawing.map_or("".into(), |(_, svg)| String::from_utf8_lossy(svg));
+    let color = family.color().unwrap_or_default();
+    drawing.replacen("<svg ", &format!("<svg fill=\"#{color:06x}\" "), 1)
+}
+
 /// Size of the corner drawings (px), anchored at the card's bottom-left corner.
 pub const CORNER_SIZE: u32 = 220;
 /// The card's inner corner: 12 px corners minus the 1 px border.

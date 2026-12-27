@@ -44,6 +44,13 @@ struct Battery {
     relative: bool,
 }
 
+/// The memory in bytes and the processor time in seconds of a process, also
+/// of one that nobody may open.
+#[cfg(windows)]
+pub(crate) fn process(name: &str) -> Option<(u64, f64)> {
+    imp::process(name)
+}
+
 /// The health of the PC's batteries, all together. What they don't say is
 /// left out.
 fn wear(batteries: &[Battery]) -> Reading {
@@ -425,6 +432,41 @@ mod imp {
     }
 
     pub(super) fn process_totals() -> Option<[u32; 3]> {
+        let mut totals = [0u32; 3];
+        each_process(|entry| {
+            totals[0] += 1;
+            totals[1] += entry.NumberOfThreads;
+            totals[2] += entry.HandleCount;
+        })?;
+        Some(totals)
+    }
+
+    pub(super) fn process(name: &str) -> Option<(u64, f64)> {
+        let mut found = None;
+        each_process(|entry| {
+            let image = &entry.ImageName;
+            if image.Buffer.is_null() {
+                return;
+            }
+            // SAFETY: the name is in the same buffer as the entry.
+            let letters = unsafe {
+                std::slice::from_raw_parts(image.Buffer.0, usize::from(image.Length) / 2)
+            };
+            if String::from_utf16_lossy(letters).eq_ignore_ascii_case(name) {
+                // In the reserved bytes: the memory only it uses, then, from
+                // the 32nd, its own time and the system's, in 100 ns.
+                let number = |at: usize| {
+                    let bytes = entry.Reserved1[at..at + 8].try_into();
+                    u64::from_le_bytes(bytes.unwrap_or_default())
+                };
+                found = Some((number(0), (number(32) + number(40)) as f64 / 1e7));
+            }
+        })?;
+        found
+    }
+
+    /// Goes through every process, as Windows itself lists them.
+    fn each_process(mut see: impl FnMut(&SYSTEM_PROCESS_INFORMATION)) -> Option<()> {
         // In u64s, so that every entry is aligned.
         let mut buffer = vec![0u64; 64 * 1024];
         for _ in 0..4 {
@@ -445,7 +487,6 @@ mod imp {
                 continue;
             }
             status.ok().ok()?;
-            let mut totals = [0u32; 3];
             let mut at = 0usize;
             loop {
                 // SAFETY: Windows chains the entries inside the buffer: each
@@ -457,11 +498,9 @@ mod imp {
                         .cast::<SYSTEM_PROCESS_INFORMATION>()
                         .read_unaligned()
                 };
-                totals[0] += 1;
-                totals[1] += entry.NumberOfThreads;
-                totals[2] += entry.HandleCount;
+                see(&entry);
                 if entry.NextEntryOffset == 0 {
-                    return Some(totals);
+                    return Some(());
                 }
                 at += entry.NextEntryOffset as usize;
             }

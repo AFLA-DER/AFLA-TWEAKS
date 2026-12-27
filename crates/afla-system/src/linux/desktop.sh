@@ -1,6 +1,8 @@
 # The desktop, a browser and the window that holds them.
 # Before it: with (what installs programs here), packages, locale.
 main() {
+    # The app reads what they say.
+    export LC_ALL=C.UTF-8
     case "$with" in
     apt)
         export DEBIAN_FRONTEND=noninteractive
@@ -14,7 +16,8 @@ main() {
     dnf) dnf -y --setopt=install_weak_deps=False install $packages || return ;;
     zypper) zypper --non-interactive install --no-recommends $packages || return ;;
     pacman)
-        [ -d /etc/pacman.d/gnupg ] || { pacman-key --init && pacman-key --populate; } || return
+        # A new Arch has no keys until its terminal opens the first time.
+        pacman-key --init && pacman-key --populate || return
         pacman -Syu --noconfirm --needed $packages || return
         ;;
     *) return 1 ;;
@@ -24,7 +27,8 @@ main() {
         echo "$locale UTF-8" >>/etc/locale.gen
         locale-gen
     fi
-    command -v Xephyr >/dev/null && command -v startxfce4 >/dev/null
+    command -v Xephyr >/dev/null && command -v startxfce4 >/dev/null &&
+        python3 -c 'import gi; gi.require_version("Gtk", "3.0")'
 }
 main 2>&1 </dev/null
 exit $?
