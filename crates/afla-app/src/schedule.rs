@@ -274,28 +274,13 @@ pub fn windows_notice_now(cx: &mut App, title: String, text: String) {
 /// Writes the app's icon for Windows when it is missing or from an older
 /// version, then shows the notification.
 pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &str, sound: bool) {
-    show(icon, title, text, sound, false);
-}
-
-/// Like `show_notice`, for what the user wants to know while a game opens:
-/// Windows would keep quiet then.
-pub(crate) fn show_notice_in_game(
-    icon: Option<&std::path::Path>,
-    title: &str,
-    text: &str,
-    sound: bool,
-) {
-    show(icon, title, text, sound, true);
-}
-
-fn show(icon: Option<&std::path::Path>, title: &str, text: &str, sound: bool, urgent: bool) {
     const ICON: &[u8] = include_bytes!("../../../assets/notification-icon.png");
     if let Some(icon) = icon
         && std::fs::read(icon).ok().as_deref() != Some(ICON)
     {
         let _ = afla_system::atomic_file::write(icon, ICON);
     }
-    if let Err(error) = afla_system::toast::show(title, text, icon, sound, urgent) {
+    if let Err(error) = afla_system::toast::show(title, text, icon, sound) {
         eprintln!("Windows notification not shown: {error}");
     }
 }

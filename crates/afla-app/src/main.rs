@@ -330,7 +330,7 @@ fn tell_mouse_profile(profile: &afla_core::mouse_profiles::Profile) {
     if settings.notify.windows && settings.notify.mouse_profiles {
         let [title, text] = input_page::profile_notice(profile, settings.language as usize);
         let icon = folder.join("notification-icon.png");
-        schedule::show_notice_in_game(Some(&icon), &title, &text, settings.notify.sound);
+        schedule::show_notice(Some(&icon), &title, &text, settings.notify.sound);
     }
 }
 

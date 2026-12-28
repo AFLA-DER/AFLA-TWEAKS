@@ -12,16 +12,14 @@ pub const APP_ID: &str = "AFLA.Tweaks";
 
 /// Shows a notification with a title and a line of text. `icon`: a PNG shown
 /// with the app's name (registered with the name, once). `sound`: with
-/// Windows' own sound. `urgent`: also while a game turned on Do Not Disturb,
-/// if the user lets the app's important notifications through.
+/// Windows' own sound.
 pub fn show(
     title: &str,
     text: &str,
     icon: Option<&std::path::Path>,
     sound: bool,
-    urgent: bool,
 ) -> Result<(), String> {
-    imp::show(title, text, icon, sound, urgent)
+    imp::show(title, text, icon, sound)
 }
 
 fn xml_escape(text: &str) -> String {
@@ -31,13 +29,12 @@ fn xml_escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The notification's content, as Windows takes it.
-fn toast_xml(title: &str, text: &str, sound: bool, urgent: bool) -> String {
+/// The notification's content, as Windows takes it. Never `scenario="urgent"`:
+/// Windows writes "Important notification" on it.
+fn toast_xml(title: &str, text: &str, sound: bool) -> String {
     format!(
-        "<toast{}><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
          </binding></visual>{}</toast>",
-        // Windows leaves out what it doesn't know.
-        if urgent { " scenario=\"urgent\"" } else { "" },
         xml_escape(title),
         xml_escape(text),
         if sound {
@@ -83,12 +80,7 @@ mod imp {
     }
 
     /// A notification, not shown yet.
-    pub fn make(
-        title: &str,
-        text: &str,
-        sound: bool,
-        urgent: bool,
-    ) -> windows::core::Result<ToastNotification> {
+    pub fn make(title: &str, text: &str, sound: bool) -> windows::core::Result<ToastNotification> {
         // The `windows` crate keeps what it finds the first time, for good.
         // If COM ended with the thread of the first notification, the second
         // one would find it gone and the whole process would crash.
@@ -99,22 +91,16 @@ mod imp {
             let _ = unsafe { CoIncrementMTAUsage() };
         });
         let document = XmlDocument::new()?;
-        document.LoadXml(&HSTRING::from(toast_xml(title, text, sound, urgent)))?;
+        document.LoadXml(&HSTRING::from(toast_xml(title, text, sound)))?;
         ToastNotification::CreateToastNotification(&document)
     }
 
-    pub fn show(
-        title: &str,
-        text: &str,
-        icon: Option<&Path>,
-        sound: bool,
-        urgent: bool,
-    ) -> Result<(), String> {
+    pub fn show(title: &str, text: &str, icon: Option<&Path>, sound: bool) -> Result<(), String> {
         set_value("DisplayName", "AFLA TWEAKS")?;
         if let Some(icon) = icon {
             set_value("IconUri", &icon.display().to_string())?;
         }
-        let toast = make(title, text, sound, urgent).map_err(|error| error.message())?;
+        let toast = make(title, text, sound).map_err(|error| error.message())?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
             .and_then(|notifier| notifier.Show(&toast))
             .map_err(|error| error.message())
@@ -123,13 +109,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn show(
-        _: &str,
-        _: &str,
-        _: Option<&std::path::Path>,
-        _: bool,
-        _: bool,
-    ) -> Result<(), String> {
+    pub fn show(_: &str, _: &str, _: Option<&std::path::Path>, _: bool) -> Result<(), String> {
         Err("Windows only".to_string())
     }
 }
@@ -140,11 +120,11 @@ mod tests {
 
     #[test]
     fn the_content_is_escaped() {
-        let xml = toast_xml("Tra 30 minuti", "Firefox & <VLC>", true, false);
+        let xml = toast_xml("Tra 30 minuti", "Firefox & <VLC>", true);
         assert!(!xml.contains("silent") && xml.starts_with("<toast><visual>"));
-        let xml_of_a_game = toast_xml("a", "b", false, true);
-        assert!(xml_of_a_game.starts_with("<toast scenario=\"urgent\"><visual>"));
-        assert!(xml_of_a_game.contains("<audio silent=\"true\"/></toast>"));
+        let silent = toast_xml("a", "b", false);
+        assert!(silent.starts_with("<toast><visual>"));
+        assert!(silent.contains("<audio silent=\"true\"/></toast>"));
         assert!(xml.contains("<text>Tra 30 minuti</text>"));
         assert!(xml.contains("<text>Firefox &amp; &lt;VLC&gt;</text>"));
     }
@@ -157,7 +137,7 @@ mod tests {
             let made = std::thread::spawn(|| {
                 // Another part of the app starting and ending COM.
                 let _com = crate::com::Com::start();
-                imp::make("a", "b", false, true).map(|_| ())
+                imp::make("a", "b", false).map(|_| ())
             });
             made.join().unwrap().unwrap();
         }
@@ -189,7 +169,6 @@ mod tests {
             "Se leggi questa notifica, le notifiche di Windows funzionano.",
             None,
             true,
-            false,
         )
         .unwrap();
     }
