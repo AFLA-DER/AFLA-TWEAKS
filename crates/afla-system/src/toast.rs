@@ -138,6 +138,21 @@ mod tests {
             });
             made.join().unwrap().unwrap();
         }
+        // The "Open file" windows still start COM their own way.
+        let apartment = std::thread::spawn(|| {
+            use windows::Win32::System::Com::{
+                COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+            };
+            // SAFETY: closed right away, on this same thread.
+            unsafe {
+                let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                if started {
+                    CoUninitialize();
+                }
+                started
+            }
+        });
+        assert!(apartment.join().unwrap());
     }
 
     /// Shows a real notification. Run it outside the Claude desktop app's

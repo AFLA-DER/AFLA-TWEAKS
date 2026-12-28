@@ -195,6 +195,17 @@ pub fn put(
     let (id, profile) = (keyboard.id.clone(), keyboard.profile);
     state.busy = true;
     reel::remember(what, target, Back::Switches(what.into(), before, was), cx);
+    // Development builds only: the made-up keyboard takes the change at once.
+    if crate::app::dev_env("AFLA_DEV_INPUT").is_some() {
+        let state = &mut app.input.magnetic;
+        state.busy = false;
+        for (place, acts) in state.now.iter_mut().flat_map(|now| &mut now.keys) {
+            if let Some((_, new)) = keys.iter().find(|(other, _)| other == place) {
+                *acts = *new;
+            }
+        }
+        return Told::Done;
+    }
     let log = format!("{what}: {}", keys.len());
     let job = move || {
         keys_of::change(&id, profile, &keys, pairs.as_deref(), false)
@@ -414,7 +425,7 @@ pub fn configure(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             Of::Button(_) | Of::Step(_) => {}
         }
     }
-    state.leave();
+    state.keys_of.leave();
     reel::forget(cx);
     let state = &mut app.input.magnetic;
     state.choose(|key| key.is_some_and(|key| keys.contains(&key)));

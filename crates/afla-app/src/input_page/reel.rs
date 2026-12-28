@@ -456,6 +456,15 @@ pub fn slide(target: &Target, value: u32, let_go: bool, cx: &mut Context<AflaApp
     }
 }
 
+/// Moved and put back where it was: nothing to tell.
+pub fn let_be(target: &Target, cx: &mut Context<AflaApp>) {
+    if let Some(reel) = cx.default_global::<Reels>().all.get_mut(target) {
+        reel.chosen = None;
+        reel.turn += 1;
+        cx.notify();
+    }
+}
+
 /// Turns one step; true when there was one.
 fn turn(target: &Target, up: bool, window: &mut Window, cx: &mut Context<AflaApp>) -> bool {
     let reel = cx.default_global::<Reels>().all.get(target);

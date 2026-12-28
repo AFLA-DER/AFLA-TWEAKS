@@ -31,6 +31,10 @@ pub struct Drag {
     part: Part,
     from: Pixels,
     was: u32,
+    /// Its value before, and whether it changed since: a click alone must not
+    /// give all the chosen keys what the first one has.
+    old: u32,
+    moved: bool,
 }
 
 /// `marks` are the points where something happens, the first one the depth of
@@ -96,7 +100,7 @@ pub fn render(
         let place = |from: Pixels, start: Pixels| (from - start) / one;
         let y = place(event.position.y, area.top());
         let near = |(_, depth): &&(Part, u32)| (down(*depth) - y).abs() as u32;
-        let Some((part, was)) = marks.iter().min_by_key(near).copied() else {
+        let Some((part, old)) = marks.iter().min_by_key(near).copied() else {
             return;
         };
         // On the ruler the point goes where the click is.
@@ -104,25 +108,33 @@ pub fn render(
         let there = ((y - REST) / TENTH)
             .round()
             .clamp(LEAST.into(), MOST.into()) as u32;
-        let was = if on_ruler { there } else { was };
+        let was = if on_ruler { there } else { old };
         state.drag = Some(Drag {
             part,
             from: event.position.y,
             was,
+            old,
+            moved: was != old,
         });
-        reel::slide(&Target::Switch(part), was, false, cx);
+        if was != old {
+            reel::slide(&Target::Switch(part), was, false, cx);
+        }
         cx.notify();
     });
     let moved = |app: &mut AflaApp, y: Pixels, let_go: bool, cx: &mut Context<AflaApp>| {
         let state = &mut app.input.magnetic;
-        let Some(drag) = state.drag else { return };
+        let Some(mut drag) = state.drag else { return };
         let one = state.area.get().size.width / WIDE;
         let by = ((y - drag.from) / one / TENTH).round();
         let value = (drag.was as f32 + by).clamp(LEAST.into(), MOST.into()) as u32;
-        if let_go {
-            state.drag = None;
+        drag.moved |= value != drag.old;
+        state.drag = (!let_go).then_some(drag);
+        let target = Target::Switch(drag.part);
+        match drag.moved {
+            true if let_go && value == drag.old => reel::let_be(&target, cx),
+            true => reel::slide(&target, value, let_go, cx),
+            false => {}
         }
-        reel::slide(&Target::Switch(drag.part), value, let_go, cx);
         cx.notify();
     };
     let end =
