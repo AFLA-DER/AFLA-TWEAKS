@@ -53,6 +53,7 @@ pub mod reel;
 mod switch_drawing;
 mod wired;
 
+pub use games::profile_notice;
 pub use keyboard::options as keyboard_options;
 
 /// The settings of Windows among the originals.
@@ -164,6 +165,7 @@ impl InputState {
         self.macro_query = None;
         // Read again the next time: the mouse has its own buttons for it.
         self.device.asked = false;
+        self.device.bad_picture = None;
         self.ports.asked = false;
         self.lights.asked = false;
         self.each.asked = false;
@@ -283,6 +285,28 @@ fn undo_setting(key: &str) -> Result<(), String> {
 
 /// Puts back one value these pages changed, by its key in the originals;
 /// `None` for the key of another page.
+/// A value of Windows from a backup.
+pub fn give_back(
+    key: &str,
+    before: Option<Original>,
+    value: Option<Original>,
+) -> Result<(), String> {
+    let (Some(setting), Some(Original::Number(number))) = (of_key(key), &value) else {
+        return Err("unknown key".into());
+    };
+    if !setting.takes(*number) {
+        return Err(format!("{number}?"));
+    }
+    let number = *number;
+    change_with_original(key, before, value, || input::write(setting, number))
+}
+
+/// After a backup was restored: macros, keys and profiles are read again.
+pub fn reread(app: &mut AflaApp) {
+    app.input.mode = None;
+    app.input.games.reread();
+}
+
 pub fn undo(key: &str, at: usize) -> Option<Result<(), String>> {
     let prefix = PREFIXES.into_iter().find(|one| key.starts_with(one))?;
     Some(match prefix {
@@ -573,6 +597,21 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             device::made_up(state, false, false, battery);
             games::made_up(state);
         }
+        // Neither the mouse nor the keyboard is one the app knows.
+        "unknown" => {
+            state.device.asked = true;
+            state.lights.asked = true;
+            state.wired.asked = true;
+            state.magnetic.asked = true;
+            state.lights.heard = true;
+            state.wired.heard = true;
+            state.magnetic.heard = true;
+        }
+        "picture" => {
+            device::made_up(state, false, false, battery);
+            let at = crate::i18n::at(cx);
+            state.device.bad_picture = Some(text::PICTURE_UNREAD[at].into());
+        }
         "mouse" => {
             state.testing = true;
             device::made_up(state, false, false, battery);
@@ -713,6 +752,7 @@ pub fn render(
     let turned = move |cx: &mut App| {
         this.update(cx, |this, _| this.input.leave());
         reel::forget(cx);
+        cx.set_global(settings_store::AppNotice(None));
     };
     let views = match page {
         _ if app.input.testing => Some(leave_test(page, ui, at, cx)),
@@ -789,6 +829,9 @@ pub fn render(
                 .into_any_element(),
         );
     }
+    // What went wrong, or was put back.
+    let notice = notice_banner(settings_store::notice(cx), &p);
+    blocks.extend(notice.map(IntoElement::into_any_element));
     blocks.extend(match page {
         Page::Keyboard => keyboard::render(app, &s, ui, at, window, cx),
         Page::Mouse => mouse::render(app, &s, ui, at, window, cx),
@@ -801,6 +844,30 @@ pub fn render(
         _ => PAGE_MAX_WIDTH,
     };
     crate::widgets::page(page.id(), Some(wide), blocks, &ui.scroll)
+}
+
+/// Where to ask for a device the app doesn't know.
+fn tell_us(key: &'static str, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let tr = crate::i18n::tr(cx);
+    h_flex()
+        .flex_wrap()
+        .gap_3()
+        .items_center()
+        .child(
+            body_text(text::TELL_US[at], &ui.p)
+                .flex_1()
+                .min_w(size_px(220.)),
+        )
+        .child(link_button(
+            key,
+            tr.join_discord,
+            Mark::Brand(crate::assets::DISCORD_ICON),
+            crate::links::DISCORD,
+            false,
+            tr.link_soon,
+            ui,
+            cx,
+        ))
 }
 
 /// The menu of a right click on the drawing, for all the chosen keys.

@@ -352,7 +352,8 @@ impl AflaApp {
             WelcomeStep::Updates => updates_step(ui, tr, s, cx).into_any_element(),
             WelcomeStep::Permissions => permissions_step(self, ui, tr, s, cx).into_any_element(),
             WelcomeStep::Backup => {
-                backup_step(self.welcome_backup_done, ui, tr, cx).into_any_element()
+                let doing = self.system_backup.doing;
+                backup_step(self.welcome_backup_done, doing, ui, tr, cx).into_any_element()
             }
             WelcomeStep::Community => community_step(ui, tr, cx).into_any_element(),
         };
@@ -841,11 +842,19 @@ fn radio(selected: bool, p: &Palette) -> Div {
 }
 
 /// The Discord server: a button to join, and where to find it later.
-/// A backup before anything changes, strongly recommended: one click saves the
-/// settings and which optimizations are on (Backup restores them).
-fn backup_step(done: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+/// A backup before anything changes, strongly recommended: one click saves
+/// everything the app can (Backup restores it). `doing`: what it is making.
+fn backup_step(
+    done: bool,
+    doing: Option<&'static str>,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
-    let action: AnyElement = if done {
+    let action: AnyElement = if let Some(doing) = doing {
+        div().text_sm().child(doing).into_any_element()
+    } else if done {
         h_flex()
             .gap_2()
             .items_center()
@@ -864,9 +873,14 @@ fn backup_step(done: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) 
             ButtonKind::Primary,
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 // The backup of the PC before any change: the original one.
-                settings_store::create_original_backup(cx);
+                if this.system_backup.busy {
+                    return;
+                }
+                if let Some(file) = settings_store::create_original_backup(cx) {
+                    this.welcome_backup_done = true;
+                    crate::system_backup::finish(this, file, true, |_, _| {}, cx);
+                }
                 this.refresh_backups();
-                this.welcome_backup_done = true;
                 cx.notify();
             }),
             ui,
@@ -896,6 +910,10 @@ fn backup_step(done: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) 
                 ),
         )
         .child(action)
+        .children(notice_banner(
+            settings_store::notice(cx).filter(|_| doing.is_none()),
+            &p,
+        ))
 }
 
 fn community_step(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {

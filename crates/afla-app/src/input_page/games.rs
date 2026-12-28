@@ -37,6 +37,13 @@ fn edit(app: &mut AflaApp, change: impl FnOnce(&mut Profiles), cx: &mut Context<
     }
 }
 
+impl Games {
+    /// The profiles are read from the disk again.
+    pub fn reread(&mut self) {
+        self.all = None;
+    }
+}
+
 /// These are the profiles now.
 pub fn put(app: &mut AflaApp, all: Profiles, cx: &mut Context<AflaApp>) {
     let all = app.input.games.all.insert(all);
@@ -90,6 +97,70 @@ pub fn add(app: &mut AflaApp, one: Found, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
+/// The DPI and the polling rate of a profile, then the rest.
+fn values(one: &Profile, at: usize) -> Vec<String> {
+    let mut told: Vec<String> = one.dpi.iter().map(|dpi| format!("{dpi} DPI")).collect();
+    told.extend(one.dials.iter().map(|(dial, value)| match dial {
+        Dial::Rate => device::dial_value(*dial, *value, at),
+        _ => format!(
+            "{}: {}",
+            text::dial(*dial)[at],
+            device::dial_value(*dial, *value, at)
+        ),
+    }));
+    told
+}
+
+/// The title and the text of Windows' notification for the profile the mouse
+/// has taken.
+pub fn profile_notice(one: &Profile, at: usize) -> [String; 2] {
+    let mut short = one.clone();
+    short.dials.retain(|dial, _| *dial == Dial::Rate);
+    let mut what = values(&short, at).join(" · ");
+    if !what.is_empty() {
+        what.push_str(". ");
+    }
+    [
+        text::GAME_TAKEN[at].replace("{name}", &one.name),
+        text::GAME_TAKEN_TEXT[at].replace("{what}", &what),
+    ]
+}
+
+/// Whether Windows says when the mouse takes a profile.
+fn telling(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let notify = settings_store::settings(cx).notify;
+    let control = switch(
+        "games-tell",
+        notify.mouse_profiles,
+        |_, _, cx| {
+            settings_store::update(cx, |s| s.notify.mouse_profiles = !s.notify.mouse_profiles)
+        },
+        ui,
+        cx,
+    );
+    let off = notify.mouse_profiles && !notify.windows;
+    v_flex()
+        .gap_1()
+        .pt_4()
+        .border_t_1()
+        .border_color(p.border)
+        .child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(text::GAMES_TELL[at]),
+                )
+                .child(control),
+        )
+        .children(off.then(|| body_text(text::GAMES_TELL_OFF[at], &p)))
+}
+
 pub fn render(
     app: &mut AflaApp,
     ui: &Ui,
@@ -140,7 +211,8 @@ pub fn render(
         .when(no_mouse, |card| {
             card.child(attention(text::GAMES_NO_MOUSE[at], &p))
         })
-        .children(picker);
+        .children(picker)
+        .child(telling(ui, at, cx));
     let none = list.is_empty();
     let rows: Vec<Div> = (list.into_iter().enumerate())
         .map(|(place, one)| profile(app, place, one, ui, at, window, cx))
@@ -166,15 +238,7 @@ fn profile(
 ) -> Div {
     let p = ui.p;
     let open = app.input.games.open == Some(place);
-    let mut told: Vec<String> = one.dpi.iter().map(|dpi| format!("{dpi} DPI")).collect();
-    told.extend(one.dials.iter().map(|(dial, value)| match dial {
-        Dial::Rate => device::dial_value(*dial, *value, at),
-        _ => format!(
-            "{}: {}",
-            text::dial(*dial)[at],
-            device::dial_value(*dial, *value, at)
-        ),
-    }));
+    let told = values(&one, at);
     let told = if told.is_empty() {
         text::GAME_EMPTY[at].to_string()
     } else {
@@ -331,4 +395,31 @@ pub fn made_up(state: &mut InputState) {
         ],
     });
     state.games.open = Some(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Dial, Profile, profile_notice};
+
+    #[test]
+    fn the_notification_says_the_game_and_its_first_values() {
+        let mut one = Profile {
+            name: "Apex".into(),
+            dpi: Some(1600),
+            dials: [(Dial::Rate, 4000), (Dial::Debounce, 2)].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            profile_notice(&one, 0),
+            [
+                "Profilo del mouse: Apex",
+                "1600 DPI · 4000 Hz. Quando lo chiudi tornano i valori di prima.",
+            ]
+        );
+        (one.dpi, one.dials) = (None, Default::default());
+        assert_eq!(
+            profile_notice(&one, 1)[1],
+            "The values from before come back when you close it."
+        );
+    }
 }

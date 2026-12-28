@@ -2600,12 +2600,11 @@ pub fn scroll_strip<T: HoverHost>(
 
 /// A loading indicator ("Urto", chosen by the author on 1/12/2026): three
 /// balls in a row; the outer ones swing out and knock back in turn, like
-/// Newton's cradle. The balls are white; the energy is red (the author's
-/// choice): the left ball while it swings, then at the knock it passes through
-/// the middle ball, which flashes red for a moment, into the right one, and
-/// back. The colors fade into each other in about 60 ms, never at once. On the
-/// Light theme the white balls get a thin edge, or they would vanish on the
-/// white panels.
+/// Newton's cradle. The balls are white, or black on the Light theme; the
+/// energy has the highlight color: the left ball while it swings, then at the
+/// knock it passes through the middle ball, which flashes for a moment, into
+/// the right one, and back. The color grows from the middle of a ball and the
+/// two never mix: halfway between white and red is pink (28/12/2026).
 ///
 /// Drawn as vector paths on a canvas: GPUI rounds the position of boxes to
 /// whole screen pixels, so a ball moved as a box steps 0.8 px at a time at
@@ -2614,7 +2613,7 @@ pub fn scroll_strip<T: HoverHost>(
 ///
 /// It follows the clock (`since`), so whoever shows it asks for the next frame
 /// while it is on screen. With animations Minimal or Off nothing moves: the
-/// balls only light up red, one after the other and back (28/12/2026).
+/// balls only light up, one after the other and back (28/12/2026).
 pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
     const BALL: f32 = 12.;
     const GAP: f32 = 1.;
@@ -2632,7 +2631,7 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
     };
 
     // Each ball: its middle (from the stage's corner), its half width and
-    // height, and how red it is (0-1).
+    // height, and how much of it is lit (0-1).
     let rest = |index: usize| SIDE + BALL / 2. + index as f32 * (BALL + GAP);
     let floor = JUMP + BALL / 2.;
     let phase = (since.elapsed().as_secs_f32() * m.speed / 1.2).rem_euclid(1.);
@@ -2706,18 +2705,8 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
         ]
     };
 
-    let white = if p.is_dark { p.text } else { gpui_kit::white() };
-    let (red, edge, glow) = (p.accent, p.border_strong, p.glow_factor);
+    let (plain, lit, glow) = (p.text, p.accent, p.glow_factor);
     let light = !p.is_dark;
-    let mix = |from: Hsla, to: Hsla, k: f32| {
-        let (a, b) = (Rgba::from(from), Rgba::from(to));
-        Hsla::from(Rgba {
-            r: a.r + (b.r - a.r) * k,
-            g: a.g + (b.g - a.g) * k,
-            b: a.b + (b.b - a.b) * k,
-            a: a.a + (b.a - a.a) * k,
-        })
-    };
     let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
         let ellipse = |x: f32, y: f32, rx: f32, ry: f32| {
             let mut path = PathBuilder::fill();
@@ -2728,27 +2717,28 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
             path.close();
             path.build().ok()
         };
+        // A soft halo around the energy, in three rings (dark themes), under
+        // every ball: over a white one, or on Light, thin red turns pink.
         for (x, y, rx, ry, k) in balls {
-            // A soft red halo around the energy, in three rings (dark themes).
-            // Not on Light: red thinned over white turns pink.
             if k > 0.01 && glow > 0. && !light {
                 for (grow, alpha) in [(5., 0.06), (3., 0.10), (1.5, 0.16)] {
                     if let Some(path) = ellipse(x, y, rx + grow, ry + grow) {
-                        window.paint_path(path, red.opacity(alpha * k * glow));
+                        window.paint_path(path, lit.opacity(alpha * k * glow));
                     }
                 }
             }
-            let fill = mix(white, red, k);
-            if light {
-                // The thin edge of a white ball on a white panel.
-                if let Some(path) = ellipse(x, y, rx, ry) {
-                    window.paint_path(path, mix(edge, red, k));
-                }
-                if let Some(path) = ellipse(x, y, rx - 1., ry - 1.) {
-                    window.paint_path(path, fill);
-                }
-            } else if let Some(path) = ellipse(x, y, rx, ry) {
-                window.paint_path(path, fill);
+        }
+        for (x, y, rx, ry, k) in balls {
+            // Once all lit, nothing of the plain color shows at the edge.
+            if k < 0.99
+                && let Some(path) = ellipse(x, y, rx, ry)
+            {
+                window.paint_path(path, plain);
+            }
+            if k > 0.01
+                && let Some(path) = ellipse(x, y, rx * k, ry * k)
+            {
+                window.paint_path(path, lit);
             }
         }
     };

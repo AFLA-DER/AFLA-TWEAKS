@@ -49,6 +49,22 @@ impl Originals {
         self.0.remove(key);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The values `now` has otherwise: the key, what it is now and what it is
+    /// here. One that `now` doesn't have can't be compared: it is left out.
+    pub fn changed_in(&self, now: &Self) -> Vec<(String, Option<Original>, Option<Original>)> {
+        self.0
+            .iter()
+            .filter_map(|(key, here)| {
+                let now = now.0.get(key).filter(|now| *now != here)?;
+                Some((key.clone(), now.clone(), here.clone()))
+            })
+            .collect()
+    }
+
     /// Every original whose key starts with `prefix`, with the rest of it.
     pub fn under<'a>(
         &'a self,
@@ -79,6 +95,30 @@ mod tests {
         assert_eq!(read.under("look/").count(), 0);
         kept.after("power/a", &number(100));
         assert_eq!(kept.get("power/a"), None);
+    }
+
+    #[test]
+    fn a_backup_finds_only_what_can_be_compared() {
+        let number = |n| Some(Original::Number(n));
+        let mut kept = Originals::default();
+        kept.before("same", number(1));
+        kept.before("other", number(2));
+        kept.before("was-missing", None);
+        kept.before("gone-plan", number(4));
+        let mut now = Originals::default();
+        now.before("same", number(1));
+        now.before("other", number(3));
+        now.before("was-missing", number(5));
+        now.before("new", number(6));
+        assert_eq!(
+            kept.changed_in(&now),
+            [
+                ("other".to_string(), number(3), number(2)),
+                ("was-missing".to_string(), number(5), None),
+            ]
+        );
+        assert!(Originals::default().changed_in(&now).is_empty());
+        assert!(Originals::default().is_empty() && !kept.is_empty());
     }
 
     #[test]

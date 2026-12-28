@@ -106,6 +106,8 @@ pub struct NotifyOptions {
     pub disk_space: bool,
     /// The processor or the graphics card stays too hot.
     pub heat: bool,
+    /// The mouse took the profile of the game that opened.
+    pub mouse_profiles: bool,
     pub backup: bool,
     /// The scheduled cleanup is over.
     pub cleanup: bool,
@@ -120,6 +122,7 @@ impl Default for NotifyOptions {
             programs: true,
             disk_space: true,
             heat: true,
+            mouse_profiles: true,
             backup: true,
             cleanup: true,
         }

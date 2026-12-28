@@ -507,7 +507,7 @@ mod tests {
         let picture = vec![255; PICTURE_BYTES];
         for (theme, show) in Theme::ALL
             .into_iter()
-            .flat_map(|theme| [Show::Drawing, Show::Percent, Show::Both].map(|show| (theme, show)))
+            .flat_map(|theme| [Show::Drawing, Show::Percent].map(|show| (theme, show)))
         {
             for px in [16, 20, 24, 32] {
                 let mut look = Look {

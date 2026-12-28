@@ -1,9 +1,12 @@
 //! Presets (named copies of the settings) and backup files of AFLA TWEAKS.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::originals::Originals;
 use crate::settings::Settings;
-use crate::transfer::Export;
+use crate::transfer::{Account, Automatic, Export};
 use crate::tweaks::TweakId;
 
 /// A named copy of the settings the user can apply again later.
@@ -100,6 +103,33 @@ pub struct BackupBundle {
     /// change. Never cleaned up by itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub original: bool,
+    /// The rest (since 0.5.0); older backups have none.
+    #[serde(default, skip_serializing_if = "Kept::is_empty")]
+    pub kept: Kept,
+}
+
+/// What a backup holds besides the settings, the optimizations and the startup
+/// programs. A part that is not there takes nothing away when restored.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<Account>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic: Option<Automatic>,
+    /// The app's own files by name, as text; the pictures in Base64.
+    pub files: BTreeMap<String, String>,
+    /// The values of Windows, with the keys the originals have.
+    pub windows: Originals,
+    /// The power plan in use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_plan: Option<String>,
+}
+
+impl Kept {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// An optimization and whether it was on.
@@ -148,6 +178,14 @@ pub struct BackupOptions {
     /// A Windows restore point, once a day, before turning on a tweak that
     /// doesn't need the administrator (the others always make one).
     pub restore_point: bool,
+    /// What every backup holds besides the settings and the presets.
+    pub app_data: bool,
+    pub tweaks: bool,
+    pub windows: bool,
+    /// Only with the backups made by hand, in Pro mode: they take minutes, and
+    /// the drivers gigabytes.
+    pub with_point: bool,
+    pub with_drivers: bool,
     /// Most automatic backups kept; the oldest go first.
     pub max_count: u32,
     /// Most space the automatic backups may take, in MB.
@@ -160,6 +198,11 @@ impl Default for BackupOptions {
             auto: AutoBackup::Weekly,
             before_changes: true,
             restore_point: false,
+            app_data: true,
+            tweaks: true,
+            windows: true,
+            with_point: true,
+            with_drivers: false,
             max_count: 10,
             max_mb: 50,
         }
@@ -167,6 +210,18 @@ impl Default for BackupOptions {
 }
 
 impl BackupOptions {
+    /// The first backup holds everything, whatever was chosen.
+    pub fn complete(self) -> Self {
+        Self {
+            app_data: true,
+            tweaks: true,
+            windows: true,
+            with_point: true,
+            with_drivers: true,
+            ..self
+        }
+    }
+
     /// Snaps hand-edited limits to the allowed choices.
     pub fn sanitized(mut self) -> Self {
         if !BACKUP_COUNTS.contains(&self.max_count) {
@@ -285,6 +340,7 @@ impl BackupBundle {
             startup: Vec::new(),
             name: None,
             original: false,
+            kept: Kept::default(),
         }
     }
 
@@ -307,8 +363,11 @@ impl BackupBundle {
         if bundle.version > Self::VERSION {
             return Err(BackupError::TooNew);
         }
+        let mut kept = bundle.kept;
+        kept.automatic = kept.automatic.map(Automatic::sanitized);
         Ok(Self {
             settings: bundle.settings.sanitized(),
+            kept,
             ..bundle
         })
     }
@@ -422,6 +481,19 @@ mod tests {
         bundle.name = Some("BACKUP 1".into());
         let read = BackupBundle::from_json(&bundle.to_json()).unwrap();
         assert_eq!(read.name.as_deref(), Some("BACKUP 1"));
+    }
+
+    #[test]
+    fn the_rest_is_kept_and_old_files_have_none() {
+        let mut bundle = BackupBundle::new("0.4.1", 5, Settings::default(), Vec::new());
+        assert!(!bundle.to_json().contains("kept"));
+        let read = BackupBundle::from_json(&bundle.to_json()).unwrap();
+        assert!(read.kept.is_empty());
+        let macros = r#"{"on":true}"#.to_string();
+        bundle.kept.files.insert("macros.json".into(), macros);
+        bundle.kept.windows.before("input/pointer-speed", None);
+        bundle.kept.power_plan = Some("plan".into());
+        assert_eq!(BackupBundle::from_json(&bundle.to_json()), Ok(bundle));
     }
 
     #[test]

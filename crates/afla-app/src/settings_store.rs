@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use afla_core::backup::{BackupBundle, BackupError, Preset, PresetList, TweakState};
+use afla_core::backup::{BackupBundle, BackupError, BackupOptions, Preset, PresetList, TweakState};
 use afla_core::graphics::SavedColors;
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
@@ -609,18 +609,21 @@ fn tweak_states() -> Vec<TweakState> {
         .collect()
 }
 
-fn current_bundle(cx: &App) -> BackupBundle {
+fn current_bundle(cx: &App, options: BackupOptions, auto: bool) -> BackupBundle {
     let mut bundle = BackupBundle::new(
         env!("CARGO_PKG_VERSION"),
         now_unix(),
         settings(cx),
         presets(cx),
-    )
-    .with_tweaks(tweak_states());
-    bundle.startup = afla_system::startup::list()
-        .iter()
-        .map(|entry| entry.state())
-        .collect();
+    );
+    if options.tweaks {
+        bundle.tweaks = tweak_states();
+        bundle.startup = afla_system::startup::list()
+            .iter()
+            .map(|entry| entry.state())
+            .collect();
+    }
+    bundle.kept = crate::full_backup::collect(cx, options, auto);
     bundle
 }
 
@@ -659,9 +662,25 @@ pub fn list_backups() -> Vec<BackupFile> {
     files
 }
 
-fn write_backup(cx: &App, auto: bool, original: bool) -> std::io::Result<()> {
-    let Some(dir) = backups_dir() else {
-        return Ok(());
+/// How a backup comes to be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Made {
+    ByItself,
+    ByHand,
+    /// The one the app suggests; `original`: the PC before any change.
+    Complete {
+        original: bool,
+    },
+}
+
+/// Gives the file.
+fn write_backup(cx: &App, kind: Made) -> std::io::Result<PathBuf> {
+    let dir = backups_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    let options = settings(cx).backups;
+    let auto = kind == Made::ByItself;
+    let options = match kind {
+        Made::Complete { .. } => options.complete(),
+        _ => options,
     };
     let name = format!(
         "{}backup-{}.json",
@@ -670,51 +689,57 @@ fn write_backup(cx: &App, auto: bool, original: bool) -> std::io::Result<()> {
     );
     // Numbered when made: "BACKUP 1" for the first, and so on.
     let names: Vec<Option<String>> = list_backups().into_iter().map(|file| file.name).collect();
-    let mut bundle = current_bundle(cx);
+    let mut bundle = current_bundle(cx, options, auto);
     bundle.name = Some(afla_core::backup::next_backup_name(&names));
-    bundle.original = original;
-    write(&dir.join(name), &bundle.to_json())
+    bundle.original = kind == Made::Complete { original: true };
+    let path = dir.join(name);
+    write(&path, &bundle.to_json())?;
+    Ok(path)
+}
+
+/// Writes the name in the file of a backup.
+pub fn name_backup(path: &Path, name: &str, tr: &'static Tr) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let mut bundle = BackupBundle::from_json(&text).map_err(|_| tr.not_a_backup.to_string())?;
+    bundle.name = afla_core::backup::clean_backup_name(name);
+    write(path, &bundle.to_json()).map_err(|error| error.to_string())
 }
 
 /// Gives a backup a new name (empty: back to none); its date and time stay.
 pub fn rename_backup(cx: &mut App, path: &Path, name: &str) {
     let tr = tr(cx);
-    let result = std::fs::read_to_string(path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| BackupBundle::from_json(&text).map_err(|_| tr.not_a_backup.to_string()))
-        .and_then(|mut bundle| {
-            bundle.name = afla_core::backup::clean_backup_name(name);
-            write(path, &bundle.to_json()).map_err(|error| error.to_string())
-        });
-    match result {
+    match name_backup(path, name, tr) {
         Ok(()) => set_notice_in(cx, LogTag::Backup, tr.backup_renamed, true),
         Err(error) => set_failure_in(cx, LogTag::Backup, error),
     }
 }
 
-pub fn create_backup(cx: &mut App) {
-    let tr = tr(cx);
-    match write_backup(cx, false, false) {
-        Ok(()) => set_notice_in(cx, LogTag::Backup, tr.backup_created, true),
-        Err(error) => set_failure_in(cx, LogTag::Backup, error),
+/// A backup made by hand: its file. `system_backup::finish` says it is done,
+/// after what needs the administrator.
+pub fn create_backup(cx: &mut App) -> Option<PathBuf> {
+    match write_backup(cx, Made::ByHand) {
+        Ok(path) => Some(path),
+        Err(error) => {
+            set_failure_in(cx, LogTag::Backup, error);
+            None
+        }
     }
 }
 
 /// The backup of the PC as it is before AFLA TWEAKS changes anything (first-run
 /// setup, or accepted before the first change): it becomes "Originale". When
-/// there is one already, a normal backup. Returns whether it was written.
-pub fn create_original_backup(cx: &mut App) -> bool {
-    let tr = tr(cx);
+/// there is one already, a normal backup with everything in it all the same.
+/// Gives its file, as `create_backup`.
+pub fn create_original_backup(cx: &mut App) -> Option<PathBuf> {
     let original = !has_original_backup();
-    match write_backup(cx, false, original) {
-        Ok(()) => {
+    match write_backup(cx, Made::Complete { original }) {
+        Ok(path) => {
             answer_original_offer();
-            set_notice_in(cx, LogTag::Backup, tr.backup_created, true);
-            true
+            Some(path)
         }
         Err(error) => {
             set_failure_in(cx, LogTag::Backup, error);
-            false
+            None
         }
     }
 }
@@ -747,8 +772,8 @@ pub fn answer_original_offer() {
 /// automatic ones beyond the limits of Backup › Options are deleted.
 pub fn auto_backup(cx: &mut App) {
     let tr = tr(cx);
-    match write_backup(cx, true, false) {
-        Ok(()) => crate::logs::info(cx, LogTag::Backup, tr.backup_auto_done),
+    match write_backup(cx, Made::ByItself) {
+        Ok(_) => crate::logs::info(cx, LogTag::Backup, tr.backup_auto_done),
         Err(error) => {
             crate::logs::error(
                 cx,
@@ -805,8 +830,8 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
         }
     };
     match BackupBundle::from_json(&text) {
-        Ok(bundle) => {
-            let added = add_presets(cx, bundle.presets);
+        Ok(mut bundle) => {
+            let added = add_presets(cx, std::mem::take(&mut bundle.presets));
             // A restore never gives back an Internet permission the user took away (PRD §6.8).
             update(cx, |settings| {
                 *settings = restored_settings(settings, bundle.settings)
@@ -833,11 +858,51 @@ fn restore_from(cx: &mut App, path: &Path, success: &str) {
             if startup > 0 {
                 message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
             }
-            set_notice_in(cx, LogTag::Backup, message, true);
+            let errors = crate::full_backup::give_back_app(&bundle.kept, cx);
+            crate::schedule::sync_tasks(cx);
+            crate::cleanup_plan::sync_task(cx);
+            if errors.is_empty() {
+                set_notice_in(cx, LogTag::Backup, message.clone(), true);
+            } else {
+                set_failure_in(cx, LogTag::Backup, errors.join(" · "));
+            }
+            give_back_windows(cx, bundle, message, errors);
         }
         Err(BackupError::TooNew) => set_notice_in(cx, LogTag::Backup, tr.backup_too_new, false),
         Err(BackupError::NotABackup) => set_notice_in(cx, LogTag::Backup, tr.not_a_backup, false),
     }
+}
+
+/// The values of Windows of a backup, off the window's thread and after the
+/// optimizations that go through the resident: some write a power plan too.
+/// `message`: what was put back so far; `errors`: what was not.
+fn give_back_windows(cx: &mut App, bundle: BackupBundle, message: String, errors: Vec<String>) {
+    let at = crate::i18n::at(cx);
+    cx.spawn(async move |cx| {
+        let pending = |cx: &mut App| (bundle.tweaks.iter()).any(|one| admin_pending(cx, one.id));
+        while cx.update(pending) {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(200))
+                .await;
+        }
+        let kept = bundle.kept;
+        let job = async move { crate::full_backup::give_back_windows(&kept, at) };
+        let mut back = cx.background_executor().spawn(job).await;
+        if back == Default::default() {
+            return;
+        }
+        back.errors.splice(0..0, errors);
+        cx.update(|cx| {
+            if back.errors.is_empty() {
+                let put_back = tr(cx).windows_put_back;
+                let said = format!("{message} · {} {put_back}", back.changed);
+                set_notice_in(cx, LogTag::Backup, said, true);
+            } else {
+                set_failure_in(cx, LogTag::Backup, back.errors.join(" · "));
+            }
+        });
+    })
+    .detach();
 }
 
 /// Startup entries back as they were; those that are gone stay gone. Returns
@@ -1791,8 +1856,8 @@ pub fn check_restore(cx: &App, path: &Path) -> Result<(), String> {
 /// state can't be read included (`{error}`: "name: error" parts joined by
 /// " · ").
 pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
-    let bundle = checked_bundle(cx, path)?;
-    let added = add_presets(cx, bundle.presets);
+    let mut bundle = checked_bundle(cx, path)?;
+    let added = add_presets(cx, std::mem::take(&mut bundle.presets));
     // A restore never gives back an Internet permission the user took away (PRD §6.8).
     update(cx, |settings| {
         *settings = restored_settings(settings, bundle.settings)
@@ -1841,6 +1906,8 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
             }
         }
     }
+    let back = crate::full_backup::give_back_now(&bundle, cx);
+    errors.extend(back.errors);
     // In the restored language, as the installer's window now shows it.
     let tr = tr(cx);
     if !errors.is_empty() {
@@ -1857,6 +1924,9 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
     }
     if startup > 0 {
         message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
+    }
+    if back.changed > 0 {
+        message.push_str(&format!(" · {} {}", back.changed, tr.windows_put_back));
     }
     set_notice_in(cx, LogTag::Backup, message, true);
     Ok(())

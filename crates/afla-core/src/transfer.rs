@@ -94,6 +94,14 @@ pub struct Automatic {
     pub keep: Vec<String>,
 }
 
+impl Automatic {
+    pub fn sanitized(mut self) -> Self {
+        self.updates = self.updates.sanitized();
+        self.cleanup = self.cleanup.sanitized();
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Export {
     format: String,
@@ -213,10 +221,7 @@ impl Export {
     fn sanitized(mut self) -> Self {
         self.look = self.look.map(Settings::sanitized);
         self.settings = self.settings.map(Settings::sanitized);
-        if let Some(automatic) = &mut self.automatic {
-            automatic.updates = automatic.updates.sanitized();
-            automatic.cleanup = automatic.cleanup.sanitized();
-        }
+        self.automatic = self.automatic.map(Automatic::sanitized);
         self
     }
 
@@ -230,6 +235,8 @@ impl Export {
                 on.map(|state| state.id.key().to_string()).collect()
             }),
             startup: (!bundle.startup.is_empty()).then_some(bundle.startup),
+            account: bundle.kept.account,
+            automatic: bundle.kept.automatic,
             presets: bundle.presets,
             ..Self::new(&bundle.app_version, bundle.created_unix)
         }

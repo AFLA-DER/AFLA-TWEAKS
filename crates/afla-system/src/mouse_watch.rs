@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use afla_core::mouse::{Charge, Charges};
-use afla_core::mouse_profiles::{Applied, Profiles, Step, step};
+use afla_core::mouse_profiles::{Applied, Profile, Profiles, Step, Told, step};
 use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
@@ -35,7 +35,8 @@ pub fn read_battery_every(seconds: u16) {
 
 /// Starts to watch, on a thread that lasts as long as the program. The window
 /// and the icon by the clock both call it: only one of them works at a time.
-pub fn start(folder: PathBuf) {
+/// `tell` hears of each profile the mouse has taken.
+pub fn start(folder: PathBuf, tell: fn(&Profile)) {
     let _ = std::thread::Builder::new()
         .name("mouse watch".into())
         .spawn(move || {
@@ -48,6 +49,8 @@ pub fn start(folder: PathBuf) {
                 pending: false,
                 again_at: None,
                 programs: Programs::default(),
+                told: Told::default(),
+                tell,
             }
             .run()
         });
@@ -85,6 +88,8 @@ struct Watch {
     /// Not before this, after the mouse didn't answer.
     again_at: Option<Instant>,
     programs: Programs,
+    told: Told,
+    tell: fn(&Profile),
 }
 
 impl Watch {
@@ -92,6 +97,9 @@ impl Watch {
         let text = std::fs::read_to_string(self.folder.join(APPLIED));
         self.applied = text.ok().and_then(|text| serde_json::from_str(&text).ok());
         self.pending = self.applied.is_some();
+        if let Some(applied) = &self.applied {
+            self.told.knows(applied);
+        }
         let mut battery_at: Option<Instant> = None;
         loop {
             self.reload();
@@ -100,7 +108,9 @@ impl Watch {
                 let front = self.programs.look();
                 let running = self.programs.files();
                 let applied = self.applied.as_ref();
-                let done = match step(&self.profiles, &running, front.as_deref(), applied) {
+                let next = |applied| step(&self.profiles, &running, front.as_deref(), applied);
+                let wanted = next(None) != Step::Nothing;
+                let done = match next(applied) {
                     Step::Nothing if self.pending => self.finish(),
                     Step::Nothing => Ok(()),
                     Step::Restore => self.restore(),
@@ -108,6 +118,10 @@ impl Watch {
                 };
                 // The mouse sleeps, is away or belongs to another program.
                 self.again_at = done.err().map(|_| Instant::now() + RETRY_AFTER);
+                let applied = self.applied.as_ref();
+                if let Some(profile) = self.told.news(applied, wanted, self.pending) {
+                    (self.tell)(profile);
+                }
             }
             let every = Duration::from_secs(BATTERY_EVERY.load(Ordering::Relaxed).into());
             if !every.is_zero() && battery_at.is_none_or(|at| at.elapsed() >= every) {
@@ -135,7 +149,7 @@ impl Watch {
         }
     }
 
-    fn apply(&mut self, profile: afla_core::mouse_profiles::Profile) -> Result<(), Trouble> {
+    fn apply(&mut self, profile: Profile) -> Result<(), Trouble> {
         let link = link()?;
         let state = link.read()?;
         let changes = profile.changes(&state);
@@ -145,6 +159,10 @@ impl Watch {
             set: state.profile,
             changes,
         };
+        if state.locked {
+            // It takes nothing.
+            self.told.knows(&applied);
+        }
         // Written before the mouse changes: it can always go back.
         self.keep(Some(applied));
         self.finish()

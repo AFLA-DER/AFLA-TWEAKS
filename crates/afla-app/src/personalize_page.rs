@@ -642,10 +642,8 @@ fn put_back(card: &str, rest: &str, original: &Option<Original>) -> Result<(), S
     afla_system::look::write(switch, number)
 }
 
-/// Puts back one value the page changed, by its key in the originals.
-pub(crate) fn undo(key: &str) -> Result<(), String> {
-    let all = settings_store::originals();
-    let original = all.get(key).ok_or("no original")?;
+/// Writes a value by its key in the originals.
+fn write_key(key: &str, value: &Option<Original>) -> Result<(), String> {
     let at = key.rfind('/').ok_or("unknown key")?;
     // A screen's name may hold anything: the card is the known part.
     let card = [
@@ -659,10 +657,79 @@ pub(crate) fn undo(key: &str) -> Result<(), String> {
     .into_iter()
     .find(|card| key.starts_with(card))
     .unwrap_or(&key[..=at]);
-    put_back(card, &key[card.len()..], original)?;
+    put_back(card, &key[card.len()..], value)
+}
+
+/// Puts back one value the page changed, by its key in the originals.
+pub(crate) fn undo(key: &str) -> Result<(), String> {
+    let all = settings_store::originals();
+    write_key(key, all.get(key).ok_or("no original")?)?;
     settings_store::edit_originals(|all| all.forget(key))?;
     afla_system::look::refresh();
     Ok(())
+}
+
+/// For a backup: the switches, the colors and the background. Not the pictures
+/// Windows changes by itself, nor how the screens are arranged.
+pub(crate) fn keep(all: &mut Originals) {
+    let number = |value: Option<u32>| value.map(Original::Number);
+    let cards = [
+        (WINDOWS_CARD, &WINDOWS[..]),
+        (TASKBAR_CARD, &TASKBAR[..]),
+        (FILES_CARD, &FILES[..]),
+        (PERFORMANCE_CARD, &PERFORMANCE[..]),
+        (PERFORMANCE_CARD, std::slice::from_ref(&EFFECTS_CHOICE)),
+    ];
+    for (card, switches) in cards {
+        for switch in switches {
+            // An optimization is kept with the others.
+            if !matches!(switch.place, Place::Tweak { .. })
+                && let Ok(value) = afla_system::look::read(switch)
+            {
+                all.before(&format!("{card}{}", switch.key), number(value));
+            }
+        }
+    }
+    for part in Part::BOTH {
+        if let Ok(color) = afla_system::look::selection(part) {
+            all.before(
+                &format!("{SELECTION}{}", part.name()),
+                color.map(Original::Text),
+            );
+        }
+    }
+    let Ok(wallpaper) = afla_system::look::wallpaper() else {
+        return;
+    };
+    let mut background = |what: &str, value| all.before(&format!("{BACKGROUND}{what}"), value);
+    background("fit", number(Some(wallpaper.fit as u32)));
+    background("color", number(Some(wallpaper.color.colorref())));
+    if !wallpaper.slideshow {
+        for screen in wallpaper.screens {
+            let picture = Some(Original::Text(screen.picture));
+            background(&format!("picture/{}", screen.id), picture);
+        }
+    }
+}
+
+/// A picture that is no longer where it was.
+pub(crate) fn is_gone(key: &str, value: &Option<Original>) -> bool {
+    match value {
+        Some(Original::Text(picture)) if key.starts_with(&format!("{BACKGROUND}picture/")) => {
+            !picture.is_empty() && !std::path::Path::new(picture).is_file()
+        }
+        _ => false,
+    }
+}
+
+/// A value of a backup. The taskbar and the windows follow with
+/// `look::refresh`, once after the last one.
+pub(crate) fn give_back(
+    key: &str,
+    before: Option<Original>,
+    value: Option<Original>,
+) -> Result<(), String> {
+    change_with_original(key, before, value.clone(), || write_key(key, &value))
 }
 
 /// What a changed value is called, from its key without "look/".

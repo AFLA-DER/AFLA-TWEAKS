@@ -35,7 +35,12 @@ pub fn render(
         Some(IconName::DatabaseBackup),
         ButtonKind::Primary,
         cx.listener(|this, _: &ClickEvent, _, cx| {
-            settings_store::create_backup(cx);
+            if this.system_backup.busy {
+                return;
+            }
+            if let Some(file) = settings_store::create_backup(cx) {
+                crate::system_backup::finish(this, file, false, |_, _| {}, cx);
+            }
             this.refresh_backups();
             cx.notify();
         }),
@@ -135,6 +140,7 @@ pub fn render(
             ButtonKind::Secondary,
             cx.listener(move |this, _: &ClickEvent, _, cx| {
                 settings_store::restore_backup(cx, &restore_path);
+                crate::full_backup::reread(this);
                 this.refresh_backups();
                 cx.notify();
             }),
@@ -215,6 +221,7 @@ pub fn render(
             &p,
         ))
         .child(h_flex().flex_wrap().gap_2().child(create).child(transfer))
+        .children(app.system_backup.doing.map(|doing| body_text(doing, &p)))
         .children(notice_banner(notice(cx), &p))
         .child(list);
 
@@ -453,22 +460,24 @@ fn answer_offer(app: &mut AflaApp, backup: bool, cx: &mut Context<AflaApp>) {
     let Some((id, on)) = app.backup_offer.take() else {
         return;
     };
-    if backup {
-        if !settings_store::create_original_backup(cx) {
-            cx.notify();
-            return;
-        }
-    } else {
-        settings_store::answer_original_offer();
-    }
     // "Apply in one go" waited for the answer; otherwise one switch.
-    if let Some(ids) = app.optimize.bulk_after_offer.take() {
-        crate::optimize_page::run_apply_in_one_go(app, ids, cx);
-    } else {
-        settings_store::remember_hand_switch(cx, id, on);
-        settings_store::set_tweak(cx, id, on);
-        app.refresh_tweaks(cx);
+    let bulk = app.optimize.bulk_after_offer.take();
+    let change = move |app: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        if let Some(ids) = bulk {
+            crate::optimize_page::run_apply_in_one_go(app, ids, cx);
+        } else {
+            settings_store::remember_hand_switch(cx, id, on);
+            settings_store::set_tweak(cx, id, on);
+            app.refresh_tweaks(cx);
+        }
+        app.refresh_backups();
+        cx.notify();
+    };
+    if !backup {
+        settings_store::answer_original_offer();
+        change(app, cx);
+    } else if let Some(file) = settings_store::create_original_backup(cx) {
+        crate::system_backup::finish(app, file, true, change, cx);
     }
-    app.refresh_backups();
     cx.notify();
 }

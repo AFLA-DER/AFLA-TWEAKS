@@ -1586,7 +1586,6 @@ mod icon_tests {
                             "show": null,
                             "theme": "off",
                             "number": "off",
-                            "percent_left": false,
                             "sign": false,
                             "colors": true,
                             "pictures": [0, 0, 0],

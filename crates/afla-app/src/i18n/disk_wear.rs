@@ -25,8 +25,8 @@ pub const MEANINGS: [Both; 4] = [
         "It has almost used up the writes it is rated for, or it lost some data. It still works: keep a copy of the important files.",
     ],
     [
-        "Nessun problema segnalato. L'usura dice quante delle scritture previste dal produttore sono già state fatte: anche al 100% un disco può continuare a funzionare.",
-        "No problems reported. The wear says how many of the writes planned by the maker are already done: a drive can keep working even at 100%.",
+        "L'usura dice quante delle scritture previste dal produttore sono già state fatte: anche al 100% un disco può continuare a funzionare.",
+        "The wear says how many of the writes planned by the maker are already done: a drive can keep working even at 100%.",
     ],
     [
         "Questo disco non comunica il suo stato a Windows. Succede con quelli esterni e con alcuni modelli vecchi.",

@@ -53,6 +53,8 @@ pub struct Device {
     next: Option<Change>,
     /// Looks at the battery while the page is open.
     looking: Option<Task<()>>,
+    /// Why the last picture chosen for the icon can't be used.
+    pub bad_picture: Option<String>,
     /// The game or program whose profile the mouse has now.
     pub playing: Option<Applied>,
 }
@@ -404,6 +406,13 @@ pub fn again(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
     )
 }
 
+/// A mouse is there and it is not one the app can speak to.
+pub fn unknown(state: &InputState) -> bool {
+    let device = &state.device;
+    let heard = device.asked && !device.reading;
+    heard && device.heard.is_none() && !state.names.mice.is_empty()
+}
+
 pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
     let device = &state.device;
     let plain = |words: String| Said {
@@ -416,6 +425,7 @@ pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
         Some(Ok(state)) => state,
         Some(Err(error)) => return plain(trouble(error.clone(), at)),
         None if device.reading => return plain(text::READING[at].into()),
+        None if unknown(state) => return plain(text::NOT_YET[at].into()),
         None => return plain(text::UNKNOWN_MOUSE[at].into()),
     };
     let way = if state.on_cable {
@@ -509,7 +519,8 @@ pub fn clock(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Ve
         charging: false,
     });
     let look = settings_store::settings(cx).battery_icon.whole();
-    let mut cards = vec![clock_icon(look, now, unknown, ui, at, cx).into_any_element()];
+    let bad = device.bad_picture.clone();
+    let mut cards = vec![clock_icon(look, now, unknown, bad, ui, at, cx).into_any_element()];
     if look.shown() != Show::Nothing {
         cards.push(watching(look, ui, at, cx).into_any_element());
     }
@@ -965,6 +976,7 @@ fn clock_icon(
     look: ClockLook,
     now: Battery,
     unknown: bool,
+    bad_picture: Option<String>,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
@@ -1037,27 +1049,12 @@ fn clock_icon(
         );
         line(text::CLOCK_SIGN[at], signs.into_any_element())
     });
-    let side = (show == Show::Both).then(|| {
-        let [left, right] = text::CLOCK_SIDES;
-        let sides = segmented(
-            "mouse-clock-side",
-            vec![(true, left[at].into()), (false, right[at].into())],
-            look.percent_left,
-            ui,
-            cx,
-            |left, cx| settings_store::update(cx, |s| s.battery_icon.percent_left = left),
-        );
-        line(text::CLOCK_SIDE[at], sides.into_any_element())
-    });
     let custom =
         (show == Show::Drawing && look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
     let colors = (show != Show::Nothing).then(|| {
-        let words = match (show, look.theme) {
-            (Show::Drawing, Theme::Custom) => text::CLOCK_LINE,
-            _ => text::CLOCK_COLORS,
-        };
+        let words = text::CLOCK_COLORS[at];
         let flip = |look: &mut ClockLook| look.colors = !look.colors;
-        turn("mouse-clock-colors", look.colors, words[at], flip, ui, cx)
+        turn("mouse-clock-colors", look.colors, words, flip, ui, cx)
     });
     card(&p)
         .gap_5()
@@ -1070,7 +1067,7 @@ fn clock_icon(
         .when(unknown, |card| {
             card.child(attention(text::CLOCK_NO_MOUSE[at], &p))
         })
-        .child(div().grid().grid_cols(4).gap_2().children(shows))
+        .child(div().grid().grid_cols(3).gap_2().children(shows))
         .when(show == Show::Drawing, |card| {
             card.child(heading(
                 text::CLOCK_DRAWING,
@@ -1079,14 +1076,14 @@ fn clock_icon(
                 &p,
             ))
             .child(div().grid().grid_cols(6).gap_2().children(themes))
+            .children(bad_picture.map(|words| attention(words, &p)))
         })
         .children(custom)
-        .when(show.has_percent(), |card| {
+        .when(show == Show::Percent, |card| {
             card.child(heading(text::CLOCK_NUMBER, text::CLOCK_NUMBER_TEXT, at, &p))
                 .child(div().grid().grid_cols(6).gap_2().children(numbers))
         })
         .children(sign)
-        .children(side)
         .children(colors)
 }
 
@@ -1130,25 +1127,20 @@ fn watching(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
 /// The user's own pictures: one for always, two for their moments.
 fn pictures(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    // As they are, with nothing drawn over.
-    let plain = |which: usize| {
+    // Each by itself, as it is in its moment.
+    let alone = |which: usize| {
         let mut pictures = [0; PICTURES];
         pictures[which] = look.pictures[which];
-        ClockLook {
-            show: Some(Show::Drawing),
-            colors: false,
-            pictures,
-            ..look
-        }
+        ClockLook { pictures, ..look }
     };
-    let moments = [(100, false), (100, true), (0, false)];
+    let moments = [(100, false), (100, true), (EMPTY_ENOUGH, false)];
     let mut slots = Vec::new();
     for (which, (percent, charging)) in moments.into_iter().enumerate() {
         let there = look.pictures[which] != 0;
         let name = text::CLOCK_PICTURES[which][at];
         let shown = match there {
             true => img(picture(
-                plain(which),
+                alone(which),
                 Battery { percent, charging },
                 !p.is_dark,
             ))
@@ -1211,34 +1203,59 @@ fn browse(which: usize, cx: &mut Context<AflaApp>) {
     });
     let at = crate::i18n::at(cx);
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(paths))) = paths.await else {
-            return;
+        let path = match paths.await {
+            Ok(Ok(Some(paths))) => paths.into_iter().next(),
+            Ok(Err(error)) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.input.device.bad_picture = Some(error.to_string());
+                    cx.notify();
+                });
+                None
+            }
+            _ => None,
         };
-        let Some(path) = paths.into_iter().next() else {
+        let Some(path) = path else {
             return;
         };
         let taken = cx
             .background_executor()
             .spawn(async move { take_picture(&path, which, at) })
             .await;
-        let _ = this.update(cx, |_, cx| match taken {
-            Ok(()) => settings_store::update(cx, |s| {
-                let look = &mut s.battery_icon;
-                let now = crate::settings_store::now_unix() as u32;
-                look.theme = Theme::Custom;
-                look.pictures[which] = now.max(look.pictures[which] + 1);
-            }),
-            Err(words) => settings_store::show_notice(cx, words.into(), false),
+        let _ = this.update(cx, |this, cx| {
+            if taken.is_ok() {
+                settings_store::update(cx, |s| {
+                    let look = &mut s.battery_icon;
+                    let now = crate::settings_store::now_unix() as u32;
+                    look.theme = Theme::Custom;
+                    look.pictures[which] = now.max(look.pictures[which] + 1);
+                });
+            }
+            this.input.device.bad_picture = taken.err();
+            cx.notify();
         });
     })
     .detach();
 }
 
-/// Keeps a small copy of a picture, if it follows the rules.
+/// Keeps a small copy of a picture, if it can be used.
 fn take_picture(path: &std::path::Path, which: usize, at: usize) -> Result<(), String> {
+    let picture = read_picture(path, at)?;
+    let folder = settings_store::data_dir().ok_or(text::PICTURE_UNREAD[at])?;
+    afla_system::atomic_file::write(&folder.join(picture_file(which)), &small(picture))
+        .map_err(|error| error.to_string())
+}
+
+/// Opens a picture by what is inside the file, whatever its name says: many
+/// from the web are called .png and are not.
+fn read_picture(path: &std::path::Path, at: usize) -> Result<image::DynamicImage, String> {
+    use image::{DynamicImage, ImageDecoder as _, ImageReader};
     let unread = || text::PICTURE_UNREAD[at].to_string();
     let bytes = std::fs::metadata(path).map_err(|_| unread())?.len();
-    let (wide, high) = crate::profile::image_size(path).ok_or_else(unread)?;
+    let mut decoder = (ImageReader::open(path).and_then(ImageReader::with_guessed_format))
+        .map_err(|_| unread())?
+        .into_decoder()
+        .map_err(|_| unread())?;
+    let (wide, high) = decoder.dimensions();
     check_picture(bytes, (wide, high)).map_err(|bad| match bad {
         BadPicture::Heavy => {
             let size = tenths((bytes * 10).div_ceil(1024 * 1024) as u32, at);
@@ -1248,10 +1265,18 @@ fn take_picture(path: &std::path::Path, which: usize, at: usize) -> Result<(), S
             .replace("{wide}", &wide.to_string())
             .replace("{high}", &high.to_string()),
     })?;
-    let picture = image::open(path).map_err(|_| unread())?;
-    let folder = settings_store::data_dir().ok_or_else(unread)?;
-    afla_system::atomic_file::write(&folder.join(picture_file(which)), &small(picture))
-        .map_err(|error| error.to_string())
+    // A phone writes down which way it was held.
+    let turned = decoder.orientation().ok();
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| unread())?;
+    // Before anything else is done with it: a photo takes a lot of memory.
+    const ENOUGH: u32 = 1024;
+    if wide.max(high) > ENOUGH {
+        picture = picture.thumbnail(ENOUGH, ENOUGH);
+    }
+    if let Some(turned) = turned {
+        picture.apply_orientation(turned);
+    }
+    Ok(picture)
 }
 
 /// A picture in the middle of a clear square, as the icon keeps it.
@@ -1380,7 +1405,45 @@ pub fn made_up(state: &mut InputState, asleep: bool, locked: bool, now: Battery)
 
 #[cfg(test)]
 mod tests {
-    use super::{PICTURE_BYTES, PICTURE_SIDE, small};
+    use super::{PICTURE_BYTES, PICTURE_SIDE, read_picture, small, text};
+
+    #[test]
+    fn a_picture_is_known_by_its_content_and_a_bad_one_says_why() {
+        use image::ImageFormat::{Jpeg, Png};
+        let folder = std::env::temp_dir().join(format!("afla-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let green = |wide, high| image::RgbImage::from_pixel(wide, high, image::Rgb([0, 200, 0]));
+        for (name, format, wide, high) in [
+            ("photo.jpg", Jpeg, 3000, 2000),
+            ("icon.png", Png, 64, 64),
+            // Called by the name of another kind, or by none.
+            ("really a png.jpg", Png, 200, 100),
+            ("really a jpg.PNG", Jpeg, 200, 100),
+            ("no name", Png, 40, 40),
+        ] {
+            let path = folder.join(name);
+            green(wide, high).save_with_format(&path, format).unwrap();
+            let picture = read_picture(&path, 0).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert!(picture.width().max(picture.height()) <= 1024, "{name}");
+            let small = small(picture);
+            let middle = &small[(32 * 64 + 32) * 4..][..4];
+            assert!(
+                middle[1] > 190 && middle[0] < 10 && middle[3] == 255,
+                "{name}"
+            );
+        }
+        let broken = folder.join("broken.png");
+        std::fs::write(&broken, b"not a picture").unwrap();
+        assert_eq!(
+            read_picture(&broken, 1).unwrap_err(),
+            text::PICTURE_UNREAD[1]
+        );
+        assert!(read_picture(&folder.join("missing.png"), 1).is_err());
+        let tiny = folder.join("tiny.png");
+        green(8, 8).save(&tiny).unwrap();
+        assert!(read_picture(&tiny, 1).unwrap_err().contains("8 × 8"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_picture_is_centered_and_keeps_its_color_to_the_edge() {

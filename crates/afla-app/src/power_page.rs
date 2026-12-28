@@ -284,19 +284,58 @@ fn set(
     change(app, job, None, log, cx);
 }
 
-/// Puts back one value the app changed, by its key in the originals.
-pub(crate) fn undo(key: &str) -> Result<(), String> {
+/// Writes a value by its key in the originals.
+fn write(key: &str, value: Option<&Original>) -> Result<(), String> {
     let parts: Vec<&str> = key.split('/').collect();
     let [_, plan, group, setting, supply] = parts[..] else {
         return Err(format!("{key}: not a power setting"));
     };
     let supply = Supply::BOTH.into_iter().find(|s| s.key() == supply);
-    let originals = settings_store::originals();
-    let (Some(supply), Some(Some(Original::Number(value)))) = (supply, originals.get(key)) else {
+    let (Some(supply), Some(Original::Number(value))) = (supply, value) else {
         return Err(format!("{key}: no original"));
     };
-    afla_system::power::set(plan, group, setting, supply, *value)?;
+    afla_system::power::set(plan, group, setting, supply, *value)
+}
+
+/// Puts back one value the app changed, by its key in the originals.
+pub(crate) fn undo(key: &str) -> Result<(), String> {
+    let originals = settings_store::originals();
+    write(key, originals.get(key).and_then(Option::as_ref))?;
     settings_store::edit_originals(|all| all.forget(key))
+}
+
+/// For a backup: the values of the plan in use, or of every plan. Gives the
+/// plan in use.
+pub(crate) fn keep(all: &mut Originals, every: bool) -> Option<String> {
+    let mut plans = afla_system::power::plans().unwrap_or_default();
+    plans.retain(|plan| every || plan.active);
+    let values = afla_system::power::values(&plans).unwrap_or_default();
+    for (plan, group, setting, now) in values {
+        for supply in Supply::BOTH {
+            let key = power::key(&plan, &group, &setting, supply);
+            all.before(&key, Some(Original::Number(now[supply as usize])));
+        }
+    }
+    let used = plans.into_iter().find(|plan| plan.active);
+    used.map(|plan| plan.id)
+}
+
+pub(crate) fn is_there(plan: &str) -> bool {
+    (afla_system::power::plans().into_iter().flatten()).any(|there| there.id == plan)
+}
+
+/// A value of a backup; a plan the app made has no originals.
+pub(crate) fn give_back(
+    key: &str,
+    before: Option<Original>,
+    value: Option<Original>,
+) -> Result<(), String> {
+    let change = || write(key, value.as_ref());
+    let plan = key.split('/').nth(1).unwrap_or_default();
+    if own_plans().owns(plan) {
+        return change();
+    }
+    settings_store::change_with_original(key, before, value.clone(), change)
 }
 
 /// The names of the changed values, for the list of the Backup page; each

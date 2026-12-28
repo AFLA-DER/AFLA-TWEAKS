@@ -2,6 +2,7 @@
 //! the changes of the app undone one at a time.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use afla_core::format::bytes;
 use afla_core::log::LogTag;
@@ -80,7 +81,9 @@ pub struct SystemBackup {
     copy: Option<DriverCopy>,
     changes: Option<Vec<Change>>,
     show_all: bool,
-    busy: bool,
+    pub(crate) busy: bool,
+    /// What a backup is making now, of what needs the administrator.
+    pub(crate) doing: Option<&'static str>,
     guide: Option<Guide>,
 }
 
@@ -296,19 +299,105 @@ fn keep_point(app: &mut AflaApp, reply: &serde_json::Value) {
     app.system_backup.point = Some(field("name").zip(field("created")));
 }
 
+/// How making a restore point went.
+fn point_said(app: &mut AflaApp, reply: &serde_json::Value, at: usize) -> (String, bool) {
+    keep_point(app, reply);
+    let on = reply["restore_point"].as_bool() == Some(true);
+    let (said, ok) = match (on, reply["made"].as_bool() == Some(true)) {
+        (false, _) => (text::POINT_OFF, false),
+        (_, true) => (text::POINT_MADE, true),
+        (_, false) => (text::POINT_RECENT, true),
+    };
+    (said[at].to_string(), ok)
+}
+
 fn make_point(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     let job = restore_point(cx, "make", text::POINT_NAME[crate::i18n::at(cx)]);
-    let said = |app: &mut AflaApp, reply: &serde_json::Value, at: usize| {
-        keep_point(app, reply);
-        let on = reply["restore_point"].as_bool() == Some(true);
-        let (said, ok) = match (on, reply["made"].as_bool() == Some(true)) {
-            (false, _) => (text::POINT_OFF, false),
-            (_, true) => (text::POINT_MADE, true),
-            (_, false) => (text::POINT_RECENT, true),
-        };
-        (said[at].to_string(), ok)
+    wait(app, job, None, point_said, cx);
+}
+
+/// What is left of a backup made by hand once its `file` is written: the
+/// restore point and the copy of the drivers, one after the other, when they
+/// are wanted; then `then`, unless the restore point failed. The first backup
+/// (`first`) wants both, and is called complete once it has them.
+pub(crate) fn finish(
+    app: &mut AflaApp,
+    file: PathBuf,
+    first: bool,
+    then: impl FnOnce(&mut AflaApp, &mut Context<AflaApp>) + 'static,
+    cx: &mut Context<AflaApp>,
+) {
+    let s = settings_store::settings(cx);
+    let at = s.language as usize;
+    let tr = crate::i18n::tr(cx);
+    let wants = if first {
+        s.backups.complete()
+    } else {
+        s.backups
     };
-    wait(app, job, None, said, cx);
+    let mut said = vec![tr.backup_created.to_string()];
+    let more = wants.with_point || wants.with_drivers;
+    if !more || s.mode != UiMode::Pro {
+        if more {
+            said.push(text::WITHOUT_PRO[at].to_string());
+        }
+        settings_store::set_notice_in(cx, LogTag::Backup, said.join(" · "), true);
+        return then(app, cx);
+    }
+    app.system_backup.busy = true;
+    cx.spawn(async move |this, cx| {
+        let mut all_well = true;
+        let mut go_on = true;
+        for (wanted, doing, point) in [
+            (wants.with_point, text::DOING_POINT[at], true),
+            (wants.with_drivers, text::DOING_DRIVERS[at], false),
+        ] {
+            if !wanted || !go_on {
+                continue;
+            }
+            let Ok(job) = this.update(cx, |this, cx| {
+                this.system_backup.doing = Some(doing);
+                cx.notify();
+                if point {
+                    restore_point(cx, "make", text::BACKUP_POINT_NAME[at])
+                } else {
+                    driver_copy(cx, "make")
+                }
+            }) else {
+                return;
+            };
+            let result = job.answer.await.unwrap_or(Err(TweakError::NoResident));
+            let _ = this.update(cx, |this, cx| {
+                let (line, ok) = match result {
+                    Ok(reply) if point => point_said(this, &reply, at),
+                    Ok(_) => (text::DRIVERS_MADE[at].to_string(), true),
+                    Err(error) => {
+                        go_on = !point;
+                        (crate::resident_link::error_text(cx, error), false)
+                    }
+                };
+                said.push(line);
+                all_well &= ok;
+            });
+        }
+        let _ = this.update(cx, |this, cx| {
+            this.system_backup.busy = false;
+            this.system_backup.doing = None;
+            if first && all_well {
+                match settings_store::name_backup(&file, text::COMPLETE[at], tr) {
+                    Ok(()) => said[0] = text::COMPLETE_MADE[at].to_string(),
+                    Err(error) => said.push(error),
+                }
+            }
+            settings_store::set_notice_in(cx, LogTag::Backup, said.join(" · "), all_well);
+            this.refresh_backups();
+            reload(this, None, cx);
+            if go_on {
+                then(this, cx);
+            }
+        });
+    })
+    .detach();
 }
 
 fn drivers(app: &mut AflaApp, what: &'static str, cx: &mut Context<AflaApp>) {

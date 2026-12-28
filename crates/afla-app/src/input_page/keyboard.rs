@@ -30,7 +30,9 @@ pub fn render(
             } else {
                 keys::Changed::Keys
             };
-            let mut blocks = vec![inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx))];
+            lights::follow(app, cx);
+            let mut blocks: Vec<_> = unknown(app, ui, at, cx).into_iter().collect();
+            blocks.push(inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx)));
             blocks.extend(keys::changed(&app.input, what, card(&ui.p), ui, at, cx));
             if what == keys::Changed::Keys {
                 blocks.push(keys::opposite(app, ui, at, cx));
@@ -48,6 +50,24 @@ pub fn render(
             blocks
         }
     }
+}
+
+/// Says that nothing inside this keyboard can be set. Not of a laptop's: it
+/// has nothing to set but its lights, which have their own tab.
+fn unknown(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
+    let state = &app.input;
+    let (lights, wired, magnetic) = (&state.lights, &state.wired, &state.magnetic);
+    let heard = lights.heard && wired.heard && magnetic.heard;
+    let there = lights.is_there() || wired.is_there() || magnetic.is_there();
+    let own = |name: &String| !afla_core::board::of_laptop(name);
+    let shown = heard && !there && state.names.keyboards.iter().any(own);
+    shown.then(|| {
+        card(&ui.p)
+            .gap_3()
+            .child(attention(text::BOARD_NOT_YET[at], &ui.p))
+            .child(tell_us("board-tell-us", ui, at, cx))
+            .into_any_element()
+    })
 }
 
 /// The part to show: the depth of the keys is only for a keyboard that has it.

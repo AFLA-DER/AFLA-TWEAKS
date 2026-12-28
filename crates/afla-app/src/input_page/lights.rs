@@ -27,9 +27,24 @@ const MOST_EFFECTS: u32 = 45;
 #[derive(Default)]
 pub struct Lights {
     pub asked: bool,
+    /// The answer came, whatever it was.
+    pub heard: bool,
     list: Vec<Light>,
     /// The ASUS level chosen since the app opened: the keyboard never says it.
     asus: Option<u8>,
+}
+
+impl Lights {
+    pub fn is_there(&self) -> bool {
+        !self.list.is_empty()
+    }
+}
+
+/// Reads the lights the first time the page needs them.
+pub fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if !app.input.lights.asked {
+        read(app, cx);
+    }
 }
 
 pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
@@ -39,6 +54,7 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         let list = task.await;
         let _ = this.update(cx, |this, cx| {
             this.input.lights.list = list;
+            this.input.lights.heard = true;
             reel::settled(cx);
             cx.notify();
         });
@@ -144,9 +160,7 @@ pub fn render(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    if !app.input.lights.asked {
-        read(app, cx);
-    }
+    follow(app, cx);
     let lights = &app.input.lights;
     let words = if lights.list.is_empty() {
         text::LIGHTS_NONE
@@ -159,6 +173,9 @@ pub fn render(
         words[at],
         &p,
     ));
+    if lights.heard && !lights.is_there() {
+        shown = shown.child(tell_us("lights-tell-us", ui, at, cx));
+    }
     if let Some(first) = lights.list.first() {
         let color = color_of(first, s.asus_glow);
         let letters = &app.input.letters;
@@ -484,6 +501,7 @@ pub fn made_up(state: &mut InputState) {
     };
     state.lights = Lights {
         asked: true,
+        heard: true,
         list: vec![
             light(
                 "Keychron K8 Pro",

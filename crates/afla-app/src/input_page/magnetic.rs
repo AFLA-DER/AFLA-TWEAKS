@@ -64,6 +64,8 @@ impl Part {
 #[derive(Default)]
 pub struct Magnetic {
     pub asked: bool,
+    /// The answer came, whatever it was.
+    pub heard: bool,
     now: Option<Keyboard>,
     /// Which key of the drawing each place is.
     seats: BTreeMap<Place, Key>,
@@ -100,6 +102,7 @@ impl Magnetic {
 
     fn took(&mut self, now: Option<Keyboard>, seats: BTreeMap<Place, Key>) {
         self.busy = false;
+        self.heard = true;
         self.seats = seats;
         if let Some(keyboard) = &now {
             let first = || values(keyboard);

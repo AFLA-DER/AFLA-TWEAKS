@@ -86,7 +86,7 @@ pub const TOO_HOT_TEXT: Both = [
     "Da alcuni minuti è a {degrees}. Controlla che le prese d'aria siano libere e le ventole girino.",
     "It has been at {degrees} for some minutes. Check that the air vents are clear and the fans are spinning.",
 ];
-pub const NOTIFY_ROWS: [[Both; 2]; 6] = [
+pub const NOTIFY_ROWS: [[Both; 2]; 7] = [
     [
         [
             "Nuove versioni di AFLA TWEAKS",
@@ -116,6 +116,13 @@ pub const NOTIFY_ROWS: [[Both; 2]; 6] = [
         [
             "Quando la scheda video resta troppo calda. In Pro, con le temperature dei core accese, anche il processore.",
             "When the graphics card stays too hot. In Pro, with the core temperatures on, the processor too.",
+        ],
+    ],
+    [
+        ["Profili del mouse", "Mouse profiles"],
+        [
+            "Quando il mouse prende il profilo del gioco che hai aperto.",
+            "When the mouse takes the profile of the game you opened.",
         ],
     ],
     [

@@ -740,6 +740,20 @@ pub const DELAY_WHOLE: Both = [
 
 pub const READ_AGAIN: Both = ["Rileggi", "Read again"];
 pub const READING: Both = ["Leggo il mouse…", "Reading the mouse…"];
+/// A mouse or a keyboard the app doesn't know, and how to have it added.
+pub const NOT_YET: Both = ["Non ancora supportato", "Not supported yet"];
+pub const MOUSE_NOT_YET: Both = [
+    "Questo mouse non è ancora supportato: l'app non ne cambia DPI e sensore e non ne legge la batteria. Il resto funziona. Se prima lo riconosceva, forse dorme: muovilo e rileggi.",
+    "This mouse isn't supported yet: the app can't change its DPI and sensor or read its battery. The rest works. If the app knew it before, it may be asleep: move it and read again.",
+];
+pub const BOARD_NOT_YET: Both = [
+    "Questa tastiera non è ancora supportata: l'app non sa cambiarne le luci e la memoria interna. Cambiare i tasti da qui e la prova funzionano lo stesso.",
+    "This keyboard isn't supported yet: the app can't change its lights and its own memory. Changing the keys from here and the test work all the same.",
+];
+pub const TELL_US: Both = [
+    "Vuoi che sia supportato? Entra nel server Discord e scrivici marca e modello.",
+    "Do you want it supported? Join the Discord server and tell us the brand and the model.",
+];
 pub const UNKNOWN_MOUSE: Both = [
     "DPI e luci di questo mouse si cambiano dal programma del produttore. Pulsanti, puntatore e prova funzionano con tutti.",
     "Change this mouse's DPI and lights in the maker's program. Buttons, pointer and test work with every mouse.",
@@ -957,11 +971,6 @@ pub const CLOCK_NUMBERS: [Both; 6] = [
     ["Cornice", "Framed"],
 ];
 pub const CLOCK_SIGN: Both = ["Solo numero o numero e %", "Number only or number and %"];
-pub const CLOCK_SIDE: Both = [
-    "Dove sta rispetto alla barra",
-    "Which side of the bar it is on",
-];
-pub const CLOCK_SIDES: [Both; 2] = [["A sinistra", "Left"], ["A destra", "Right"]];
 pub const CLOCK_PICTURES_TEXT: Both = [
     "Quando mostrare ognuna: clicca per sceglierla.",
     "When each one shows: click to choose it.",
@@ -975,20 +984,20 @@ pub const CLOCK_PICTURES: [Both; 3] = [
 pub const CLOCK_PICTURE_REMOVE: Both = ["Togli l'immagine", "Remove the picture"];
 /// The limits are in `afla_core::battery_icon`.
 pub const CLOCK_PICTURE_RULES: Both = [
-    "PNG, JPG, WebP, BMP o GIF, da 32 a 1024 pixel per lato e fino a 1 MB. Meglio quadrata e con lo sfondo trasparente: accanto all'orologio diventa grande 16-32 pixel. Le ultime due sono facoltative.",
-    "PNG, JPG, WebP, BMP or GIF, from 32 to 1024 pixels a side and up to 1 MB. Better square and with a clear background: by the clock it becomes 16-32 pixels wide. The last two are optional.",
+    "PNG, JPG, WebP, BMP o GIF, fino a 30 MB. Meglio semplice, quadrata e con lo sfondo trasparente: accanto all'orologio diventa grande 16-32 pixel. La prima si svuota dall'alto con la carica, e sotto ognuna una linea dice quanta ne resta. Le ultime due sono facoltative.",
+    "PNG, JPG, WebP, BMP or GIF, up to 30 MB. Better simple, square and with a clear background: by the clock it becomes 16-32 pixels wide. The first one empties from the top with the charge, and a line under each says how much is left. The last two are optional.",
 ];
 pub const PICTURE_UNREAD: Both = [
-    "L'app non riesce a leggere questa immagine. Vanno bene PNG, JPG, WebP, BMP e GIF.",
-    "The app can't read this picture. PNG, JPG, WebP, BMP and GIF are fine.",
+    "Questa immagine non si può usare: il file è rovinato o è di un altro tipo. Vanno bene PNG, JPG, WebP, BMP e GIF.",
+    "This picture can't be used: the file is broken or of another type. PNG, JPG, WebP, BMP and GIF are fine.",
 ];
 pub const PICTURE_HEAVY: Both = [
-    "Questa immagine pesa {n} MB: il massimo è 1 MB.",
-    "This picture is {n} MB: the most is 1 MB.",
+    "Questa immagine non si può usare: pesa {n} MB e il massimo è 30.",
+    "This picture can't be used: it is {n} MB and the most is 30.",
 ];
 pub const PICTURE_SIZE: Both = [
-    "Questa immagine è {wide} × {high} pixel: ogni lato deve essere tra 32 e 1024.",
-    "This picture is {wide} × {high} pixels: each side must be from 32 to 1024.",
+    "Questa immagine non si può usare: è {wide} × {high} pixel e ogni lato deve essere tra 16 e 8192.",
+    "This picture can't be used: it is {wide} × {high} pixels and each side must be from 16 to 8192.",
 ];
 pub const CLOCK_EVERY: Both = [
     "Ogni quanto controllare la batteria",
@@ -997,10 +1006,6 @@ pub const CLOCK_EVERY: Both = [
 pub const CLOCK_EVERY_TEXT: Both = [
     "Più spesso, prima l'icona e gli avvisi si accorgono del cavo.",
     "The more often, the sooner the icon and the reminders notice the cable.",
-];
-pub const CLOCK_LINE: Both = [
-    "Colori secondo la carica, con una linea sotto l'immagine",
-    "Colors by charge, with a line under the picture",
 ];
 /// "{n}" percent left.
 pub const LOW: Both = [
@@ -1064,6 +1069,22 @@ pub const GAMES: Both = [
 pub const GAMES_TEXT: Both = [
     "Quando apri il gioco il mouse prende questi valori; quando lo chiudi tornano quelli di prima. Un profilo nuovo parte dai valori che hai ora in Regolazioni. Funziona con l'app aperta o con la sua icona accanto all'orologio.",
     "When you open the game the mouse takes these values; when you close it the ones from before come back. A new profile starts from the values you have now in Settings. It works with the app open or with its icon by the clock.",
+];
+pub const GAMES_TELL: Both = [
+    "Avvisami quando il mouse prende un profilo",
+    "Tell me when the mouse takes a profile",
+];
+/// All of Windows' notifications are off in the settings.
+pub const GAMES_TELL_OFF: Both = [
+    "Le notifiche di Windows sono spente: si accendono in Impostazioni › Notifiche.",
+    "Windows notifications are off: turn them on in Settings › Notifications.",
+];
+/// "{name}": the game.
+pub const GAME_TAKEN: Both = ["Profilo del mouse: {name}", "Mouse profile: {name}"];
+/// "{what}": its DPI and polling rate, with their dot; or nothing.
+pub const GAME_TAKEN_TEXT: Both = [
+    "{what}Quando lo chiudi tornano i valori di prima.",
+    "{what}The values from before come back when you close it.",
 ];
 pub const GAMES_NO_MOUSE: Both = [
     "Non è collegato un mouse con cui l'app sa parlare: i profili si salvano, ma per ora non fanno niente.",

@@ -33,6 +33,8 @@ struct One {
 #[derive(Default)]
 pub struct Boards {
     pub asked: bool,
+    /// The answer came, whatever it was.
+    pub heard: bool,
     all: Vec<One>,
     /// The one that shows, by its place.
     open: usize,
@@ -58,6 +60,7 @@ impl Boards {
 
     fn took(&mut self, all: Vec<via::Board>) {
         self.busy = false;
+        self.heard = true;
         self.all = (all.into_iter())
             .map(|board| {
                 let was = was(&board.id);

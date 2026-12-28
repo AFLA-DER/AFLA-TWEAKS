@@ -186,6 +186,13 @@ pub fn profile(profile: Profile) -> [Both; 2] {
                 "The memory runs faster than its declared speed.",
             ],
         ],
+        Profile::AtMost => [
+            ["Probabilmente attivo", "Probably on"],
+            [
+                "La memoria va già alla velocità massima che dichiara: se ha un profilo, è quasi certamente attivo. Molte memorie, come quelle dei portatili, non ne hanno uno e a questa velocità non ne hanno bisogno.",
+                "The memory already runs at the highest speed it declares: if it has a profile, it is almost certainly on. Many modules, like those of laptops, have none and at this speed they don't need one.",
+            ],
+        ],
         Profile::MaybeOff => [
             ["Potrebbe essere spento", "It may be off"],
             [
@@ -196,8 +203,8 @@ pub fn profile(profile: Profile) -> [Both; 2] {
         Profile::Unknown => [
             ["Non si può sapere", "There is no way to know"],
             [
-                "Le velocità lette non bastano per capirlo. Lo stato si vede nel BIOS.",
-                "The speeds read are not enough to tell. The BIOS shows it.",
+                "Il PC non dice a che velocità va la memoria. Lo stato si vede nel BIOS.",
+                "The PC doesn't say how fast the memory runs. The BIOS shows it.",
             ],
         ],
     }

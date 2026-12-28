@@ -4,7 +4,7 @@
 
 use afla_core::power::{Suggested, Supply};
 
-pub use imp::{copy, delete, groups, plans, rename, set, use_plan};
+pub use imp::{copy, delete, groups, plans, rename, set, use_plan, values};
 
 /// Gives `plan` the values of a suggested one. Not every PC has every setting,
 /// nor every choice of it. Those already right are written too, so the
@@ -23,6 +23,9 @@ pub fn fill(plan: &str, which: Suggested) -> Result<(), String> {
     Ok(())
 }
 
+/// A plan, a group, a setting, and its value plugged in and on battery.
+pub type Value = (String, String, String, [u32; 2]);
+
 /// Whether this PC can run on a battery.
 pub fn has_battery() -> bool {
     imp::has_battery()
@@ -39,6 +42,9 @@ mod imp {
         Err("Windows only".into())
     }
     pub fn groups(_: &str) -> Result<Vec<Group>, String> {
+        Err("Windows only".into())
+    }
+    pub fn values(_: &[Plan]) -> Result<Vec<super::Value>, String> {
         Err("Windows only".into())
     }
     pub fn use_plan(_: &str) -> Result<(), String> {
@@ -208,8 +214,33 @@ mod imp {
             .collect())
     }
 
-    /// One without a name or without numbers isn't for the user.
-    fn read(plan: &GUID, group: &GUID, setting: &GUID) -> Option<Setting> {
+    /// The numbers of these plans and nothing else: names, descriptions and
+    /// limits take most of the time `groups` needs. Every plan has the same
+    /// settings, and listing them is slow too: once is enough.
+    pub fn values(plans: &[Plan]) -> Result<Vec<super::Value>, String> {
+        let ids: Vec<GUID> = (plans.iter())
+            .map(|plan| guid(&plan.id))
+            .collect::<Result<_, _>>()?;
+        let first = ids.first();
+        let mut groups = every(first, None, ACCESS_SUBGROUP);
+        if !groups.contains(&NO_GROUP) {
+            groups.push(NO_GROUP);
+        }
+        let mut all = Vec::new();
+        for group in &groups {
+            for setting in every(first, Some(group), ACCESS_INDIVIDUAL_SETTING) {
+                for (plan, id) in plans.iter().zip(&ids) {
+                    if let Some(now) = now(id, group, &setting) {
+                        all.push((plan.id.clone(), text(group), text(&setting), now));
+                    }
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    /// Plugged in, then on battery; none for a setting without a number.
+    fn now(plan: &GUID, group: &GUID, setting: &GUID) -> Option<[u32; 2]> {
         let ids = (
             Some(std::ptr::from_ref(group)),
             Some(std::ptr::from_ref(setting)),
@@ -225,6 +256,16 @@ mod imp {
                 now[1] = now[0];
             }
         }
+        Some(now)
+    }
+
+    /// One without a name or without numbers isn't for the user.
+    fn read(plan: &GUID, group: &GUID, setting: &GUID) -> Option<Setting> {
+        let ids = (
+            Some(std::ptr::from_ref(group)),
+            Some(std::ptr::from_ref(setting)),
+        );
+        let now = now(plan, group, setting)?;
         Some(Setting {
             group: text(group),
             id: text(setting),
@@ -232,12 +273,12 @@ mod imp {
             description: description(None, Some(group), Some(setting)).unwrap_or_default(),
             // SAFETY: as above.
             hidden: unsafe { PowerReadSettingAttributes(ids.0, ids.1) } & HIDDEN != 0,
-            values: values(ids)?,
+            values: allowed(ids)?,
             now,
         })
     }
 
-    fn values(ids: (Option<*const GUID>, Option<*const GUID>)) -> Option<Values> {
+    fn allowed(ids: (Option<*const GUID>, Option<*const GUID>)) -> Option<Values> {
         let (mut min, mut max, mut step) = (0u32, 0u32, 1u32);
         // SAFETY: as in `read`; a setting with named choices has no limits.
         let range = unsafe {

@@ -78,15 +78,7 @@ fn collect(parts: Parts, cx: &App) -> Export {
     let mut export = Export::new(env!("CARGO_PKG_VERSION"), settings_store::now_unix())
         .with_settings(&settings_store::settings(cx), parts);
     if parts.has(Part::Account) {
-        let profile = crate::profile::profile(cx);
-        let picture = match &profile.avatar {
-            Avatar::Image { file } if is_safe_image_name(file) => settings_store::data_dir()
-                .and_then(|dir| std::fs::read(dir.join(file)).ok())
-                .filter(|bytes| bytes.len() as u64 <= IMAGE_MAX_BYTES)
-                .map(|bytes| BASE64.encode(bytes)),
-            _ => None,
-        };
-        export.account = Some(Account { profile, picture });
+        export.account = Some(account(cx));
     }
     if parts.has(Part::Tweaks) {
         let on: Vec<TweakId> = TweakId::ALL
@@ -100,15 +92,33 @@ fn collect(parts: Parts, cx: &App) -> Export {
         export.startup = Some(list.iter().map(|entry| entry.state()).collect());
     }
     if parts.has(Part::Automatic) {
-        let file = crate::schedule::file(cx);
-        export.automatic = Some(Automatic {
-            updates: file.auto,
-            excluded: file.excluded.clone(),
-            cleanup: file.cleanup,
-            keep: file.cleanup_keep.clone(),
-        });
+        export.automatic = Some(automatic(cx));
     }
     export
+}
+
+/// The profile, with its picture.
+pub fn account(cx: &App) -> Account {
+    let profile = crate::profile::profile(cx);
+    let picture = match &profile.avatar {
+        Avatar::Image { file } if is_safe_image_name(file) => settings_store::data_dir()
+            .and_then(|dir| std::fs::read(dir.join(file)).ok())
+            .filter(|bytes| bytes.len() as u64 <= IMAGE_MAX_BYTES)
+            .map(|bytes| BASE64.encode(bytes)),
+        _ => None,
+    };
+    Account { profile, picture }
+}
+
+/// The updates and the cleanup that go by themselves.
+pub fn automatic(cx: &App) -> Automatic {
+    let file = crate::schedule::file(cx);
+    Automatic {
+        updates: file.auto,
+        excluded: file.excluded.clone(),
+        cleanup: file.cleanup,
+        keep: file.cleanup_keep.clone(),
+    }
 }
 
 fn create(app: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>) {
@@ -305,21 +315,7 @@ fn import(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         .clone()
         .filter(|_| picked.has(Part::Automatic))
     {
-        crate::schedule::update_file(cx, |file| {
-            file.auto = automatic.updates;
-            file.excluded = automatic.excluded;
-            // What the last cleanup did belongs to this PC.
-            let last = file.cleanup.last;
-            file.cleanup = automatic.cleanup;
-            file.cleanup.last = last;
-            // Folders are only added: one kept safe here stays safe.
-            for folder in automatic.keep {
-                if !file.cleanup_keep.contains(&folder) {
-                    file.cleanup_keep.push(folder);
-                }
-            }
-            file.cleanup_keep.truncate(crate::cleanup_plan::KEEP_MAX);
-        });
+        take_automatic(automatic, cx);
         crate::schedule::sync_tasks(cx);
         crate::cleanup_plan::sync_task(cx);
     }
@@ -343,7 +339,26 @@ fn import(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
-fn take_account(account: &Account, cx: &mut App) -> Result<(), ProfileError> {
+/// In the app's file; Windows' tasks follow with `sync_tasks` and `sync_task`.
+pub fn take_automatic(automatic: Automatic, cx: &mut App) {
+    crate::schedule::update_file(cx, |file| {
+        file.auto = automatic.updates;
+        file.excluded = automatic.excluded;
+        // What the last cleanup did belongs to this PC.
+        let last = file.cleanup.last;
+        file.cleanup = automatic.cleanup;
+        file.cleanup.last = last;
+        // Folders are only added: one kept safe here stays safe.
+        for folder in automatic.keep {
+            if !file.cleanup_keep.contains(&folder) {
+                file.cleanup_keep.push(folder);
+            }
+        }
+        file.cleanup_keep.truncate(crate::cleanup_plan::KEEP_MAX);
+    });
+}
+
+pub fn take_account(account: &Account, cx: &mut App) -> Result<(), ProfileError> {
     let profile = &account.profile;
     let Avatar::Image { file } = &profile.avatar else {
         let look = AvatarLook::of(&profile.avatar);

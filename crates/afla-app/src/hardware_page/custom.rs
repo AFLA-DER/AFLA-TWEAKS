@@ -42,6 +42,13 @@ pub struct Custom {
     rules: Option<Rules>,
 }
 
+impl Custom {
+    /// The rules are read from the disk again.
+    pub fn reread(&mut self) {
+        self.rules = None;
+    }
+}
+
 /// Asks the drivers for the sizes added to them, off the window's thread.
 pub fn read(cx: &mut Context<AflaApp>) {
     let task = cx.background_executor().spawn(async {

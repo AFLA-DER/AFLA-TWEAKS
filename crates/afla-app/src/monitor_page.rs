@@ -268,7 +268,10 @@ pub fn render(
     }
     disk_wear::follow(app, cx);
     let shown = parts_of(&measured);
-    let wear = |part| disk_wear::line(app, part, s, &p);
+    let wear = |part| {
+        let degrees = !measured.stats.contains_key(&(part, Quantity::Temperature));
+        disk_wear::line(app, part, degrees, s, &p)
+    };
     if s.monitor.complete {
         let places = &app.monitor_rows;
         blocks.push(table(&measured, &parts, s.monitor, ui, at, places, wear).into_any_element());

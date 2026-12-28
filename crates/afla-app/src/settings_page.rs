@@ -1,7 +1,7 @@
 //! Settings, in parts chosen from a list on the left. The ones added in 0.4.0
 //! are in `settings_sections.rs`.
 
-use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB};
+use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB, BackupOptions};
 use afla_core::settings::{
     ANIMATION_SPEEDS, AnimationLevel, CloseAction, Consent, ExplainLevel, FontChoice, InternetUse,
     Language, MenuHandle, MenuPosition, SearchBarMode, Settings, Shortcut, ShortcutAction,
@@ -2018,7 +2018,33 @@ pub(crate) fn backup_section(
         cx,
         |mb, cx| settings_store::update(cx, |s| s.backups.max_mb = mb),
     );
-    section(tr.tab_backup, &p)
+    use crate::i18n::system_backup as text;
+    let at = tr.at();
+    type Has = fn(&mut BackupOptions) -> &mut bool;
+    let parts: [(&'static str, bool, Has); 5] = [
+        ("app", o.app_data, |o| &mut o.app_data),
+        ("tweaks", o.tweaks, |o| &mut o.tweaks),
+        ("windows", o.windows, |o| &mut o.windows),
+        ("point", o.with_point, |o| &mut o.with_point),
+        ("drivers", o.with_drivers, |o| &mut o.with_drivers),
+    ];
+    let mut held = section(text::HOLDS[at], &p).child(body_text(text::HOLDS_TEXT[at], &p));
+    for ((key, on, has), [title, desc]) in parts.into_iter().zip(text::PARTS) {
+        let flip = switch(
+            format!("backup-holds-{key}"),
+            on,
+            move |_, _, cx| {
+                settings_store::update(cx, |s| {
+                    let on = has(&mut s.backups);
+                    *on = !*on;
+                })
+            },
+            ui,
+            cx,
+        );
+        held = held.child(row(title[at], desc[at], flip, &p));
+    }
+    let when = section(tr.tab_backup, &p)
         .child(row(tr.auto_backup_title, tr.auto_backup_desc, auto, &p))
         .child(row(
             tr.before_changes_title,
@@ -2028,7 +2054,8 @@ pub(crate) fn backup_section(
         ))
         .child(row(tr.backup_count_title, tr.backup_count_desc, count, &p))
         .child(row(tr.backup_space_title, tr.backup_space_desc, space, &p))
-        .child(body_text(tr.backup_manual_note, &p))
+        .child(body_text(tr.backup_manual_note, &p));
+    v_flex().gap_6().child(held).child(when)
 }
 
 /// Every keyboard shortcut: click its keys, then press the new ones (Esc

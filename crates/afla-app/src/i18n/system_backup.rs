@@ -57,6 +57,65 @@ pub const FIRST_FAILED: Both = [
     "The restore point failed, tweak not applied: {error}",
 ];
 
+pub const COMPLETE: Both = ["Backup completo", "Complete backup"];
+pub const COMPLETE_MADE: Both = ["Backup completo fatto", "Complete backup made"];
+pub const BACKUP_POINT_NAME: Both = ["insieme a un backup", "with a backup"];
+pub const DOING_POINT: Both = [
+    "Creo il punto di ripristino di Windows: fino a un minuto…",
+    "Making the Windows restore point: up to a minute…",
+];
+pub const DOING_DRIVERS: Both = [
+    "Copio i driver: possono volerci alcuni minuti…",
+    "Copying the drivers: it can take some minutes…",
+];
+pub const WITHOUT_PRO: Both = [
+    "senza punto di ripristino e driver: serve la modalità Pro",
+    "without restore point and drivers: they need Pro mode",
+];
+pub const HOLDS: Both = ["Cosa salvare", "What to save"];
+pub const HOLDS_TEXT: Both = [
+    "Impostazioni e preset ci sono sempre. Il primo backup è completo: salva tutto, qualunque sia la scelta qui.",
+    "Settings and presets are always there. The first backup is complete: it saves everything, whatever you choose here.",
+];
+/// In the order of `backup_section`: title and text.
+pub const PARTS: [[Both; 2]; 5] = [
+    [
+        ["Dati dell'app", "The app's data"],
+        [
+            "Nome e immagine del profilo, aggiornamenti e pulizia automatici, macro, tasti cambiati, profili del mouse e risoluzioni per gioco, immagini dell'icona della batteria.",
+            "Profile name and picture, automatic updates and cleanup, macros, changed keys, mouse profiles and resolutions by game, pictures of the battery icon.",
+        ],
+    ],
+    [
+        ["Tweak e programmi all'avvio", "Tweaks and startup programs"],
+        [
+            "Quali sono accesi e quali spenti.",
+            "Which ones are on and which are off.",
+        ],
+    ],
+    [
+        ["Valori di Windows", "Windows values"],
+        [
+            "Piani di alimentazione, aspetto, colori, sfondo, mouse e tastiera di Windows. Servizi, DNS e attività non ci sono: si annullano uno per uno nella pagina Backup.",
+            "Power plans, look, colors, background, Windows' own mouse and keyboard. Services, DNS and tasks are not there: undo them one by one on the Backup page.",
+        ],
+    ],
+    [
+        ["Punto di ripristino di Windows", "Windows restore point"],
+        [
+            "Solo nei backup che fai tu, in modalità Pro. Windows ne crea al massimo uno al giorno.",
+            "Only in the backups you make, in Pro mode. Windows makes one a day at most.",
+        ],
+    ],
+    [
+        ["Copia dei driver", "Copy of the drivers"],
+        [
+            "Solo nei backup che fai tu, in modalità Pro. Ne resta una sola, la più recente: può occupare alcuni GB.",
+            "Only in the backups you make, in Pro mode. Only the latest one stays: it can take some GB.",
+        ],
+    ],
+];
+
 pub const DRIVERS: Both = ["Copia dei driver", "Copy of the drivers"];
 pub const DRIVERS_TEXT: Both = [
     "Tutti i driver installati in più rispetto a Windows, in una cartella. Dopo una reinstallazione li rimetti senza cercarli uno per uno: prima copia la cartella su una chiavetta.",

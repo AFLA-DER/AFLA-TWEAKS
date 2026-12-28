@@ -34,9 +34,11 @@ pub struct Module {
 pub enum Profile {
     /// Faster than declared.
     ProbablyOn,
+    /// As fast as declared: on, if these modules have one.
+    AtMost,
     /// Slower than declared.
     MaybeOff,
-    /// As fast as declared: that can be with it or without it.
+    /// A speed is missing.
     Unknown,
 }
 
@@ -62,7 +64,7 @@ pub fn profile(slots: &[Slot]) -> Option<Profile> {
     } else if speeds.iter().any(|(now, rated)| now > rated) {
         Profile::ProbablyOn
     } else {
-        Profile::Unknown
+        Profile::AtMost
     })
 }
 
@@ -340,7 +342,7 @@ mod tests {
         };
         assert_eq!(of(Some(4800), Some(6000)), Some(Profile::ProbablyOn));
         assert_eq!(of(Some(3600), Some(2133)), Some(Profile::MaybeOff));
-        assert_eq!(of(Some(4800), Some(4800)), Some(Profile::Unknown));
+        assert_eq!(of(Some(4800), Some(4800)), Some(Profile::AtMost));
         assert_eq!(of(None, Some(4800)), Some(Profile::Unknown));
     }
 }

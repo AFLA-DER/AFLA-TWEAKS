@@ -75,18 +75,13 @@ impl Number {
 pub enum Show {
     Nothing,
     Drawing,
+    /// There was a choice with a bar beside it.
+    #[serde(alias = "both")]
     Percent,
-    /// A bar as high as the charge, beside the percent: a drawing in half of
-    /// a square can't be told from the digits.
-    Both,
 }
 
 impl Show {
-    pub const ALL: [Self; 4] = [Self::Nothing, Self::Drawing, Self::Percent, Self::Both];
-
-    pub fn has_percent(self) -> bool {
-        matches!(self, Self::Percent | Self::Both)
-    }
+    pub const ALL: [Self; 3] = [Self::Nothing, Self::Drawing, Self::Percent];
 }
 
 /// When each of the user's pictures shows: the first always, the others in
@@ -101,10 +96,10 @@ pub fn picture_file(which: usize) -> String {
     format!("battery-picture-{}.rgba", which + 1)
 }
 
-/// What a picture must be to be taken.
-pub const PICTURE_LEAST: u32 = 32;
-pub const PICTURE_MOST: u32 = 1024;
-pub const PICTURE_HEAVIEST: u64 = 1024 * 1024;
+/// What a picture must be to be taken: a photo of a phone is.
+pub const PICTURE_LEAST: u32 = 16;
+pub const PICTURE_MOST: u32 = 8192;
+pub const PICTURE_HEAVIEST: u64 = 30 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BadPicture {
@@ -131,12 +126,9 @@ pub struct Look {
     pub show: Option<Show>,
     pub theme: Theme,
     pub number: Number,
-    /// The percent is on the left of the bar; otherwise on its right.
-    pub percent_left: bool,
-    /// The percent by itself has its % sign; beside the bar there is no room.
+    /// The percent has its % sign.
     pub sign: bool,
-    /// Green, amber and red by charge; otherwise white or black. Under the
-    /// user's own picture, a line as long as the charge.
+    /// Green, amber and red by charge; otherwise white or black.
     pub colors: bool,
     /// When each of the user's pictures was chosen; 0: there is none.
     pub pictures: [u32; PICTURES],
@@ -161,7 +153,6 @@ impl Default for Look {
             show: None,
             theme: Theme::Off,
             number: Number::Off,
-            percent_left: false,
             sign: false,
             colors: true,
             pictures: [0; PICTURES],
@@ -176,9 +167,8 @@ impl Look {
     pub fn shown(&self) -> Show {
         self.show.unwrap_or(match (self.theme, self.number) {
             (Theme::Off, Number::Off) => Show::Nothing,
-            (_, Number::Off) => Show::Drawing,
             (Theme::Off, _) => Show::Percent,
-            _ => Show::Both,
+            _ => Show::Drawing,
         })
     }
 
@@ -188,7 +178,7 @@ impl Look {
         if show == Show::Drawing && self.theme == Theme::Off {
             self.theme = Theme::Battery;
         }
-        if show.has_percent() && self.number == Number::Off {
+        if show == Show::Percent && self.number == Number::Off {
             self.number = Number::Round;
         }
     }
@@ -348,39 +338,7 @@ pub fn draw(look: Look, battery: Battery, light: bool, px: u32, picture: Option<
         Show::Nothing => Vec::new(),
         Show::Drawing => draw_theme(look, battery, light, px, picture),
         Show::Percent => draw_number(look, battery, light, px),
-        Show::Both => draw_both(look, battery, light, px),
     }
-}
-
-/// The percent beside a bar as high as the charge: an icon is always a square,
-/// so the two share its width. The bar has the color and the number is plain,
-/// to tell them apart.
-fn draw_both(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
-    let [ink, color] = inks(look, battery, light);
-    let mut to = Canvas::new(px);
-    // On whole pixels: a blurred gap is no gap.
-    let unit = SIDE / px as f32;
-    let [wide, gap] = [3.2, 1.6].map(|size: f32| (size / unit).round().max(2.) * unit);
-    let (left, digits_at) = match look.percent_left {
-        true => (SIDE - wide, 0.),
-        false => (0., wide + gap),
-    };
-    let (top, low) = if battery.charging {
-        (0., 12.6)
-    } else {
-        (1.2, 14.8)
-    };
-    let bar = |at| slab(at, (left, top), (left + wide, low), 1.);
-    let percent = battery.percent.min(100);
-    let from = low - (low - top) * f32::from(percent) / 100.;
-    to.paint(ink, 0.3, bar);
-    to.paint(color, 1., |at| bar(at).max(from - at.1));
-    let area = [digits_at, top, digits_at + SIDE - wide - gap, low];
-    to.number(look.number, false, percent, area, ink);
-    if battery.charging {
-        to.charging(color);
-    }
-    to.pixels()
 }
 
 /// The drawing alone.
@@ -413,13 +371,15 @@ fn draw_theme(
             bolt = Some((7., 8.));
         }
         Theme::Bars => {
-            let lit = percent.div_ceil(25);
-            for bar in 0..4 {
-                let (left, high) = (f32::from(bar) * 4., 5. + f32::from(bar) * 3.);
+            for bar in [0., 1., 2., 3.] {
+                let (left, high) = (bar * 4., 5. + bar * 3.);
                 let shape = |at| slab(at, (left, 15. - high), (left + 3., 15.), 0.8);
-                match bar < lit {
-                    true => to.paint(color, 1., shape),
-                    false => to.paint(ink, 0.3, shape),
+                to.paint(ink, 0.3, shape);
+                // The last one is as high as what is left of its quarter.
+                let part = (level * 4. - bar).clamp(0., 1.);
+                if part > 0. {
+                    let top = 15. - high * part;
+                    to.paint(color, 1., |at| shape(at).max(top - at.1));
                 }
             }
             bolt = Some((3.4, 4.4));
@@ -464,18 +424,20 @@ fn draw_theme(
             let Some(picture) = picture.filter(|all| all.len() == PICTURE_BYTES) else {
                 return Vec::new();
             };
-            // Room for the line below.
-            let side = if look.colors { 13. } else { SIDE };
+            // Room for the line below, as long as the charge.
+            let side = 13.;
             to.picture(picture, ((SIDE - side) / 2., 0.), side);
-            if look.colors {
-                to.paint(ink, 0.3, |at| slab(at, (0.5, 13.9), (15.5, 15.9), 1.));
-                let end = 0.5 + 15. * level;
-                to.paint(color, 1., |at| {
-                    slab(at, (0.5, 13.9), (15.5, 15.9), 1.).max(at.0 - end)
-                });
+            // The one for always empties from the top too. The others say
+            // their moment by themselves.
+            let which = look.picture(battery);
+            if which == Some(0) {
+                to.fade(side * (1. - level));
             }
-            // A picture for the cable says it by itself.
-            if look.picture(battery) != Some(1) {
+            let track = |at| slab(at, (0.5, 13.9), (15.5, 15.9), 1.);
+            to.paint(ink, 0.3, track);
+            let end = 0.5 + 15. * level;
+            to.paint(color, 1., |at| track(at).max(at.0 - end));
+            if which != Some(1) {
                 bolt = Some((8., side / 2.));
             }
         }
@@ -821,6 +783,12 @@ impl Canvas {
         }
     }
 
+    /// What is drawn above `top` becomes pale.
+    fn fade(&mut self, top: f32) {
+        let pale = |at: Point| at.1 - top;
+        self.covered(pale, |(_, solid), much| *solid *= 1. - 0.65 * much);
+    }
+
     fn erase(&mut self, shape: impl Fn(Point) -> f32) {
         self.covered(shape, |(_, solid), much| *solid *= 1. - much);
     }
@@ -867,7 +835,17 @@ mod tests {
     }
 
     #[test]
-    fn one_icon_holds_the_drawing_the_percent_or_both() {
+    fn every_drawing_follows_the_charge_step_by_step() {
+        for theme in Theme::ALL {
+            let all: Vec<_> = (0..=20).map(|step| drawn(theme, step * 5, false)).collect();
+            for (step, pair) in all.windows(2).enumerate() {
+                assert_ne!(pair[0], pair[1], "{theme:?} {}", step * 5);
+            }
+        }
+    }
+
+    #[test]
+    fn one_icon_holds_the_drawing_or_the_percent() {
         let mut look = Look {
             pictures: [1, 0, 0],
             ..Look::default()
@@ -877,14 +855,14 @@ mod tests {
         look.number = Number::Thin;
         assert_eq!(look.shown(), Show::Percent);
         look.theme = Theme::Ring;
-        assert_eq!(look.shown(), Show::Both);
+        assert_eq!(look.shown(), Show::Drawing);
         // Turned off and on again, it is as it was.
         look.choose(Show::Nothing);
-        look.choose(Show::Both);
+        look.choose(Show::Percent);
         assert_eq!((look.theme, look.number), (Theme::Ring, Number::Thin));
         let mut new = Look::default();
         new.choose(Show::Drawing);
-        new.choose(Show::Both);
+        new.choose(Show::Percent);
         assert_eq!((new.theme, new.number), (Theme::Battery, Number::Round));
 
         let picture = [200; PICTURE_BYTES];
@@ -904,34 +882,16 @@ mod tests {
                 assert_eq!(one.len(), 20 * 20 * 4, "{theme:?}");
                 assert!(!all[..place].contains(one), "{theme:?} {place}");
             }
-            for other in [on(48, false), on(47, true), on(100, false), on(7, false)] {
-                assert_ne!(all[3], of(Show::Both, other), "{theme:?} {other:?}");
-            }
         }
     }
 
     #[test]
-    fn the_percent_is_on_the_side_that_was_chosen() {
-        // The digits are white and the bar is green.
-        let battery = Battery {
-            percent: 88,
-            charging: false,
-        };
-        for percent_left in [false, true] {
-            let look = Look {
-                show: Some(Show::Both),
-                percent_left,
-                ..Look::default()
-            };
-            let pixels = draw(look, battery, false, 32, None);
-            let (dots, _) = pixels.as_chunks::<4>();
-            let green = |place: usize| {
-                let dot = dots[16 * 32 + place];
-                dot[3] > 0 && dot[1].abs_diff(dot[0]) > 100
-            };
-            let (left, right) = ((0..10).any(green), (22..32).any(green));
-            assert_eq!((left, right), (!percent_left, percent_left));
-        }
+    fn the_bar_beside_the_percent_leaves_the_percent() {
+        let text = r#"{"language":"en","battery_icon":{"show":"both","number":"thin","percent_left":true}}"#;
+        let settings = crate::settings::Settings::from_json(text);
+        assert_eq!(settings.language, crate::settings::Language::En);
+        let look = settings.battery_icon;
+        assert_eq!((look.shown(), look.number), (Show::Percent, Number::Thin));
     }
 
     #[test]
@@ -962,28 +922,23 @@ mod tests {
     }
 
     #[test]
-    fn the_sign_changes_every_number_that_is_alone() {
-        for show in [Show::Percent, Show::Both] {
-            for number in Number::ALL {
-                for percent in [8, 47, 99] {
-                    let battery = Battery {
-                        percent,
-                        charging: false,
+    fn the_sign_changes_every_number() {
+        for number in Number::ALL {
+            for percent in [8, 47, 99] {
+                let battery = Battery {
+                    percent,
+                    charging: false,
+                };
+                let of = |sign| {
+                    let look = Look {
+                        show: Some(Show::Percent),
+                        number,
+                        sign,
+                        ..Look::default()
                     };
-                    let of = |sign| {
-                        let look = Look {
-                            show: Some(show),
-                            theme: Theme::Circle,
-                            number,
-                            sign,
-                            ..Look::default()
-                        };
-                        draw(look, battery, false, 16, None)
-                    };
-                    let same = of(false) == of(true);
-                    // Beside the bar there is no room for it.
-                    assert_eq!(same, show == Show::Both, "{number:?} {percent}");
-                }
+                    draw(look, battery, false, 16, None)
+                };
+                assert_ne!(of(false), of(true), "{number:?} {percent}");
             }
         }
     }
@@ -1065,9 +1020,10 @@ mod tests {
     fn a_picture_has_rules_and_its_moment() {
         let small = 10_000;
         assert_eq!(check_picture(small, (256, 200)), Ok(()));
-        assert_eq!(check_picture(small, (256, 20)), Err(BadPicture::Small));
-        assert_eq!(check_picture(small, (4000, 200)), Err(BadPicture::Large));
-        assert_eq!(check_picture(2 << 20, (256, 256)), Err(BadPicture::Heavy));
+        assert_eq!(check_picture(small, (256, 12)), Err(BadPicture::Small));
+        assert_eq!(check_picture(12 << 20, (8064, 6048)), Ok(()));
+        assert_eq!(check_picture(small, (9000, 200)), Err(BadPicture::Large));
+        assert_eq!(check_picture(31 << 20, (256, 256)), Err(BadPicture::Heavy));
 
         let on = |percent, charging| Battery { percent, charging };
         let mut look = Look {
@@ -1085,20 +1041,30 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_keeps_its_colors_in_the_small() {
-        let look = Look {
-            theme: Theme::Custom,
-            colors: false,
-            pictures: [1, 0, 0],
-            ..Look::default()
-        };
-        let battery = Battery {
-            percent: 50,
-            charging: false,
-        };
+    fn a_picture_keeps_its_colors_and_empties_from_the_top() {
         let picture = [10, 200, 30, 255].repeat(PICTURE_BYTES / 4);
-        let small = draw(look, battery, false, 16, Some(&picture));
-        assert_eq!(small, [10, 200, 30, 255].repeat(16 * 16));
+        // A dot near the top and one near the bottom.
+        let dots = |pictures, percent| {
+            let look = Look {
+                theme: Theme::Custom,
+                pictures,
+                ..Look::default()
+            };
+            let battery = Battery {
+                percent,
+                charging: false,
+            };
+            let small = draw(look, battery, false, 16, Some(&picture));
+            let (dots, _) = small.as_chunks::<4>();
+            [dots[2 * 16 + 8], dots[11 * 16 + 8]]
+        };
+        let whole = [10, 200, 30, 255];
+        assert_eq!(dots([1, 0, 0], 100), [whole; 2]);
+        let [top, low] = dots([1, 0, 0], 50);
+        assert!(top[3] < 100 && top[..3] == whole[..3], "{top:?}");
+        assert_eq!(low, whole);
+        // The one for a low battery stays whole.
+        assert_eq!(dots([1, 0, 1], 10), [whole; 2]);
     }
 
     #[test]

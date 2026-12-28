@@ -3018,8 +3018,8 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
         .into_any_element(),
     );
 
-    // The loading balls (Knock, chosen by the author): white, the one carrying
-    // the energy red. Beside it, as it stands with animations Minimal or Off.
+    // The loading balls (Knock, chosen by the author): plain, the one carrying
+    // the energy lit. Beside it, as it stands with animations Minimal or Off.
     let still = Motion {
         level: AnimationLevel::Off,
         speed: m.speed,

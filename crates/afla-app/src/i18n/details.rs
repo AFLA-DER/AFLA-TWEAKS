@@ -150,8 +150,8 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
         (
             tr.auto_backup_title,
             [
-                "Il backup contiene impostazioni, copie salvate, elenco dei tweak attivi e programmi all'avvio. Non contiene i tuoi file. Si fa all'apertura dell'app, se l'ultimo è troppo vecchio, e pesa pochi KB.",
-                "The backup holds settings, saved copies, the list of tweaks that are on and the startup programs. It doesn't hold your files. It is made when the app opens, if the last one is too old, and takes a few KB.",
+                "Il backup automatico contiene quello che hai scelto in «Cosa salvare», tranne il punto di ripristino e i driver, che si fanno solo con i backup a mano. Non contiene i tuoi file. Si fa all'apertura dell'app, se l'ultimo è troppo vecchio, e di solito pesa meno di 1 MB.",
+                "The automatic backup holds what you chose in \"What to save\", except the restore point and the drivers, which come only with the backups made by hand. It doesn't hold your files. It is made when the app opens, if the last one is too old, and usually takes less than 1 MB.",
             ],
         ),
         (

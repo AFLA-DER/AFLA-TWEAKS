@@ -147,6 +147,37 @@ impl Applied {
     }
 }
 
+/// The profile the user was last told about, so that each game is announced
+/// once: not again when its profile is edited or the app starts again.
+#[derive(Debug, Default)]
+pub struct Told(Option<PathBuf>);
+
+impl Told {
+    /// Nothing to say of this one.
+    pub fn knows(&mut self, applied: &Applied) {
+        self.0 = Some(applied.profile.file.clone());
+    }
+
+    /// After each look: the profile to announce. `wanted`: a program with a
+    /// profile is open. `pending`: the mouse didn't take all of it yet.
+    pub fn news<'a>(
+        &mut self,
+        applied: Option<&'a Applied>,
+        wanted: bool,
+        pending: bool,
+    ) -> Option<&'a Profile> {
+        if !wanted {
+            self.0 = None;
+        }
+        let applied = applied.filter(|_| wanted && !pending)?;
+        if self.0.as_ref() == Some(&applied.profile.file) {
+            return None;
+        }
+        self.knows(applied);
+        Some(&applied.profile)
+    }
+}
+
 /// What to do now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -305,6 +336,36 @@ mod tests {
             step(&changed, &open, None, Some(&applied(1))),
             Step::Restore
         );
+    }
+
+    #[test]
+    fn each_game_is_announced_once() {
+        let applied = |file: &str, rate| Applied {
+            profile: profile(file, rate),
+            mouse: String::new(),
+            set: 1,
+            changes: Vec::new(),
+        };
+        let (a, b) = (applied("a.exe", 1000), applied("b.exe", 4000));
+        let mut told = Told::default();
+        assert_eq!(told.news(None, false, false), None);
+        // The mouse sleeps, then takes it.
+        assert_eq!(told.news(Some(&a), true, true), None);
+        assert_eq!(told.news(Some(&a), true, false), Some(&a.profile));
+        assert_eq!(told.news(Some(&a), true, false), None);
+        // Edited while the game is open: put back, then given again.
+        assert_eq!(told.news(None, true, false), None);
+        assert_eq!(told.news(Some(&applied("a.exe", 2000)), true, false), None);
+        // Another game, then the first one again.
+        assert_eq!(told.news(Some(&b), true, false), Some(&b.profile));
+        assert_eq!(told.news(Some(&a), true, false), Some(&a.profile));
+        // Closed and opened again.
+        assert_eq!(told.news(None, false, false), None);
+        assert_eq!(told.news(Some(&a), true, false), Some(&a.profile));
+        // The app started again with the game open.
+        let mut told = Told::default();
+        told.knows(&a);
+        assert_eq!(told.news(Some(&a), true, false), None);
     }
 
     #[test]

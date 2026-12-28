@@ -22,6 +22,7 @@ mod downloads_page;
 mod driver_window;
 mod drivers_page;
 mod first_frame;
+mod full_backup;
 mod hardware_page;
 mod home;
 mod i18n;
@@ -315,7 +316,20 @@ fn watch_devices() {
     }
     if !cfg!(debug_assertions) {
         afla_system::screen_watch::start(folder.clone());
-        afla_system::mouse_watch::start(folder);
+        afla_system::mouse_watch::start(folder, tell_mouse_profile);
+    }
+}
+
+/// The mouse took the profile of the game that opened.
+fn tell_mouse_profile(profile: &afla_core::mouse_profiles::Profile) {
+    let Some(folder) = settings_store::data_dir() else {
+        return;
+    };
+    let settings = read_settings_capped(&folder.join("settings.json"));
+    if settings.notify.windows && settings.notify.mouse_profiles {
+        let [title, text] = input_page::profile_notice(profile, settings.language as usize);
+        let icon = folder.join("notification-icon.png");
+        schedule::show_notice_in_game(Some(&icon), &title, &text, settings.notify.sound);
     }
 }
 
