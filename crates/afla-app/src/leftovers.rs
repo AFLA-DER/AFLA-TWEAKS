@@ -945,6 +945,7 @@ pub fn example() -> Review {
     );
     review.set("Brave.Brave", Progress::Searching);
     if crate::app::dev_env("AFLA_DEV_OWN_LAST").is_some() {
+        review.found("Notion.Notion", Vec::new());
         review.add_last("AFLA TWEAKS".into(), "AFLA TWEAKS".into());
     }
     review

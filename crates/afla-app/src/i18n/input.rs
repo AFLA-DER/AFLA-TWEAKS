@@ -883,7 +883,7 @@ pub const DAYS: [Both; 3] = [
 pub const TIME_LEFT: Both = ["Dura ~{time}", "~{time} left"];
 /// Full in "{time}", in little room.
 pub const FULL_IN: Both = ["Piena in ~{time}", "Full in ~{time}"];
-pub const NO_TIME: Both = ["Durata: tra poco", "Time left: soon"];
+pub const NO_TIME: Both = ["Stima in corso…", "Estimating…"];
 pub const BATTERY_TEXT: Both = [
     "Clicca per cambiare periodo. L'app la segna mentre questa pagina è aperta e, con l'icona della batteria accesa, anche accanto all'orologio. Gli spazi vuoti sono momenti in cui non la leggeva o il mouse dormiva.",
     "Click to change the period. The app notes it while this page is open and, with the battery icon on, by the clock too. The gaps are moments when it was not reading it or the mouse was asleep.",
