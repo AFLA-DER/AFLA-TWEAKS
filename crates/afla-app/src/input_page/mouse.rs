@@ -21,22 +21,13 @@ pub fn render(
         _ if app.input.testing => test(app, ui, at, cx),
         MouseView::Settings => {
             device::follow(app, cx);
-            let changed = keys::changed(&app.input, keys::Changed::Buttons, ui, at, cx);
-            // The chosen button, then what is inside the mouse: the first of
-            // them stands beside the drawing.
-            let mut cards: Vec<_> = (keys::panel(app, ui, at, window, cx).into_iter())
-                .map(|panel| card(&ui.p).child(panel).into_any_element())
-                .collect();
-            cards.extend(device::settings(app, ui, at, window, cx));
-            let mut cards = cards.into_iter();
-            let drawing = buttons(app, ui, at, cx);
-            let mut page = vec![match cards.next() {
-                Some(first) => beside(drawing, first, s.text_factor(), cx),
-                None => drawing,
-            }];
-            page.extend(changed);
-            page.extend(cards);
-            page.push(windows(app, false, ui, at, window, cx));
+            let options = options(app, s, ui, at, window, cx);
+            let mut page = vec![beside(
+                buttons(app, ui, at, cx),
+                options,
+                s.text_factor(),
+                cx,
+            )];
             page.extend(makers(&app.input, ui, at, cx));
             page
         }
@@ -54,6 +45,109 @@ pub fn render(
 
 /// How wide the card with the drawing is.
 const CARD: f32 = WIDE + 42.;
+
+/// All that can be set, a group at a time so that nothing is far away. A
+/// button chosen on the drawing shows what it does.
+fn options(
+    app: &AflaApp,
+    s: &Settings,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let inside = device::inside(&app.input);
+    let groups: Vec<_> = [
+        (MouseGroup::Dpi, IconName::Crosshair),
+        (MouseGroup::Sensor, IconName::SlidersHorizontal),
+        (MouseGroup::Buttons, IconName::Mouse),
+        (MouseGroup::Pointer, IconName::MousePointer2),
+    ]
+    .into_iter()
+    .zip(text::MOUSE_GROUPS)
+    .filter(|((group, _), _)| {
+        inside.is_some() || !matches!(group, MouseGroup::Dpi | MouseGroup::Sensor)
+    })
+    .map(|((group, icon), name)| (group, name[at].into(), icon))
+    .collect();
+    let shown = match s.mouse_group {
+        _ if !app.input.keys_of.chosen.is_empty() => MouseGroup::Buttons,
+        // Without the settings inside the mouse, the first that there is.
+        group if groups.iter().any(|(one, ..)| *one == group) => group,
+        _ => MouseGroup::Pointer,
+    };
+    let this = cx.entity();
+    let tabs = segmented_with_icons("mouse-groups", groups, shown, ui, cx, move |group, cx| {
+        this.update(cx, |this, _| keys::choose_none(this));
+        settings_store::save_view(cx, |s| s.mouse_group = group);
+    });
+    let content = match (shown, inside) {
+        (MouseGroup::Dpi, Some(state)) => device::dpi(state, ui, at, window, cx),
+        (MouseGroup::Sensor, Some(state)) => device::sensor(state, ui, at, window, cx),
+        (MouseGroup::Buttons, _) => {
+            // The chosen button, or all those that were changed.
+            keys::panel(app, ui, at, window, cx).unwrap_or_else(|| {
+                let (what, list) = (keys::Changed::Buttons, v_flex().gap_3());
+                v_flex()
+                    .gap_5()
+                    .child(body_text(text::BUTTONS_HINT[at], &ui.p))
+                    .child(each_button(&app.input, ui, at, cx))
+                    .children(keys::changed(&app.input, what, list, ui, at, cx))
+            })
+        }
+        _ => div().child(windows(app, false, ui, at, window, cx)),
+    };
+    card(&ui.p)
+        .gap_5()
+        .child(h_flex().child(tabs))
+        .child(content)
+        .into_any_element()
+}
+
+/// The buttons that can change and what they do now: a click chooses one, as
+/// on the drawing.
+fn each_button(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let rows = (Button::ALL.into_iter())
+        .filter(|button| *button != Button::Left)
+        .map(|button| {
+            let of = Of::Button(button);
+            let does = (state.keys_of.does(of, When::Pressed)).filter(|_| state.keys_of.all.on);
+            let words = does.map_or(text::DOES[0][at].into(), |does| {
+                keys::note(&state.letters, does, at)
+            });
+            let key = format!("mouse-row-{button:?}");
+            let content = h_flex()
+                .id(SharedString::from(key.clone()))
+                .role(Role::Button)
+                .h(size_px(44.))
+                .px_4()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(text::BUTTONS[button as usize][at]),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(does.map_or(p.muted, |_| p.accent_text))
+                        .child(words),
+                )
+                .child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(size_px(14.))
+                        .text_color(p.dim),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    keys::choose(this, of, false, cx);
+                }));
+            choice_card(key, false, content, ui, cx)
+        })
+        .collect::<Vec<_>>();
+    v_flex().gap_2().children(rows)
+}
 
 /// Two cards as high as each other, or one under the other in a narrow window.
 fn beside(left: AnyElement, right: AnyElement, text_factor: f32, cx: &App) -> AnyElement {
@@ -113,7 +207,6 @@ fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyE
         .children(told.warning.map(|words| attention(words, &p)))
         .child(h_flex().justify_center().child(drawing))
         .children(told.facts)
-        .child(body_text(text::BUTTONS_HINT[at], &p))
         .into_any_element()
 }
 

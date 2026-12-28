@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use afla_core::board::{Board, FN};
 use afla_core::input::{
-    Event, Key, KeyTest, KeyboardView, Maker, MouseTest, MouseView, Names, Setting, What,
+    Event, Key, KeyTest, KeyboardView, Maker, MouseGroup, MouseTest, MouseView, Names, Setting,
+    What,
 };
 use afla_core::log::LogTag;
 use afla_core::macros::{
@@ -20,6 +21,7 @@ use afla_system::macro_player::{Doing, Player};
 use afla_system::maker_apps::{self, Opens};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -804,7 +806,12 @@ pub fn render(
         Page::Macros => vec![macros::render(app, ui, at, window, cx)],
         _ => ports::render(app, ui, at, cx),
     });
-    crate::widgets::page(page.id(), Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+    // Beside the drawing of the mouse each setting stays on one line.
+    let wide = match page {
+        Page::Mouse => 1120.,
+        _ => PAGE_MAX_WIDTH,
+    };
+    crate::widgets::page(page.id(), Some(wide), blocks, &ui.scroll)
 }
 
 /// The menu of a right click on the drawing, for all the chosen keys.
@@ -952,6 +959,67 @@ fn tuner(
             one.child(div().text_xs().text_color(p.muted).child(words))
         })
         .children(advice)
+}
+
+/// A setting on one line: its name on the left and its control on the right.
+/// What it does shows with the mouse over the name.
+fn compact(
+    icon: IconName,
+    name: &'static str,
+    words: &'static str,
+    control: Control,
+    advice: Option<AnyElement>,
+    p: &Palette,
+    cx: &App,
+) -> Div {
+    let (Control::Beside(control) | Control::Below(control)) = control;
+    let title = h_flex()
+        .id(name)
+        .gap_2()
+        .items_center()
+        .child(Icon::new(icon).size(size_px(16.)).text_color(p.accent))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+        .when(!words.is_empty(), |title| {
+            let sign = Icon::new(IconName::Info).size(size_px(13.));
+            (title.child(sign.flex_shrink_0().text_color(p.dim))).safe_tooltip(
+                cx,
+                move |window, cx| {
+                    Tooltip::element(move |_, _| div().max_w(size_px(300.)).child(words))
+                        .build(window, cx)
+                },
+            )
+        });
+    h_flex()
+        .flex_wrap()
+        .gap_x_4()
+        .gap_y_1()
+        .min_h(size_px(38.))
+        .items_center()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(size_px(190.))
+                .items_start()
+                .child(title)
+                // Under the name, not under its icon.
+                .children(advice.map(|advice| div().pl(size_px(24.)).child(advice))),
+        )
+        .child(control)
+}
+
+/// A group of settings: what they are, the button that brings back the
+/// original ones, and the settings.
+fn group(words: &'static str, back: Option<AnyElement>, all: Div, p: &Palette) -> Div {
+    v_flex()
+        .gap_4()
+        .child(
+            h_flex()
+                .gap_4()
+                .items_center()
+                .child(body_text(words, p).flex_1().min_w_0())
+                .children(back),
+        )
+        .child(all)
 }
 
 /// How tall the rows of small buttons, of buttons and of joined choices are.
@@ -1178,14 +1246,10 @@ fn windows(
 ) -> AnyElement {
     let p = ui.p;
     let rows = (app.input.windows.iter()).filter(|(setting, _)| setting.is_of_keys() == of_keys);
-    let mut grid = tuners(
-        if of_keys {
-            "windows-keys"
-        } else {
-            "windows-mouse"
-        },
-        cx,
-    );
+    let mut grid = match of_keys {
+        true => tuners("windows-keys", cx),
+        false => v_flex().gap_2(),
+    };
     for (setting, now) in rows {
         let (setting, now) = (*setting, *now);
         let (icon, best) = match setting {
@@ -1228,7 +1292,10 @@ fn windows(
             Control::Below(turned.into_any_element())
         };
         let words = text::setting_text(setting)[at];
-        grid = grid.child(tuner(icon, name, words, control, best, &p));
+        grid = grid.child(match of_keys {
+            true => tuner(icon, name, words, control, best, &p),
+            false => compact(icon, name, words, control, best, &p, cx),
+        });
         if setting == Setting::PointerSpeed {
             grid = grid.children(acceleration(app, ui, at, cx));
         }
@@ -1244,14 +1311,13 @@ fn windows(
             cx,
         )
     });
-    let (icon, name, words) = if of_keys {
-        (IconName::Repeat, text::REPEATING, text::REPEATING_TEXT)
-    } else {
-        (IconName::MousePointer2, text::POINTER, text::POINTER_TEXT)
-    };
+    if !of_keys {
+        return group(text::POINTER_TEXT[at], back, grid, &p).into_any_element();
+    }
+    let (name, words) = (text::REPEATING[at], text::REPEATING_TEXT[at]);
     card(&p)
         .gap_5()
-        .child(headline(icon, name[at], words[at], &p).children(back))
+        .child(headline(IconName::Repeat, name, words, &p).children(back))
         .child(grid)
         .into_any_element()
 }
@@ -1276,13 +1342,14 @@ fn acceleration(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         cx,
     );
     let best = suggested(steady, &text::OFF[at].to_lowercase(), at, &ui.p);
-    Some(tuner(
+    Some(compact(
         IconName::Activity,
         text::ACCELERATION[at],
         text::ACCELERATION_TEXT[at],
         Control::Beside(toggle),
         Some(best),
         &ui.p,
+        cx,
     ))
 }
 

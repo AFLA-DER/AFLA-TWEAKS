@@ -592,6 +592,19 @@ pub enum MouseView {
     Icon,
 }
 
+/// The settings beside the drawing of the mouse, a group at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseGroup {
+    #[default]
+    Dpi,
+    Sensor,
+    /// What each button does.
+    Buttons,
+    /// Windows' own settings.
+    Pointer,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

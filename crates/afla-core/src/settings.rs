@@ -762,6 +762,8 @@ pub struct Settings {
     pub keys_inside: bool,
     /// The part of the Mouse page (since 0.5.0).
     pub mouse_view: crate::input::MouseView,
+    /// The settings beside its drawing (since 0.5.0).
+    pub mouse_group: crate::input::MouseGroup,
     /// The keyboard that page draws (since 0.5.0).
     pub board: crate::board::Board,
     /// How the lights of an ASUS keyboard were set last: the keyboard never
@@ -848,6 +850,7 @@ impl Default for Settings {
             keyboard_view: Default::default(),
             keys_inside: false,
             mouse_view: Default::default(),
+            mouse_group: Default::default(),
             board: Default::default(),
             asus_glow: None,
             saved_colors: Default::default(),
@@ -1103,6 +1106,7 @@ mod tests {
             keyboard_view: crate::input::KeyboardView::Lights,
             keys_inside: true,
             mouse_view: crate::input::MouseView::Games,
+            mouse_group: crate::input::MouseGroup::Pointer,
             battery_days: 7,
             battery_icon: crate::battery_icon::Look {
                 theme: crate::battery_icon::Theme::Ring,

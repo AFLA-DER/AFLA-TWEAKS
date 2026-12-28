@@ -31,7 +31,7 @@ pub fn render(
                 keys::Changed::Keys
             };
             let mut blocks = vec![inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx))];
-            blocks.extend(keys::changed(&app.input, what, ui, at, cx));
+            blocks.extend(keys::changed(&app.input, what, card(&ui.p), ui, at, cx));
             if what == keys::Changed::Keys {
                 blocks.push(keys::opposite(app, ui, at, cx));
             }

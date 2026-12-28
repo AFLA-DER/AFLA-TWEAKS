@@ -456,24 +456,17 @@ pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
     }
 }
 
-/// What the mouse keeps inside: its DPI, then all the rest.
-pub fn settings(
-    app: &AflaApp,
-    ui: &Ui,
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<AflaApp>,
-) -> Vec<AnyElement> {
-    let p = ui.p;
-    let Some(Ok(state)) = &app.input.device.heard else {
-        return Vec::new();
-    };
-    // Only what it is set to, and the page has said it already.
-    if state.locked {
-        return Vec::new();
-    }
+/// What the mouse keeps inside, if it can be set.
+pub fn inside(state: &InputState) -> Option<&State> {
+    let state = state.device.heard.as_ref()?.as_ref().ok()?;
+    // Then the page has said it already.
+    (!state.locked).then_some(state)
+}
+
+/// Brings back what was inside the mouse before the app changed it.
+fn back(ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
     let changed = settings_store::originals().under(PREFIX).next().is_some();
-    let back = changed.then(|| {
+    changed.then(|| {
         small_button(
             "mouse-restore",
             text::BACK[at],
@@ -483,8 +476,18 @@ pub fn settings(
             ui,
             cx,
         )
-    });
-    let mut grid = tuners("mouse-dials", cx);
+    })
+}
+
+/// All that is inside the mouse but its DPI.
+pub fn sensor(
+    state: &State,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let mut rows = v_flex().gap_2();
     for dial in Dial::ALL {
         if dial == Dial::Stage {
             continue;
@@ -493,24 +496,10 @@ pub fn settings(
             Some(now) => dial_cell(dial, *now, &state.rates, ui, at, window, cx),
             None => continue,
         };
-        grid = grid.child(cell);
+        rows = rows.child(cell);
     }
-    let dials = card(&p)
-        .gap_5()
-        .child(
-            headline(
-                IconName::SlidersHorizontal,
-                text::MOUSE_SETTINGS[at],
-                text::MOUSE_SETTINGS_TEXT[at],
-                &p,
-            )
-            .children(back),
-        )
-        .child(grid);
-    vec![
-        dpi(state, ui, at, window, cx).into_any_element(),
-        dials.into_any_element(),
-    ]
+    let back = back(ui, at, cx);
+    group(text::MOUSE_SETTINGS_TEXT[at], back, rows, &ui.p)
 }
 
 /// The battery and how it goes down, or that there is none to read.
@@ -557,16 +546,16 @@ pub fn clock(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Ve
     cards
 }
 
-fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
+pub fn dpi(
+    state: &State,
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
-    let head = headline(
-        IconName::Crosshair,
-        text::DPI_TITLE[at],
-        text::DPI_TEXT[at],
-        &p,
-    );
     let Some(stage) = state.stage() else {
-        return card(&p).child(head).child(body_text(text::REFUSED[at], &p));
+        return body_text(text::REFUSED[at], &p);
     };
     let now = state.stages[stage][0];
     let number = reel::render(
@@ -593,13 +582,14 @@ fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<
             set_dpi(this, dpi, cx);
         });
     });
-    card(&p)
+    let all = v_flex()
         .gap_5()
-        .child(head.child(number))
+        .child(number)
         .child(under(text::DPI_USUAL[at], presets, &p))
-        .when(state.most_stages > 1, |card| {
-            card.children(stages(state, stage, ui, at, window, cx))
-        })
+        .when(state.most_stages > 1, |all| {
+            all.children(stages(state, stage, ui, at, window, cx))
+        });
+    group(text::DPI_TEXT[at], back(ui, at, cx), all, &p)
 }
 
 /// Choices with their name above: the column is narrow.
@@ -792,13 +782,14 @@ fn dial_cell(
             cx,
         )
     });
-    tuner(
+    compact(
         icon(dial),
         text::dial(dial)[at],
         text::dial_text(dial)[at],
         control,
         advice,
         &p,
+        cx,
     )
 }
 

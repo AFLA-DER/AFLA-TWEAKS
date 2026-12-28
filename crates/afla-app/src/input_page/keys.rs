@@ -76,6 +76,11 @@ pub fn choose_many(
     cx.notify();
 }
 
+pub fn choose_none(app: &mut AflaApp) {
+    hush(app);
+    app.input.keys_of.chosen.clear();
+}
+
 fn hush(app: &mut AflaApp) {
     app.input.keys_of.picking = false;
     if app.input.hearing == Some(Hearing::Remap) {
@@ -657,10 +662,11 @@ pub enum Changed {
 }
 
 /// All the keys, or the buttons, that do something else: each can go back, and
-/// a switch rests the ones of Windows.
+/// a switch rests the ones of Windows. `inside_of`: what holds the list.
 pub fn changed(
     state: &InputState,
     what: Changed,
+    inside_of: Div,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
@@ -719,7 +725,7 @@ pub fn changed(
         .when(!on, |rows| rows.opacity(0.5))
         .children(rows);
     let which = what as usize;
-    let card = card(&p)
+    let card = inside_of
         .child(
             h_flex()
                 .gap_4()

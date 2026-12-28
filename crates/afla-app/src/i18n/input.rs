@@ -96,6 +96,13 @@ pub const BUTTONS_HINT: Both = [
     "Clicca un pulsante del disegno per scegliere cosa fa. Il sinistro resta un clic.",
     "Click a button of the drawing to choose what it does. The left one stays a click.",
 ];
+/// In the order of `afla_core::input::MouseGroup`.
+pub const MOUSE_GROUPS: [Both; 4] = [
+    ["DPI", "DPI"],
+    ["Sensore", "Sensor"],
+    ["Pulsanti", "Buttons"],
+    ["Puntatore", "Pointer"],
+];
 /// "{key}".
 pub const THE_KEY: Both = ["Tasto {key}", "{key} key"];
 /// As always, another key, nothing.
@@ -405,10 +412,10 @@ pub const A_SECOND: Both = ["~{n} al s", "~{n} per s"];
 pub const LINES_ONE: Both = ["1 riga", "1 line"];
 pub const LINES_MANY: Both = ["{n} righe", "{n} lines"];
 pub const LINES_SCREEN: Both = ["1 schermata", "1 screen"];
-pub const POINTER: Both = ["Puntatore di Windows", "Windows pointer"];
+
 pub const POINTER_TEXT: Both = [
-    "Valgono subito, per ogni mouse e per il touchpad.",
-    "They apply at once, to every mouse and to the touchpad.",
+    "Impostazioni di Windows: valgono subito, per ogni mouse e per il touchpad.",
+    "Windows' own settings: they apply at once, to every mouse and to the touchpad.",
 ];
 pub const REPEATING: Both = ["Ripetizione dei tasti", "Key repeat"];
 pub const REPEATING_TEXT: Both = [
@@ -772,7 +779,7 @@ pub const MOUSE_LOCKED: Both = [
     "This mouse follows the settings its maker's program saved inside it, and the app leaves them alone. To change them here, turn off the mouse's own memory in that program.",
 ];
 pub const MOUSE_RESTORED: Both = ["Mouse com'era prima", "Mouse as it was before"];
-pub const MOUSE_SETTINGS: Both = ["Sensore e pulsanti", "Sensor and buttons"];
+
 pub const MOUSE_SETTINGS_TEXT: Both = [
     "Restano dentro il mouse, anche su un altro PC.",
     "They stay inside the mouse, on another PC too.",
