@@ -985,7 +985,8 @@ fn main() {
     }
     if all_args.iter().any(|arg| arg == protected::REMOVE_ARG) {
         let with_kit = all_args.iter().any(|arg| arg == protected::WITH_KIT_ARG);
-        std::process::exit(protected::remove(with_kit));
+        let end = all_args.iter().any(|arg| arg == protected::END_ARG);
+        std::process::exit(protected::remove(with_kit, end));
     }
     // The window of the step below, which asks what to install.
     if let Some(vendor) = driver_window::vendor(&all_args) {

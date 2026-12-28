@@ -753,6 +753,7 @@ pub fn render(
             let views = [
                 (MouseView::Settings, IconName::SlidersHorizontal),
                 (MouseView::Games, IconName::Gamepad2),
+                (MouseView::Icon, IconName::AppWindow),
             ];
             let views = (views.into_iter().zip(text::MOUSE_VIEWS))
                 .map(|((view, icon), name)| (view, name[at].into(), icon))

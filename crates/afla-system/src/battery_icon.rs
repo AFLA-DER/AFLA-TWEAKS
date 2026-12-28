@@ -10,7 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use afla_core::battery_icon::{
-    Look, Notice, PICTURE_BYTES, Words, draw, notice, picture_file, tip,
+    Look, Notice, PICTURE_BYTES, Show, Words, draw, notice, picture_file, tip,
 };
 use afla_core::mouse::{Battery, Charges};
 use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_battery_msg, now_us, tooltip_units};
@@ -31,6 +31,9 @@ const WM_LOOK: u32 = WM_APP + 2;
 /// view.
 const ICON_ID: u32 = 2;
 const EVERY_MS: u32 = 5_000;
+/// While it looks for its line among Windows' icons.
+const LOOKING_MS: u32 = 1_000;
+const LOOKS: u8 = 30;
 /// Older than this, it says nothing about now.
 const OLDEST: u64 = 24 * 60 * 60;
 /// Far more than a month of charges takes.
@@ -90,6 +93,8 @@ struct Icon<'a, W> {
     words: W,
     notify: fn(&str, &str),
     spot: Spot,
+    /// Milliseconds between two refreshes.
+    every: u32,
 }
 
 /// Its place on the taskbar.
@@ -163,7 +168,9 @@ impl Spot {
                 || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
             {
                 self.shown = true;
-                self.looks = self.looks.max(1);
+                // The program's file may have another name than the last
+                // time, and then Windows takes it for a new icon.
+                self.looks = LOOKS;
                 shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
             }
@@ -211,10 +218,8 @@ pub fn run(
         told_at: now_us() / 1_000_000,
         words,
         notify,
-        spot: Spot {
-            looks: 12,
-            ..Spot::default()
-        },
+        spot: Spot::default(),
+        every: EVERY_MS,
     };
     control.window.store(window.0 as isize, Ordering::SeqCst);
     if control.closed.load(Ordering::SeqCst) {
@@ -227,7 +232,17 @@ pub fn run(
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             match message.message {
-                WM_LOOK | WM_TIMER => icon.refresh(window),
+                WM_LOOK | WM_TIMER => {
+                    icon.refresh(window);
+                    let every = match icon.spot.shown && icon.spot.looks > 0 {
+                        true => LOOKING_MS,
+                        false => EVERY_MS,
+                    };
+                    if every != icon.every {
+                        icon.every = every;
+                        SetTimer(Some(window), 1, every, None);
+                    }
+                }
                 WM_ICON => {
                     let input = decode_battery_msg(message.wParam.0, message.lParam.0);
                     if let Some(input) = input {
@@ -330,7 +345,9 @@ const CHOICE: &str = "IsPromoted";
 /// the user hid stays hidden. Whether it moved; `None`: Windows has no line
 /// for it yet.
 fn in_view() -> Option<bool> {
-    let program = std::env::current_exe().ok()?;
+    // Its name now, as Explorer sees it: a copy that was replaced while it ran
+    // has another one (`protected`), and an icon of its own for Windows.
+    let program = crate::mouse_watch::file_of(std::process::id())?;
     let program = program.to_string_lossy();
     let line = (subkeys(HKEY_CURRENT_USER, ICONS).into_iter())
         .map(|line| format!(r"{ICONS}\{line}"))
@@ -370,6 +387,11 @@ fn is_program(path: &str, program: &str) -> bool {
 impl<W: Fn() -> Words> Icon<'_, W> {
     fn refresh(&mut self, window: HWND) {
         let look = self.control.look();
+        if look.shown() == Show::Nothing {
+            // Nothing reads the battery, and nothing is told.
+            self.told_at = now_us() / 1_000_000;
+            return self.spot.hide(window);
+        }
         let battery = self.battery();
         self.tell(look);
         let Some(battery) = battery else {
@@ -468,7 +490,7 @@ fn made(pixels: &[u8], px: i32) -> Option<HICON> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use afla_core::battery_icon::{Show, Theme};
+    use afla_core::battery_icon::Theme;
 
     #[test]
     fn windows_names_a_program_with_or_without_a_known_folder() {

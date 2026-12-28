@@ -856,7 +856,7 @@ fn animations_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Af
 }
 
 /// One permission with its state; a line above it, unless it is the first.
-pub(crate) fn permission_line(
+fn permission_line(
     icon: IconName,
     title: &'static str,
     description: &'static str,
@@ -876,20 +876,16 @@ pub(crate) fn permission_line(
         .child(state)
 }
 
-/// The Internet permissions: On allows it, Off is "Not now" (PRD §6.8).
-/// `first`: nothing comes before them. Also in the first-run setup.
-pub(crate) fn internet_lines(
-    ui: &Ui,
-    tr: &'static Tr,
-    s: Settings,
-    first: bool,
-    cx: &mut Context<AflaApp>,
-) -> [Div; 4] {
+/// Its key, its icon, its title and what it is for.
+pub(crate) type Permission = (&'static str, IconName, &'static str, &'static str);
+
+/// What each use of the Internet is, also in the first-run setup.
+pub(crate) fn internet_words(tr: &'static Tr, cx: &App) -> [(InternetUse, Permission); 4] {
     let crate::i18n::tools::Tools {
         network, drivers, ..
     } = crate::i18n::tools::tools(cx);
     InternetUse::ALL.map(|what| {
-        let (id, icon, title, text) = match what {
+        let words = match what {
             InternetUse::Programs => (
                 "perm-net-programs",
                 IconName::Package,
@@ -915,33 +911,41 @@ pub(crate) fn internet_lines(
                 drivers.consent,
             ),
         };
+        (what, words)
+    })
+}
+
+/// On allows it, Off is "Not now" (PRD §6.8).
+pub(crate) fn set_internet(what: InternetUse, on: bool, cx: &mut App) {
+    let consent = if on {
+        Consent::Allowed
+    } else {
+        Consent::NotNow
+    };
+    settings_store::update(cx, |s| s.internet.set(what, consent));
+}
+
+/// The Internet permissions.
+fn internet_lines(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 4] {
+    internet_words(tr, cx).map(|(what, (id, icon, title, text))| {
         let control = segmented(
             id,
             vec![(true, tr.on.into()), (false, tr.off.into())],
             s.internet.get(what).allowed(),
             ui,
             cx,
-            move |on, cx| {
-                let consent = if on {
-                    Consent::Allowed
-                } else {
-                    Consent::NotNow
-                };
-                settings_store::update(cx, |s| s.internet.set(what, consent));
-            },
+            move |on, cx| set_internet(what, on, cx),
         );
-        let first = first && what == InternetUse::Programs;
-        permission_line(icon, title, text, control.into_any_element(), first, &ui.p)
+        permission_line(icon, title, text, control.into_any_element(), false, &ui.p)
     })
 }
 
 /// Pro mode without Windows' request, only where it can work
-/// (afla_system::protected::possible). Also in the first-run setup.
-pub(crate) fn protected_line(
+/// (afla_system::protected::possible).
+fn protected_line(
     app: &AflaApp,
     ui: &Ui,
     tr: &'static Tr,
-    first: bool,
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
     let p = ui.p;
@@ -967,7 +971,7 @@ pub(crate) fn protected_line(
         tr.perm_protected,
         tr.perm_protected_desc,
         state,
-        first,
+        false,
         &p,
     );
     // How turning it on or off went ("No" to Windows included).
@@ -992,8 +996,8 @@ fn permissions_section(
     let line = |icon, title, description, state, first| {
         permission_line(icon, title, description, state, first, &p)
     };
-    let protected = protected_line(app, ui, tr, false, cx);
-    let internet = internet_lines(ui, tr, s, false, cx);
+    let protected = protected_line(app, ui, tr, cx);
+    let internet = internet_lines(ui, tr, s, cx);
     let folder = button(
         "permissions-open-folder",
         tr.open_folder,
@@ -2132,7 +2136,7 @@ impl AflaApp {
     }
 
     /// Turns the protected copy on or off: Windows asks the user once.
-    fn set_protected(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_protected(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.protected_busy || self.protected == Some(on) {
             return;
         }

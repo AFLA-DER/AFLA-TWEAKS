@@ -38,6 +38,24 @@ impl Profile {
         self.dpi.is_none() && self.dials.is_empty()
     }
 
+    /// With the values the user has in the mouse now. `on`: the profile of
+    /// the game open now, whose values are not the user's.
+    pub fn starting_from(mut self, state: &State, on: Option<&Applied>) -> Self {
+        let mut usual = state.clone();
+        let on = on.filter(|on| on.mouse == state.name && on.set == state.profile);
+        for before in on.map(|on| on.back(state)).unwrap_or_default() {
+            match before {
+                Change::Dial(dial, value) => drop(usual.dials.insert(dial, value)),
+                Change::Stages(stages) => usual.stages = stages,
+                Change::Colors(_) => {}
+            }
+        }
+        self.dpi = usual.stage().map(|stage| usual.stages[stage][0]);
+        usual.dials.remove(&Dial::Stage);
+        self.dials = usual.dials;
+        self
+    }
+
     /// What has to change in the mouse, with what was there; not what is
     /// already so.
     pub fn changes(&self, state: &State) -> Vec<(Change, Change)> {
@@ -187,6 +205,27 @@ mod tests {
             most_stages: 6,
             locked: false,
         }
+    }
+
+    #[test]
+    fn a_new_profile_starts_from_what_the_mouse_has() {
+        let new = Profile::default().starting_from(&state(1000), None);
+        assert_eq!(new.dpi, Some(1600));
+        assert_eq!(new.dials, [(Dial::Rate, 1000)].into());
+        // It changes nothing until the user does.
+        assert!(new.changes(&state(1000)).is_empty());
+        // A game is open, with a mouse of its own.
+        let mut game = profile("game.exe", 8000);
+        game.dpi = Some(800);
+        let mut playing = state(8000);
+        playing.stages[0] = [800, 800];
+        let on = Applied {
+            changes: game.changes(&state(1000)),
+            profile: game,
+            mouse: String::new(),
+            set: 1,
+        };
+        assert_eq!(Profile::default().starting_from(&playing, Some(&on)), new);
     }
 
     #[test]

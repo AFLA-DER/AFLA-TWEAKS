@@ -346,6 +346,8 @@ pub struct AflaApp {
     pub(crate) docs: crate::legal::Docs,
     /// A backup was made from the first-run setup.
     pub(crate) welcome_backup_done: bool,
+    /// The permission shown whole in the first-run setup, by its key.
+    welcome_permission: Option<&'static str>,
     /// The last step change went forward (the new step slides in from the right).
     welcome_forward: bool,
     /// Where the first-run setup's step is scrolled to; each step starts at the top.
@@ -1181,6 +1183,7 @@ impl AflaApp {
             legal_pending: crate::legal::needs_acceptance(),
             docs: crate::legal::Docs::default(),
             welcome_backup_done: false,
+            welcome_permission: None,
             welcome_forward: true,
             welcome_scroll: ScrollHandle::new(),
             // Development builds only: AFLA_DEV_SETTINGS_TAB=<tab id>.

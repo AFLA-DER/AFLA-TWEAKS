@@ -76,12 +76,15 @@ pub fn add(app: &mut AflaApp, one: Found, cx: &mut Context<AflaApp>) {
     let place = all.list.iter().position(|has| has.file == one.file);
     app.input.games.open = Some(place.unwrap_or(all.list.len()));
     if place.is_none() {
-        let profile = Profile {
+        let mut profile = Profile {
             name: one.name,
             file: one.file,
             folder: one.folder,
             ..Default::default()
         };
+        if let Some(Ok(state)) = &app.input.device.heard {
+            profile = profile.starting_from(state, app.input.device.playing.as_ref());
+        }
         edit(app, |all| all.list.push(profile), cx);
     }
     cx.notify();

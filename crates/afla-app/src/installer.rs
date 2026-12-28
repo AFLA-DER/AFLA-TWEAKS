@@ -137,11 +137,23 @@ fn puts_back(mode: Mode, installed: bool) -> bool {
     mode == Mode::Uninstall || !installed
 }
 
-/// Whether the uninstall needs Windows' prompt first, and if so whether the
-/// emergency kit goes in the same elevated step: `Some(with_kit)`.
-fn elevated_step(mode: Mode, protected: bool, delete_kit: bool, kit: bool) -> Option<bool> {
-    let with_kit = delete_kit && kit;
-    (mode == Mode::Uninstall && (protected || with_kit)).then_some(with_kit)
+/// Whether Windows' prompt is needed first, and if so whether the emergency
+/// kit goes in the same elevated step: `Some(with_kit)`. `fresh`: this install
+/// starts from nothing, so what is left of Pro without the prompt goes too.
+fn elevated_step(
+    mode: Mode,
+    fresh: bool,
+    protected: bool,
+    delete_kit: bool,
+    kit: bool,
+) -> Option<bool> {
+    match mode {
+        Mode::Install => (fresh && protected).then_some(false),
+        Mode::Uninstall => {
+            let with_kit = delete_kit && kit;
+            (protected || with_kit).then_some(with_kit)
+        }
+    }
 }
 
 /// The newest restore point, as the kit's warning names it.
@@ -398,7 +410,8 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
     let backups = settings_store::list_backups();
     // For both modes: the installer's Uninstall button switches to the
     // uninstall without opening the window again.
-    let protected = afla_system::protected::task_exists();
+    let protected =
+        afla_system::resident::current_sid().is_ok_and(|sid| afla_system::protected::is_left(&sid));
     let download = install::recorded_download().filter(|download| download.path.exists());
     let kit = afla_system::recovery::kit_state();
     let read_point = kit.is_some();
@@ -777,12 +790,13 @@ impl Installer {
     /// Does the job: the process ends at the end of it (nothing may write in
     /// the data folder after it is deleted).
     fn work(&mut self, cx: &mut Context<Self>) {
-        // The protected copy in Program Files and its task, and the kit if
-        // ticked, go first, with the administrator (Windows asks once more):
+        // The protected copy in Program Files, its task and what runs it, and
+        // the kit if ticked, go first, with the administrator (Windows asks):
         // a "No" there leaves everything as it was. Off the window's thread:
         // waiting there for Windows' answer pumps messages and GPUI breaks.
         if let Some(with_kit) = elevated_step(
             self.mode,
+            self.clean || self.existing.is_none(),
             self.protected,
             self.delete_kit,
             self.kit.is_some(),
@@ -2253,20 +2267,25 @@ mod tests {
 
     #[test]
     fn windows_asks_once_for_the_copy_and_the_kit_together() {
-        assert_eq!(elevated_step(Mode::Uninstall, false, false, true), None);
-        assert_eq!(
-            elevated_step(Mode::Uninstall, true, false, true),
-            Some(false)
-        );
-        assert_eq!(
-            elevated_step(Mode::Uninstall, false, true, true),
-            Some(true)
-        );
-        assert_eq!(elevated_step(Mode::Uninstall, true, true, true), Some(true));
-        // Ticked, but no kit left: nothing to delete.
-        assert_eq!(elevated_step(Mode::Uninstall, false, true, false), None);
-        // An install never asks here.
-        assert_eq!(elevated_step(Mode::Install, true, true, true), None);
+        for fresh in [false, true] {
+            let step = |protected, delete_kit, kit| {
+                elevated_step(Mode::Uninstall, fresh, protected, delete_kit, kit)
+            };
+            assert_eq!(step(false, false, true), None);
+            assert_eq!(step(true, false, true), Some(false));
+            assert_eq!(step(false, true, true), Some(true));
+            assert_eq!(step(true, true, true), Some(true));
+            // Ticked, but no kit left: nothing to delete.
+            assert_eq!(step(false, true, false), None);
+        }
+    }
+
+    #[test]
+    fn pro_without_the_prompt_goes_with_a_clean_install_and_never_with_an_update() {
+        let step = |fresh, protected| elevated_step(Mode::Install, fresh, protected, true, true);
+        assert_eq!(step(true, true), Some(false));
+        assert_eq!(step(true, false), None);
+        assert_eq!(step(false, true), None);
     }
 
     #[test]

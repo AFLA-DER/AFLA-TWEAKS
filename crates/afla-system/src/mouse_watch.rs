@@ -24,12 +24,13 @@ pub const CHARGES: &str = "mouse-battery.json";
 pub const APPLIED: &str = "mouse-before.json";
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 const RETRY_AFTER: Duration = Duration::from_secs(10);
-/// Seconds between two readings of the battery (`battery_icon::Look::every`).
-static BATTERY_EVERY: AtomicU16 = AtomicU16::new(30);
+/// Seconds between two readings of the battery; 0: none
+/// (`battery_icon::Look::reads_every`).
+static BATTERY_EVERY: AtomicU16 = AtomicU16::new(0);
 
-/// How often to read the battery, as the user chose.
+/// How often to read the battery, as the user chose: never without its icon.
 pub fn read_battery_every(seconds: u16) {
-    BATTERY_EVERY.store(seconds.max(1), Ordering::Relaxed);
+    BATTERY_EVERY.store(seconds, Ordering::Relaxed);
 }
 
 /// Starts to watch, on a thread that lasts as long as the program. The window
@@ -109,7 +110,7 @@ impl Watch {
                 self.again_at = done.err().map(|_| Instant::now() + RETRY_AFTER);
             }
             let every = Duration::from_secs(BATTERY_EVERY.load(Ordering::Relaxed).into());
-            if battery_at.is_none_or(|at| at.elapsed() >= every) {
+            if !every.is_zero() && battery_at.is_none_or(|at| at.elapsed() >= every) {
                 battery_at = Some(Instant::now());
                 if let Some(Ok(link)) = mouse_device::connect()
                     && let Ok(Some(battery)) = link.battery()

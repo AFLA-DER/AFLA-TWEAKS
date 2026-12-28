@@ -28,6 +28,9 @@ pub const INSTALL_ARG: &str = "--protected-install";
 pub const REMOVE_ARG: &str = "--protected-remove";
 /// With [`REMOVE_ARG`]: the emergency kit goes too.
 pub const WITH_KIT_ARG: &str = "--with-kit";
+/// With [`REMOVE_ARG`]: what runs the copy ends too. The app is leaving, and
+/// its administrator part must not outlive it.
+pub const END_ARG: &str = "--end-copy";
 /// The exit code of [`remove`] when the kit could not be deleted.
 const KIT_LEFT_EXIT: i32 = 2;
 
@@ -138,6 +141,21 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
 /// Whether the task is registered.
 pub fn task_exists() -> bool {
     crate::schedule::run(&["/Query", "/TN", TASK_NAME]).is_ok()
+}
+
+/// Whether something of the protected copy is on this PC for the account
+/// `sid`: its task, or files of a copy that no task starts any more. Another
+/// account's is not: it stays as it is.
+pub fn is_left(sid: &str) -> bool {
+    if task_exists() {
+        return !registered_task().is_some_and(|xml| of_another_account(&xml, sid));
+    }
+    copy_path().is_some_and(|copy| copy.exists() || replaced(&copy).exists())
+}
+
+/// The name a copy takes while something still runs it.
+fn replaced(copy: &Path) -> PathBuf {
+    copy.with_file_name("afla-tweaks.old.exe")
 }
 
 /// A development build is a console program, so the task would show its
@@ -335,7 +353,7 @@ fn try_install(sid: &str) -> Result<(), String> {
         std::fs::remove_file(&xml_path).map_err(|error| error.to_string())?;
     }
     // Left by an earlier update or removal: gone when nothing runs it.
-    let old = folder.join("afla-tweaks.old.exe");
+    let old = replaced(&copy);
     end_copy_processes(&copy, &old);
     let _ = std::fs::remove_file(&old);
     // A resident of the old copy may still run: the file can't be deleted
@@ -425,20 +443,24 @@ fn exit_text(code: u32) -> String {
 }
 
 /// The elevated part of turning it off: removes the task and the copy, and
-/// with `with_kit` (the uninstaller's choice) the emergency kit. Exit code 0
-/// when all of it is gone, 2 when only the kit is left.
-pub fn remove(with_kit: bool) -> i32 {
+/// with `with_kit` (the uninstaller's choice) the emergency kit. `end`: what
+/// runs the copy ends too. Exit code 0 when all of it is gone, 2 when only
+/// the kit is left.
+pub fn remove(with_kit: bool, end: bool) -> i32 {
     if !crate::resident::is_elevated() {
         return 1;
     }
     if with_kit && crate::recovery::remove_kit().is_err() {
         return KIT_LEFT_EXIT;
     }
+    if end && let Some(copy) = copy_path() {
+        end_copy_processes(&copy, &replaced(&copy));
+    }
     crate::schedule::delete_task(TASK_NAME);
     if let Some(copy) = copy_path()
         && let Some(folder) = copy.parent()
     {
-        let old = folder.join("afla-tweaks.old.exe");
+        let old = replaced(&copy);
         let _ = std::fs::remove_file(&old);
         // A resident of the copy still running (it serves the open window
         // and the icon until it ends) holds the file: renamed away, and
@@ -569,24 +591,22 @@ pub fn run_elevated(install: bool, sid: &str) -> Result<bool, String> {
     let parameters = if install {
         format!("{INSTALL_ARG} {sid}")
     } else {
-        removal_parameters(false)
+        // The resident of the copy serves the open window until it ends.
+        REMOVE_ARG.to_string()
     };
     run_elevated_with(&parameters, install)
 }
 
-/// The uninstaller's elevated step: the removal, and with `with_kit` the
-/// emergency kit too, under one Windows prompt. Same answers as
-/// [`run_elevated`].
+/// The elevated step of an uninstall or a clean install: the removal with
+/// what still runs, and with `with_kit` the emergency kit too, under one
+/// Windows prompt. Same answers as [`run_elevated`].
 pub fn run_elevated_removal(with_kit: bool) -> Result<bool, String> {
     run_elevated_with(&removal_parameters(with_kit), false)
 }
 
 fn removal_parameters(with_kit: bool) -> String {
-    if with_kit {
-        format!("{REMOVE_ARG} {WITH_KIT_ARG}")
-    } else {
-        REMOVE_ARG.to_string()
-    }
+    let kit = if with_kit { WITH_KIT_ARG } else { "" };
+    format!("{REMOVE_ARG} {END_ARG} {kit}").trim_end().into()
 }
 
 fn run_elevated_with(parameters: &str, install: bool) -> Result<bool, String> {
@@ -772,15 +792,18 @@ mod tests {
 
     #[test]
     fn the_kit_goes_only_when_asked_and_has_an_exit_code_of_its_own() {
-        assert_eq!(removal_parameters(false), "--protected-remove");
-        assert_eq!(removal_parameters(true), "--protected-remove --with-kit");
+        assert_eq!(removal_parameters(false), "--protected-remove --end-copy");
+        assert_eq!(
+            removal_parameters(true),
+            "--protected-remove --end-copy --with-kit"
+        );
         for other in [0, 1, OTHER_ACCOUNT_EXIT, crate::resident::WRONG_USER] {
             assert_ne!(KIT_LEFT_EXIT, other);
         }
         // Only when not elevated: as administrator it would really remove
         // the copy, its task and the kit of this PC.
         if !crate::resident::is_elevated() {
-            assert_eq!(remove(true), 1);
+            assert_eq!(remove(true, true), 1);
         }
     }
 

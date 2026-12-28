@@ -1018,11 +1018,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_switch_accepts_every_use_of_the_internet() {
+    fn going_on_accepts_what_was_not_turned_off() {
         let mut allowed = InternetPermissions::default();
-        for on in [true, false] {
-            allowed.set_all(on);
-            assert_eq!(allowed.all_allowed(), on);
+        allowed.set(InternetUse::Icons, Consent::NotNow);
+        allowed.accept_the_shown();
+        for what in InternetUse::ALL {
+            let on = what != InternetUse::Icons;
+            assert_eq!(allowed.get(what).allowed(), on, "{what:?}");
         }
     }
 
@@ -1556,22 +1558,14 @@ impl InternetUse {
 }
 
 impl InternetPermissions {
-    /// Every one allowed, or every one left for later.
-    pub fn set_all(&mut self, allowed: bool) {
-        let consent = if allowed {
-            Consent::Allowed
-        } else {
-            Consent::NotNow
-        };
+    /// The first setup shows as on every use the user didn't turn off, and
+    /// going on accepts them.
+    pub fn accept_the_shown(&mut self) {
         for what in InternetUse::ALL {
-            self.set(what, consent);
+            if self.get(what) == Consent::Unasked {
+                self.set(what, Consent::Allowed);
+            }
         }
-    }
-
-    pub fn all_allowed(self) -> bool {
-        InternetUse::ALL
-            .iter()
-            .all(|what| self.get(*what).allowed())
     }
 
     pub fn get(self, what: InternetUse) -> Consent {

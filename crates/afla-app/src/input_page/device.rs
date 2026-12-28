@@ -9,8 +9,8 @@ use super::reel::{self, Back, Look, Target, Told};
 use super::*;
 use crate::color_picker::{self, For};
 use afla_core::battery_icon::{
-    BadPicture, EMPTY_ENOUGH, EVERY, Look as ClockLook, PICTURE_BYTES, PICTURE_SIDE, PICTURES,
-    Show, Theme, check_picture, draw, picture_file,
+    BadPicture, EMPTY_ENOUGH, EVERY, Look as ClockLook, Number, PICTURE_BYTES, PICTURE_SIDE,
+    PICTURES, Show, Theme, check_picture, draw, picture_file,
 };
 use afla_core::look::Rgb;
 use afla_core::mouse::{
@@ -54,7 +54,7 @@ pub struct Device {
     /// Looks at the battery while the page is open.
     looking: Option<Task<()>>,
     /// The game or program whose profile the mouse has now.
-    playing: Option<Applied>,
+    pub playing: Option<Applied>,
 }
 
 impl Device {
@@ -513,23 +513,35 @@ pub fn settings(
     ]
 }
 
-/// The battery and how it goes down, for a mouse that has one, and its icon
-/// by the clock.
+/// The battery and how it goes down, for a mouse that has one.
 pub fn charge(
     app: &AflaApp,
     days: u8,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
-) -> Vec<AnyElement> {
+) -> Option<AnyElement> {
     let device = &app.input.device;
-    let Some(now) = device.power() else {
-        return Vec::new();
-    };
-    vec![
-        battery(device, now, days, ui, at, cx).into_any_element(),
-        clock_icon(now, ui, at, cx).into_any_element(),
-    ]
+    let now = device.power()?;
+    Some(battery(device, now, days, ui, at, cx).into_any_element())
+}
+
+/// The icon by the clock, and how the battery is followed for it.
+pub fn clock(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<AnyElement> {
+    let device = &app.input.device;
+    let power = device.power();
+    let unknown = power.is_none() && !device.is_reading();
+    // Without a mouse the choices show a charge made up.
+    let now = power.unwrap_or(Battery {
+        percent: 70,
+        charging: false,
+    });
+    let look = settings_store::settings(cx).battery_icon.whole();
+    let mut cards = vec![clock_icon(look, now, unknown, ui, at, cx).into_any_element()];
+    if look.shown() != Show::Nothing {
+        cards.push(watching(look, ui, at, cx).into_any_element());
+    }
+    cards
 }
 
 fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
@@ -926,10 +938,52 @@ fn drawing(
     choice_card(key, chosen, content, ui, cx)
 }
 
-/// The icons by the clock, each as it would be now, and the notices.
-fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// A choice with its name on the left and its control on the right.
+fn line(words: &'static str, control: AnyElement) -> Div {
+    h_flex()
+        .gap_4()
+        .items_center()
+        .child(div().flex_1().min_w_0().text_sm().child(words))
+        .child(control)
+}
+
+/// What a group of choices is about.
+fn heading(title: Both, words: Both, at: usize, p: &Palette) -> Div {
+    v_flex()
+        .gap_1()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title[at]))
+        .child(body_text(words[at], p))
+}
+
+/// Something of the icon to turn on and off.
+fn turn(
+    key: &'static str,
+    on: bool,
+    words: &'static str,
+    flip: fn(&mut ClockLook),
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let control = switch(
+        key,
+        on,
+        move |_, _, cx| settings_store::update(cx, |s| flip(&mut s.battery_icon)),
+        ui,
+        cx,
+    );
+    line(words, control.into_any_element())
+}
+
+/// The icons by the clock, each as it would be now.
+fn clock_icon(
+    look: ClockLook,
+    now: Battery,
+    unknown: bool,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Div {
     let p = ui.p;
-    let look = settings_store::settings(cx).battery_icon;
     let sign = |icon| {
         Icon::new(icon)
             .size(size_px(22.))
@@ -973,24 +1027,16 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         themes.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
     }
     let mut numbers = Vec::new();
-    // The first ones, those there is room for.
-    let styles = look.numbers().iter().copied();
-    for (number, name) in styles.zip(text::CLOCK_NUMBERS) {
+    for (number, name) in Number::ALL.into_iter().zip(text::CLOCK_NUMBERS) {
         let picture = shown(ClockLook { number, ..look }, show, now);
         let choose = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| {
             settings_store::update(cx, |s| s.battery_icon.number = number)
         };
         let key = format!("mouse-number-{number:?}");
-        let chosen = look.written() == number;
+        let chosen = look.number == number;
         numbers.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
     }
-    let labeled = |choice: AnyElement, words: Both| {
-        h_flex()
-            .gap_3()
-            .items_center()
-            .child(choice)
-            .child(div().flex_1().min_w_0().text_sm().child(words[at]))
-    };
+
     let sign = show.has_percent().then(|| {
         let signs = segmented(
             "mouse-clock-sign",
@@ -1003,7 +1049,7 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             cx,
             |sign, cx| settings_store::update(cx, |s| s.battery_icon.sign = sign),
         );
-        labeled(signs.into_any_element(), text::CLOCK_SIGN)
+        line(text::CLOCK_SIGN[at], signs.into_any_element())
     });
     let side = (show == Show::Both).then(|| {
         let [left, right] = text::CLOCK_SIDES;
@@ -1015,44 +1061,52 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             cx,
             |left, cx| settings_store::update(cx, |s| s.battery_icon.percent_left = left),
         );
-        labeled(sides.into_any_element(), text::CLOCK_SIDE)
+        line(text::CLOCK_SIDE[at], sides.into_any_element())
     });
     let custom =
         (show.has_drawing() && look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
-    let heading = |title: Both, words: Both| {
-        v_flex()
-            .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title[at]))
-            .child(body_text(words[at], &p))
-    };
-    let mut row = |key, on, words: Both, flip: fn(&mut ClockLook)| {
-        h_flex()
-            .gap_3()
-            .items_center()
-            .child(crate::switch::switch(
-                key,
-                on,
-                move |_, _, cx| settings_store::update(cx, |s| flip(&mut s.battery_icon)),
-                ui,
-                cx,
-            ))
-            .child(div().flex_1().min_w_0().text_sm().child(words[at]))
-    };
     let colors = (show != Show::Nothing).then(|| {
         let words = match (show, look.theme) {
             (Show::Drawing, Theme::Custom) => text::CLOCK_LINE,
             _ => text::CLOCK_COLORS,
         };
-        row("mouse-clock-colors", look.colors, words, |look| {
-            look.colors = !look.colors
+        let flip = |look: &mut ClockLook| look.colors = !look.colors;
+        turn("mouse-clock-colors", look.colors, words[at], flip, ui, cx)
+    });
+    card(&p)
+        .gap_5()
+        .child(headline(
+            IconName::AppWindow,
+            text::CLOCK[at],
+            text::CLOCK_TEXT[at],
+            &p,
+        ))
+        .when(unknown, |card| {
+            card.child(attention(text::CLOCK_NO_MOUSE[at], &p))
         })
-    });
-    let full = row("mouse-tell-full", look.tell_full, text::TELL_FULL, |look| {
-        look.tell_full = !look.tell_full
-    });
-    let low = row("mouse-tell-low", look.tell_low, text::TELL_LOW, |look| {
-        look.tell_low = !look.tell_low
-    });
+        .child(div().grid().grid_cols(4).gap_2().children(shows))
+        .when(show.has_drawing(), |card| {
+            card.child(heading(
+                text::CLOCK_DRAWING,
+                text::CLOCK_DRAWING_TEXT,
+                at,
+                &p,
+            ))
+            .child(div().grid().grid_cols(6).gap_2().children(themes))
+        })
+        .children(custom)
+        .when(show.has_percent(), |card| {
+            card.child(heading(text::CLOCK_NUMBER, text::CLOCK_NUMBER_TEXT, at, &p))
+                .child(div().grid().grid_cols(6).gap_2().children(numbers))
+        })
+        .children(sign)
+        .children(side)
+        .children(colors)
+}
+
+/// How often the battery is read for the icon, and its reminders.
+fn watching(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
     let every = EVERY.map(|every| (every, lasts(every.into()).into()));
     let every = segmented(
         "mouse-battery-every",
@@ -1062,31 +1116,29 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         cx,
         |every, cx| settings_store::update(cx, |s| s.battery_icon.every = every),
     );
+    let full = |look: &mut ClockLook| look.tell_full = !look.tell_full;
+    let low = |look: &mut ClockLook| look.tell_low = !look.tell_low;
     card(&p)
-        .child(headline(
-            IconName::AppWindow,
-            text::CLOCK[at],
-            text::CLOCK_TEXT[at],
-            &p,
-        ))
-        .child(div().grid().grid_cols(2).gap_2().children(shows))
-        .when(show.has_drawing(), |card| {
-            card.child(heading(text::CLOCK_DRAWING, text::CLOCK_DRAWING_TEXT))
-                .child(div().grid().grid_cols(3).gap_2().children(themes))
-        })
-        .children(custom)
-        .when(show.has_percent(), |card| {
-            card.child(heading(text::CLOCK_NUMBER, text::CLOCK_NUMBER_TEXT))
-                .child(div().grid().grid_cols(3).gap_2().children(numbers))
-        })
-        .children(sign)
-        .children(side)
-        .children(colors)
-        .child(heading(text::CLOCK_EVERY, text::CLOCK_EVERY_TEXT))
+        .gap_5()
+        .child(heading(text::CLOCK_EVERY, text::CLOCK_EVERY_TEXT, at, &p))
         .child(h_flex().child(every))
-        .child(heading(text::TELL, text::TELL_TEXT))
-        .child(full)
-        .child(low)
+        .child(heading(text::TELL, text::TELL_TEXT, at, &p))
+        .child(turn(
+            "mouse-tell-full",
+            look.tell_full,
+            text::TELL_FULL[at],
+            full,
+            ui,
+            cx,
+        ))
+        .child(turn(
+            "mouse-tell-low",
+            look.tell_low,
+            text::TELL_LOW[at],
+            low,
+            ui,
+            cx,
+        ))
 }
 
 /// The user's own pictures: one for always, two for their moments.

@@ -5,11 +5,12 @@
 //! finished or skipped (`welcome.json`).
 
 use afla_core::settings::{
-    ExplainLevel, Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode,
+    Consent, ExplainLevel, Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode,
 };
 use afla_core::updates::UpdateMode;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -21,14 +22,15 @@ use crate::links;
 use crate::pages::Page;
 use crate::profile;
 use crate::settings_page::{
-    internet_lines, mode_card, permission_line, position_card, protected_line, theme_card,
+    Permission, internet_words, mode_card, position_card, set_internet, theme_card,
 };
 use crate::settings_store;
 use crate::switch::switch;
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
-    ButtonKind, Mark, R_PANEL, R_TILE, Ui, button, card, choice_card, eyebrow, icon_badge, id2,
-    link_button, size_px, small_button, text_px,
+    ButtonKind, Mark, R_PANEL, R_TILE, SafeTooltip as _, Tone, Ui, badge, button, card,
+    choice_card, eyebrow, icon_badge, id2, link_button, notice_banner, size_px, small_button,
+    text_px,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +172,9 @@ impl AflaApp {
                 cx.notify();
                 return;
             }
+        }
+        if step == WelcomeStep::Permissions {
+            settings_store::update(cx, |s| s.internet.accept_the_shown());
         }
         match step.next() {
             Some(next) => self.welcome_go(next, true, window, cx),
@@ -630,8 +635,9 @@ fn updates_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>
     v_flex().gap_4().children(update_choices(ui, tr, s, cx))
 }
 
-/// Every permission the app asks for: all at once, or one by one. Nothing is
-/// allowed until the user says so.
+/// Every permission the app asks for, on unless the user turns it off; none
+/// is given before the user goes on (`welcome_next`). Pro without Windows'
+/// request has a risk of its own and starts off.
 fn permissions_step(
     app: &AflaApp,
     ui: &Ui,
@@ -640,35 +646,97 @@ fn permissions_step(
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let all = s.internet.all_allowed();
-    let accept = switch(
-        "welcome-accept-all",
-        all,
-        move |_, _, cx| settings_store::update(cx, |s| s.internet.set_all(!all)),
-        ui,
-        cx,
-    );
-    let accept = card(&p).border_color(p.accent).child(permission_line(
-        IconName::BadgeCheck,
-        texts::ACCEPT_ALL[tr.at()],
-        texts::ACCEPT_ALL_TEXT[tr.at()],
-        accept.into_any_element(),
-        true,
-        &p,
-    ));
-    // It asks Windows and has a risk of its own: never part of "all".
-    let protected = (s.mode == UiMode::Pro)
-        .then(|| protected_line(app, ui, tr, true, cx))
-        .flatten();
+    let mut rows = Vec::new();
+    for (what, words) in internet_words(tr, cx) {
+        let on = s.internet.get(what) != Consent::NotNow;
+        let turn = move |_: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+            set_internet(what, !on, cx)
+        };
+        let control = switch(words.0, on, turn, ui, cx).into_any_element();
+        rows.push(permission(app, words, control, rows.is_empty(), &p, cx));
+    }
+    let protected = app.protected.filter(|_| s.mode == UiMode::Pro);
+    let answer = protected.and_then(|on| {
+        let words = (
+            "perm-protected",
+            IconName::ShieldCheck,
+            tr.perm_protected,
+            tr.perm_protected_desc,
+        );
+        let control = if app.protected_busy {
+            badge(tr.perm_protected_busy, Tone::Neutral, &p).into_any_element()
+        } else {
+            let turn = move |app: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+                app.set_protected(!on, cx)
+            };
+            switch(words.0, on, turn, ui, cx).into_any_element()
+        };
+        rows.push(permission(app, words, control, false, &p, cx));
+        // How it went ("No" to Windows included).
+        notice_banner(settings_store::notice(cx), &p)
+    });
     v_flex()
         .gap_4()
-        .child(accept)
+        .child(card(&p).gap_3().children(rows))
+        .children(answer)
+}
+
+/// A permission on one line; its words whole in a tooltip, and below its name
+/// once clicked.
+fn permission(
+    app: &AflaApp,
+    (key, icon, title, words): Permission,
+    control: AnyElement,
+    first: bool,
+    p: &Palette,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let open = app.welcome_permission == Some(key);
+    let sign = if open {
+        IconName::ChevronUp
+    } else {
+        IconName::ChevronDown
+    };
+    let text = v_flex()
+        .id(id2("welcome-permission", key))
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(open)
+        .tab_index(0)
+        .flex_1()
+        .min_w_0()
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.welcome_permission = (!open).then_some(key);
+            cx.notify();
+        }))
         .child(
-            card(&p)
-                .gap_4()
-                .children(internet_lines(ui, tr, s, true, cx)),
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(Icon::new(sign).size(size_px(14.)).text_color(p.muted)),
         )
-        .children(protected.map(|line| card(&p).gap_4().child(line)))
+        .child(div().text_xs().text_color(p.muted).map(|line| match open {
+            true => line.child(words),
+            // One line, with no end of line inside.
+            false => line.truncate().child(words.replace('\n', " ")),
+        }))
+        .when(!open, |text| {
+            text.safe_tooltip(cx, move |window, cx| {
+                Tooltip::element(move |_, _| div().max_w(size_px(400.)).child(words))
+                    .build(window, cx)
+            })
+        });
+    h_flex()
+        .gap_4()
+        .items_center()
+        .when(!first, |line| {
+            line.pt_3().border_t_1().border_color(p.border)
+        })
+        .child(icon_badge(icon, p.accent, 36., p))
+        .child(text)
+        .child(control)
 }
 
 /// The three choices; also used in Settings › About.

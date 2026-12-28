@@ -586,6 +586,8 @@ pub enum MouseView {
     Settings,
     /// What the mouse does in each game.
     Games,
+    /// The battery by the clock.
+    Icon,
 }
 
 #[cfg(test)]

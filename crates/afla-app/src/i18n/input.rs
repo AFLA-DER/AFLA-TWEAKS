@@ -75,7 +75,11 @@ pub const KEYBOARD_VIEWS: [Both; 3] = [
     ["Luci", "Lights"],
 ];
 /// In the order of `MouseView`.
-pub const MOUSE_VIEWS: [Both; 2] = [["Regolazioni", "Settings"], ["Profili", "Profiles"]];
+pub const MOUSE_VIEWS: [Both; 3] = [
+    ["Regolazioni", "Settings"],
+    ["Profili", "Profiles"],
+    ["Icona", "Icon"],
+];
 /// The buttons that open the test of a page, and the ones that leave it.
 pub const TRY_KEYBOARD: Both = ["Prova la tastiera", "Test the keyboard"];
 pub const TRY_MOUSE: Both = ["Prova il mouse", "Test the mouse"];
@@ -885,14 +889,18 @@ pub const BATTERY_EMPTY: Both = [
     "No data in this period yet.",
 ];
 pub const BATTERY_TEXT: Both = [
-    "L'app la segna mentre è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
-    "The app notes it while it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
+    "L'app la segna mentre questa pagina è aperta e, con l'icona della batteria accesa, anche accanto all'orologio. Gli spazi vuoti sono momenti in cui non la leggeva o il mouse dormiva.",
+    "The app notes it while this page is open and, with the battery icon on, by the clock too. The gaps are moments when it was not reading it or the mouse was asleep.",
 ];
 
 pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];
 pub const CLOCK_TEXT: Both = [
-    "Si mette da sola nella barra di Windows, sempre in vista: se la trascini dietro la freccetta, ci resta. Cliccala per aprire una piccola finestra con il mouse, il profilo attivo e i tempi della batteria.",
-    "It puts itself on the Windows taskbar, always in view: if you drag it behind the little arrow, it stays there. Click it to open a small window with the mouse, its active profile and how long the battery takes.",
+    "Si mette da sola nella barra di Windows, sempre in vista: se la trascini dietro la freccetta, ci resta. Cliccala per aprire una piccola finestra con il mouse, il profilo attivo e i tempi della batteria. Con «Niente» l'app smette di controllare la batteria e non manda avvisi.",
+    "It puts itself on the Windows taskbar, always in view: if you drag it behind the little arrow, it stays there. Click it to open a small window with the mouse, its active profile and how long the battery takes. With \"Nothing\" the app stops checking the battery and sends no reminders.",
+];
+pub const CLOCK_NO_MOUSE: Both = [
+    "Ora l'app non legge la batteria di nessun mouse: qui sotto la carica è un esempio. L'icona compare quando il mouse risponde.",
+    "The app can't read any mouse's battery now: the charge below is an example. The icon appears when the mouse answers.",
 ];
 /// In the order of `afla_core::battery_icon::Show::ALL`.
 pub const CLOCK_SHOWS: [Both; 4] = [
@@ -933,18 +941,12 @@ pub const CARD_IN_USE: Both = ["{n}% · a batteria", "{n}% · on battery"];
 pub const CARD_CHARGING: Both = ["{n}% · in carica", "{n}% · charging"];
 pub const CARD_PAGE: Both = ["Apri la pagina Mouse", "Open the Mouse page"];
 /// In the order of `afla_core::battery_icon::Theme::ALL`.
-pub const CLOCK_THEMES: [Both; 12] = [
-    ["Pila", "Battery"],
-    ["Pila in piedi", "Upright battery"],
-    ["Tacche", "Bars"],
+pub const CLOCK_THEMES: [Both; 6] = [
+    ["Cerchio", "Circle"],
+    ["Batteria", "Battery"],
     ["Mouse", "Mouse"],
-    ["Mouse pieno", "Solid mouse"],
+    ["Tacche", "Bars"],
     ["Anello", "Ring"],
-    ["Torta", "Pie"],
-    ["Fulmine", "Bolt"],
-    ["Cuore", "Heart"],
-    ["Goccia", "Drop"],
-    ["Stella", "Star"],
     ["Le tue immagini", "Your pictures"],
 ];
 pub const CLOCK_NUMBER: Both = ["Percentuale", "Percent"];
@@ -1064,8 +1066,8 @@ pub const GAMES: Both = [
     "A different mouse for each game",
 ];
 pub const GAMES_TEXT: Both = [
-    "Quando apri il gioco il mouse prende questi valori; quando lo chiudi tornano quelli di prima. Funziona con l'app aperta o con la sua icona accanto all'orologio.",
-    "When you open the game the mouse takes these values; when you close it the ones from before come back. It works with the app open or with its icon by the clock.",
+    "Quando apri il gioco il mouse prende questi valori; quando lo chiudi tornano quelli di prima. Un profilo nuovo parte dai valori che hai ora in Regolazioni. Funziona con l'app aperta o con la sua icona accanto all'orologio.",
+    "When you open the game the mouse takes these values; when you close it the ones from before come back. A new profile starts from the values you have now in Settings. It works with the app open or with its icon by the clock.",
 ];
 pub const GAMES_NO_MOUSE: Both = [
     "Non è collegato un mouse con cui l'app sa parlare: i profili si salvano, ma per ora non fanno niente.",

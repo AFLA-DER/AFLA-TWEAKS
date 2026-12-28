@@ -52,6 +52,10 @@ pub fn render(
             ]
         }
         MouseView::Games => vec![games::render(app, ui, at, window, cx)],
+        MouseView::Icon => {
+            device::follow(app, cx);
+            device::clock(app, ui, at, cx)
+        }
     }
 }
 
