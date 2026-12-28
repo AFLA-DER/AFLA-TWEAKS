@@ -211,6 +211,7 @@ pub fn follow(app: &mut AflaApp, mode: UiMode) {
         if state.mode.is_none() {
             state.macros = settings_store::macros();
             state.keys_of.all = settings_store::remaps();
+            state.keys_of.look_there();
         }
         state.mode = Some(mode);
         state.play();

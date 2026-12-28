@@ -171,11 +171,17 @@ pub fn advice(advice: &Advice, at: usize) -> (String, &'static str) {
                 "An update finishes only after it.",
             ],
         ),
-        Advice::Restart { .. } => (
-            [
-                "Windows non si riavvia da {count} giorni",
-                "Windows hasn't restarted for {count} days",
-            ],
+        Advice::Restart { days, .. } => (
+            match days {
+                0 | 1 => [
+                    "Windows non si riavvia da più di 24 ore",
+                    "Windows hasn't restarted for more than 24 hours",
+                ],
+                _ => [
+                    "Windows non si riavvia da {count} giorni",
+                    "Windows hasn't restarted for {count} days",
+                ],
+            },
             [
                 "Scegli Riavvia il sistema: con l'avvio rapido, Arresta non basta.",
                 "Choose Restart: with fast startup, Shut down is not enough.",

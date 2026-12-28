@@ -29,9 +29,15 @@ pub struct Keys {
     when: When,
     /// Something else is wanted for the chosen one, still to say what.
     picking: bool,
+    /// They work in programs run as administrator too.
+    there: bool,
 }
 
 impl Keys {
+    pub fn look_there(&mut self) {
+        self.there = afla_system::remap::is_approved(&self.all);
+    }
+
     pub fn leave(&mut self) {
         self.chosen.clear();
         self.picking = false;
@@ -107,7 +113,33 @@ pub fn put(app: &mut AflaApp, all: Remaps, cx: &mut Context<AflaApp>) {
         return;
     }
     app.input.keys_of.all = all;
+    app.input.keys_of.look_there();
+    // Changed by hand here: in Pro they work everywhere at once.
+    if settings_store::settings(cx).mode == UiMode::Pro && !app.input.keys_of.there {
+        use_there(app, false, cx);
+    }
     cx.notify();
+}
+
+/// Makes the keys and buttons changed now work in programs run as
+/// administrator too. `asked`: with the button, which says what went wrong.
+fn use_there(app: &mut AflaApp, asked: bool, cx: &mut Context<AflaApp>) {
+    let job = crate::resident_link::approve_keys(cx, &app.input.keys_of.all);
+    cx.spawn(async move |this, cx| {
+        let answer = job.answer.await;
+        let _ = this.update(cx, |this, cx| {
+            let answer = answer.unwrap_or(Err(crate::resident_link::TweakError::NoResident));
+            if let Err(error) = answer
+                && asked
+            {
+                let error = crate::resident_link::error_text(cx, error);
+                settings_store::set_failure_in(cx, LogTag::App, error);
+            }
+            this.input.keys_of.look_there();
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 fn set(
@@ -744,8 +776,41 @@ pub fn changed(
         )
         .child(rows)
         .when(!inside, |card| {
-            let note = text::REMAPS_NOTE[at];
-            card.child(div().text_xs().text_color(p.muted).child(note))
+            let pro = settings_store::settings(cx).mode == UiMode::Pro;
+            let there = match (pro, state.keys_of.there) {
+                (false, _) => 0,
+                (true, true) => 1,
+                (true, false) => 2,
+            };
+            let note = format!(
+                "{} {}",
+                text::REMAPS_ADMIN[there][at],
+                text::REMAPS_NOTE[at]
+            );
+            card.child(
+                h_flex()
+                    .gap_4()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(p.muted)
+                            .child(note),
+                    )
+                    .children((there == 2).then(|| {
+                        button(
+                            "keys-there",
+                            text::REMAPS_THERE[at],
+                            Some(IconName::ShieldCheck),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| use_there(this, true, cx)),
+                            ui,
+                            cx,
+                        )
+                    })),
+            )
         });
     Some(card.into_any_element())
 }

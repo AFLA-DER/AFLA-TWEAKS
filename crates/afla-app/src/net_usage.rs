@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use afla_core::format::{bytes, speed};
+use afla_core::format::bytes;
 use afla_core::net_usage::{Moved, Reading, Usage, usage};
 use afla_core::settings::{Settings, UiMode};
 use afla_system::net_usage::programs;
@@ -22,7 +22,7 @@ use crate::settings_store::settings;
 use crate::theme::Palette;
 use crate::widgets::*;
 
-const EVERY: Duration = Duration::from_secs(2);
+const EVERY: Duration = Duration::from_secs(1);
 const SHOWN: usize = 15;
 const COLUMN: f32 = 100.;
 
@@ -50,7 +50,9 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         return;
     }
     cx.spawn(async move |this, cx| {
-        let mut before = Reading::default();
+        // The last two: a speed is over two seconds, as Windows gives the
+        // numbers once a second and not always on time.
+        let mut before = [Reading::default(), Reading::default()];
         // What each program calls itself, read once.
         let mut names: HashMap<PathBuf, String> = HashMap::new();
         loop {
@@ -69,11 +71,12 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             let found = match reading {
                 Ok(now) => {
                     let known = std::mem::take(&mut names);
+                    let [older, old] = before;
                     let task = cx
                         .background_executor()
-                        .spawn(async move { rows(before, now, known) });
+                        .spawn(async move { rows(older, now, known) });
                     let (rows, last, known) = task.await;
-                    (before, names) = (last, known);
+                    (before, names) = ([old, last], known);
                     Some(Ok(rows))
                 }
                 // Another job of the administrator is running: later.
@@ -134,6 +137,16 @@ fn rows(
     (rows.collect(), now, names)
 }
 
+/// In the network test's unit, so the two can be compared.
+fn speed(bytes: f64) -> String {
+    let megabits = bytes * 8. / 1_000_000.;
+    if megabits < 1. {
+        format!("{:.0} kbit/s", megabits * 1000.)
+    } else {
+        crate::network_page::megabits(megabits as f32)
+    }
+}
+
 fn made_up() -> Vec<Row> {
     let row = |name: &str, down: f64, up: f64| Row {
         usage: Usage {
@@ -149,7 +162,8 @@ fn made_up() -> Vec<Row> {
         file: None,
     };
     vec![
-        row("Steam", 38_400_000., 610_000.),
+        row("AFLA TWEAKS", 38_400_000., 610_000.),
+        row("Steam", 9_100_000., 120_000.),
         row("Google Chrome", 1_250_000., 84_000.),
         row("Discord", 21_000., 19_500.),
         row("Windows", 0., 0.),

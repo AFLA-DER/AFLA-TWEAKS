@@ -438,6 +438,11 @@ pub fn turn_card_on(cx: &App, card: &str) -> Long {
     send_long(cx, "card_turn_on", serde_json::json!({ "card": card }))
 }
 
+/// The keys and buttons that work in programs run as administrator too.
+pub fn approve_keys(cx: &App, keys: &afla_core::remap::Remaps) -> Long {
+    send_long(cx, "keys_approve", serde_json::json!({ "keys": keys }))
+}
+
 /// Deletes a maker's package that was downloaded and not installed.
 pub fn remove_driver_package(cx: &App, vendor: afla_core::drivers::Vendor) -> Long {
     let fields = serde_json::json!({ "vendor": vendor });
@@ -847,6 +852,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         }
         "program_uninstall" => crate::i18n::downloads::UNINSTALLED[language as usize].to_string(),
         "card_turn_on" => crate::i18n::graphics::TURN_ON[language as usize].to_string(),
+        "keys_approve" => crate::i18n::input::REMAPS_ELSEWHERE[language as usize].to_string(),
         "driver_package_remove" => {
             crate::i18n::graphics::KEPT_ELSEWHERE[language as usize].to_string()
         }

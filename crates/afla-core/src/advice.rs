@@ -16,8 +16,8 @@ pub const SSD_FREE_PERCENT: f32 = 25.;
 /// Degrees from which the processor and the graphics card are too hot.
 pub const HOT_PROCESSOR: f64 = 90.;
 pub const HOT_CARD: f64 = 87.;
-/// Days without a restart from which one is worth it.
-pub const DAYS_ON: u64 = 14;
+/// Whole days without a restart from which one is worth it.
+pub const DAYS_ON: u64 = 1;
 /// Age of a graphics driver from which it is old, when there is a newer one.
 pub const DRIVER_OLD_DAYS: i64 = 180;
 /// Days looked at for repeated failures, and how many are "repeated".
@@ -325,7 +325,9 @@ pub fn review(facts: &Facts, ignored: &BTreeSet<String>) -> Review {
         all.push(Advice::GHelper);
     }
 
-    all.sort_by_key(Advice::topic);
+    // A PC that is only left on comes after what is really wrong.
+    let only_on = |advice: &Advice| matches!(advice, Advice::Restart { waiting: false, .. });
+    all.sort_by_key(|advice| (only_on(advice), advice.topic()));
     let found = all.len();
     all.retain(|advice| !ignored.contains(&advice.key()));
     out.ignored = found - all.len();
@@ -458,7 +460,7 @@ mod tests {
             hot_card: Seen::Is(None),
             one_module: Seen::Is(false),
             slow_cable: Seen::Is(None),
-            restart: Seen::Is((false, 1)),
+            restart: Seen::Is((false, 0)),
             old_driver: Seen::Is(None),
             undone: Seen::Is(0),
             failures: Seen::Is(None),
@@ -565,8 +567,16 @@ mod tests {
         };
         let found = topics(&facts);
         assert_eq!(found.len(), 17);
-        assert!(found.windows(2).all(|pair| pair[0] < pair[1]));
+        // Only left on: the last one. With an update that waits, in its place.
+        let (last, others) = found.split_last().unwrap();
+        assert_eq!(*last, Topic::Restart);
+        assert!(others.windows(2).all(|pair| pair[0] < pair[1]));
         assert_eq!(found[0], Topic::Disks);
+        let waits = topics(&Facts {
+            restart: Seen::Is((true, 0)),
+            ..facts
+        });
+        assert!(waits.windows(2).all(|pair| pair[0] < pair[1]));
     }
 
     #[test]

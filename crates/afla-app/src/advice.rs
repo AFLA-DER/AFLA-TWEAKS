@@ -248,7 +248,7 @@ fn made_up(kind: &str) -> (Facts, BTreeSet<String>) {
         hot_card: Seen::Is(None),
         one_module: Seen::Is(false),
         slow_cable: Seen::Is(None),
-        restart: Seen::Is((false, 2)),
+        restart: Seen::Is((false, 0)),
         old_driver: Seen::NotChecked,
         undone: Seen::Is(0),
         failures: Seen::Is(None),

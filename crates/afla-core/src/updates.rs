@@ -388,7 +388,10 @@ mod tests {
             include_str!("../../../docs/release-notes/0.4.0.md"),
             include_str!("../../../docs/release-notes/0.5.0.md"),
         ] {
-            assert!(notes.chars().count() < NOTES_MAX, "the English would be cut");
+            assert!(
+                notes.chars().count() < NOTES_MAX,
+                "the English would be cut"
+            );
             for language in [Language::It, Language::En] {
                 let lines = notes_in(notes, language);
                 assert!(lines.len() > 3);

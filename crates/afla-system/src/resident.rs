@@ -496,6 +496,22 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // The keys and buttons that work in programs run as administrator
+        // too: numbers of keys and nothing else, read as the user's file is.
+        Some("keys_approve") => {
+            let keys = request.get("keys").filter(|keys| keys.is_object());
+            let result = keys
+                .ok_or_else(|| "no keys".to_string())
+                .map(|keys| afla_core::remap::Remaps::from_json(&keys.to_string()))
+                .and_then(|keys| crate::remap::approve(&keys));
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // The memory's speeds, from its chips: nothing comes from the message.
         Some("ram_chip") => {
             let body = match crate::ram_chip::read() {
@@ -741,6 +757,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "driver_clean_restart" => "clean".into(),
         "driver_settings_undo" => "settings".into(),
         "card_turn_on" => "graphics card".into(),
+        "keys_approve" => "keys".into(),
         "driver_package_remove" => "driver file".into(),
         "program_uninstall" => "program".into(),
         "core_temps_prepare" | "ram_chip_prepare" => "PawnIO".into(),
@@ -3891,6 +3908,8 @@ mod audit_tests {
             r#"{"kind":"maker_install"}"#,
             r#"{"kind":"maker_install","wish":{"card":"none","version":"1","studio":false}}"#,
             r#"{"kind":"driver_clean_prepare"}"#,
+            r#"{"kind":"keys_approve"}"#,
+            r#"{"kind":"keys_approve","keys":"C:\\x"}"#,
             r#"{"kind":"card_turn_on"}"#,
             r#"{"kind":"card_turn_on","card":"none"}"#,
             r#"{"kind":"driver_package_remove","vendor":"C:\\x"}"#,

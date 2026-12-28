@@ -249,14 +249,15 @@ pub(crate) fn change<T: serde::Serialize + serde::de::DeserializeOwned + Partial
     changed
 }
 
-/// The kit's own files: the ones [`write_kit_to`] writes, the tasks'
-/// and the event logs'.
-const KIT_FILES: [&str; 5] = [
+/// The kit's own files: the ones [`write_kit_to`] writes, the tasks',
+/// the event logs' and the keys for programs run as administrator.
+const KIT_FILES: [&str; 6] = [
     "valori.json",
     "ripristina.cmd",
     "LEGGIMI.txt",
     crate::tasks::ORIGINALS,
     crate::events::ORIGINALS,
+    crate::remap::APPROVED,
 ];
 
 /// The kit as the uninstaller sees it (PRD §6.13): readable without the

@@ -4,12 +4,54 @@
 
 pub use imp::read;
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 /// The programs open now by process number: a file, or only its name when
-/// Windows keeps the rest.
-pub fn programs() -> std::collections::HashMap<u32, std::path::PathBuf> {
+/// Windows keeps the rest. What moves the network test's data counts as this
+/// program.
+pub fn programs() -> HashMap<u32, PathBuf> {
     let mut programs = crate::mouse_watch::Programs::default();
     programs.look();
-    programs.by_number()
+    let mut programs = programs.by_number();
+    if let Ok(own) = std::env::current_exe() {
+        add_helpers(&mut programs, &crate::network::helpers(), &own);
+    }
+    programs
+}
+
+/// The test's data moves in processes that end before the list is read; a
+/// number Windows gave to another program since then is that program's.
+fn add_helpers(programs: &mut HashMap<u32, PathBuf>, helpers: &[u32], own: &Path) {
+    for pid in helpers {
+        let is_other = |file: &PathBuf| {
+            !(file.file_name()).is_some_and(|name| name.eq_ignore_ascii_case("curl.exe"))
+        };
+        if !programs.get(pid).is_some_and(is_other) {
+            programs.insert(*pid, own.to_path_buf());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_network_test_counts_as_this_program() {
+        let own = Path::new(r"C:\AFLA\afla-tweaks.exe");
+        let mut programs = HashMap::from([
+            (1, PathBuf::from(r"C:\Windows\System32\curl.exe")),
+            (2, PathBuf::from(r"C:\Windows\System32\curl.exe")),
+            (3, PathBuf::from(r"C:\Game\game.exe")),
+        ]);
+        // 1 moves data now, 3 is a number used again, 4 has ended.
+        add_helpers(&mut programs, &[1, 3, 4], own);
+        assert_eq!(programs[&1], own);
+        assert!(programs[&2].ends_with("curl.exe"));
+        assert!(programs[&3].ends_with("game.exe"));
+        assert_eq!(programs[&4], own);
+    }
 }
 
 #[cfg(windows)]
@@ -97,6 +139,11 @@ mod imp {
             all.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
             // Events arrive at least every second.
             all.FlushTimer = 1;
+            // Room for a fast line, in KB each: with Windows' own sizes a full
+            // buffer loses events, and with them bytes.
+            all.BufferSize = 256;
+            all.MinimumBuffers = 32;
+            all.MaximumBuffers = 128;
             all.LoggerNameOffset = std::mem::offset_of!(Self, name) as u32;
             session
         }
@@ -226,6 +273,55 @@ mod imp {
             super::read().unwrap();
             std::thread::sleep(std::time::Duration::from_secs(5));
             println!("{:#?}", super::read().unwrap());
+        }
+
+        /// Needs the administrator.
+        #[test]
+        #[ignore = "runs the whole network test, up to some hundreds of MB"]
+        fn the_test_and_the_list_say_the_same() {
+            use crate::network::{Phase, helpers, test};
+            use std::sync::Mutex;
+            use std::sync::atomic::AtomicBool;
+            use std::time::Instant;
+
+            super::read().unwrap();
+            // Megabits per second: the test's own and the list's, by phase.
+            let live = Mutex::new(Vec::new());
+            let over = AtomicBool::new(false);
+            let start = Instant::now();
+            let report = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let mut before = super::read().unwrap();
+                    while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        let now = super::read().unwrap();
+                        let own = helpers();
+                        let sum = |reading: &afla_core::net_usage::Reading| {
+                            let mine = own.iter().filter_map(|pid| reading.moved.get(pid));
+                            mine.fold((0, 0), |sum, one| (sum.0 + one.down, sum.1 + one.up))
+                        };
+                        let (new, old) = (sum(&now), sum(&before));
+                        let ms = (now.at_ms - before.at_ms) as f64;
+                        let mbit = |bytes: u64| bytes as f64 * 8. / 1000. / ms;
+                        println!(
+                            "{:5.1} s  list: down {:7.1} up {:7.1}  test: {:?}",
+                            start.elapsed().as_secs_f32(),
+                            mbit(new.0 - old.0),
+                            mbit(new.1 - old.1),
+                            live.lock().unwrap().last()
+                        );
+                        before = now;
+                    }
+                });
+                let report = test(&AtomicBool::new(false), |step| {
+                    if matches!(step.phase, Phase::Download | Phase::Upload) {
+                        live.lock().unwrap().push((step.phase, step.speed));
+                    }
+                });
+                over.store(true, std::sync::atomic::Ordering::Relaxed);
+                report.unwrap()
+            });
+            println!("result: down {:?} up {:?}", report.down, report.up);
         }
     }
 }

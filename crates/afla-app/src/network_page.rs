@@ -414,7 +414,7 @@ fn milliseconds(value: f32) -> String {
     format!("{} ms", decimal(value))
 }
 
-fn megabits(value: f32) -> String {
+pub(crate) fn megabits(value: f32) -> String {
     format!("{} Mbit/s", decimal(value))
 }
 

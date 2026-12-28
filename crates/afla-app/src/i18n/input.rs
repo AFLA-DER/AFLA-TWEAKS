@@ -181,9 +181,29 @@ pub const REMAPS_TEXT: [Both; 3] = [
         "They stay in the keyboard: they also work without the app and on another PC.",
     ],
 ];
+/// In programs run as administrator: in Base, in Pro, in Pro before the yes.
+pub const REMAPS_ADMIN: [Both; 3] = [
+    [
+        "Nei programmi avviati come amministratore valgono solo in modalità Pro.",
+        "In programs run as administrator they work only in Pro mode.",
+    ],
+    [
+        "Valgono anche nei programmi avviati come amministratore.",
+        "They also work in programs run as administrator.",
+    ],
+    [
+        "Nei programmi avviati come amministratore per ora tornano come prima.",
+        "In programs run as administrator they go back to normal for now.",
+    ],
+];
+pub const REMAPS_THERE: Both = ["Usali anche lì", "Use them there too"];
+pub const REMAPS_ELSEWHERE: Both = [
+    "Tasti cambiati anche nei programmi amministratore",
+    "Changed keys in administrator programs too",
+];
 pub const REMAPS_NOTE: Both = [
-    "Nei programmi avviati come amministratore tornano come prima. Alcuni giochi online non li ammettono: lì spegnili.",
-    "In programs run as administrator they go back to normal. Some online games don't allow them: turn them off there.",
+    "Alcuni giochi online non li ammettono: lì spegnili.",
+    "Some online games don't allow them: turn them off there.",
 ];
 
 /// The keys that change inside the keyboard, for the ones VIA can set up.

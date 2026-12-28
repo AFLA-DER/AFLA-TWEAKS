@@ -12,17 +12,33 @@ use afla_core::input::{EXTENDED, Key, PAUSE};
 use afla_core::macros::Button;
 use afla_core::magnetic::Wins;
 use afla_core::remap::{Does, Keys, Remaps, When};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HLOCAL, LPARAM, LRESULT, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::macro_player::{pressed, send, typed};
-use crate::mouse_watch::wait_for_turn;
+use crate::processes::is_elevated;
 
 pub const FILE: &str = "remaps.json";
+/// The keys and buttons the user wants in programs run as administrator too:
+/// in the kit's folder, where only an administrator can write.
+pub(crate) const APPROVED: &str = "tasti.json";
+/// Held by the one process that does this work.
+const TURN: PCWSTR = w!(r"Local\AFLA TWEAKS remap");
+/// Exists while a process with the administrator does this work or waits to:
+/// Windows tells the others nothing in front of a program run as administrator.
+const ABOVE: PCWSTR = w!(r"Local\AFLA TWEAKS remap administrator");
+/// How often a process without the turn looks again.
+const NEXT_TURN: Duration = Duration::from_secs(5);
 /// Told when the file changes, or when a test starts or ends.
 const NEWS: PCWSTR = w!(r"Local\AFLA TWEAKS remap news");
 /// Exists while a test listens to the keys as they are.
@@ -51,6 +67,8 @@ enum Sent {
 #[derive(Default)]
 struct Now {
     all: Remaps,
+    /// The administrator's folder has the same ones: they work everywhere.
+    approved: bool,
     /// The ones held down, with the keys sent for each: to let go of them.
     held: BTreeMap<From, Vec<Sent>>,
     /// The keys down that may still be a tap or be held, and since when.
@@ -73,12 +91,117 @@ pub fn start(folder: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("remap".into())
         .spawn(move || {
-            wait_for_turn(w!(r"Local\AFLA TWEAKS remap"));
             // Every key waits for this thread.
             // SAFETY: only this thread's priority.
             let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-            run(&folder.join(FILE));
+            let above = is_elevated();
+            if above {
+                // Open until the process ends; the one at work stands down.
+                let _ = shared_event(ABOVE);
+                look_again();
+            }
+            loop {
+                let turn = Turn::wait(above);
+                run(&folder.join(FILE), above);
+                drop(turn);
+            }
         });
+}
+
+/// The turn to do this work, given back when it is dropped.
+struct Turn(HANDLE);
+
+impl Turn {
+    /// A process without the administrator lets one with it go first.
+    fn wait(above: bool) -> Self {
+        loop {
+            if (above || !exists(ABOVE))
+                && let Some(turn) = Self::take(above)
+            {
+                return turn;
+            }
+            std::thread::sleep(NEXT_TURN);
+        }
+    }
+
+    fn take(waits: bool) -> Option<Self> {
+        // SAFETY: a fixed name; the handle is closed here or on drop.
+        unsafe {
+            let turn = CreateMutexW(None, false, TURN).ok()?;
+            let got = WaitForSingleObject(turn, if waits { INFINITE } else { 0 });
+            if got == WAIT_OBJECT_0 || got == WAIT_ABANDONED {
+                return Some(Self(turn));
+            }
+            let _ = CloseHandle(turn);
+        }
+        None
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // SAFETY: taken by this same thread in `take`.
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// An event that the user's processes with and without the administrator can
+/// both open: Windows' own choice would leave out the second ones.
+fn shared_event(name: PCWSTR) -> Option<HANDLE> {
+    let sid = crate::resident::current_sid().ok()?;
+    let rights = HSTRING::from(format!("D:P(A;;GA;;;{sid})(A;;GA;;;SY)S:(ML;;NW;;;ME)"));
+    // SAFETY: the descriptor lives until the event is made, then it is freed.
+    unsafe {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &rights,
+            SDDL_REVISION_1,
+            &mut descriptor,
+            None,
+        )
+        .ok()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let event = CreateEventW(Some(&attributes), false, false, name);
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        event.ok()
+    }
+}
+
+/// These work in programs run as administrator too: what
+/// [`approve`] kept is the same.
+pub fn is_approved(all: &Remaps) -> bool {
+    is_kept_in(&crate::recovery::kit_dir(), all)
+}
+
+fn is_kept_in(dir: &Path, all: &Remaps) -> bool {
+    std::fs::read_to_string(dir.join(APPROVED)).is_ok_and(|text| Remaps::from_json(&text) == *all)
+}
+
+/// Keeps a copy where only an administrator can write: the user's file can be
+/// changed by any program, which could then type into those run as
+/// administrator. Needs the administrator.
+pub(crate) fn approve(all: &Remaps) -> Result<(), String> {
+    let dir = crate::recovery::kit_dir();
+    let file = dir.join(APPROVED);
+    let kept = if all.is_empty() {
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        }
+    } else {
+        let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+        crate::recovery::secure_folder(&dir)?;
+        crate::atomic_file::write(&file, text.as_bytes()).map_err(|error| error.to_string())
+    };
+    look_again();
+    kept.map_err(|error| format!("{APPROVED}: {error}"))
 }
 
 /// The file has changed.
@@ -112,11 +235,11 @@ impl Drop for Rest {
     }
 }
 
-fn rests() -> bool {
+fn exists(event: PCWSTR) -> bool {
     // SAFETY: a fixed name; the handle is closed right after.
     unsafe {
-        OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, RESTING)
-            .map(|rest| drop(CloseHandle(rest)))
+        OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, event)
+            .map(|event| drop(CloseHandle(event)))
             .is_ok()
     }
 }
@@ -127,18 +250,20 @@ fn read(file: &Path) -> Remaps {
         .unwrap_or_default()
 }
 
-fn run(file: &Path) {
-    // SAFETY: a fixed name; it is kept until the process ends.
-    let Ok(news) = (unsafe { CreateEventW(None, false, false, NEWS) }) else {
+/// Follows the file; without the administrator, until a process with it comes.
+fn run(file: &Path, above: bool) {
+    let Some(news) = shared_event(NEWS) else {
+        std::thread::sleep(NEXT_TURN);
         return;
     };
-    loop {
-        let rests = rests();
+    while above || !exists(ABOVE) {
+        let rests = exists(RESTING);
         let mut all = read(file);
+        let approved = above && is_approved(&all);
         if rests || !all.on {
             all = Remaps::default();
         }
-        let hooks = Hooks::over(all);
+        let hooks = Hooks::over(all, approved);
         let wait = if rests {
             RESTS_AGAIN.as_millis() as u32
         } else {
@@ -164,15 +289,17 @@ fn run(file: &Path) {
         }
         drop(hooks);
     }
+    // SAFETY: opened above, and used by no one else.
+    let _ = unsafe { CloseHandle(news) };
 }
 
 /// The two procedures, only the ones there is something for.
 struct Hooks(Vec<HHOOK>);
 
 impl Hooks {
-    fn over(all: Remaps) -> Self {
+    fn over(all: Remaps, approved: bool) -> Self {
         let (keys, buttons) = (all.changes_keys(), !all.buttons.is_empty());
-        NOW.with_borrow_mut(|now| now.all = all);
+        NOW.with_borrow_mut(|now| (now.all, now.approved) = (all, approved));
         let mut hooks = Vec::new();
         // SAFETY: the procedures live as long as the program, and the hooks
         // are taken away when this is dropped.
@@ -304,7 +431,7 @@ fn go(from: From, down: bool) -> bool {
             Vec::new()
         };
         // What is held is let go of anywhere.
-        let mine = now.is_mine(from) && (now.has(from) || !front_is_elevated());
+        let mine = now.is_mine(from) && (now.has(from) || now.may_type_there(front_is_elevated));
         let own = mine
             .then(|| press(now, from, down, Instant::now(), is_down))
             .flatten();
@@ -319,7 +446,7 @@ fn go(from: From, down: bool) -> bool {
 /// A key has been down long enough to be held.
 fn time_is_over() {
     let sent = NOW.with_borrow_mut(|now| {
-        if now.waits.is_empty() || !front_is_elevated() {
+        if now.waits.is_empty() || now.may_type_there(front_is_elevated) {
             return held_enough(now, Instant::now(), is_down);
         }
         now.waits.clear();
@@ -352,7 +479,7 @@ fn follow_time() {
     });
 }
 
-/// The icon by the clock can run as administrator, and this file is the
+/// The icon by the clock can run as administrator, and the file is the
 /// user's: a program that isn't one must not type into those that are.
 fn front_is_elevated() -> bool {
     let mut id = 0;
@@ -371,6 +498,12 @@ fn is_down(key: Key) -> bool {
 }
 
 impl Now {
+    /// The program in front is not run as administrator, or the user chose
+    /// these for those too.
+    fn may_type_there(&self, front_is_elevated: impl Fn() -> bool) -> bool {
+        self.approved || !front_is_elevated()
+    }
+
     /// It does something else, at one moment or another.
     fn is_mine(&self, from: From) -> bool {
         match from {
@@ -614,6 +747,31 @@ mod tests {
         let mut now = Now::default();
         change(&mut now.all);
         now
+    }
+
+    #[test]
+    fn only_approved_keys_work_in_front_of_an_administrators_program() {
+        let mut now = Now::default();
+        assert!(now.may_type_there(|| false));
+        assert!(!now.may_type_there(|| true));
+        now.approved = true;
+        assert!(now.may_type_there(|| true));
+    }
+
+    #[test]
+    fn keys_changed_since_the_yes_are_not_approved() {
+        let dir = std::env::temp_dir().join(format!("afla-approved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut all = Remaps::default();
+        all.set_key(When::Pressed, 0x3a, Some(Does::Nothing));
+        assert!(!is_kept_in(&dir, &all));
+        let text = serde_json::to_string(&all).unwrap();
+        std::fs::write(dir.join(APPROVED), text).unwrap();
+        assert!(is_kept_in(&dir, &all));
+        // Another program wrote the user's file.
+        all.set_key(When::Pressed, 0x1e, Some(Does::Nothing));
+        assert!(!is_kept_in(&dir, &all));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -6,6 +6,7 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -191,8 +192,9 @@ fn transfer(phase: Phase, stop: &AtomicBool, live: impl Fn(f32)) -> Option<f32> 
         {
             std::thread::sleep(Duration::from_millis(200));
             samples.push((since.elapsed().as_secs_f32(), moved.load(Ordering::Relaxed)));
-            // Over the last second, so the number doesn't jump.
-            live(speed(&samples[samples.len().saturating_sub(6)..]));
+            // Over the last two seconds, as in the list of who uses the
+            // network: the two are read side by side.
+            live(speed(&samples[samples.len().saturating_sub(11)..]));
         }
         over.store(true, Ordering::Relaxed);
         let end = samples[samples.len() - 1];
@@ -236,6 +238,13 @@ fn connection(phase: Phase, moved: &AtomicU64, over: &AtomicBool) {
     }
 }
 
+/// The processes that moved the test's data for this program, ended ones too.
+static HELPERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+pub(crate) fn helpers() -> Vec<u32> {
+    HELPERS.lock().map(|all| all.clone()).unwrap_or_default()
+}
+
 fn curl(phase: Phase) -> std::io::Result<Child> {
     let program = crate::processes::windows_dir().join(r"System32\curl.exe");
     let mut command: Command = crate::leftovers::quiet(&program.to_string_lossy());
@@ -256,7 +265,11 @@ fn curl(phase: Phase) -> std::io::Result<Child> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
     }
-    command.spawn()
+    let child = command.spawn()?;
+    if let Ok(mut all) = HELPERS.lock() {
+        all.push(child.id());
+    }
+    Ok(child)
 }
 
 fn receive(child: &mut Child, moved: &AtomicU64, over: &AtomicBool) -> bool {
