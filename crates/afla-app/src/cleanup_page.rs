@@ -68,6 +68,12 @@ pub struct Cleanup {
 }
 
 impl Cleanup {
+    /// Development builds only: AFLA_DEV_CLEANUP=own, as after a cleanup that
+    /// left some of the app's own files.
+    pub fn example(&mut self) {
+        self.left = vec![CleanupItem::UserTemp];
+    }
+
     /// Something is being deleted now.
     pub fn cleaning(&self) -> bool {
         self.cleaning

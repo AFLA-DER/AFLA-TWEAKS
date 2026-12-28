@@ -1436,6 +1436,11 @@ impl AflaApp {
             }
             Some("filter") => app.programs.filter_open = true,
             Some("leftovers") => app.programs.leftovers = crate::leftovers::example(),
+            Some("leftovers-steam") => {
+                app.programs.leftovers = crate::leftovers::example();
+                let steam = crate::leftovers::Progress::InSteam;
+                app.programs.leftovers.set("Notion.Notion", steam);
+            }
             Some("uninstall") => crate::uninstall_open::ask(&mut app, cx),
             Some("later-custom") => {
                 app.programs.later.pick = crate::programs_bar::LaterPick::Custom;
@@ -1461,6 +1466,9 @@ impl AflaApp {
                 });
             }
             _ => {}
+        }
+        if dev_env("AFLA_DEV_CLEANUP").is_some() {
+            app.cleanup.example();
         }
         // The regular update check and the put-off installs (schedule.rs).
         crate::schedule::start(cx);

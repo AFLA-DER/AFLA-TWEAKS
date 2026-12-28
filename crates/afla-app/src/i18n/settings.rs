@@ -114,8 +114,8 @@ pub const NOTIFY_ROWS: [[Both; 2]; 6] = [
     [
         ["Temperature troppo alte", "Temperatures too high"],
         [
-            "Quando la scheda video o il processore restano troppo caldi, anche a finestra chiusa.",
-            "When the graphics card or the processor stays too hot, with the window closed too.",
+            "Quando la scheda video resta troppo calda. In Pro, con le temperature dei core accese, anche il processore.",
+            "When the graphics card stays too hot. In Pro, with the core temperatures on, the processor too.",
         ],
     ],
     [
