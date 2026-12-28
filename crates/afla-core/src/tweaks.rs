@@ -90,10 +90,125 @@ pub enum TweakId {
     Hibernation,
     /// The arrow on the icons of shortcuts hidden, for every user.
     ShortcutArrow,
+    // Since 0.5 (28/12/2026).
+    /// Old games in full screen take the screen for themselves.
+    FullscreenOptimizations,
+    /// Games that use Windows' multimedia scheduler get its high class.
+    GamePriority,
+    /// Background work keeps 10% of the processor instead of 20% while audio or games play.
+    SystemResponsiveness,
+    /// The graphics card has 10 seconds to answer instead of 2.
+    GpuTimeout,
+    /// Memory integrity off: faster games, less protection.
+    MemoryIntegrity,
+    /// Virtualization-based security off: faster games, less protection.
+    VirtualizationSecurity,
+    /// The processor's protections against Spectre and Meltdown off.
+    CpuMitigations,
+    /// Nothing opens by itself when a drive is plugged in.
+    AutoPlay,
+    /// Bluetooth headphones keep a volume of their own.
+    BluetoothVolume,
+    /// The Print Screen key copies the screen instead of opening Snipping Tool.
+    PrintScreenKey,
+    /// Alt+Shift and Ctrl+Shift no longer change the keyboard's language.
+    LanguageHotkeys,
+    /// No network while the PC is in modern standby.
+    StandbyNetwork,
+    /// Automatic maintenance never wakes the PC.
+    MaintenanceWake,
+    /// A program's request for a precise timer holds for the whole PC, as before Windows 10 2004.
+    TimerRequests,
+    /// No NetBIOS name requests on public networks.
+    NetbiosNames,
+    /// IPv4 before IPv6, with both still on.
+    IpOrder,
+    /// No connecting by itself to suggested open Wi-Fi networks.
+    OpenHotspots,
+    /// File Explorer no longer guesses each folder's type.
+    FolderTypes,
+    /// No Gallery in File Explorer's side list.
+    ExplorerGallery,
+    /// Alt+Tab shows windows only, not Edge's tabs.
+    AltTabTabs,
+    /// Scroll bars always wide.
+    WideScrollbars,
+    /// JPEG wallpapers without recompression.
+    WallpaperQuality,
+    /// No Widgets board, nor its processes.
+    Widgets,
+    /// The Start search only looks on this PC.
+    WebSearch,
+    /// Windows closes by itself the programs that hold up a shutdown.
+    StopHungApps,
+    /// At shutdown, services have 2 seconds to close instead of 5.
+    ServiceStop,
+    /// No second, short name (8.3) for each new file.
+    ShortNames,
+    /// The crash screen shows its technical values.
+    BlueScreenDetails,
+    /// After a crash the PC waits instead of restarting.
+    BlueScreenStays,
+    /// A crash saves a small file instead of gigabytes of memory.
+    SmallDumps,
+    /// Starting and shutting down, Windows says what it is doing.
+    VerboseStatus,
+    /// The sign-in screen's picture stays sharp.
+    SignInBlur,
+    /// Windows Update no longer installs drivers.
+    DriverUpdates,
+    /// Store apps update only when the user says so.
+    StoreUpdates,
+    /// Store apps stop when their window closes.
+    BackgroundApps,
+    /// Edge doesn't start with Windows nor stay open when closed.
+    EdgeBackground,
+    /// Windows' services share fewer processes.
+    ServiceGroups,
+    /// Windows no longer installs suggested apps by itself.
+    SuggestedApps,
+    /// No "finish setting up your device" nor welcome pages after updates.
+    SetupReminders,
+    /// No Microsoft account reminders in Settings and Start.
+    AccountNotices,
+    /// NVMe drives with Windows' own new driver instead of the SCSI one.
+    NativeSsd,
+    /// Apps don't get the advertising identifier.
+    AdvertisingId,
+    /// Diagnostic data is not used for tips and ads.
+    TailoredExperiences,
+    /// Websites don't read the list of languages.
+    WebLanguages,
+    /// Windows never asks for feedback.
+    FeedbackRequests,
+    /// The voice is not sent to Microsoft's online recognition.
+    OnlineSpeech,
+    /// What is typed and handwritten is not gathered into a personal dictionary.
+    TypingData,
+    /// The Windows search doesn't look in the accounts' online files.
+    CloudSearch,
+    /// The Windows search doesn't keep what was searched.
+    SearchHistory,
+    /// No suggestions to go on with what was open on the phone.
+    DeviceResume,
+    /// Only the required diagnostic data goes to Microsoft.
+    RequiredDiagnostics,
+    /// No crash reports to Microsoft.
+    ErrorReports,
+    /// No Recall and no snapshots of the screen.
+    Recall,
+    /// No Click to Do.
+    ClickToDo,
+    /// The clipboard is not shared with other devices.
+    CloudClipboard,
+    /// No sharing with nearby devices and the phone.
+    OtherDevices,
+    /// Location off for the whole PC.
+    Location,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 39] = [
+    pub const ALL: [TweakId; 96] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -133,6 +248,63 @@ impl TweakId {
         TweakId::OverlayPlanes,
         TweakId::Hibernation,
         TweakId::ShortcutArrow,
+        TweakId::FullscreenOptimizations,
+        TweakId::GamePriority,
+        TweakId::SystemResponsiveness,
+        TweakId::GpuTimeout,
+        TweakId::MemoryIntegrity,
+        TweakId::VirtualizationSecurity,
+        TweakId::CpuMitigations,
+        TweakId::AutoPlay,
+        TweakId::BluetoothVolume,
+        TweakId::PrintScreenKey,
+        TweakId::LanguageHotkeys,
+        TweakId::StandbyNetwork,
+        TweakId::MaintenanceWake,
+        TweakId::TimerRequests,
+        TweakId::NetbiosNames,
+        TweakId::IpOrder,
+        TweakId::OpenHotspots,
+        TweakId::FolderTypes,
+        TweakId::ExplorerGallery,
+        TweakId::AltTabTabs,
+        TweakId::WideScrollbars,
+        TweakId::WallpaperQuality,
+        TweakId::Widgets,
+        TweakId::WebSearch,
+        TweakId::StopHungApps,
+        TweakId::ServiceStop,
+        TweakId::ShortNames,
+        TweakId::BlueScreenDetails,
+        TweakId::BlueScreenStays,
+        TweakId::SmallDumps,
+        TweakId::VerboseStatus,
+        TweakId::SignInBlur,
+        TweakId::DriverUpdates,
+        TweakId::StoreUpdates,
+        TweakId::BackgroundApps,
+        TweakId::EdgeBackground,
+        TweakId::ServiceGroups,
+        TweakId::SuggestedApps,
+        TweakId::SetupReminders,
+        TweakId::AccountNotices,
+        TweakId::NativeSsd,
+        TweakId::AdvertisingId,
+        TweakId::TailoredExperiences,
+        TweakId::WebLanguages,
+        TweakId::FeedbackRequests,
+        TweakId::OnlineSpeech,
+        TweakId::TypingData,
+        TweakId::CloudSearch,
+        TweakId::SearchHistory,
+        TweakId::DeviceResume,
+        TweakId::RequiredDiagnostics,
+        TweakId::ErrorReports,
+        TweakId::Recall,
+        TweakId::ClickToDo,
+        TweakId::CloudClipboard,
+        TweakId::OtherDevices,
+        TweakId::Location,
     ];
 
     pub fn key(self) -> &'static str {
@@ -176,6 +348,63 @@ impl TweakId {
             TweakId::OverlayPlanes => "overlay_planes",
             TweakId::Hibernation => "hibernation",
             TweakId::ShortcutArrow => "shortcut_arrow",
+            TweakId::FullscreenOptimizations => "fullscreen_optimizations",
+            TweakId::GamePriority => "game_priority",
+            TweakId::SystemResponsiveness => "system_responsiveness",
+            TweakId::GpuTimeout => "gpu_timeout",
+            TweakId::MemoryIntegrity => "memory_integrity",
+            TweakId::VirtualizationSecurity => "virtualization_security",
+            TweakId::CpuMitigations => "cpu_mitigations",
+            TweakId::AutoPlay => "auto_play",
+            TweakId::BluetoothVolume => "bluetooth_volume",
+            TweakId::PrintScreenKey => "print_screen_key",
+            TweakId::LanguageHotkeys => "language_hotkeys",
+            TweakId::StandbyNetwork => "standby_network",
+            TweakId::MaintenanceWake => "maintenance_wake",
+            TweakId::TimerRequests => "timer_requests",
+            TweakId::NetbiosNames => "netbios_names",
+            TweakId::IpOrder => "ip_order",
+            TweakId::OpenHotspots => "open_hotspots",
+            TweakId::FolderTypes => "folder_types",
+            TweakId::ExplorerGallery => "explorer_gallery",
+            TweakId::AltTabTabs => "alt_tab_tabs",
+            TweakId::WideScrollbars => "wide_scrollbars",
+            TweakId::WallpaperQuality => "wallpaper_quality",
+            TweakId::Widgets => "widgets",
+            TweakId::WebSearch => "web_search",
+            TweakId::StopHungApps => "stop_hung_apps",
+            TweakId::ServiceStop => "service_stop",
+            TweakId::ShortNames => "short_names",
+            TweakId::BlueScreenDetails => "blue_screen_details",
+            TweakId::BlueScreenStays => "blue_screen_stays",
+            TweakId::SmallDumps => "small_dumps",
+            TweakId::VerboseStatus => "verbose_status",
+            TweakId::SignInBlur => "sign_in_blur",
+            TweakId::DriverUpdates => "driver_updates",
+            TweakId::StoreUpdates => "store_updates",
+            TweakId::BackgroundApps => "background_apps",
+            TweakId::EdgeBackground => "edge_background",
+            TweakId::ServiceGroups => "service_groups",
+            TweakId::SuggestedApps => "suggested_apps",
+            TweakId::SetupReminders => "setup_reminders",
+            TweakId::AccountNotices => "account_notices",
+            TweakId::NativeSsd => "native_ssd",
+            TweakId::AdvertisingId => "advertising_id",
+            TweakId::TailoredExperiences => "tailored_experiences",
+            TweakId::WebLanguages => "web_languages",
+            TweakId::FeedbackRequests => "feedback_requests",
+            TweakId::OnlineSpeech => "online_speech",
+            TweakId::TypingData => "typing_data",
+            TweakId::CloudSearch => "cloud_search",
+            TweakId::SearchHistory => "search_history",
+            TweakId::DeviceResume => "device_resume",
+            TweakId::RequiredDiagnostics => "required_diagnostics",
+            TweakId::ErrorReports => "error_reports",
+            TweakId::Recall => "recall",
+            TweakId::ClickToDo => "click_to_do",
+            TweakId::CloudClipboard => "cloud_clipboard",
+            TweakId::OtherDevices => "other_devices",
+            TweakId::Location => "location",
         }
     }
 
@@ -187,40 +416,97 @@ impl TweakId {
             | TweakId::GpuScheduling
             | TweakId::OverlayPlanes
             | TweakId::WindowAnimations
-            | TweakId::Transparency => TweakCategory::Graphics,
+            | TweakId::Transparency
+            | TweakId::FullscreenOptimizations
+            | TweakId::GamePriority
+            | TweakId::SystemResponsiveness
+            | TweakId::GpuTimeout
+            | TweakId::MemoryIntegrity
+            | TweakId::VirtualizationSecurity
+            | TweakId::CpuMitigations => TweakCategory::Graphics,
             TweakId::PointerPrecision
             | TweakId::AccessibilityHotkeys
             | TweakId::CallDucking
-            | TweakId::UsbSuspend => TweakCategory::Hardware,
+            | TweakId::UsbSuspend
+            | TweakId::AutoPlay
+            | TweakId::BluetoothVolume
+            | TweakId::PrintScreenKey
+            | TweakId::LanguageHotkeys => TweakCategory::Hardware,
             TweakId::PciePower
             | TweakId::DiskSleep
             | TweakId::PowerThrottling
             | TweakId::FastStartup
             | TweakId::Hibernation
-            | TweakId::IndexOnBattery => TweakCategory::Power,
+            | TweakId::IndexOnBattery
+            | TweakId::StandbyNetwork
+            | TweakId::MaintenanceWake
+            | TweakId::TimerRequests => TweakCategory::Power,
             TweakId::WifiPower
             | TweakId::NetworkThrottling
             | TweakId::TcpDelays
             | TweakId::UpdateSharing
             | TweakId::LocalNames
-            | TweakId::RemoteAssistance => TweakCategory::Network,
-            TweakId::StartupDelay
-            | TweakId::MenuDelay
+            | TweakId::RemoteAssistance
+            | TweakId::NetbiosNames
+            | TweakId::IpOrder
+            | TweakId::OpenHotspots => TweakCategory::Network,
+            TweakId::MenuDelay
             | TweakId::AeroShake
             | TweakId::ClassicContextMenu
             | TweakId::FileExtensions
             | TweakId::HiddenFiles
             | TweakId::ShortcutArrow
+            | TweakId::FolderTypes
+            | TweakId::ExplorerGallery
+            | TweakId::AltTabTabs
+            | TweakId::WideScrollbars
+            | TweakId::WallpaperQuality
+            | TweakId::Widgets
+            | TweakId::WebSearch => TweakCategory::Explorer,
+            TweakId::StartupDelay
             | TweakId::LongPaths
             | TweakId::StorageSense
             | TweakId::RemovableIndexing
             | TweakId::DeferFeatureUpdates
-            | TweakId::ActiveHours => TweakCategory::Windows,
+            | TweakId::ActiveHours
+            | TweakId::StopHungApps
+            | TweakId::ServiceStop
+            | TweakId::ShortNames
+            | TweakId::BlueScreenDetails
+            | TweakId::BlueScreenStays
+            | TweakId::SmallDumps
+            | TweakId::VerboseStatus
+            | TweakId::SignInBlur
+            | TweakId::DriverUpdates
+            | TweakId::StoreUpdates
+            | TweakId::BackgroundApps
+            | TweakId::EdgeBackground
+            | TweakId::ServiceGroups
+            | TweakId::SuggestedApps
+            | TweakId::SetupReminders
+            | TweakId::AccountNotices
+            | TweakId::NativeSsd => TweakCategory::Windows,
             TweakId::AdsSuggestions
             | TweakId::SearchHighlights
             | TweakId::ActivityHistory
             | TweakId::OfficeTelemetry
-            | TweakId::SearchLocation => TweakCategory::Privacy,
+            | TweakId::SearchLocation
+            | TweakId::AdvertisingId
+            | TweakId::TailoredExperiences
+            | TweakId::WebLanguages
+            | TweakId::FeedbackRequests
+            | TweakId::OnlineSpeech
+            | TweakId::TypingData
+            | TweakId::CloudSearch
+            | TweakId::SearchHistory
+            | TweakId::DeviceResume
+            | TweakId::RequiredDiagnostics
+            | TweakId::ErrorReports
+            | TweakId::Recall
+            | TweakId::ClickToDo
+            | TweakId::CloudClipboard
+            | TweakId::OtherDevices
+            | TweakId::Location => TweakCategory::Privacy,
         }
     }
 
@@ -251,18 +537,21 @@ pub enum TweakCategory {
     Hardware,
     Power,
     Network,
-    /// Menus, File Explorer, search and updates.
+    /// Menus, File Explorer, the taskbar and its search.
+    Explorer,
+    /// Startup, updates, crashes and what Windows does by itself.
     Windows,
     Privacy,
 }
 
 impl TweakCategory {
     /// In the order of the enum.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Graphics,
         Self::Hardware,
         Self::Power,
         Self::Network,
+        Self::Explorer,
         Self::Windows,
         Self::Privacy,
     ];
@@ -397,6 +686,34 @@ const fn machine(path: &'static str, name: &'static str, on: u32, off: Option<u3
     }
 }
 
+/// A text under HKEY_LOCAL_MACHINE.
+const fn machine_text(
+    path: &'static str,
+    name: &'static str,
+    on: &'static str,
+    off: Option<&'static str>,
+) -> RegOp {
+    RegOp {
+        root: Root::Machine,
+        path,
+        name,
+        on: RegKind::Str(on),
+        off: match off {
+            Some(value) => Some(RegKind::Str(value)),
+            None => None,
+        },
+        absent_is_on: false,
+    }
+}
+
+/// A text of the user that Windows doesn't have on its own.
+const fn no_default(path: &'static str, name: &'static str, on: &'static str) -> RegOp {
+    RegOp {
+        root: Root::User,
+        ..machine_text(path, name, on, None)
+    }
+}
+
 /// The icon drawn over shortcuts while their arrow is hidden: empty, written
 /// by `afla_system::shortcut_arrow` in the emergency kit's folder.
 pub const HIDDEN_ARROW: &str = r"%SystemDrive%\AFLA TWEAKS Ripristino\freccia-nascosta.ico,0";
@@ -406,6 +723,24 @@ pub const OLD_HIDDEN_ARROW: &str = r"%windir%\System32\shell32.dll,-50";
 
 const SEARCH_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Windows Search";
 const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
+const SYSTEM_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\System";
+const AI_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
+const EDGE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Edge";
+const DNS_CLIENT: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
+/// "Allow network connectivity during connected-standby".
+const STANDBY_NETWORK: &str =
+    r"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9";
+const GAME_STORE: &str = r"System\GameConfigStore";
+const MULTIMEDIA: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+const GAMES_TASK: &str =
+    r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+const MEMORY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
+const CRASH: &str = r"SYSTEM\CurrentControlSet\Control\CrashControl";
+const LANGUAGE_KEYS: &str = r"Keyboard Layout\Toggle";
+const FEEDBACK: &str = r"Software\Microsoft\Siuf\Rules";
+const GALLERY: &str = r"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
+/// Windows features turned on before Microsoft does (native NVMe).
+const FEATURES: &str = r"SYSTEM\CurrentControlSet\Policies\Microsoft\FeatureManagement\Overrides";
 
 /// Stands for a network card in a path: `afla_system::tweaks::here` puts the
 /// cards of this PC in its place.
@@ -416,7 +751,7 @@ const TCP_CARD: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Inte
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
 /// off by deleting the value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 39] = [
+pub const CATALOG: [CatalogTweak; 96] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -970,7 +1305,621 @@ pub const CATALOG: [CatalogTweak; 39] = [
             off: 1,
         }],
     ),
+    // Added in 0.5, each from a public source: Microsoft Learn (Policy CSP,
+    // MMCSS, TDR, KB4073119, KB929852), the switches of Settings, or, where
+    // the texts say so, what users found out.
+    registry(
+        TweakId::FullscreenOptimizations,
+        Risk::Medium,
+        Effect::NextGame,
+        &[
+            dword(GAME_STORE, "GameDVR_FSEBehaviorMode", 2, Some(0)),
+            dword(GAME_STORE, "GameDVR_HonorUserFSEBehaviorMode", 1, Some(0)),
+            dword(
+                GAME_STORE,
+                "GameDVR_DXGIHonorFSEWindowsCompatible",
+                1,
+                Some(0),
+            ),
+        ],
+    ),
+    registry(
+        TweakId::GamePriority,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[
+            machine(GAMES_TASK, "Priority", 6, Some(2)),
+            machine_text(GAMES_TASK, "Scheduling Category", "High", Some("Medium")),
+            machine_text(GAMES_TASK, "SFIO Priority", "High", Some("Normal")),
+        ],
+    ),
+    registry(
+        TweakId::SystemResponsiveness,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(MULTIMEDIA, "SystemResponsiveness", 10, Some(20))],
+    ),
+    registry(
+        TweakId::GpuTimeout,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+            "TdrDelay",
+            10,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::MemoryIntegrity,
+        Risk::High,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+            "Enabled",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::VirtualizationSecurity,
+        Risk::High,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\DeviceGuard",
+            "EnableVirtualizationBasedSecurity",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::CpuMitigations,
+        Risk::High,
+        Effect::NextRestart,
+        &[
+            machine(MEMORY, "FeatureSettingsOverride", 3, None),
+            machine(MEMORY, "FeatureSettingsOverrideMask", 3, None),
+        ],
+    ),
+    registry(
+        TweakId::AutoPlay,
+        Risk::Low,
+        Effect::Now,
+        &[dword(
+            cv!(r"\Explorer\AutoplayHandlers"),
+            "DisableAutoplay",
+            1,
+            Some(0),
+        )],
+    ),
+    registry(
+        TweakId::BluetoothVolume,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Bluetooth\Audio\AVRCP\CT",
+            "DisableAbsoluteVolume",
+            1,
+            Some(0),
+        )],
+    ),
+    registry(
+        TweakId::PrintScreenKey,
+        Risk::Low,
+        Effect::NextSignIn,
+        &[dword(
+            r"Control Panel\Keyboard",
+            "PrintScreenKeyForSnippingEnabled",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::LanguageHotkeys,
+        Risk::Low,
+        Effect::NextSignIn,
+        &[
+            no_default(LANGUAGE_KEYS, "Language Hotkey", "3"),
+            no_default(LANGUAGE_KEYS, "Layout Hotkey", "3"),
+            no_default(LANGUAGE_KEYS, "Hotkey", "3"),
+        ],
+    ),
+    registry(
+        TweakId::StandbyNetwork,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[
+            machine(STANDBY_NETWORK, "ACSettingIndex", 0, None),
+            machine(STANDBY_NETWORK, "DCSettingIndex", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::MaintenanceWake,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\Task Scheduler\Maintenance",
+            "WakeUp",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::TimerRequests,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel",
+            "GlobalTimerResolutionRequests",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::NetbiosNames,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(DNS_CLIENT, "EnableNetbios", 2, None)],
+    ),
+    registry(
+        TweakId::IpOrder,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters",
+            "DisabledComponents",
+            0x20,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::OpenHotspots,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config",
+            "AutoConnectAllowedOEM",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::FolderTypes,
+        Risk::Low,
+        Effect::ExplorerRestart,
+        &[no_default(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell",
+            "FolderType",
+            "NotSpecified",
+        )],
+    ),
+    CatalogTweak {
+        undo_deletes_key: Some(GALLERY),
+        ..registry(
+            TweakId::ExplorerGallery,
+            Risk::Low,
+            Effect::ExplorerRestart,
+            &[dword(GALLERY, "System.IsPinnedToNameSpaceTree", 0, None)],
+        )
+    },
+    registry(
+        TweakId::AltTabTabs,
+        Risk::Low,
+        Effect::Now,
+        &[dword(
+            EXPLORER_ADVANCED,
+            "MultiTaskingAltTabFilter",
+            3,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::WideScrollbars,
+        Risk::Low,
+        Effect::NextSignIn,
+        &[dword(
+            r"Control Panel\Accessibility",
+            "DynamicScrollbars",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::WallpaperQuality,
+        Risk::Safe,
+        Effect::NextSignIn,
+        &[dword(
+            r"Control Panel\Desktop",
+            "JPEGImportQuality",
+            100,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::Widgets,
+        Risk::Medium,
+        Effect::NextSignIn,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Dsh",
+            "AllowNewsAndInterests",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::WebSearch,
+        Risk::Medium,
+        Effect::NextSignIn,
+        &[dword(
+            r"Software\Policies\Microsoft\Windows\Explorer",
+            "DisableSearchBoxSuggestions",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::StopHungApps,
+        Risk::High,
+        Effect::NextSignIn,
+        &[text(r"Control Panel\Desktop", "AutoEndTasks", "1", "0")],
+    ),
+    registry(
+        TweakId::ServiceStop,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine_text(
+            r"SYSTEM\CurrentControlSet\Control",
+            "WaitToKillServiceTimeout",
+            "2000",
+            Some("5000"),
+        )],
+    ),
+    registry(
+        TweakId::ShortNames,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+            "NtfsDisable8dot3NameCreation",
+            1,
+            Some(2),
+        )],
+    ),
+    registry(
+        TweakId::BlueScreenDetails,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(CRASH, "DisplayParameters", 1, Some(0))],
+    ),
+    registry(
+        TweakId::BlueScreenStays,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(CRASH, "AutoReboot", 0, Some(1))],
+    ),
+    registry(
+        TweakId::SmallDumps,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(CRASH, "CrashDumpEnabled", 3, Some(7))],
+    ),
+    registry(
+        TweakId::VerboseStatus,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+            "VerboseStatus",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::SignInBlur,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            SYSTEM_POLICY,
+            "DisableAcrylicBackgroundOnLogon",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::DriverUpdates,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            UPDATE_POLICY,
+            "ExcludeWUDriversInQualityUpdate",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::StoreUpdates,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\WindowsStore",
+            "AutoDownload",
+            2,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::BackgroundApps,
+        Risk::Medium,
+        Effect::NextSignIn,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy",
+            "LetAppsRunInBackground",
+            2,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::EdgeBackground,
+        Risk::Medium,
+        Effect::Now,
+        &[
+            machine(EDGE_POLICY, "StartupBoostEnabled", 0, None),
+            machine(EDGE_POLICY, "BackgroundModeEnabled", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::ServiceGroups,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control",
+            "SvcHostSplitThresholdInKB",
+            67_108_864,
+            Some(3_670_016),
+        )],
+    ),
+    registry(
+        TweakId::SuggestedApps,
+        Risk::Safe,
+        Effect::Now,
+        &[
+            dword(CONTENT_DELIVERY, "SilentInstalledAppsEnabled", 0, None),
+            dword(CONTENT_DELIVERY, "PreInstalledAppsEnabled", 0, None),
+            dword(CONTENT_DELIVERY, "OemPreInstalledAppsEnabled", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::SetupReminders,
+        Risk::Safe,
+        Effect::Now,
+        &[
+            dword(
+                cv!(r"\UserProfileEngagement"),
+                "ScoobeSystemSettingEnabled",
+                0,
+                None,
+            ),
+            dword(CONTENT_DELIVERY, "SubscribedContent-310093Enabled", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::AccountNotices,
+        Risk::Safe,
+        Effect::Now,
+        &[
+            dword(
+                cv!(r"\SystemSettings\AccountNotifications"),
+                "EnableAccountNotifications",
+                0,
+                None,
+            ),
+            dword(EXPLORER_ADVANCED, "Start_AccountNotifications", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::NativeSsd,
+        Risk::High,
+        Effect::NextRestart,
+        &[
+            machine(FEATURES, "735209102", 1, None),
+            machine(FEATURES, "1853569164", 1, None),
+            machine(FEATURES, "156965516", 1, None),
+        ],
+    ),
+    registry(
+        TweakId::AdvertisingId,
+        Risk::Safe,
+        Effect::Now,
+        &[dword(cv!(r"\AdvertisingInfo"), "Enabled", 0, Some(1))],
+    ),
+    registry(
+        TweakId::TailoredExperiences,
+        Risk::Safe,
+        Effect::Now,
+        &[dword(
+            cv!(r"\Privacy"),
+            "TailoredExperiencesWithDiagnosticDataEnabled",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::WebLanguages,
+        Risk::Safe,
+        Effect::Now,
+        &[dword(
+            r"Control Panel\International\User Profile",
+            "HttpAcceptLanguageOptOut",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::FeedbackRequests,
+        Risk::Safe,
+        Effect::Now,
+        &[
+            dword(FEEDBACK, "NumberOfSIUFInPeriod", 0, None),
+            dword(FEEDBACK, "PeriodInNanoSeconds", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::OnlineSpeech,
+        Risk::Low,
+        Effect::Now,
+        &[dword(
+            r"Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy",
+            "HasAccepted",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::TypingData,
+        Risk::Low,
+        Effect::NextSignIn,
+        &[
+            dword(
+                r"Software\Microsoft\Personalization\Settings",
+                "AcceptedPrivacyPolicy",
+                0,
+                Some(1),
+            ),
+            dword(
+                r"Software\Microsoft\InputPersonalization",
+                "RestrictImplicitInkCollection",
+                1,
+                Some(0),
+            ),
+            dword(
+                r"Software\Microsoft\InputPersonalization",
+                "RestrictImplicitTextCollection",
+                1,
+                Some(0),
+            ),
+            dword(
+                r"Software\Microsoft\InputPersonalization\TrainedDataStore",
+                "HarvestContacts",
+                0,
+                Some(1),
+            ),
+        ],
+    ),
+    registry(
+        TweakId::CloudSearch,
+        Risk::Safe,
+        Effect::Now,
+        &[
+            dword(
+                cv!(r"\SearchSettings"),
+                "IsMSACloudSearchEnabled",
+                0,
+                Some(1),
+            ),
+            dword(
+                cv!(r"\SearchSettings"),
+                "IsAADCloudSearchEnabled",
+                0,
+                Some(1),
+            ),
+        ],
+    ),
+    registry(
+        TweakId::SearchHistory,
+        Risk::Low,
+        Effect::Now,
+        &[dword(
+            cv!(r"\SearchSettings"),
+            "IsDeviceSearchHistoryEnabled",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::DeviceResume,
+        Risk::Low,
+        Effect::Now,
+        &[dword(
+            cv!(r"\CrossDeviceResume\Configuration"),
+            "IsResumeAllowed",
+            0,
+            Some(1),
+        )],
+    ),
+    registry(
+        TweakId::RequiredDiagnostics,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
+            "AllowTelemetry",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::ErrorReports,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Microsoft\Windows\Windows Error Reporting",
+            "Disabled",
+            1,
+            Some(0),
+        )],
+    ),
+    registry(
+        TweakId::Recall,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[
+            machine(AI_POLICY, "DisableAIDataAnalysis", 1, None),
+            machine(AI_POLICY, "AllowRecallEnablement", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::ClickToDo,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(AI_POLICY, "DisableClickToDo", 1, None)],
+    ),
+    registry(
+        TweakId::CloudClipboard,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(SYSTEM_POLICY, "AllowCrossDeviceClipboard", 0, None)],
+    ),
+    registry(
+        TweakId::OtherDevices,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(SYSTEM_POLICY, "EnableCdp", 0, None)],
+    ),
+    registry(
+        TweakId::Location,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors",
+            "DisableLocation",
+            1,
+            None,
+        )],
+    ),
 ];
+
+/// A tweak made only of registry values; above Low it is shown in Pro mode.
+const fn registry(id: TweakId, risk: Risk, effect: Effect, ops: &'static [RegOp]) -> CatalogTweak {
+    CatalogTweak {
+        id,
+        risk,
+        effect,
+        pro_only: matches!(risk, Risk::Medium | Risk::High),
+        ops,
+        params: &[],
+        undo_deletes_key: None,
+    }
+}
 
 /// A tweak that is one setting of the power plan: no administrator (Windows
 /// lets every user change the plan), and only while plugged in.
@@ -1086,9 +2035,14 @@ impl CatalogTweak {
     }
 
     /// Its registry values are the whole change: they can be copied elsewhere.
-    /// Not hibernation's file, nor the icon the hidden arrow needs.
+    /// Not hibernation's file, the icon the hidden arrow needs, nor what Safe
+    /// Mode needs with the new SSD driver.
     pub fn only_registry(&self) -> bool {
-        self.params.is_empty() && !matches!(self.id, TweakId::Hibernation | TweakId::ShortcutArrow)
+        self.params.is_empty()
+            && !matches!(
+                self.id,
+                TweakId::Hibernation | TweakId::ShortcutArrow | TweakId::NativeSsd
+            )
     }
 
     /// Written by the resident with the administrator (Pro mode only).
@@ -1710,7 +2664,7 @@ mod tests {
     #[test]
     fn administrator_tweaks_are_pro_only_and_at_least_medium() {
         let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
-        assert_eq!(admin.len(), 19);
+        assert_eq!(admin.len(), 54);
         for tweak in admin {
             assert!(tweak.pro_only, "{:?}", tweak.id);
             assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);
@@ -1742,7 +2696,15 @@ mod tests {
             .filter(|id| id.pro_only())
             .filter(|id| !catalog(*id).is_some_and(CatalogTweak::needs_admin))
             .collect();
-        assert_eq!(pro, [TweakId::ClassicContextMenu, TweakId::StorageSense]);
+        assert_eq!(
+            pro,
+            [
+                TweakId::ClassicContextMenu,
+                TweakId::StorageSense,
+                TweakId::FullscreenOptimizations,
+                TweakId::StopHungApps
+            ]
+        );
     }
 
     #[test]

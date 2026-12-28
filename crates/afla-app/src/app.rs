@@ -2377,6 +2377,10 @@ impl AflaApp {
                 settings_store::save_view(cx, |s| s.programs.startup_view = true);
                 self.navigate(Page::Programs, cx);
             }
+            Target::Bios => {
+                self.repairs.ask_bios = true;
+                self.navigate(Page::Repairs, cx);
+            }
             Target::Setting(anchor) => {
                 let (place, block) = anchor.place();
                 match place {

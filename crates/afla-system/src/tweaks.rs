@@ -96,8 +96,8 @@ fn set_hibernation(on: bool) -> Result<(), String> {
 /// Registry helpers shared with the installer (HKCU only).
 #[cfg(windows)]
 pub(crate) use imp::{
-    delete_key, machine_key_exists, read_dword, read_text, read_text_in, write_dword,
-    write_dword_in, write_text,
+    delete_key, delete_key_in, machine_key_exists, read_dword, read_dword_in, read_text,
+    read_text_in, write_dword, write_dword_in, write_text, write_text_in,
 };
 
 /// Opens Regedit on `root\path`: Regedit starts on the key saved as its last
@@ -223,7 +223,7 @@ mod imp {
         }
     }
 
-    fn read_dword_in(base: HKEY, key: &str, name: &str) -> Result<Option<u32>, String> {
+    pub(crate) fn read_dword_in(base: HKEY, key: &str, name: &str) -> Result<Option<u32>, String> {
         let (key_w, name_w) = (HSTRING::from(key), HSTRING::from(name));
         let mut data = 0u32;
         let mut size = size_of::<u32>() as u32;
@@ -632,6 +632,9 @@ mod imp {
         if id == TweakId::ShortcutArrow {
             crate::shortcut_arrow::write_icon(&crate::recovery::kit_dir())?;
         }
+        if id == TweakId::NativeSsd {
+            crate::native_ssd::prepare_safe_mode()?;
+        }
         catalog_apply(tweak, hive.0)
     }
 
@@ -652,6 +655,7 @@ mod imp {
             }
             // `is_applied` first: without hibernation Windows may say it can't.
             TweakId::Hibernation => is_applied(id) == Ok(true) || can_hibernate(),
+            TweakId::NativeSsd => crate::native_ssd::has_nvme() || is_applied(id) == Ok(true),
             TweakId::TcpDelays => {
                 here(id).is_some_and(|tweak| !tweak.ops.iter().any(|op| op.path.contains(CARD)))
             }
@@ -687,6 +691,9 @@ mod imp {
         }
         if id == TweakId::ShortcutArrow {
             crate::shortcut_arrow::remove_unused_icon(&crate::recovery::kit_dir());
+        }
+        if id == TweakId::NativeSsd {
+            crate::native_ssd::forget_safe_mode()?;
         }
         Ok(())
     }

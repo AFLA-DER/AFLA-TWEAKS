@@ -109,6 +109,26 @@ pub struct Repairs {
     pub elsewhere: &'static str,
 }
 
+// "Restart into the BIOS", on top of the Repairs page.
+pub const BIOS: super::Both = ["Riavvia nel BIOS", "Restart into the BIOS"];
+pub const BIOS_WHAT: super::Both = [
+    "Apre le impostazioni della scheda madre (BIOS o UEFI) senza premere tasti all'avvio. Vale una volta sola: al riavvio dopo torna Windows.",
+    "Opens the motherboard's settings (BIOS or UEFI) without pressing keys at startup. It works once: the next restart is Windows again.",
+];
+pub const BIOS_ASK: super::Both = [
+    "Il PC si riavvia subito: salva prima il tuo lavoro. Windows chiede il permesso di amministratore. Nel BIOS cambia solo ciò che conosci; per uscire senza cambiare nulla scegli \"Exit without saving\".",
+    "The PC restarts right away: save your work first. Windows asks for administrator permission. In the BIOS change only what you know; to leave without changes choose \"Exit without saving\".",
+];
+pub const BIOS_YES: super::Both = ["Riavvia ora", "Restart now"];
+pub const BIOS_OLD: super::Both = [
+    "Questo PC usa un BIOS vecchio, senza UEFI: Windows non può aprirlo. Riavvia e premi il tasto indicato all'avvio, di solito Canc, F2 o F10.",
+    "This PC has an old BIOS, without UEFI: Windows can't open it. Restart and press the key shown at startup, usually Del, F2 or F10.",
+];
+pub const BIOS_FAILED: super::Both = [
+    "Il PC non si è riavviato nel BIOS:",
+    "The PC didn't restart into the BIOS:",
+];
+
 impl Repairs {
     pub fn of(&self, repair: Repair) -> &RepairText {
         &self.all[repair as usize]

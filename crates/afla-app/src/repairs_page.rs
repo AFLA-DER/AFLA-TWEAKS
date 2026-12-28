@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, Question};
 use crate::i18n::Tr;
-use crate::i18n::tools::tools;
+use crate::i18n::tools::{self as text, tools};
 use crate::pages::Page;
 use crate::resident_link::TweakError;
 use crate::settings_store;
@@ -29,6 +29,8 @@ pub struct RepairsState {
     running: Option<Repair>,
     /// The one whose consequences the dialog asks to accept.
     ask: Option<Repair>,
+    /// "Restart into the BIOS" asks first.
+    pub ask_bios: bool,
     results: HashMap<Repair, Ended>,
     /// A hosts file with names was kept and can come back.
     hosts_kept: bool,
@@ -42,7 +44,9 @@ impl RepairsState {
         let kit = afla_system::recovery::kit_dir();
         self.hosts_kept = afla_system::repairs::kept_hosts(&kit).is_some();
         // Development builds only: AFLA_DEV_REPAIR=<key> opens its dialog.
-        self.ask = crate::app::dev_env("AFLA_DEV_REPAIR").and_then(|key| Repair::from_key(&key));
+        let dialog = crate::app::dev_env("AFLA_DEV_REPAIR");
+        self.ask = dialog.as_deref().and_then(Repair::from_key);
+        self.ask_bios |= dialog.as_deref() == Some("bios");
     }
 
     pub fn busy(&self) -> bool {
@@ -51,7 +55,7 @@ impl RepairsState {
 
     /// False when nothing was open.
     pub fn close_dialog(&mut self) -> bool {
-        self.ask.take().is_some()
+        self.ask.take().is_some() | std::mem::take(&mut self.ask_bios)
     }
 }
 
@@ -154,6 +158,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
     let info = Page::Repairs.info(s.language, s.mode);
     let mut blocks =
         vec![page_header(info.title, s.explain.pick(texts.subtitle), &p).into_any_element()];
+    blocks.push(bios_card(ui, s, cx).into_any_element());
     if app.repairs.running.is_some() {
         blocks.push(body_text(texts.wait, &p).into_any_element());
     }
@@ -181,6 +186,68 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
         }
     }
     page("repairs", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+fn bios_card(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let at = s.language as usize;
+    card(&p).child(
+        h_flex()
+            .gap_4()
+            .items_center()
+            .child(icon_badge(IconName::CircuitBoard, p.accent, 40., &p))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text::BIOS[at]),
+                    )
+                    .child(body_text(text::BIOS_WHAT[at], &p)),
+            )
+            .child(small_button(
+                "repair-bios",
+                text::BIOS[at],
+                Some(IconName::Power),
+                ButtonKind::Secondary,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.repairs.ask_bios = true;
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            )),
+    )
+}
+
+fn restart_to_bios(cx: &mut Context<AflaApp>) {
+    use afla_system::session::{FirmwareError, restart_to_firmware};
+    let at = crate::i18n::at(cx);
+    if cfg!(debug_assertions)
+        && crate::app::dev_env("AFLA_DEV_ALLOW_REBOOT").as_deref() != Some("1")
+    {
+        let skipped = crate::i18n::tr(cx).opt_reboot_skipped.to_string();
+        settings_store::set_notice_in(cx, LogTag::Windows, skipped, true);
+        return;
+    }
+    // Windows' question for the administrator keeps the call waiting.
+    let work = cx
+        .background_executor()
+        .spawn(async { restart_to_firmware() });
+    cx.spawn(async move |_, cx| {
+        let Err(error) = work.await else { return };
+        cx.update(|cx| {
+            let text = match error {
+                FirmwareError::NoUefi => text::BIOS_OLD[at].to_string(),
+                FirmwareError::Failed(error) => format!("{} {error}", text::BIOS_FAILED[at]),
+            };
+            settings_store::set_failure_in(cx, LogTag::Windows, text);
+        });
+    })
+    .detach();
 }
 
 fn row(app: &AflaApp, repair: Repair, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
@@ -286,6 +353,29 @@ pub fn dialog(
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let p = ui.p;
+    if app.repairs.ask_bios {
+        let at = crate::i18n::at(cx);
+        return Some(crate::app::ask(
+            Question {
+                id: "repair-bios",
+                icon: IconName::CircuitBoard,
+                title: text::BIOS[at].into(),
+                yes: text::BIOS_YES[at].into(),
+                kind: ButtonKind::Danger,
+            },
+            body_text(text::BIOS_ASK[at], &p),
+            |this| {
+                this.repairs.close_dialog();
+            },
+            |this, cx| {
+                this.repairs.close_dialog();
+                restart_to_bios(cx);
+            },
+            ui,
+            tr,
+            cx,
+        ));
+    }
     let repair = app.repairs.ask?;
     let texts = &tools(cx).repairs;
     let text = texts.of(repair);

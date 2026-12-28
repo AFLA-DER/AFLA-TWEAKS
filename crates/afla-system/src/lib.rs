@@ -49,6 +49,7 @@ pub mod memory;
 pub mod mouse_device;
 pub mod mouse_watch;
 pub mod msi;
+pub mod native_ssd;
 pub mod network;
 pub mod power;
 pub mod processes;

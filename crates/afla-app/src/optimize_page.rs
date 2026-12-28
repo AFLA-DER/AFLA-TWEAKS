@@ -30,7 +30,7 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::assets::halo_path;
-use crate::i18n::{Both, Tr, settings as texts};
+use crate::i18n::{Both, Tr, more_tweaks, settings as texts};
 use crate::motion::{
     OPT_LEVEL_MS, OPT_LEVEL_STAGGER_MS, OPT_RISE, OPT_RISE_MS, OPT_STAGGER_MAX, OPT_STAGGER_MS,
     OPT_SWEEP_MS, OPT_SWEEP_STEP_MS, ease_out,
@@ -73,6 +73,10 @@ fn tweak_description(id: TweakId, s: Settings) -> SharedString {
 
 /// Name and one-sentence explanation of a tweak.
 pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static str) {
+    if let Some(words) = more_tweaks::words(id) {
+        let at = language as usize;
+        return (words.name[at], words.text[at]);
+    }
     match language {
         Language::It => match id {
             TweakId::GameMode => (
@@ -216,8 +220,8 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Mentre un programma riproduce audio o video, Windows limita i pacchetti di rete da elaborare. Così il limite non c'è più: può servire solo con connessioni molto veloci, e su PC lenti l'audio può gracchiare. Serve un riavvio.",
             ),
             TweakId::TcpDelays => (
-                "Risposte TCP senza attesa (Nagle)",
-                "Le schede di rete rispondono subito a ogni pacchetto TCP invece di raggrupparli. Può ridurre il ritardo nei giochi che usano TCP; la maggior parte usa UDP e non cambia. Aumenta un po' il traffico. Serve un riavvio.",
+                "Nagle disattivato: risposte TCP senza attesa",
+                "Acceso, disattiva Nagle e le conferme in ritardo: le schede di rete rispondono subito a ogni pacchetto TCP invece di raggrupparli. Può ridurre il ritardo nei giochi che usano TCP; la maggior parte usa UDP e non cambia. Aumenta un po' il traffico. Serve un riavvio.",
             ),
             TweakId::OverlayPlanes => (
                 "Piani di sovrapposizione spenti (MPO)",
@@ -231,6 +235,7 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Freccia dei collegamenti nascosta",
                 "Toglie la piccola freccia dalle icone dei collegamenti, per tutti gli utenti del PC. Non è consigliato: senza freccia non distingui più un collegamento dal programma o dal file vero, e rischi di cancellare quello sbagliato.",
             ),
+            _ => ("", ""),
         },
         Language::En => match id {
             TweakId::GameMode => (
@@ -374,8 +379,8 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "While a program plays audio or video, Windows limits the network packets it processes. This removes the limit: it can only help on very fast connections, and on slow PCs the sound may crackle. Needs a restart.",
             ),
             TweakId::TcpDelays => (
-                "TCP answers without waiting (Nagle)",
-                "Network cards answer every TCP packet at once instead of grouping them. It can reduce delay in games that use TCP; most use UDP and don't change. It adds a little traffic. Needs a restart.",
+                "Nagle off: TCP answers without waiting",
+                "On, it turns off Nagle and delayed acknowledgments: network cards answer every TCP packet at once instead of grouping them. It can reduce delay in games that use TCP; most use UDP and don't change. It adds a little traffic. Needs a restart.",
             ),
             TweakId::OverlayPlanes => (
                 "Overlay planes off (MPO)",
@@ -389,6 +394,7 @@ pub fn tweak_text(id: TweakId, language: Language) -> (&'static str, &'static st
                 "Shortcut arrow hidden",
                 "Removes the small arrow from shortcut icons, for every user of the PC. Not recommended: without the arrow you can't tell a shortcut from the real program or file, and you may delete the wrong one.",
             ),
+            _ => ("", ""),
         },
     }
 }
@@ -434,6 +440,7 @@ pub fn tweak_icon(id: TweakId) -> IconName {
         TweakId::OverlayPlanes => IconName::Layers,
         TweakId::Hibernation => IconName::Moon,
         TweakId::ShortcutArrow => IconName::ExternalLink,
+        _ => more_tweaks::words(id).map_or(IconName::Zap, |words| words.icon),
     }
 }
 
@@ -700,6 +707,7 @@ pub fn category_icon(category: TweakCategory) -> IconName {
         TweakCategory::Hardware => IconName::Mouse,
         TweakCategory::Power => IconName::Zap,
         TweakCategory::Network => IconName::Globe,
+        TweakCategory::Explorer => IconName::FolderOpen,
         TweakCategory::Windows => IconName::AppWindow,
         TweakCategory::Privacy => IconName::Shield,
     }
@@ -1100,7 +1108,6 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    blocks.push(honest_card(tr, mode, &p).into_any_element());
 
     page_with_sticky(
         "optimize",
@@ -1143,26 +1150,6 @@ pub fn cards_box(
     }
 }
 
-fn honest_card(tr: &'static Tr, mode: UiMode, p: &crate::theme::Palette) -> Div {
-    let lines = match mode {
-        UiMode::Base => &tr.opt_honest,
-        UiMode::Pro => &tr.opt_honest_pro,
-    };
-    card(p)
-        .child(section_title(tr.opt_honest_title))
-        .children(lines.iter().map(|line| {
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(
-                    Icon::new(IconName::Info)
-                        .size(size_px(17.))
-                        .text_color(p.dim),
-                )
-                .child(body_text(*line, p))
-        }))
-}
-
 fn open_detail(id: TweakId) -> Toggle {
     Rc::new(move |this: &mut AflaApp, _, cx| {
         this.optimize.detail = Some(id);
@@ -1174,10 +1161,27 @@ fn open_detail(id: TweakId) -> Toggle {
 // ---------------------------------------------------------------- Apply in one go
 
 /// Never applied in one go: they take something away and only suit some PCs.
-const ONE_BY_ONE: [TweakId; 3] = [
+const ONE_BY_ONE: [TweakId; 13] = [
     TweakId::OverlayPlanes,
     TweakId::Hibernation,
     TweakId::ShortcutArrow,
+    TweakId::GpuTimeout,
+    TweakId::BluetoothVolume,
+    TweakId::TimerRequests,
+    TweakId::IpOrder,
+    TweakId::StopHungApps,
+    TweakId::BlueScreenStays,
+    TweakId::ServiceGroups,
+    TweakId::NativeSsd,
+    TweakId::OtherDevices,
+    TweakId::Location,
+];
+
+/// Windows' protections: the confirmation names them one by one.
+const PROTECTIONS: [TweakId; 3] = [
+    TweakId::MemoryIntegrity,
+    TweakId::VirtualizationSecurity,
+    TweakId::CpuMitigations,
 ];
 
 /// The optimizations "apply in one go" turns on at the chosen level, and
@@ -2582,6 +2586,28 @@ fn bulk_dialog(
         None => (tr.opt_bulk_title, tr.opt_bulk_confirm),
     };
     let notes = import.map(|plan| import_notes(plan, s, &p));
+    let unprotected: Vec<&str> = PROTECTIONS
+        .iter()
+        .filter(|id| ids.contains(id))
+        .map(|&id| tweak_text(id, s.language).0)
+        .collect();
+    let warning = (!unprotected.is_empty()).then(|| {
+        h_flex()
+            .gap_3()
+            .items_start()
+            .text_sm()
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(size_px(17.))
+                    .text_color(p.risk[3]),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(texts::TWEAK_ASK_SAFETY[at].replace("{names}", &unprotected.join(", "))),
+            )
+    });
     let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
         this.optimize.bulk_confirm = false;
         this.optimize.import = None;
@@ -2647,6 +2673,7 @@ fn bulk_dialog(
             )),
         )
         .children(notes)
+        .children(warning)
         .child(
             h_flex()
                 .flex_wrap()
@@ -2865,7 +2892,14 @@ fn detail_dialog(
     let risk = id.risk();
     let amber = p.risk[2];
     let title = tweak_text(id, s.language).0;
-    let description = tweak_description(id, s);
+    let mut description = tweak_description(id, s);
+    if id == TweakId::NativeSsd && row.on() {
+        let now = match afla_system::native_ssd::in_use() {
+            true => texts::SSD_RUNNING,
+            false => texts::SSD_NOT_RUNNING,
+        };
+        description = format!("{description}\n{}", now[s.language as usize]).into();
+    }
     let close = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
         this.optimize.detail = None;
         this.optimize.copied = None;

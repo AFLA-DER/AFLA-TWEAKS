@@ -178,6 +178,20 @@ pub const TWEAK_ASK_TEXT: Both = [
     "Vengono dal file che hai scelto. Ognuno si può spegnere dopo, e torna il valore di prima.",
     "They come from the file you chose. Each can be turned off later, and the previous value comes back.",
 ];
+/// Before "Apply in one go" turns off a protection. "{names}".
+pub const TWEAK_ASK_SAFETY: Both = [
+    "Attenzione: {names}. Il PC resta meno protetto da programmi dannosi e alcuni anti-cheat, come Vanguard e FACEIT, possono rifiutarsi di partire. Puoi riaccendere tutto da questa pagina.",
+    "Warning: {names}. The PC stays less protected from malicious programs, and some anti-cheats, such as Vanguard and FACEIT, may refuse to start. You can turn everything back on from this page.",
+];
+/// The native SSD driver, under its explanation.
+pub const SSD_RUNNING: Both = [
+    "Adesso Windows usa il driver nativo.",
+    "Windows is using the native driver now.",
+];
+pub const SSD_NOT_RUNNING: Both = [
+    "Adesso Windows non usa il driver nativo. Se dopo il riavvio lo leggi ancora, questa versione di Windows non lo permette: puoi spegnere il tweak.",
+    "Windows is not using the native driver now. If you still read this after the restart, this version of Windows doesn't allow it: you can turn the tweak off.",
+];
 /// "{names}".
 pub const TWEAK_ASK_CAREFUL: Both = [
     "Guarda bene questi, che tolgono qualcosa e non vanno bene su ogni PC: {names}.",
@@ -320,6 +334,7 @@ mod tests {
             (CLEAN_FREED, "{size}"),
             (CLEAN_FREED, "{count}"),
             (TWEAK_ASK_CAREFUL, "{names}"),
+            (TWEAK_ASK_SAFETY, "{names}"),
             (TWEAK_SKIP_ON, "{count}"),
             (TWEAK_SKIP_PRO, "{names}"),
             (TWEAK_SKIP_ABSENT, "{names}"),

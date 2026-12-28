@@ -26,6 +26,20 @@ pub fn restart_pc() -> std::io::Result<()> {
     imp::restart_pc()
 }
 
+/// Restarts the PC into the settings of its firmware (BIOS, UEFI), this once:
+/// the start after that is Windows again. Windows asks for the administrator;
+/// an old BIOS without UEFI can't do it.
+pub fn restart_to_firmware() -> Result<(), FirmwareError> {
+    imp::restart_to_firmware()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FirmwareError {
+    /// The PC starts with an old BIOS.
+    NoUefi,
+    Failed(String),
+}
+
 #[cfg(windows)]
 mod imp {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -33,7 +47,9 @@ mod imp {
         WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOW,
         WTSQuerySessionInformationW, WTSSessionInfo,
     };
-    use windows::Win32::System::SystemInformation::GetTickCount64;
+    use windows::Win32::System::SystemInformation::{
+        FIRMWARE_TYPE, FirmwareTypeBios, GetFirmwareType, GetTickCount64,
+    };
     use windows::core::PWSTR;
 
     pub fn boot_unix() -> Option<u64> {
@@ -68,16 +84,30 @@ mod imp {
         u64::try_from(unix).ok().filter(|&unix| unix > 0)
     }
 
+    fn shutdown_exe() -> std::path::PathBuf {
+        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        std::path::PathBuf::from(windows).join(r"System32\shutdown.exe")
+    }
+
+    pub fn restart_to_firmware() -> Result<(), super::FirmwareError> {
+        use super::FirmwareError;
+        let mut kind = FIRMWARE_TYPE::default();
+        // SAFETY: a plain value Windows fills before returning.
+        let read = unsafe { GetFirmwareType(&mut kind) };
+        if read.is_ok() && kind == FirmwareTypeBios {
+            return Err(FirmwareError::NoUefi);
+        }
+        crate::schedule::run_elevated(&shutdown_exe().to_string_lossy(), "/r /fw /t 0")
+            .map_err(FirmwareError::Failed)
+    }
+
     pub fn restart_pc() -> std::io::Result<()> {
         use std::os::windows::process::CommandExt as _;
-        let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let status = std::process::Command::new(
-            std::path::PathBuf::from(windows).join(r"System32\shutdown.exe"),
-        )
-        .args(["/r", "/t", "0"])
-        // No console window flashing on screen.
-        .creation_flags(0x0800_0000)
-        .status()?;
+        let status = std::process::Command::new(shutdown_exe())
+            .args(["/r", "/t", "0"])
+            // No console window flashing on screen.
+            .creation_flags(0x0800_0000)
+            .status()?;
         if status.success() {
             Ok(())
         } else {
@@ -96,6 +126,9 @@ mod imp {
     }
     pub fn restart_pc() -> std::io::Result<()> {
         Err(std::io::Error::other("Windows only"))
+    }
+    pub fn restart_to_firmware() -> Result<(), super::FirmwareError> {
+        Err(super::FirmwareError::NoUefi)
     }
 }
 

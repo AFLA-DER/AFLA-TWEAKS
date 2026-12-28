@@ -359,6 +359,8 @@ pub enum Target {
     Page(Page),
     /// Programs › Startup, the programs that start with Windows.
     StartupList,
+    /// Repairs, with "Restart into the BIOS" asking.
+    Bios,
     Setting(SettingAnchor),
     Tweak(TweakId),
 }
@@ -456,7 +458,7 @@ fn page_keywords(page: Page) -> &'static str {
     }
 }
 
-fn tweak_keywords(id: TweakId) -> &'static str {
+pub fn tweak_keywords(id: TweakId) -> &'static str {
     match id {
         TweakId::GameMode => "gioco game gaming modalita mode fps prestazioni",
         TweakId::GameDvr => {
@@ -543,6 +545,7 @@ fn tweak_keywords(id: TweakId) -> &'static str {
         TweakId::ShortcutArrow => {
             "freccia frecce collegamento collegamenti shortcut arrow overlay icona icone icon desktop"
         }
+        _ => crate::i18n::more_tweaks::words(id).map_or("", |words| words.search),
     }
 }
 
@@ -577,6 +580,15 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             icon: IconName::Power,
             target: Target::StartupList,
             keywords: "avvio startup esecuzione automatica autorun accesso sign in login app programmi programs".to_string(),
+        });
+    }
+    if Page::Repairs.visible_in(s.mode) {
+        entries.push(Entry {
+            title: crate::i18n::tools::BIOS[s.language as usize],
+            path: Page::Repairs.info(s.language, s.mode).title.to_string(),
+            icon: IconName::CircuitBoard,
+            target: Target::Bios,
+            keywords: "bios uefi firmware setup riavvia restart reboot scheda madre motherboard entra enter avvio boot xmp".to_string(),
         });
     }
     for anchor in SettingAnchor::ALL {

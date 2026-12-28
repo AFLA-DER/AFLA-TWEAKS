@@ -22,6 +22,7 @@ pub mod legal;
 mod levels;
 pub mod linux;
 pub mod monitor;
+pub mod more_tweaks;
 pub mod personalize;
 pub mod power;
 pub mod service_plan;
@@ -256,7 +257,7 @@ pub struct Tr {
     pub opt_effect_explorer: &'static str,
     pub opt_subtitle_pro: &'static str,
     /// In the order of `TweakCategory::ALL`.
-    pub opt_sections: [&'static str; 6],
+    pub opt_sections: [&'static str; 7],
     pub opt_every_category: &'static str,
     pub opt_bulk_title: &'static str,
     pub opt_bulk_choose: &'static str,
@@ -1018,9 +1019,6 @@ pub struct Tr {
     /// Monday first.
     pub weekdays: [&'static str; 7],
     pub months: [&'static str; 12],
-    pub opt_honest_title: &'static str,
-    pub opt_honest: [&'static str; 3],
-    pub opt_honest_pro: [&'static str; 3],
     // Programs page (WinGet).
     pub programs_subtitle_base: &'static str,
     pub programs_subtitle_pro: &'static str,
@@ -1472,6 +1470,7 @@ pub static IT: Tr = Tr {
         "Hardware",
         "Energia",
         "Rete",
+        "Esplora file e barra",
         "Windows",
         "Privacy",
     ],
@@ -1483,7 +1482,7 @@ pub static IT: Tr = Tr {
         "Solo ritocchi senza effetti collaterali: Windows resta com'è, solo più rapido e pulito.",
         "Aggiunge ritocchi che cambiano un dettaglio che noterai, come il mouse senza accelerazione o le finestre senza animazione.",
         "Aggiunge cambi al comportamento di Windows: aggiornamenti, ricerca e privacy. Alcuni chiedono i permessi di amministratore.",
-        "Anche quelle che toccano il sistema e chiedono un riavvio. Ibernazione e MPO si cambiano solo a mano.",
+        "Anche quelle che tolgono protezioni a Windows per i giochi. Quelle adatte solo ad alcuni PC, come ibernazione e SSD nativo, si cambiano a mano.",
     ],
     opt_bulk_up_to: "Fino al rischio",
     opt_bulk_all_levels: "Applica tutte",
@@ -2217,17 +2216,6 @@ pub static IT: Tr = Tr {
         "novembre",
         "dicembre",
     ],
-    opt_honest_title: "Da sapere",
-    opt_honest: [
-        "Non promettiamo FPS in più: l'effetto dipende dal PC e dal gioco.",
-        "Niente servizi disattivati, niente file di sistema, niente permessi di amministratore.",
-        "I tweak più profondi sono nella modalità Pro, con il kit d'emergenza.",
-    ],
-    opt_honest_pro: [
-        "Non promettiamo FPS in più: l'effetto dipende dal PC e dal gioco.",
-        "Prima delle voci con l'amministratore l'app salva i valori nel kit d'emergenza e, con la Protezione sistema attiva, crea un punto di ripristino.",
-        "Niente servizi disattivati, niente file di sistema.",
-    ],
     programs_subtitle_base: "Cerca un programma o scegli tra quelli consigliati.",
     programs_subtitle_pro: "Catalogo WinGet e app dello Store: ricerca, installazione, aggiornamenti e programmi installati.",
     program_search_placeholder: "Cerca un programma, per esempio firefox o vlc…",
@@ -2932,6 +2920,7 @@ pub static EN: Tr = Tr {
         "Hardware",
         "Power",
         "Network",
+        "File Explorer and taskbar",
         "Windows",
         "Privacy",
     ],
@@ -2943,7 +2932,7 @@ pub static EN: Tr = Tr {
         "Only tweaks with no side effects: Windows stays as it is, just faster and cleaner.",
         "Adds tweaks that change a detail you will notice, like the mouse without acceleration or windows without animation.",
         "Adds changes to how Windows behaves: updates, search and privacy. Some ask for administrator rights.",
-        "Also those that touch the system and need a restart. Hibernation, MPO and the shortcut arrow are only changed by hand.",
+        "Also those that take protections off Windows for games. Those that suit only some PCs, like hibernation and the native SSD, are changed by hand.",
     ],
     opt_bulk_up_to: "Up to risk",
     opt_bulk_all_levels: "Apply all",
@@ -3676,17 +3665,6 @@ pub static EN: Tr = Tr {
         "October",
         "November",
         "December",
-    ],
-    opt_honest_title: "Good to know",
-    opt_honest: [
-        "We don't promise extra FPS: the effect depends on the PC and the game.",
-        "No services disabled, no system files, no administrator rights.",
-        "The deeper tweaks are in Pro mode, with the emergency kit.",
-    ],
-    opt_honest_pro: [
-        "We don't promise extra FPS: the effect depends on the PC and the game.",
-        "Before the administrator items the app saves the values in the emergency kit and, with System Protection on, makes a restore point.",
-        "No services disabled, no system files.",
     ],
     programs_subtitle_base: "Search for a program or pick from the recommended ones.",
     programs_subtitle_pro: "WinGet catalog and Store apps: search, install, updates and installed programs.",

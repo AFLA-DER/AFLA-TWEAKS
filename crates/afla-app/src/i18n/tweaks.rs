@@ -5,6 +5,9 @@ use afla_core::settings::Language;
 use afla_core::tweaks::TweakId;
 
 pub fn simple(id: TweakId, language: Language) -> &'static str {
+    if let Some(words) = super::more_tweaks::words(id) {
+        return words.simple[language as usize];
+    }
     let (it, en) = match id {
         TweakId::GameMode => (
             "Quando giochi, il PC pensa prima al gioco.",
@@ -159,6 +162,8 @@ pub fn simple(id: TweakId, language: Language) -> &'static str {
             "Toglie la freccia dai collegamenti. Non è consigliato: non li distingui più dai file veri.",
             "Removes the arrow from shortcuts. Not recommended: you can't tell them from real files.",
         ),
+        // The others are in `more_tweaks`, and a test looks for them.
+        _ => ("", ""),
     };
     match language {
         Language::It => it,
