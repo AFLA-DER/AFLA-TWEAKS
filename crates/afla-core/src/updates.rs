@@ -213,12 +213,15 @@ pub fn latest_release(json: &str) -> Option<LatestRelease> {
             .unwrap_or_default()
             .trim()
             .chars()
-            .take(40_000)
+            .take(NOTES_MAX)
             .collect(),
         page: release.html_url.filter(|url| on_github(url)),
         file,
     })
 }
+
+/// The longest notes kept, in characters: more than GitHub accepts.
+const NOTES_MAX: usize = 130_000;
 
 /// A line of the release notes, as the update window shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,6 +388,7 @@ mod tests {
             include_str!("../../../docs/release-notes/0.4.0.md"),
             include_str!("../../../docs/release-notes/0.5.0.md"),
         ] {
+            assert!(notes.chars().count() < NOTES_MAX, "the English would be cut");
             for language in [Language::It, Language::En] {
                 let lines = notes_in(notes, language);
                 assert!(lines.len() > 3);
