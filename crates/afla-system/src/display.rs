@@ -7,6 +7,8 @@ pub mod curve;
 pub mod filter;
 pub mod hdr;
 pub mod layout;
+pub mod night;
+pub mod profiles;
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -64,16 +66,12 @@ impl Monitor {
     /// as the largest (another shape stretches the picture), at most `count`,
     /// and always the one in use.
     pub fn resolution_choices(&self, count: usize) -> Vec<(u32, u32)> {
-        let (max_w, max_h) = self.max_resolution();
-        let same_shape = |(w, h): (u32, u32)| {
-            (i64::from(w) * i64::from(max_h) - i64::from(h) * i64::from(max_w)).abs()
-                <= i64::from(max_w.max(max_h))
-        };
+        let biggest = self.max_resolution();
         let mut choices: Vec<(u32, u32)> = self
             .resolutions
             .iter()
             .copied()
-            .filter(|resolution| same_shape(*resolution))
+            .filter(|resolution| same_shape(*resolution, biggest))
             .take(count)
             .collect();
         let current = (self.width, self.height);
@@ -83,6 +81,12 @@ impl Monitor {
         choices.sort_by_key(|(w, h)| std::cmp::Reverse(u64::from(*w) * u64::from(*h)));
         choices
     }
+}
+
+/// The same shape, give or take a pixel.
+pub fn same_shape((w, h): (u32, u32), (max_w, max_h): (u32, u32)) -> bool {
+    (i64::from(w) * i64::from(max_h) - i64::from(h) * i64::from(max_w)).abs()
+        <= i64::from(max_w.max(max_h))
 }
 
 /// Whether a monitor may be plugged into the motherboard rather than the
@@ -226,9 +230,10 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{
         CDS_NORESET, CDS_TEST, CDS_TYPE, CDS_UPDATEREGISTRY, ChangeDisplaySettingsExW, DEVMODEW,
-        DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW, DM_DISPLAYFREQUENCY,
-        DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
-        ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW, EnumDisplaySettingsW,
+        DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICE_PRIMARY_DEVICE, DISPLAY_DEVICEW,
+        DM_DISPLAYFIXEDOUTPUT, DM_DISPLAYFREQUENCY, DM_INTERLACED, DM_PELSHEIGHT, DM_PELSWIDTH,
+        DMDFO_STRETCH, ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE, EnumDisplayDevicesW,
+        EnumDisplaySettingsW,
     };
     use windows::core::PCWSTR;
 
@@ -421,14 +426,57 @@ mod imp {
         }
     }
 
-    /// The mode in use on the monitor `name`, with another size and rate.
+    /// The mode in use on the monitor `name`, with another size and rate. A
+    /// size of another shape than the screen's fills it, without black bars.
     fn mode_with(name: &[u16], width: u32, height: u32, hz: u32) -> Option<DEVMODEW> {
-        let mut mode = mode(name, ENUM_CURRENT_SETTINGS)?;
-        mode.dmPelsWidth = width;
-        mode.dmPelsHeight = height;
-        mode.dmDisplayFrequency = hz;
-        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-        Some(mode)
+        let mut found = mode(name, ENUM_CURRENT_SETTINGS)?;
+        let all = modes_of(name, found.dmBitsPerPel);
+        let biggest = all
+            .iter()
+            .max_by_key(|(w, h, _)| u64::from(*w) * u64::from(*h));
+        let fills = biggest.is_some_and(|(w, h, _)| !super::same_shape((width, height), (*w, *h)));
+        found.dmPelsWidth = width;
+        found.dmPelsHeight = height;
+        found.dmDisplayFrequency = hz;
+        found.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        if fills {
+            found.Anonymous1.Anonymous2.dmDisplayFixedOutput = DMDFO_STRETCH;
+            found.dmFields |= DM_DISPLAYFIXEDOUTPUT;
+        }
+        Some(found)
+    }
+
+    /// The size in use now.
+    pub fn size(device: &str) -> Option<(u32, u32)> {
+        let now = mode(&wide(device), ENUM_CURRENT_SETTINGS)?;
+        Some((now.dmPelsWidth, now.dmPelsHeight))
+    }
+
+    /// A size for as long as a game is open: saved nowhere, and not among the
+    /// trials the window takes back when it closes. `put_back` ends it.
+    pub fn lend(device: &str, width: u32, height: u32) -> Result<Switched, RateError> {
+        let name = wide(device);
+        let now = mode(&name, ENUM_CURRENT_SETTINGS).ok_or(RateError::NotSupported)?;
+        let hz = rate_at(device, width, height, now.dmDisplayFrequency);
+        let mode = hz.and_then(|hz| mode_with(&name, width, height, hz));
+        match try_mode(&name, mode.ok_or(RateError::NotSupported)?)? {
+            Switched::Now => Ok(Switched::Now),
+            Switched::AtRestart => Err(RateError::NotSupported),
+        }
+    }
+
+    /// Asked first without changing anything, so a refused mode never touches
+    /// the screen. A driver that can't fill the screen still gives the size.
+    fn try_mode(name: &[u16], mut mode: DEVMODEW) -> Result<Switched, RateError> {
+        let mut asked = change(name, Some(&mode), CDS_TEST);
+        if asked.is_err() && mode.dmFields.contains(DM_DISPLAYFIXEDOUTPUT) {
+            mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+            asked = change(name, Some(&mode), CDS_TEST);
+        }
+        match asked {
+            Ok(Switched::Now) => change(name, Some(&mode), CDS_TYPE(0)),
+            other => other,
+        }
     }
 
     /// Asks Windows for `mode` on the monitor `name`; with no mode, for the
@@ -464,12 +512,7 @@ mod imp {
         }
         let name = wide(device);
         let result = match mode_with(&name, width, height, hz) {
-            // Asked first without changing anything, so a refused rate never
-            // touches the screen.
-            Some(mode) => match change(&name, Some(&mode), CDS_TEST) {
-                Ok(Switched::Now) => change(&name, Some(&mode), CDS_TYPE(0)),
-                other => other,
-            },
+            Some(mode) => try_mode(&name, mode),
             None => Err(RateError::NotSupported),
         };
         super::note(device, Step::Try, result);
@@ -587,12 +630,76 @@ mod imp {
             let _ = EnumWindows(Some(each), LPARAM(0));
         }
     }
+
+    #[cfg(test)]
+    mod probe {
+        use super::*;
+
+        /// Asks only: no screen changes.
+        #[test]
+        #[ignore = "reads this PC"]
+        fn prints_what_each_screen_takes() {
+            for monitor in monitors() {
+                let name = wide(&monitor.device);
+                let now = mode(&name, ENUM_CURRENT_SETTINGS).unwrap();
+                println!("{} {:?}", monitor.name, monitor.resolutions);
+                let sizes = [(1280, 1024), (1440, 1080), (1024, 768), (1080, 1080)];
+                for (w, h) in sizes {
+                    let hz = rate_at(&monitor.device, w, h, now.dmDisplayFrequency);
+                    let Some(with) = mode_with(&name, w, h, hz.unwrap_or(60)) else {
+                        continue;
+                    };
+                    let mut bare = with;
+                    bare.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+                    println!(
+                        "{w}x{h} {hz:?} stretched {:?} bare {:?}",
+                        change(&name, Some(&with), CDS_TEST),
+                        change(&name, Some(&bare), CDS_TEST),
+                    );
+                }
+            }
+        }
+
+        /// AFLA_TEST_SCREEN: a piece of the screen's Windows name. A size its
+        /// driver doesn't list is added, used for some seconds and removed.
+        #[test]
+        #[ignore = "changes a real screen and its driver's list"]
+        fn a_size_of_ones_own_is_added_used_and_removed() {
+            let piece = std::env::var("AFLA_TEST_SCREEN").unwrap();
+            let all = monitors();
+            let screen = all.iter().find(|one| one.name.contains(&piece)).unwrap();
+            let (device, size) = (screen.device.as_str(), (1440, 1080));
+            assert!(!screen.resolutions.contains(&size));
+            let before = self::size(device);
+            let native = screen.max_resolution();
+            println!("had {:?}", crate::graphics::own_sizes(device));
+            println!(
+                "add {:?}",
+                crate::graphics::own_add(device, size, native, 60)
+            );
+            println!("has {:?}", crate::graphics::own_sizes(device));
+            println!("rate {:?}", rate_at(device, size.0, size.1, 60));
+            println!("lend {:?}", lend(device, size.0, size.1));
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let during = self::size(device);
+            let fills = crate::display::layout::stretched(device);
+            println!("{before:?} -> {during:?}, stretched {fills:?}");
+            println!("back {:?}", put_back(device));
+            println!("remove {:?}", crate::graphics::own_remove(device, size));
+            println!("left {:?}", crate::graphics::own_sizes(device));
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            assert_eq!(self::size(device), before);
+            assert_eq!(during, Some(size));
+        }
+    }
 }
 
 #[cfg(windows)]
 use imp::wait_a_moment;
 #[cfg(windows)]
-pub use imp::{adapters, fit_own_windows, keep_mode, monitors, put_back, rate_at, set_mode};
+pub use imp::{
+    adapters, fit_own_windows, keep_mode, lend, monitors, put_back, rate_at, set_mode, size,
+};
 
 /// A window (x, y, width, height) moved and, if it is bigger, shrunk to lie
 /// whole in `area`: after a smaller resolution no part of the app is left
@@ -657,6 +764,16 @@ pub fn keep_mode(
 
 #[cfg(not(windows))]
 pub fn put_back(_device: &str) -> Result<Switched, RateError> {
+    Err(RateError::NotSupported)
+}
+
+#[cfg(not(windows))]
+pub fn size(_device: &str) -> Option<(u32, u32)> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn lend(_device: &str, _width: u32, _height: u32) -> Result<Switched, RateError> {
     Err(RateError::NotSupported)
 }
 

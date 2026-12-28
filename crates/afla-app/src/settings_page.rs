@@ -1748,6 +1748,9 @@ pub(crate) fn mode_card(
                         .gap_2()
                         .items_center()
                         .child(div().text_base().font_weight(FontWeight::BOLD).child(name))
+                        .when(mode == UiMode::Pro && !selected, |row| {
+                            row.child(badge(tr.mode_suggested, Tone::Accent, &p))
+                        })
                         .when(selected, |row| {
                             row.child(badge(tr.in_use, Tone::Success, &p))
                         }),

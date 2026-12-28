@@ -96,6 +96,7 @@ pub fn level_index(level: u8) -> usize {
 pub enum DiagnosticsTab {
     #[default]
     Reliability,
+    Changes,
     Events,
 }
 
@@ -114,6 +115,8 @@ pub struct DiagnosticsView {
     /// Which records of the reliability history show, in the order of
     /// [`Kind::ALL`].
     pub kinds: [bool; 5],
+    /// What the diary of changes shows ([`Change::group`]).
+    pub changes: [bool; 4],
 }
 
 impl Default for DiagnosticsView {
@@ -126,6 +129,7 @@ impl Default for DiagnosticsView {
             grouped: false,
             days: 30,
             kinds: [true; 5],
+            changes: [true; 4],
         }
     }
 }
@@ -447,6 +451,165 @@ pub fn days(found: &Reliability, today: i64, days: u16, local: impl Fn(i64) -> i
     out
 }
 
+/// What changed on the PC, and what went wrong next to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Installed,
+    Removed,
+    Updated,
+    Driver,
+    /// A change that did not work.
+    Refused,
+    /// A program or Windows failed.
+    Failure,
+}
+
+impl Change {
+    /// Which of the page's filters shows it: programs, updates, drivers,
+    /// errors.
+    pub fn group(self) -> usize {
+        match self {
+            Self::Installed | Self::Removed => 0,
+            Self::Updated => 1,
+            Self::Driver => 2,
+            Self::Refused | Self::Failure => 3,
+        }
+    }
+
+    /// `None`: nothing changed (a program that checked itself).
+    pub fn of(record: &Record) -> Option<Self> {
+        match record.kind {
+            Kind::AppFailure | Kind::WindowsFailure | Kind::OtherFailure => {
+                return Some(Self::Failure);
+            }
+            Kind::Warning => return Some(Self::Refused),
+            Kind::Info => {}
+        }
+        match (record.source.as_str(), record.id) {
+            ("MsiInstaller", 1033) => Some(Self::Installed),
+            ("MsiInstaller", 1034) => Some(Self::Removed),
+            ("MsiInstaller", 1036) => Some(Self::Updated),
+            ("Microsoft-Windows-WindowsUpdateClient", 19) => Some(Self::Updated),
+            ("Microsoft-Windows-UserPnp", _) => Some(Self::Driver),
+            _ => None,
+        }
+    }
+}
+
+/// A line of the diary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// A day, in days since 1970 in the user's time, with how many changes
+    /// and how many errors it has.
+    Day {
+        number: i64,
+        changes: usize,
+        errors: usize,
+    },
+    /// The same change of the same thing, `times` in a row that day.
+    One {
+        change: Change,
+        name: String,
+        time: i64,
+        times: usize,
+        /// Its place among the records; a program only Windows' list knows
+        /// has none.
+        record: Option<usize>,
+    },
+}
+
+/// The diary, newest first. `programs`: name and local day of installation of
+/// those in Windows' list, for the installers that leave no record.
+pub fn diary(
+    found: &Reliability,
+    programs: &[(String, i64)],
+    first: i64,
+    shown: [bool; 4],
+    local: impl Fn(i64) -> i64,
+) -> Vec<Line> {
+    type One = (Change, String, i64, usize, Option<usize>);
+    let mut days: BTreeMap<i64, Vec<One>> = BTreeMap::new();
+    for (index, record) in found.records.iter().enumerate() {
+        let day = day_of(local(record.time));
+        let Some(change) = Change::of(record).filter(|_| day >= first) else {
+            continue;
+        };
+        let name = match record.product.is_empty() {
+            true => record.source.clone(),
+            false => without_store_id(&record.product).to_string(),
+        };
+        let ones = days.entry(day).or_default();
+        let same = |one: &&mut One| one.0 == change && one.1.eq_ignore_ascii_case(&name);
+        match ones.iter_mut().find(same) {
+            Some(one) => one.3 += 1,
+            None => ones.push((change, name, record.time, 1, Some(index))),
+        }
+    }
+    for (name, day) in programs.iter().filter(|(_, day)| *day >= first) {
+        let ones = days.entry(*day).or_default();
+        let told = |one: &One| one.0 == Change::Installed && one.1.eq_ignore_ascii_case(name);
+        if !ones.iter().any(told) {
+            ones.push((Change::Installed, name.clone(), 0, 1, None));
+        }
+    }
+    let mut lines = Vec::new();
+    for (number, ones) in days.into_iter().rev() {
+        let kept = ones.into_iter().filter(|one| shown[one.0.group()]);
+        let kept: Vec<One> = kept.collect();
+        if kept.is_empty() {
+            continue;
+        }
+        let errors = kept.iter().filter(|one| one.0.group() == 3).count();
+        lines.push(Line::Day {
+            number,
+            changes: kept.len() - errors,
+            errors,
+        });
+        lines.extend(
+            kept.into_iter()
+                .map(|(change, name, time, times, record)| Line::One {
+                    change,
+                    name,
+                    time,
+                    times,
+                    record,
+                }),
+        );
+    }
+    lines
+}
+
+/// "9MZ95KL8MR0L-Microsoft.ScreenSketch", as Windows Update calls the Store's
+/// apps, without the Store's own number.
+fn without_store_id(name: &str) -> &str {
+    match name.split_once('-') {
+        Some((id, app))
+            if id.len() == 12
+                && !app.is_empty()
+                && id.starts_with(|first: char| first.is_ascii_digit())
+                && (id.bytes()).all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()) =>
+        {
+            app
+        }
+        _ => name,
+    }
+}
+
+/// Windows' "20261228" as a day since 1970.
+pub fn install_day(text: &str) -> Option<i64> {
+    let number: i64 = (text.len() == 8).then(|| text.parse().ok())??;
+    let (year, month, day) = (number / 10_000, number / 100 % 100, number % 100);
+    if !(1990..2200).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days from the first of March of year 0 (Howard Hinnant's algorithm).
+    let year = if month <= 2 { year - 1 } else { year };
+    let since = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + since;
+    Some(days - 719_468)
+}
+
 pub fn day_of(local: i64) -> i64 {
     local.div_euclid(86_400)
 }
@@ -526,6 +689,82 @@ mod tests {
         };
         assert!(has("") && has("game") && has("1000 engine"));
         assert!(!has("game driver"));
+    }
+
+    #[test]
+    fn the_diary_puts_changes_next_to_errors() {
+        const DAY: i64 = 86_400;
+        let record = |time, kind, source: &str, id, product: &str| Record {
+            time,
+            kind,
+            source: source.into(),
+            id,
+            product: product.into(),
+            message: String::new(),
+        };
+        let found = Reliability {
+            records: vec![
+                record(DAY * 10 + 50, Kind::Info, "MsiInstaller", 1033, "Tool"),
+                record(
+                    DAY * 10 + 60,
+                    Kind::AppFailure,
+                    "Application Error",
+                    1000,
+                    "Game.exe",
+                ),
+                record(
+                    DAY * 10 + 70,
+                    Kind::AppFailure,
+                    "Application Error",
+                    1000,
+                    "game.exe",
+                ),
+                // A program that checked itself changed nothing.
+                record(DAY * 11, Kind::Info, "MsiInstaller", 1035, "Tool"),
+                record(DAY * 2, Kind::Info, "MsiInstaller", 1034, "Old"),
+            ],
+            ..Default::default()
+        };
+        let programs = [("tool".to_string(), 10), ("Other".to_string(), 12)];
+        let lines = diary(&found, &programs, 5, [true; 4], |time| time);
+        let day = |number, changes, errors| Line::Day {
+            number,
+            changes,
+            errors,
+        };
+        assert_eq!(lines.len(), 5);
+        assert_eq!(lines[0], day(12, 1, 0));
+        assert_eq!(lines[2], day(10, 1, 1));
+        let crash = Line::One {
+            change: Change::Failure,
+            name: "Game.exe".into(),
+            time: DAY * 10 + 60,
+            times: 2,
+            record: Some(1),
+        };
+        assert!(lines.contains(&crash));
+        let only_errors = diary(&found, &programs, 5, [false, false, false, true], |time| {
+            time
+        });
+        assert_eq!(only_errors, [day(10, 0, 1), crash]);
+    }
+
+    #[test]
+    fn a_store_app_loses_its_number() {
+        let name = without_store_id("9MZ95KL8MR0L-Microsoft.ScreenSketch");
+        assert_eq!(name, "Microsoft.ScreenSketch");
+        for name in ["7-Zip 26.00", "NVIDIA - Display - 32.0.15", "9MZ95KL8MR0L-"] {
+            assert_eq!(without_store_id(name), name);
+        }
+    }
+
+    #[test]
+    fn an_installation_day_is_read() {
+        assert_eq!(install_day("19700101"), None);
+        assert_eq!(install_day("20000301"), Some(11_017));
+        assert_eq!(install_day("20261228"), Some(20_815));
+        assert_eq!(install_day("20261328"), None);
+        assert_eq!(install_day("28/12/26"), None);
     }
 
     #[test]

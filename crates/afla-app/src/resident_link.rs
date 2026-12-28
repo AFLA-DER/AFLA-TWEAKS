@@ -290,6 +290,27 @@ pub fn service_run(cx: &App, name: &str, run: bool) -> Long {
     send_long(cx, "service_run", fields)
 }
 
+/// Asks the resident to turn on or off a program that starts for all the
+/// users.
+pub fn startup_set(cx: &App, entry: &afla_core::startup::StartupEntry, on: bool) -> Long {
+    let fields = serde_json::json!({ "source": entry.source, "name": entry.name, "on": on });
+    send_long(cx, "startup_set", fields)
+}
+
+/// Asks the resident for the priority of a process the window may not touch.
+pub fn process_priority(
+    cx: &App,
+    process: &afla_core::ProcessInfo,
+    priority: afla_core::processes::Priority,
+) -> Long {
+    let fields = serde_json::json!({
+        "pid": process.pid,
+        "path": process.exe_path,
+        "priority": priority,
+    });
+    send_long(cx, "process_priority", fields)
+}
+
 /// What the resident can do with a scheduled task.
 #[derive(Clone, Copy)]
 pub enum TaskAction {
@@ -426,6 +447,16 @@ pub fn remove_driver_package(cx: &App, vendor: afla_core::drivers::Vendor) -> Lo
 /// The temperatures of the processor's cores, now.
 pub fn core_temps(cx: &App) -> Long {
     send_long(cx, "core_temps", serde_json::json!({}))
+}
+
+/// How worn the drives are, those that say it only to the administrator too.
+pub fn disk_wear(cx: &App) -> Long {
+    send_long(cx, "disk_wear", serde_json::json!({}))
+}
+
+/// How much every process moved on the network until now.
+pub fn net_usage(cx: &App) -> Long {
+    send_long(cx, "net_usage", serde_json::json!({}))
 }
 
 /// Gets PawnIO's modules, if they are not there yet.

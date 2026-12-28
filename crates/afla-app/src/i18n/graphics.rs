@@ -88,7 +88,6 @@ pub const HDR_VIDEO_NOTE: Both = [
     "I video HDR del browser e delle app. Vale per tutti gli schermi.",
     "HDR videos in the browser and in apps. For all the screens.",
 ];
-pub const HDR_WINDOWS: Both = ["Calibra in Windows", "Calibrate in Windows"];
 
 pub const FILTERS: Both = ["Modalità daltonico", "Color blind mode"];
 pub const FILTERS_TEXT: Both = [

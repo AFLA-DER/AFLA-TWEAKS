@@ -23,9 +23,12 @@ pub const ASK: [Both; 3] = [
 /// The apps' own services, and what their ticks mean.
 pub const APPS: Both = ["App che partono con il PC", "Apps that start with the PC"];
 pub const APPS_NOTE: Both = [
-    "Spunta quelle che devono partire da sole, come Wallpaper Engine: il loro servizio resta com'è. Quello delle altre va su Manuale.",
-    "Tick those that must start by themselves, such as Wallpaper Engine: their service stays as it is. That of the others goes to Manual.",
+    "Spunta quelle che devono partire da sole, come Wallpaper Engine. Le altre non partono più con il PC, e il loro servizio va su Manuale.",
+    "Tick those that must start by themselves, such as Wallpaper Engine. The others no longer start with the PC, and their service goes to Manual.",
 ];
+pub const PROGRAMS: Both = ["App all'avvio", "Apps at startup"];
+pub const STARTS: Both = ["Parte con il PC", "Starts with the PC"];
+pub const STAYS: Both = ["Non parte più con il PC", "No longer starts with the PC"];
 pub const USES: Both = ["Cosa usi", "What you use"];
 pub const DEFENDER: Both = [
     "Microsoft Defender non si spegne da qui: Windows protegge i suoi servizi. Si gestisce da Sicurezza di Windows e si mette da parte da solo se installi un altro antivirus.",
@@ -65,8 +68,8 @@ pub const NOTHING: Both = [
     "The services are already right for how you use the PC.",
 ];
 /// "{at}" of "{all}".
-pub const WORKING: Both = ["Servizio {at} di {all}…", "Service {at} of {all}…"];
-pub const SET: Both = ["Servizi cambiati", "Services changed"];
+pub const WORKING: Both = ["{at} di {all}…", "{at} of {all}…"];
+pub const SET: Both = ["Servizi e app cambiati", "Services and apps changed"];
 pub const BACK: Both = ["Servizi rimessi com'erano", "Services put back"];
 pub const FAILED: Both = ["Non cambiati", "Not changed"];
 

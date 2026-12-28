@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use afla_core::ProcessInfo;
-use afla_core::processes::{Priority, is_critical};
+use afla_core::processes::{Priority, ProcessKind, is_critical};
+
+/// How the administrator's process says "closed" and "protected".
+pub const GONE: &str = "gone";
+pub const PROTECTED: &str = "protected";
 
 /// Why an action on a process didn't happen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +117,31 @@ pub fn set_priority(process: &ProcessInfo, priority: Priority) -> Result<(), Pro
         return Err(ProcessError::Protected);
     }
     imp::set_priority(process.pid, process.exe_path.as_deref(), priority).map_err(explain)
+}
+
+/// The same for the administrator's process, which only gets a number and the
+/// program it had: what the process really runs is read again here.
+pub fn set_priority_of(pid: u32, expected: &Path, priority: Priority) -> Result<(), ProcessError> {
+    let actual = imp::path_of(pid).ok_or(ProcessError::Gone)?;
+    if !actual
+        .as_os_str()
+        .eq_ignore_ascii_case(expected.as_os_str())
+    {
+        return Err(ProcessError::Gone);
+    }
+    let name = actual.file_name().unwrap_or_default();
+    let process = ProcessInfo {
+        pid,
+        name: name.to_string_lossy().into_owned(),
+        cpu_percent: 0.,
+        memory_bytes: 0,
+        exe_path: Some(actual),
+        gpu_percent: None,
+        priority: None,
+        publisher: None,
+        kind: ProcessKind::Background,
+    };
+    set_priority(&process, priority)
 }
 
 /// Ends a process, as Task Manager's "End task" does: unsaved work in it is
@@ -245,6 +274,10 @@ mod imp {
             return Err(ProcessError::Gone);
         }
         Ok(process)
+    }
+
+    pub fn path_of(pid: u32) -> Option<std::path::PathBuf> {
+        image_path(&open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?)
     }
 
     fn image_path(process: &Process) -> Option<std::path::PathBuf> {

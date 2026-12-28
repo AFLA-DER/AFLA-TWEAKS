@@ -77,7 +77,16 @@ pub const NOTIFY_KINDS_TEXT: Both = [
     "I tweak non riusciti e le modifiche come amministratore si segnalano sempre.",
     "Tweaks that failed and administrator changes are always reported.",
 ];
-pub const NOTIFY_ROWS: [[Both; 2]; 5] = [
+/// The processor, the graphics card.
+pub const TOO_HOT: [Both; 2] = [
+    ["Processore troppo caldo", "Processor too hot"],
+    ["Scheda video troppo calda", "Graphics card too hot"],
+];
+pub const TOO_HOT_TEXT: Both = [
+    "Da alcuni minuti è a {degrees}. Controlla che le prese d'aria siano libere e le ventole girino.",
+    "It has been at {degrees} for some minutes. Check that the air vents are clear and the fans are spinning.",
+];
+pub const NOTIFY_ROWS: [[Both; 2]; 6] = [
     [
         [
             "Nuove versioni di AFLA TWEAKS",
@@ -100,6 +109,13 @@ pub const NOTIFY_ROWS: [[Both; 2]; 5] = [
         [
             "Quando il disco di Windows si sta riempiendo.",
             "When the Windows drive is filling up.",
+        ],
+    ],
+    [
+        ["Temperature troppo alte", "Temperatures too high"],
+        [
+            "Quando la scheda video o il processore restano troppo caldi, anche a finestra chiusa.",
+            "When the graphics card or the processor stays too hot, with the window closed too.",
         ],
     ],
     [

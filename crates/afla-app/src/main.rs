@@ -16,6 +16,7 @@ mod desktop_link;
 mod details;
 mod diagnostics_page;
 mod disk_test_page;
+mod disk_wear;
 mod downloads;
 mod downloads_page;
 mod driver_window;
@@ -34,6 +35,7 @@ mod logs;
 mod monitor;
 mod monitor_page;
 mod motion;
+mod net_usage;
 mod network_page;
 mod notifications;
 mod optimize_page;
@@ -300,8 +302,8 @@ fn tray_texts() -> TrayTexts {
     }
 }
 
-/// The mouse's profiles and its battery, and the keys and buttons that do
-/// something else. Development builds never touch the devices by themselves.
+/// The mouse's profiles and its battery, the screens' sizes for each game, and
+/// the keys and buttons that do something else. Development builds never touch the devices by themselves.
 fn watch_devices() {
     let Some(folder) = settings_store::data_dir() else {
         return;
@@ -310,8 +312,51 @@ fn watch_devices() {
         afla_system::remap::start(folder.clone());
     }
     if !cfg!(debug_assertions) {
+        afla_system::screen_watch::start(folder.clone());
         afla_system::mouse_watch::start(folder);
     }
+}
+
+/// Warns when the processor or the graphics card stays too hot, with the
+/// window closed too: the one place that shows it in Windows. The window only
+/// adds it to its bell.
+fn watch_heat() {
+    use afla_core::advice::{HOT_CARD, HOT_PROCESSOR, Heat};
+    use afla_core::settings::{TemperatureUnit, UiMode};
+    let Some(folder) = settings_store::data_dir() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("heat watch".into())
+        .spawn(move || {
+            let (mut card, mut processor) = (Heat::default(), Heat::default());
+            let mut minute = 0;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                minute += 1;
+                let settings = read_settings_capped(&folder.join("settings.json"));
+                if !(settings.notify.windows && settings.notify.heat) {
+                    continue;
+                }
+                let fahrenheit = settings.temperature == TemperatureUnit::Fahrenheit;
+                afla_core::format::set_fahrenheit(fahrenheit);
+                let degrees = afla_system::advice::card_degrees();
+                let card = card.warns(minute, degrees, HOT_CARD);
+                let cores = settings.core_temps
+                    && settings.mode == UiMode::Pro
+                    && afla_system::processes::is_elevated();
+                let degrees = cores.then(|| afla_system::core_temps::read().ok()?.hottest());
+                let processor = processor.warns(minute, degrees.flatten(), HOT_PROCESSOR);
+                for (card, degrees) in [(true, card), (false, processor)] {
+                    let Some(degrees) = degrees else { continue };
+                    let kind = afla_core::notifications::NotificationKind::TooHot { card, degrees };
+                    let tr = i18n::for_language(settings.language);
+                    let (_, title, text) = notifications::describe(&kind, tr, false);
+                    let icon = folder.join("notification-icon.png");
+                    schedule::show_notice(Some(&icon), title, &text, settings.notify.sound);
+                }
+            }
+        });
 }
 
 /// This process becomes the resident with the icon.
@@ -324,6 +369,7 @@ fn serve(
     open_window: bool,
 ) -> i32 {
     watch_devices();
+    watch_heat();
     resident::serve_tray(ServeConfig {
         user_sid,
         replace,

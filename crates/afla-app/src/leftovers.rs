@@ -18,12 +18,13 @@ use afla_core::log::LogTag;
 use afla_system::installed::InstalledApp;
 use afla_system::leftovers::{Kind, Leftover, Outcome, Search};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{AflaApp, modal};
-use crate::i18n::Tr;
+use crate::i18n::{Tr, uninstall as text};
 use crate::programs_bar::check_box;
 use crate::widgets::{
     ButtonKind, ClickHandler, MONO, R_CONTROL, Tone, Ui, badge, button, card, icon_badge,
@@ -35,10 +36,14 @@ use crate::widgets::{
 pub enum Progress {
     Waiting,
     Uninstalling,
+    /// Steam asks the user, in a window of its own.
+    InSteam,
     Searching,
     Done,
     /// The uninstall failed: nothing was looked for.
     Failed,
+    /// The user went on without waiting for it.
+    Skipped,
 }
 
 /// One program: where it is and what it left.
@@ -115,7 +120,10 @@ impl Review {
         self.groups.iter().any(|group| {
             matches!(
                 group.progress,
-                Progress::Waiting | Progress::Uninstalling | Progress::Searching
+                Progress::Waiting
+                    | Progress::Uninstalling
+                    | Progress::InSteam
+                    | Progress::Searching
             )
         })
     }
@@ -178,6 +186,13 @@ pub fn windows_entry<'a>(
         .iter()
         .find(|app| app.arp_id.eq_ignore_ascii_case(id))
         .or_else(|| entry_for(name, installed))
+}
+
+/// The address that asks Steam to remove `id` (WinGet's id) called `name`,
+/// when it is one of its games.
+pub fn steam_of(id: &str, name: &str) -> Option<String> {
+    let installed = afla_system::installed::every_entry();
+    afla_system::installed::steam_uninstall(&windows_entry(id, name, &installed)?.arp_id)
 }
 
 /// The code of the program `id` (WinGet's id) called `name`, when Windows
@@ -439,10 +454,13 @@ fn group_block(
 ) -> Div {
     let p = ui.p;
     let review = &app.programs.leftovers;
+    let at = crate::i18n::at(cx);
     let size: u64 = group.items.iter().map(|item| item.size).sum();
     let (state, tone) = match group.progress {
         Progress::Waiting => (tr.leftovers_waiting.to_string(), Tone::Neutral),
         Progress::Uninstalling => (tr.leftovers_uninstalling.to_string(), Tone::Accent),
+        Progress::InSteam => (text::IN_STEAM[at].to_string(), Tone::Accent),
+        Progress::Skipped => (text::SKIPPED[at].to_string(), Tone::Neutral),
         Progress::Searching => (tr.leftovers_searching.to_string(), Tone::Accent),
         Progress::Done if group.items.is_empty() => (tr.leftovers_none.to_string(), Tone::Success),
         Progress::Done => (
@@ -451,7 +469,44 @@ fn group_block(
         ),
         Progress::Failed => (tr.leftovers_uninstall_failed.to_string(), Tone::Accent),
     };
-    let working = matches!(group.progress, Progress::Uninstalling | Progress::Searching);
+    let removing = matches!(group.progress, Progress::Uninstalling | Progress::InSteam);
+    let working = removing || group.progress == Progress::Searching;
+    // Out of the queue before its turn: it stays, and stays chosen.
+    let take_out = (group.progress == Progress::Waiting).then(|| {
+        let (id, name) = (group.id.clone(), group.name.clone());
+        icon_button(
+            format!("traces-out-{id}"),
+            IconName::X,
+            crate::i18n::downloads::REMOVE[at],
+            28.,
+            p.surface,
+            Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                crate::downloads::remove(cx, &id);
+                this.programs.leftovers.set(&id, Progress::Skipped);
+                this.programs.chosen_installed.add(&id, &name);
+                cx.notify();
+            }))),
+            ui,
+            cx,
+        )
+    });
+    let skip = removing.then(|| {
+        let button = small_button(
+            format!("traces-skip-{}", group.id),
+            text::SKIP[at],
+            Some(IconName::ArrowRight),
+            ButtonKind::Secondary,
+            cx.listener(|_, _: &ClickEvent, _, cx| crate::downloads::cancel(cx)),
+            ui,
+            cx,
+        );
+        div()
+            .id("traces-skip-tip")
+            .safe_tooltip(cx, move |window, cx| {
+                Tooltip::new(text::SKIP_TIP[at]).build(window, cx)
+            })
+            .child(button)
+    });
     let mut block = v_flex()
         .gap_1()
         .p_2()
@@ -487,7 +542,9 @@ fn group_block(
                             .text_color(p.accent),
                     )
                 })
-                .child(badge(state, tone, &p)),
+                .child(badge(state, tone, &p))
+                .children(skip)
+                .children(take_out),
         );
     for item in &group.items {
         let on = !review.off.contains(&item_key(item));

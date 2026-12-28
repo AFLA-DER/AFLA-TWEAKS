@@ -46,6 +46,39 @@ pub fn set_video(video: Video, level: u32) -> Result<(), String> {
     ask(&["video", video.name(), &level.to_string()]).map(|_| ())
 }
 
+/// A driver without custom sizes: AMD's and Intel's own programs make them.
+pub const NO_CUSTOM: &str = "no custom sizes";
+
+/// The sizes somebody added to the driver for this screen; an error when it
+/// can't add any.
+pub fn custom_sizes(device: &str) -> Result<Vec<(u32, u32)>, String> {
+    serde_json::from_str(ask(&["sizes", device])?.trim()).map_err(|error| error.to_string())
+}
+
+/// Adds a size to the ones Windows offers, over the screen's own signal: the
+/// card stretches it. The screen may go black for a moment, then it is as it
+/// was before.
+pub fn add_size(device: &str, size: (u32, u32), native: (u32, u32), hz: u32) -> Result<(), String> {
+    let numbers = [size.0, size.1, native.0, native.1, hz].map(|number| number.to_string());
+    let mut args = vec!["add-size", device];
+    args.extend(numbers.iter().map(String::as_str));
+    ask(&args).map(|_| ())
+}
+
+pub fn remove_size(device: &str, (width, height): (u32, u32)) -> Result<(), String> {
+    ask(&[
+        "remove-size",
+        device,
+        &width.to_string(),
+        &height.to_string(),
+    ])
+    .map(|_| ())
+}
+
+/// For the tests: they are not the app, so they have no copy to ask.
+#[cfg(test)]
+pub(crate) use imp::{add_size as own_add, custom_sizes as own_sizes, remove_size as own_remove};
+
 /// Starts the copy that gives the drivers back the colors they forgot, and
 /// doesn't wait for it.
 pub fn start_restore() {
@@ -84,6 +117,21 @@ pub fn run(args: &[String], saved: &[Saved]) -> i32 {
             }
             _ => Err("unknown level".into()),
         },
+        ["sizes", device] => {
+            imp::custom_sizes(device).map(|sizes| serde_json::json!(sizes).to_string())
+        }
+        ["add-size", device, numbers @ ..] => match numbers_of(numbers) {
+            Some([width, height, wide, tall, hz]) => {
+                imp::add_size(device, (width, height), (wide, tall), hz).map(|()| String::new())
+            }
+            None => Err("unknown size".into()),
+        },
+        ["remove-size", device, numbers @ ..] => match numbers_of(numbers) {
+            Some([width, height]) => {
+                imp::remove_size(device, (width, height)).map(|()| String::new())
+            }
+            None => Err("unknown size".into()),
+        },
         ["restore"] => forgotten(saved, &imp::colors())
             .into_iter()
             .try_for_each(|(device, part, value)| imp::set_color(&device, part, value))
@@ -102,9 +150,31 @@ pub fn run(args: &[String], saved: &[Saved]) -> i32 {
     }
 }
 
+fn numbers_of<const N: usize>(texts: &[&str]) -> Option<[u32; N]> {
+    let numbers: Option<Vec<u32>> = texts.iter().map(|text| text.parse().ok()).collect();
+    let numbers: [u32; N] = numbers?.try_into().ok()?;
+    // The driver's structures hold them in 16 bits.
+    numbers
+        .iter()
+        .all(|one| (1..=16384).contains(one))
+        .then_some(numbers)
+}
+
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+
+    pub fn custom_sizes(_: &str) -> Result<Vec<(u32, u32)>, String> {
+        Err(NO_CUSTOM.into())
+    }
+
+    pub fn add_size(_: &str, _: (u32, u32), _: (u32, u32), _: u32) -> Result<(), String> {
+        Err(NO_CUSTOM.into())
+    }
+
+    pub fn remove_size(_: &str, _: (u32, u32)) -> Result<(), String> {
+        Err(NO_CUSTOM.into())
+    }
 
     pub fn colors() -> Vec<ScreenColors> {
         Vec::new()
@@ -221,6 +291,41 @@ mod imp {
         }
     }
 
+    pub fn custom_sizes(device: &str) -> Result<Vec<(u32, u32)>, String> {
+        let sizes = Sizes::of(device).ok_or(super::NO_CUSTOM)?;
+        Ok(sizes
+            .all()?
+            .iter()
+            .map(|one| (one.width, one.height))
+            .collect())
+    }
+
+    pub fn add_size(
+        device: &str,
+        size: (u32, u32),
+        native: (u32, u32),
+        hz: u32,
+    ) -> Result<(), String> {
+        let sizes = Sizes::of(device).ok_or(super::NO_CUSTOM)?;
+        if sizes
+            .all()?
+            .iter()
+            .any(|one| (one.width, one.height) == size)
+        {
+            return Ok(());
+        }
+        sizes.add(size, native, hz)
+    }
+
+    pub fn remove_size(device: &str, size: (u32, u32)) -> Result<(), String> {
+        let sizes = Sizes::of(device).ok_or(super::NO_CUSTOM)?;
+        let all = sizes.all()?;
+        let ours = all
+            .into_iter()
+            .filter(|one| (one.width, one.height) == size);
+        ours.into_iter().try_for_each(|one| sizes.remove(one))
+    }
+
     /// Loads a driver's library: by name from System32, or by its full path.
     /// Never freed: this copy of the app ends right after.
     fn library(path: &str) -> Option<HMODULE> {
@@ -273,6 +378,191 @@ mod imp {
         size_of::<T>() as u32 | 1 << 16
     }
 
+    /// `NV_TIMING` of `nvapi.h`: the signal the screen gets.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Timing {
+        horizontal: [u16; 5],
+        horizontal_sync: u8,
+        vertical: [u16; 5],
+        vertical_sync: u8,
+        interlaced: u16,
+        clock: u32,
+        flag: u32,
+        rate: u16,
+        rate_thousandths: u32,
+        aspect: u32,
+        repeated: u16,
+        status: u32,
+        name: [u8; 40],
+    }
+
+    /// `NV_TIMING_INPUT`.
+    #[repr(C)]
+    struct TimingInput {
+        version: u32,
+        width: u32,
+        height: u32,
+        rate: f32,
+        /// Interlaced, format and scaling: C gives a whole number to each.
+        flags: [u32; 3],
+        /// 1: the one the driver would use.
+        kind: i32,
+    }
+
+    /// `NV_CUSTOM_DISPLAY`.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Custom {
+        version: u32,
+        width: u32,
+        height: u32,
+        depth: u32,
+        format: i32,
+        /// x, y, width and height of the part shown: all of it.
+        part: [f32; 4],
+        ratio: [f32; 2],
+        timing: Timing,
+        hardware_only: u32,
+    }
+
+    const _: () = assert!(
+        size_of::<Timing>() == 96 && size_of::<TimingInput>() == 32 && size_of::<Custom>() == 144
+    );
+
+    /// NVAPI's answer past the last one of a list.
+    const NO_MORE: i32 = -7;
+
+    /// The sizes added to NVIDIA's driver for one screen. NVIDIA documents
+    /// these functions in `nvapi.h`.
+    struct Sizes {
+        screen: u32,
+        timing: unsafe extern "C" fn(u32, *mut TimingInput, *mut Timing) -> i32,
+        list: unsafe extern "C" fn(u32, u32, *mut Custom) -> i32,
+        test: unsafe extern "C" fn(*mut u32, u32, *mut Custom) -> i32,
+        save: unsafe extern "C" fn(*mut u32, u32, u32, u32) -> i32,
+        revert: unsafe extern "C" fn(*mut u32, u32) -> i32,
+        delete: unsafe extern "C" fn(*mut u32, u32, *mut Custom) -> i32,
+    }
+
+    impl Sizes {
+        /// `None`: the screen is not on an NVIDIA card.
+        fn of(device: &str) -> Option<Self> {
+            let find = nvapi()?;
+            let name = CString::new(device).ok()?;
+            let mut screen = 0u32;
+            // SAFETY: signatures and numbers of NVIDIA's `nvapi.h` and
+            // `nvapi_interface.h`; the name ends with a zero.
+            unsafe {
+                let number: unsafe extern "C" fn(*const c_char, *mut u32) -> i32 =
+                    std::mem::transmute(find(0xAE45_7190)?);
+                if number(name.as_ptr(), &mut screen) != 0 {
+                    return None;
+                }
+                Some(Self {
+                    screen,
+                    timing: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(u32, *mut TimingInput, *mut Timing) -> i32,
+                    >(find(0x1751_67E9)?),
+                    list: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(u32, u32, *mut Custom) -> i32,
+                    >(find(0xA207_2D59)?),
+                    test: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(*mut u32, u32, *mut Custom) -> i32,
+                    >(find(0x1F7D_B630)?),
+                    save: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(*mut u32, u32, u32, u32) -> i32,
+                    >(find(0x4988_2876)?),
+                    revert: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(*mut u32, u32) -> i32,
+                    >(find(0xCBBD_40F0)?),
+                    delete: std::mem::transmute::<
+                        *const c_void,
+                        unsafe extern "C" fn(*mut u32, u32, *mut Custom) -> i32,
+                    >(find(0x552E_5B9B)?),
+                })
+            }
+        }
+
+        fn empty() -> Custom {
+            // SAFETY: numbers only: all zeros is a value.
+            let mut one: Custom = unsafe { std::mem::zeroed() };
+            one.version = version::<Custom>();
+            one
+        }
+
+        fn all(&self) -> Result<Vec<Custom>, String> {
+            let mut found = Vec::new();
+            for index in 0..256 {
+                let mut one = Self::empty();
+                // SAFETY: the version field tells NVAPI the struct's size.
+                match unsafe { (self.list)(self.screen, index, &mut one) } {
+                    0 => found.push(one),
+                    NO_MORE => break,
+                    code => done("NVAPI", code)?,
+                }
+            }
+            Ok(found)
+        }
+
+        /// Tried on the screen, saved in the driver's list, and taken off the
+        /// screen: the app then switches to it as to any other size.
+        fn add(&self, size: (u32, u32), native: (u32, u32), hz: u32) -> Result<(), String> {
+            let mut asked = TimingInput {
+                version: version::<TimingInput>(),
+                width: native.0,
+                height: native.1,
+                rate: hz as f32,
+                flags: [0; 3],
+                kind: 1,
+            };
+            let mut one = Self::empty();
+            (one.width, one.height, one.depth) = (size.0, size.1, 32);
+            one.part = [0., 0., 1., 1.];
+            one.ratio = [1., 1.];
+            let mut screen = self.screen;
+            // SAFETY: as above; one screen and one struct, as said.
+            unsafe {
+                done(
+                    "NVAPI timing",
+                    (self.timing)(screen, &mut asked, &mut one.timing),
+                )?;
+                done("NVAPI", (self.test)(&mut screen, 1, &mut one))?;
+                // For this monitor on this socket.
+                let saved = done("NVAPI save", (self.save)(&mut screen, 1, 1, 1));
+                let back = done("NVAPI back", (self.revert)(&mut screen, 1));
+                saved.and(back)
+            }
+        }
+
+        fn remove(&self, mut one: Custom) -> Result<(), String> {
+            one.version = version::<Custom>();
+            let mut screen = self.screen;
+            // SAFETY: as above.
+            done("NVAPI", unsafe { (self.delete)(&mut screen, 1, &mut one) })
+        }
+    }
+
+    /// NVAPI started: what finds its functions by their number.
+    fn nvapi() -> Option<impl Fn(u32) -> Option<*const c_void>> {
+        let query = function(library("nvapi64.dll")?, "nvapi_QueryInterface")?;
+        // SAFETY: the signatures of NVIDIA's `nvapi.h`.
+        unsafe {
+            let query: unsafe extern "C" fn(u32) -> *const c_void = std::mem::transmute(query);
+            let find = move |number| {
+                let found = query(number);
+                (!found.is_null()).then_some(found)
+            };
+            let start: unsafe extern "C" fn() -> i32 = std::mem::transmute(find(0x0150_E828)?);
+            (start() == 0).then_some(find)
+        }
+    }
+
     /// NVAPI: every function comes from one, by its number.
     struct Nvidia {
         handle: unsafe extern "C" fn(*const c_char, *mut Handle) -> i32,
@@ -284,19 +574,10 @@ mod imp {
 
     impl Nvidia {
         fn load() -> Option<Self> {
-            let query = function(library("nvapi64.dll")?, "nvapi_QueryInterface")?;
+            let find = nvapi()?;
             // SAFETY: the signatures and numbers are those the open source
             // programs that use NVAPI share (NvAPIWrapper, NVIDIA_NvAPI).
             unsafe {
-                let query: unsafe extern "C" fn(u32) -> *const c_void = std::mem::transmute(query);
-                let find = |number| {
-                    let found = query(number);
-                    (!found.is_null()).then_some(found)
-                };
-                let start: unsafe extern "C" fn() -> i32 = std::mem::transmute(find(0x0150_E828)?);
-                if start() != 0 {
-                    return None;
-                }
                 Some(Self {
                     handle: std::mem::transmute::<
                         *const c_void,

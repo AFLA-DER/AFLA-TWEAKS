@@ -386,7 +386,10 @@ pub struct Saved {
     /// The apps' services that keep starting with the PC, or not, when the
     /// user said so; in lower case.
     pub apps: BTreeMap<String, bool>,
-    /// The services whose tick the user changed, in lower case.
+    /// The programs of the Startup page to turn on or off, not done yet
+    /// (`StartupEntry::key`).
+    pub startup: BTreeMap<String, bool>,
+    /// The services, and those programs, whose tick the user changed, in lower case.
     pub flipped: BTreeSet<String>,
     /// How each service was set from here, in lower case. A different start
     /// is a later choice of the user or of Windows.

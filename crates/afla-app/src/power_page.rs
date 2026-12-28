@@ -517,15 +517,10 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
             .children(restore_all)
             .into_any_element(),
     );
-    blocks.push(processor_card(read, ui, at, cx).into_any_element());
-    let mut main = card(&p).gap_0().child(titles(text::MAIN[at], read, at, &p));
-    // The processor's two have their own card above.
-    for (group, id) in &FIRST[2..] {
-        if let Some(setting) = read.setting(group, id) {
-            main = main.child(setting_row(read, setting, "main", ui, at, cx));
-        }
+    for id in power::SECTIONS {
+        let section = section_card(read, id, ui, at, cx);
+        blocks.extend(section.map(IntoElement::into_any_element));
     }
-    blocks.push(main.into_any_element());
     blocks.push(all_card(s, ui, at, cx).into_any_element());
     if s.power.all {
         for group in &read.groups {
@@ -533,7 +528,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
                 .settings
                 .iter()
                 .filter(|setting| s.power.hidden || !setting.hidden)
-                .map(|setting| setting_row(read, setting, "all", ui, at, cx))
+                .map(|setting| setting_row(read, setting, ui, at, cx))
                 .collect();
             if !rows.is_empty() {
                 let name = if group.name.is_empty() {
@@ -743,7 +738,7 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             }
         };
         let icon = match which {
-            Suggested::Performance => IconName::Rocket,
+            Suggested::Performance => IconName::Flame,
             Suggested::Balanced => IconName::Gauge,
             Suggested::Eco => IconName::BatteryCharging,
         };
@@ -788,15 +783,113 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         .child(grid)
 }
 
-/// The processor's highest and lowest level, a click each.
-fn processor_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// A group of the plan: its settings, each with its values one click away.
+fn section_card(
+    read: &Read,
+    id: &str,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
     let p = ui.p;
-    let mut panel = card(&p).child(headline(
-        IconName::Cpu,
-        text::PROCESSOR[at],
-        text::COOLER[at],
-        &p,
-    ));
+    let group = read.groups.iter().find(|group| group.id == id)?;
+    let shown = |setting: &&Setting| {
+        let first = (FIRST.iter()).any(|(_, id)| *id == setting.id);
+        let slid = [PROCESSOR_MAX, PROCESSOR_MIN].contains(&setting.id.as_str());
+        (first || !setting.hidden) && !slid
+    };
+    let settings: Vec<&Setting> = group.settings.iter().filter(shown).collect();
+    if settings.is_empty() {
+        return None;
+    }
+    let icon = match id {
+        power::PROCESSOR => IconName::Cpu,
+        power::SCREEN => IconName::Monitor,
+        power::DISK => IconName::HardDrive,
+        power::SLEEP => IconName::Moon,
+        power::PCIE => IconName::CircuitBoard,
+        power::USB => IconName::Usb,
+        power::GRAPHICS => IconName::Gpu,
+        power::WIFI => IconName::Wifi,
+        power::BUTTONS => IconName::Power,
+        power::BATTERY => IconName::BatteryMedium,
+        _ => IconName::Leaf,
+    };
+    let [name, note] = text::section(id).map(|words| words[at]);
+    let mut panel = card(&p).child(headline(icon, name, note, &p));
+    if id == PROCESSOR {
+        panel = panel.children(processor_levels(read, ui, at, cx));
+    }
+    for setting in settings {
+        let ids = (setting.group.clone(), setting.id.clone());
+        let words = h_flex()
+            .id(id2("section", &setting.id))
+            .role(Role::Button)
+            .aria_label(setting.name.clone())
+            .flex_1()
+            .min_w(size_px(220.))
+            .gap_2()
+            .items_center()
+            .cursor_pointer()
+            .hover(|row| row.text_color(p.accent_text))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.power.open = Some(ids.clone());
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(setting.name.clone()),
+            )
+            .when(read.changed(setting), |row| {
+                row.child(badge(text::CHANGED[at], Tone::Accent, &p))
+            });
+        let mut row = h_flex()
+            .flex_wrap()
+            .gap_4()
+            .items_center()
+            .pt_3()
+            .border_t_1()
+            .border_color(p.border)
+            .child(words);
+        for supply in read.supplies() {
+            let now = setting.now[*supply as usize];
+            let options = (setting.offered().into_iter())
+                .map(|value| (value, value_text(setting, value, at).into(), None))
+                .collect();
+            let (own, supply) = (setting.clone(), *supply);
+            let picker = dropdown(
+                format!("power-{}-{}", supply.key(), setting.id),
+                value_text(setting, now, at),
+                options,
+                Some(now),
+                ui,
+                cx,
+                move |this: &mut AflaApp, value, _, cx| set(this, &own, supply, value, cx),
+            );
+            row = row.child(
+                v_flex()
+                    .min_w(size_px(150.))
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.dim)
+                            .child(text::SUPPLY[supply as usize][at]),
+                    )
+                    .child(h_flex().child(picker)),
+            );
+        }
+        panel = panel.child(row);
+    }
+    Some(panel)
+}
+
+/// The processor's highest and lowest level, a click each.
+fn processor_levels(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Div> {
+    let p = ui.p;
+    let mut rows = Vec::new();
     for (id, name, offered, keys) in [
         (
             PROCESSOR_MAX,
@@ -823,7 +916,7 @@ fn processor_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             }
             let app = cx.entity().downgrade();
             let (setting, supply) = (setting.clone(), *supply);
-            panel = panel.child(
+            rows.push(
                 h_flex()
                     .flex_wrap()
                     .gap_4()
@@ -846,7 +939,7 @@ fn processor_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             );
         }
     }
-    panel
+    rows
 }
 
 /// A card's title over the names of the value columns.
@@ -870,7 +963,6 @@ fn titles(name: &str, read: &Read, at: usize, p: &crate::theme::Palette) -> Div 
 fn setting_row(
     read: &Read,
     setting: &Setting,
-    place: &str,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
@@ -878,7 +970,7 @@ fn setting_row(
     let p = ui.p;
     let ids = (setting.group.clone(), setting.id.clone());
     h_flex()
-        .id(id2(place, &setting.id))
+        .id(id2("all", &setting.id))
         .role(Role::Button)
         .aria_label(setting.name.clone())
         .w_full()
@@ -906,7 +998,7 @@ fn setting_row(
                         .text_sm()
                         .child(setting.name.clone()),
                 )
-                .when(setting.hidden && place == "all", |row| {
+                .when(setting.hidden, |row| {
                     row.child(badge(text::HIDDEN_BADGE[at], Tone::Neutral, &p))
                 })
                 .when(read.changed(setting), |row| {

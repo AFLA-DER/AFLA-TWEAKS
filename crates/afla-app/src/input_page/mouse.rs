@@ -7,6 +7,7 @@ use afla_core::remap::When;
 
 use super::keys::Of;
 use super::*;
+use crate::motion::{Motion, ease_out};
 
 pub fn render(
     app: &mut AflaApp,
@@ -101,6 +102,7 @@ fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyE
             }
         },
         plugged(state),
+        None,
         ui,
         at,
         cx,
@@ -154,10 +156,26 @@ const NAMES: [(Button, f32, f32); 5] = [
 const NAME_WIDE: f32 = 128.;
 const NAME_TALL: f32 = 48.;
 
+/// How long the wheel takes to turn by a notch.
+const TURN_MS: (f32, f32) = (160., 160.);
+/// Between two ridges of the wheel: a notch moves it by one.
+const RIDGE: f32 = 6.;
+
+/// The wheel while it is tried: which way it went last, and how much of the
+/// notch is left, from 1 to 0.
+#[derive(Clone, Copy)]
+struct Turned {
+    up: bool,
+    left: f32,
+    slides: bool,
+}
+
 /// The mouse seen from above, with the name of each button beside it.
+/// `turned`: the last notch of its wheel, by its number, and if it went up.
 fn drawn(
     mut part: impl FnMut(Button) -> Part,
     plugged: Option<Battery>,
+    turned: Option<(u32, bool)>,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
@@ -209,21 +227,47 @@ fn drawn(
             .h(size_px(NAME_TALL))
             .child(name)
     });
+    let charging = plugged.is_some();
+    let picture = move |turned: Option<Turned>| {
+        canvas(
+            |_, _, _| {},
+            move |area, _, window, _| paint(area, colors, charging, turned, &p, window),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    };
+    let m = Motion::of(cx);
+    let picture = match turned {
+        Some((number, up)) if !m.off() => div()
+            .absolute()
+            .size_full()
+            .with_animation(
+                SharedString::from(format!("mouse-wheel-{number}")),
+                Animation::new(m.pick(TURN_MS)).with_easing(ease_out),
+                move |place, t| {
+                    place.child(picture(Some(Turned {
+                        up,
+                        left: 1. - t,
+                        slides: m.full(),
+                    })))
+                },
+            )
+            .into_any_element(),
+        turned => picture(turned.map(|(_, up)| Turned {
+            up,
+            left: 0.,
+            slides: false,
+        }))
+        .into_any_element(),
+    };
     div()
         .relative()
         .flex_shrink_0()
         .w(size_px(WIDE))
         .h(size_px(TALL))
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |area, _, window, _| paint(area, colors, plugged.is_some(), &p, window),
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+        .child(picture)
         .children(plugged.map(|battery| {
             // Under the bolt.
             div()
@@ -245,6 +289,7 @@ fn paint(
     area: Bounds<Pixels>,
     colors: [Option<(Hsla, Hsla, Hsla)>; 5],
     plugged: bool,
+    turned: Option<Turned>,
     p: &Palette,
     window: &mut Window,
 ) {
@@ -334,17 +379,53 @@ fn paint(
     // The wheel in its slot.
     let (wheel, edge, sign) = of(Button::Middle);
     round(210., 56., 20., 60., p.background, p.border_strong);
-    round(213.5, 66., 13., 40., wheel, edge);
-    for ridge in 0..5 {
+    // Lit while it turns, its ridges going the way of the finger.
+    let left = turned.map_or(0., |turned| turned.left);
+    let wheel = wheel.blend(p.accent.opacity(0.55 * left));
+    round(
+        213.5,
+        66.,
+        13.,
+        40.,
+        wheel,
+        edge.blend(p.accent.opacity(left)),
+    );
+    let slid = match turned {
+        Some(Turned {
+            up, slides: true, ..
+        }) => RIDGE * if up { left } else { -left },
+        _ => 0.,
+    };
+    for ridge in -1..6 {
+        let y = 73. + ridge as f32 * RIDGE + slid;
+        // They go around its back at both ends.
+        let seen = (1. - (y - 85.).abs() / 19.).clamp(0., 1.);
         round(
             216.5,
-            73. + ridge as f32 * 6.,
+            y,
             7.,
             1.5,
-            sign.opacity(0.45),
+            sign.opacity(0.7 * seen),
             sign.opacity(0.),
         );
     }
+    if let Some(Turned { up, .. }) = turned {
+        // Which way it went last, beside the slot.
+        let (tip, base) = if up { (70., 77.) } else { (102., 95.) };
+        let mut arrow = PathBuilder::fill();
+        arrow.move_to(to(238., tip));
+        arrow.line_to(to(243., base));
+        arrow.line_to(to(233., base));
+        arrow.close();
+        if let Ok(arrow) = arrow.build() {
+            window.paint_path(arrow, p.accent);
+        }
+    }
+    let mut round = |x: f32, y: f32, wide: f32, tall: f32, color: Hsla, edge: Hsla| {
+        let area = Bounds::new(to(x, y), size(one * wide, one * tall));
+        let corners = Corners::all(one * (wide.min(tall) / 2.));
+        window.paint_quad(quad(area, corners, color, px(1.), edge, BorderStyle::Solid));
+    };
     for (which, x, y) in [(Button::Forward, 157., 126.), (Button::Back, 159.5, 157.)] {
         let (top, edge, _) = of(which);
         round(x, y, 8., 28., top, edge);
@@ -416,6 +497,7 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
             }
         },
         plugged(state),
+        test.last_turn(),
         ui,
         at,
         cx,
@@ -456,11 +538,14 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
                 .child(drawing.child(wheel))
                 .child(pace(state, at, &p).flex_1().min_w(size_px(300.))),
         )
-        .child(div().text_xs().text_color(p.muted).child(format!(
-            "{} {}",
-            text::DOUBLE_TEXT[at],
-            text::DELAY_WHOLE[at]
-        )));
+        .children(
+            [
+                text::PACE_MISSING_WHOLE[at],
+                text::DOUBLE_TEXT[at],
+                text::DELAY_WHOLE[at],
+            ]
+            .map(|words| div().text_xs().text_color(p.muted).child(words)),
+        );
     vec![hero.into_any_element()]
 }
 
@@ -503,9 +588,10 @@ fn pace(state: &InputState, at: usize, p: &Palette) -> Div {
         ),
         (
             text::PACE_MISSING[at],
-            pace.map_or_else(none, |pace| format!("{}%", number(pace.missing, 1))),
+            (pace.and_then(|pace| pace.missing))
+                .map_or_else(none, |missing| format!("{}%", number(missing, 1))),
             text::PACE_MISSING_TEXT[at].into(),
-            pace.is_some_and(|pace| pace.missing >= 5.),
+            pace.is_some_and(|pace| pace.missing.is_some_and(|missing| missing >= 5.)),
         ),
         (
             text::DELAY[at],

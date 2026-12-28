@@ -132,6 +132,12 @@ pub fn installed_apps() -> Vec<InstalledApp> {
 /// Every uninstall entry and the games of the Epic Games launcher, which have
 /// none ("EPIC\…" ids); the same name twice included (32 and 64 bit, all
 /// users and this one): each has its own WinGet id.
+/// The programs in Windows' list that say the day they were installed, in
+/// days since 1970.
+pub fn install_days() -> Vec<(String, i64)> {
+    imp::install_days()
+}
+
 pub fn every_entry() -> Vec<InstalledApp> {
     let mut apps = imp::read();
     for app in &mut apps {
@@ -145,14 +151,24 @@ pub fn every_entry() -> Vec<InstalledApp> {
     apps
 }
 
+/// The number of a Steam game, from its entry in Windows' list.
+fn steam_id(arp_id: &str) -> Option<&str> {
+    let id = arp_id.rsplit('\\').next()?.strip_prefix("Steam App ")?;
+    (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
+}
+
+/// The address that asks Steam to remove a game or a tool of its own. Its
+/// entry in Windows starts Steam itself, which then stays open: waiting for
+/// that program to end is waiting forever.
+pub fn steam_uninstall(arp_id: &str) -> Option<String> {
+    steam_id(arp_id).map(|id| format!("steam://uninstall/{id}"))
+}
+
 /// The folder of a Steam game and the space it takes. Windows' entry has
 /// neither for most games: Steam writes them in its own files, one per game,
 /// in each folder ("library") the user keeps games in.
 fn steam_game(app: &InstalledApp) -> Option<(PathBuf, u64)> {
-    let id = app.arp_id.rsplit('\\').next()?.strip_prefix("Steam App ")?;
-    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
+    let id = steam_id(&app.arp_id)?;
     let steam = app.uninstaller.as_ref()?.parent()?;
     let libraries =
         std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
@@ -467,13 +483,34 @@ mod imp {
         )
     }
 
+    const LISTS: [(HKEY, &str, &str); 3] = [
+        (HKEY_LOCAL_MACHINE, UNINSTALL, r"Machine\X64"),
+        (HKEY_LOCAL_MACHINE, UNINSTALL_32, r"Machine\X86"),
+        (HKEY_CURRENT_USER, UNINSTALL, r"User\X64"),
+    ];
+
+    pub fn install_days() -> Vec<(String, i64)> {
+        let mut found = Vec::new();
+        for (root, path, _) in LISTS {
+            for key in subkeys(root, path) {
+                let entry = format!(r"{path}\{key}");
+                // Windows' own list hides these too.
+                if dword(root, &entry, "SystemComponent") == Some(1) {
+                    continue;
+                }
+                let day = string(root, &entry, "InstallDate");
+                let day = day.and_then(|day| afla_core::events::install_day(&day));
+                if let (Some(day), Some(name)) = (day, string(root, &entry, "DisplayName")) {
+                    found.push((name, day));
+                }
+            }
+        }
+        found
+    }
+
     pub fn read() -> Vec<InstalledApp> {
         let mut apps = Vec::new();
-        for (root, path, scope) in [
-            (HKEY_LOCAL_MACHINE, UNINSTALL, r"Machine\X64"),
-            (HKEY_LOCAL_MACHINE, UNINSTALL_32, r"Machine\X86"),
-            (HKEY_CURRENT_USER, UNINSTALL, r"User\X64"),
-        ] {
+        for (root, path, scope) in LISTS {
             for key in subkeys(root, path) {
                 let entry = format!(r"{path}\{key}");
                 let Some(name) = string(root, &entry, "DisplayName") else {
@@ -800,6 +837,10 @@ fn steam_files_give_folder_and_size() {
         uninstaller: Some(library.join("steam.exe")),
         ..Default::default()
     };
+    let address = steam_uninstall(&app("7").arp_id);
+    assert_eq!(address.as_deref(), Some("steam://uninstall/7"));
+    assert_eq!(steam_uninstall(r"ARP\Machine\X64\Steam App 7&x"), None);
+    assert_eq!(steam_uninstall(r"ARP\Machine\X86\Steam"), None);
     let game = steam_game(&app("7"));
     let (outside, unknown) = (steam_game(&app("8")), steam_game(&app("9")));
     let _ = std::fs::remove_dir_all(&library);

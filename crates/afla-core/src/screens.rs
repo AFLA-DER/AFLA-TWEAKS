@@ -294,8 +294,61 @@ pub fn from_text(text: &str) -> Option<Vec<Placed>> {
     serde_json::from_str(text).ok()
 }
 
+/// Width to height, as 4:3.
+pub type Shape = (u32, u32);
+
+/// The shapes of the custom resolutions worth trying in games, widest first.
+pub const SHAPES: [Shape; 4] = [(16, 10), (4, 3), (5, 4), (1, 1)];
+
+/// What to try on a screen of `native` size: for each shape as tall as the
+/// screen, then as tall as the sizes games know.
+pub fn suggested((width, height): (u32, u32)) -> Vec<(Shape, Vec<(u32, u32)>)> {
+    SHAPES
+        .into_iter()
+        .map(|shape| {
+            let mut sizes: Vec<(u32, u32)> = Vec::new();
+            for tall in [height, 1440, 1080, 1024, 960] {
+                // Even numbers: the drivers want them.
+                let size = ((tall * shape.0 / shape.1).next_multiple_of(2), tall);
+                // Exact ones, besides the one as tall as the screen.
+                let whole = (tall * shape.0).is_multiple_of(shape.1) || tall == height;
+                let fits = tall <= height && size.0 < width;
+                if whole && fits && !sizes.contains(&size) && sizes.len() < 3 {
+                    sizes.push(size);
+                }
+            }
+            (shape, sizes)
+        })
+        .filter(|(_, sizes)| !sizes.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_shapes_to_try_fit_the_screen() {
+        let full = suggested((1920, 1080));
+        let of = |shape| &full.iter().find(|(one, _)| *one == shape).unwrap().1;
+        assert_eq!(of((4, 3))[0], (1440, 1080));
+        assert_eq!(of((5, 4))[..2], [(1350, 1080), (1280, 1024)]);
+        assert_eq!(of((1, 1))[0], (1080, 1080));
+        for native in [
+            (3440, 1440),
+            (2560, 1440),
+            (1280, 1024),
+            (1366, 768),
+            (1080, 1920),
+        ] {
+            for (_, sizes) in suggested(native) {
+                assert!(
+                    sizes
+                        .iter()
+                        .all(|(w, h)| *w < native.0 && *h <= native.1 && w % 2 == 0)
+                );
+            }
+        }
+    }
+
     use super::*;
 
     fn screen(x: i32, y: i32, width: i32, height: i32) -> Placed {

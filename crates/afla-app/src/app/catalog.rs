@@ -32,7 +32,7 @@ use crate::theme::{Palette, contrast, scrollbar_thumb};
 use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, Hover, MONO, Mark, R_CONTROL, R_INNER, R_PANEL, R_TILE,
     Rest, SEARCH_CLEAR_LARGE, Tone, Ui, app_icon, attention, badge, body_text, button, card,
-    choice_card, eyebrow, feature_line, flag, flash_card, floating_panel, glow, headline,
+    choice_card, dropdown, eyebrow, feature_line, flag, flash_card, floating_panel, glow, headline,
     headline_in, icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls,
     menu_row, menu_row_pictured, menu_row_with, moving_bar, notice_banner, page, page_header,
     page_header_with, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
@@ -1254,6 +1254,7 @@ const ICONS: &[IconName] = &[
     IconName::AppWindowMac,
     IconName::ArrowDown,
     IconName::ArrowDownToLine,
+    IconName::ArrowDownUp,
     IconName::ArrowLeft,
     IconName::ArrowLeftRight,
     IconName::ArrowRight,
@@ -1266,6 +1267,7 @@ const ICONS: &[IconName] = &[
     IconName::Ban,
     IconName::BatteryCharging,
     IconName::BatteryLow,
+    IconName::BatteryMedium,
     IconName::Bell,
     IconName::BellOff,
     IconName::Blend,
@@ -1357,6 +1359,7 @@ const ICONS: &[IconName] = &[
     IconName::Layers,
     IconName::LayoutDashboard,
     IconName::LayoutGrid,
+    IconName::Leaf,
     IconName::LifeBuoy,
     IconName::Lightbulb,
     IconName::List,
@@ -1399,6 +1402,8 @@ const ICONS: &[IconName] = &[
     IconName::Move,
     IconName::Network,
     IconName::Package,
+    IconName::PackageMinus,
+    IconName::PackagePlus,
     IconName::PackageX,
     IconName::Palette,
     IconName::PanelLeft,
@@ -1460,6 +1465,7 @@ const ICONS: &[IconName] = &[
     IconName::Stethoscope,
     IconName::Store,
     IconName::Sun,
+    IconName::SwatchBook,
     IconName::Tag,
     IconName::Target,
     IconName::Terminal,
@@ -1811,6 +1817,24 @@ fn components(
         ui,
         cx,
         on_segment,
+    );
+    let menu = dropdown(
+        "catalog-dropdown",
+        match c.language {
+            Language::It => "Italiano",
+            Language::En => "English",
+        },
+        vec![
+            (Language::It, "Italiano".into(), None),
+            (Language::En, "English".into(), Some("26".into())),
+        ],
+        Some(c.language),
+        ui,
+        cx,
+        |this, language, _, cx| {
+            this.catalog.language = language;
+            cx.notify();
+        },
     );
     let choice = |key: &'static str, selected: bool, label: &'static str, lit_up: bool| {
         let content = v_flex()
@@ -2225,6 +2249,7 @@ fn components(
         .child(icon_buttons)
         .child(switches)
         .child(group("segmented", segment.into_any_element()))
+        .child(group("dropdown", menu))
         .child(group("segmented_with_fonts", fonts.into_any_element()))
         .child(group(
             "segmented_with_flags · flag",

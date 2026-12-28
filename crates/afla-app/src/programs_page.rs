@@ -307,6 +307,9 @@ pub(crate) fn ask_installed(cx: &mut Context<AflaApp>) {
                     prune_icon_cache(index.ids(), &this.programs.icons);
                     this.programs.installed = Some(index);
                     load_local_icons(&list, cx);
+                    // One that went after it was skipped is not chosen any more.
+                    let gone = |id: &str| !list.iter().any(|package| package.id == id);
+                    this.programs.chosen_installed.retain(|id| !gone(id));
                     this.programs.installed_list = list;
                 }
                 Err(error) => this.programs.installed_error = Some(error),
@@ -608,6 +611,14 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             } else {
                 None
             };
+            let steam = if kind == InstallKind::Uninstall {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                cx.background_executor()
+                    .spawn(async move { crate::leftovers::steam_of(&id, &name) })
+                    .await
+            } else {
+                None
+            };
             let stopped = stop.clone();
             let folder = job.folder.clone();
             let install = async move {
@@ -641,11 +652,42 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             });
             // What Windows Installer says of a program is so: no second look.
             let listed = listed && product.is_none();
-            let mut result = match product {
-                Some(product) => remove_product(product, cx).await,
-                None => cx.background_executor().spawn(install).await,
+            let mut result = match (steam, product) {
+                (Some(steam), _) => remove_from_steam(&this, steam, &job, &stopped, cx).await,
+                (None, Some(product)) => {
+                    let executor = cx.background_executor().clone();
+                    let skipped = std::pin::pin!(skipped(&stopped, &executor));
+                    let removing = std::pin::pin!(remove_product(product, cx));
+                    match futures::future::select(removing, skipped).await {
+                        futures::future::Either::Left((result, _)) => result,
+                        futures::future::Either::Right(_) => {
+                            Err(WingetError::Failed(String::new()))
+                        }
+                    }
+                }
+                (None, None) => cx.background_executor().spawn(install).await,
             };
             drop(watcher);
+            // The user went on without this one: it stays chosen.
+            if kind == InstallKind::Uninstall
+                && stopped.load(std::sync::atomic::Ordering::Relaxed)
+                && result.is_err()
+            {
+                cx.update(|cx| {
+                    downloads::cancelled(cx, &job.id);
+                    let text = crate::i18n::uninstall::SKIPPED_LOG[crate::i18n::at(cx)];
+                    crate::logs::info(cx, LogTag::Install, text.replace("{name}", &job.name));
+                });
+                let _ = this.update(cx, |this, cx| {
+                    let programs = &mut this.programs;
+                    programs
+                        .leftovers
+                        .set(&job.id, crate::leftovers::Progress::Skipped);
+                    programs.chosen_installed.add(&job.id, &job.name);
+                    cx.notify();
+                });
+                continue;
+            }
             // The user stopped the download: not an error, nothing installed.
             if stopped.load(std::sync::atomic::Ordering::Relaxed) && result.is_err() {
                 cx.update(|cx| {
@@ -695,6 +737,8 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             }
             let _ = this.update(cx, |this, cx| match kind {
                 InstallKind::Uninstall if ok => forget_installed(this, &job.id, cx),
+                // Cancelled in its own window, or failed: still chosen.
+                InstallKind::Uninstall => this.programs.chosen_installed.add(&job.id, &job.name),
                 // Installed again: it belongs in the list.
                 _ => drop(this.programs.removed.remove(&job.id)),
             });
@@ -764,6 +808,47 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Ends when the user goes on without the program under way.
+async fn skipped(stop: &std::sync::atomic::AtomicBool, executor: &BackgroundExecutor) {
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        executor.timer(Duration::from_millis(300)).await;
+    }
+}
+
+/// How long Steam has to remove a game: it asks the user first.
+const STEAM_WITHIN: Duration = Duration::from_secs(5 * 60);
+
+/// Asks Steam to remove one of its games and waits until Windows no longer
+/// lists it: Steam says nothing when the user cancels.
+async fn remove_from_steam(
+    this: &WeakEntity<AflaApp>,
+    address: String,
+    job: &Download,
+    stop: &std::sync::atomic::AtomicBool,
+    cx: &mut AsyncApp,
+) -> Result<(), WingetError> {
+    let _ = this.update(cx, |this, cx| {
+        let progress = crate::leftovers::Progress::InSteam;
+        this.programs.leftovers.set(&job.id, progress);
+        cx.open_url(&address);
+        cx.notify();
+    });
+    let started = Instant::now();
+    while started.elapsed() < STEAM_WITHIN && !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        let (id, name) = (job.id.clone(), job.name.clone());
+        let listed = cx
+            .background_executor()
+            .spawn(async move { crate::leftovers::still_installed(&id, &name) })
+            .await;
+        if !listed {
+            return Ok(());
+        }
+    }
+    let said = cx.update(|cx| crate::i18n::uninstall::STEAM_LATE[crate::i18n::at(cx)]);
+    Err(WingetError::Failed(said.into()))
 }
 
 /// Removes a program Windows Installer put in for all the users: the resident

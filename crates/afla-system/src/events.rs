@@ -3,9 +3,9 @@
 //! turning one on or off need the administrator, so the resident does it.
 
 #[cfg(windows)]
-pub(crate) use imp::physical_disks;
-#[cfg(windows)]
 pub use imp::{clear, detail, export, log_info, logs, read, reliability};
+#[cfg(windows)]
+pub(crate) use imp::{disk_counters, disks, physical_disks};
 
 /// The file with the logs' original settings, in the kit's folder.
 pub(crate) const ORIGINALS: &str = "registri.json";
@@ -94,6 +94,7 @@ mod imp {
 
     use crate::com::Com;
     use afla_core::advice::DriveHealth;
+    use afla_core::disk_wear::DiskWear;
     use afla_core::events::{
         Event, EventDetail, Kind, LogInfo, Record, Reliability, SECURITY, Source, event_data,
         main_query, wmi_time,
@@ -656,22 +657,74 @@ mod imp {
 
     /// The PC's drives, and whether each says it is healthy.
     pub fn physical_disks() -> Result<Vec<DriveHealth>, String> {
+        let disks = disks()?.into_iter().map(|disk| DriveHealth {
+            name: disk.name,
+            healthy: disk.healthy,
+        });
+        Ok(disks.collect())
+    }
+
+    const STORAGE: &str = r"ROOT\Microsoft\Windows\Storage";
+
+    /// The PC's drives, with what Windows knows of each.
+    pub fn disks() -> Result<Vec<DiskWear>, String> {
         const HEALTHY: i32 = 0;
         const WARNING: i32 = 1;
         const UNHEALTHY: i32 = 2;
+        const DISK: i32 = 3;
+        const SSD: i32 = 4;
         let mut found = Vec::new();
         ask(
-            r"ROOT\Microsoft\Windows\Storage",
-            "SELECT FriendlyName, HealthStatus FROM MSFT_PhysicalDisk",
+            STORAGE,
+            "SELECT DeviceId, FriendlyName, HealthStatus, MediaType FROM MSFT_PhysicalDisk",
             |row| {
                 let healthy = match i32::try_from(&field(row, "HealthStatus")) {
                     Ok(HEALTHY) => Some(true),
                     Ok(WARNING | UNHEALTHY) => Some(false),
                     _ => None,
                 };
-                found.push(DriveHealth {
+                let ssd = match i32::try_from(&field(row, "MediaType")) {
+                    Ok(SSD) => Some(true),
+                    Ok(DISK) => Some(false),
+                    _ => None,
+                };
+                found.push(DiskWear {
+                    number: text(row, "DeviceId").parse().unwrap_or(u32::MAX),
                     name: text(row, "FriendlyName").trim().to_string(),
+                    ssd,
                     healthy,
+                    ..DiskWear::default()
+                });
+            },
+        )?;
+        found.sort_by_key(|disk| disk.number);
+        Ok(found)
+    }
+
+    /// What the drives count of themselves, for the administrator only.
+    pub fn disk_counters() -> Result<Vec<DiskWear>, String> {
+        let mut found = Vec::new();
+        ask(
+            STORAGE,
+            "SELECT DeviceId, Wear, PowerOnHours, Temperature, StartStopCycleCount, \
+             ReadErrorsUncorrected FROM MSFT_StorageReliabilityCounter",
+            |row| {
+                // A 64-bit number comes as a text, the others as they are.
+                let number = |name: &str| {
+                    let value = i32::try_from(&field(row, name)).ok();
+                    let value = value.and_then(|value| u64::try_from(value).ok());
+                    value.or_else(|| text(row, name).parse().ok())
+                };
+                found.push(DiskWear {
+                    number: text(row, "DeviceId").parse().unwrap_or(u32::MAX),
+                    used: number("Wear").and_then(|wear| u8::try_from(wear).ok()),
+                    hours: number("PowerOnHours").filter(|hours| *hours > 0),
+                    degrees: number("Temperature")
+                        .filter(|degrees| *degrees > 0)
+                        .map(|degrees| degrees as f64),
+                    starts: number("StartStopCycleCount").filter(|starts| *starts > 0),
+                    errors: number("ReadErrorsUncorrected"),
+                    ..DiskWear::default()
                 });
             },
         )?;

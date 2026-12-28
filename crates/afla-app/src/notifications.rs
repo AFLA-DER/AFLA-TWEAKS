@@ -438,6 +438,15 @@ pub fn describe(
                 Some(days) => tr.notif_backup_old.replace("{days}", &days.to_string()),
             },
         ),
+        NotificationKind::TooHot { card, degrees } => {
+            use crate::i18n::settings as text;
+            let (at, part) = (tr.at(), usize::from(*card));
+            (
+                IconName::Thermometer,
+                text::TOO_HOT[part][at],
+                text::TOO_HOT_TEXT[at].replace("{degrees}", &format::temperature(*degrees)),
+            )
+        }
         NotificationKind::LowDiskSpace { drive, free_bytes } => (
             IconName::HardDrive,
             tr.notif_disk_title,

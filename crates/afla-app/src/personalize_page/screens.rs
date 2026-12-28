@@ -24,8 +24,7 @@ use crate::motion::{Motion, SCREENS_GLIDE_MS, ease_out_strong, pop_in};
 use crate::pages::Page;
 use crate::settings_store::{self, change_with_original};
 use crate::widgets::{
-    ButtonKind, R_CONTROL, R_TILE, Ui, button, eyebrow, icon_button, segmented, size_px,
-    small_button,
+    ButtonKind, R_CONTROL, R_TILE, Ui, button, dropdown, icon_button, size_px, small_button,
 };
 
 /// An arrangement tried and not kept goes back after this long.
@@ -725,6 +724,14 @@ pub(super) fn map(
         }),
         slideshow: false,
     };
+    // On its picture each screen has its size and its turn, a click away.
+    let free = !on_trial(app);
+    let menus: Vec<Cell<Option<Div>>> = (screens.iter().zip(spots(app)).enumerate())
+        .map(|(index, (one, spot))| {
+            let menu = free.then(|| menus(index, one, spot, ui, at, cx));
+            Cell::new(menu)
+        })
+        .collect();
     let inside = |index: usize, _: &Placed, _: f32| {
         let screen = &desktop.screens[index];
         let color = div()
@@ -734,7 +741,7 @@ pub(super) fn map(
             .into_any_element();
         let picture = (read.previews.get(&screen.picture))
             .map(|image| laid(image.clone(), screen, &desktop).into_any_element());
-        let label = v_flex()
+        let label = div()
             .absolute()
             .left(size_px(6.))
             .top(size_px(6.))
@@ -743,19 +750,17 @@ pub(super) fn map(
             .rounded(px(6.))
             .bg(black().opacity(0.65))
             .text_color(white())
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("{}", index + 1)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .child(format!("{} × {}", screen.width, screen.height)),
-            )
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .child(format!("{}", index + 1))
             .into_any_element();
-        [color].into_iter().chain(picture).chain([label]).collect()
+        let menu = (menus.get(index).and_then(Cell::take)).map(IntoElement::into_any_element);
+        [color]
+            .into_iter()
+            .chain(picture)
+            .chain([label])
+            .chain(menu)
+            .collect()
     };
     let drawing = board(app, place, (290., true), inside, ui, at, cx);
     let mut panel = v_flex()
@@ -766,59 +771,68 @@ pub(super) fn map(
     if let Some(trial) = &arranging.trial {
         return panel.child(question(trial, ui, at, cx)).into_any_element();
     }
-    let Some((one, spot)) = screens.get(chosen).zip(spots(app).get(chosen)) else {
-        return panel.into_any_element();
-    };
-    let sizes = spot
-        .sizes
-        .iter()
-        .map(|&(wide, high)| ((wide, high), format!("{wide} × {high}").into()))
-        .collect();
-    let me = cx.entity().downgrade();
-    let resize = segmented(
-        "look-screen-size",
-        sizes,
-        one.turn.size((one.width, one.height)),
-        ui,
-        cx,
-        move |size, cx| {
-            let _ = me.update(cx, |this, cx| {
-                reshape(
-                    this,
-                    |one, _| (one.width, one.height) = one.turn.size(size),
-                    cx,
-                )
-            });
-        },
-    );
-    let me = cx.entity().downgrade();
-    let turn = segmented(
-        "look-screen-turn",
-        turns(at),
-        one.turn,
-        ui,
-        cx,
-        move |turn, cx| {
-            let _ = me.update(cx, |this, cx| reshape(this, |one, _| one.turned(turn), cx));
-        },
-    );
-    let field = |name: crate::i18n::Both, control: Div| {
-        v_flex()
-            .gap_2()
-            .child(eyebrow(name[at], &p))
-            .child(h_flex().child(control))
-    };
-    panel = panel
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
-            "{} {} · {}",
-            text::SCREEN[at],
-            chosen + 1,
-            spot.name
-        )))
-        .child(field(text::SCREEN_SIZE, resize))
-        .child(field(text::SCREEN_TURN, turn));
-    panel = panel.children(apply_bar(app, ui, at, cx));
+    let name = spots(app).get(chosen).map(|spot| {
+        let name = format!("{} {} · {}", text::SCREEN[at], chosen + 1, spot.name);
+        div().font_weight(FontWeight::SEMIBOLD).child(name)
+    });
+    panel = panel.children(name).children(apply_bar(app, ui, at, cx));
     panel.into_any_element()
+}
+
+/// The size and the turn of a screen, at the foot of its picture.
+fn menus(
+    index: usize,
+    one: &Placed,
+    spot: &Spot,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let named = |(wide, high): (i32, i32)| SharedString::from(format!("{wide} × {high}"));
+    let now = one.turn.size((one.width, one.height));
+    let sizes = (spot.sizes.iter())
+        .map(|&size| (size, named(size), None))
+        .collect();
+    let size = dropdown(
+        format!("look-screen-size-{index}"),
+        named(now),
+        sizes,
+        Some(now),
+        ui,
+        cx,
+        move |this: &mut AflaApp, size, _, cx| {
+            choose(this, index);
+            reshape(
+                this,
+                |one, _| (one.width, one.height) = one.turn.size(size),
+                cx,
+            )
+        },
+    );
+    let ways = turns(at);
+    let shown = (ways.iter().find(|(turn, _)| *turn == one.turn))
+        .map_or(SharedString::default(), |(_, name)| name.clone());
+    let way = dropdown(
+        format!("look-screen-turn-{index}"),
+        shown,
+        ways.into_iter()
+            .map(|(turn, name)| (turn, name, None))
+            .collect(),
+        Some(one.turn),
+        ui,
+        cx,
+        move |this: &mut AflaApp, to, _, cx| turn(this, index, to, cx),
+    );
+    v_flex()
+        .absolute()
+        .left(size_px(6.))
+        .bottom(size_px(6.))
+        .gap_1()
+        .items_start()
+        // They are not a place to drag the screen by.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(size)
+        .child(way)
 }
 
 /// Follows the mouse over the whole window, and past it, while a screen is

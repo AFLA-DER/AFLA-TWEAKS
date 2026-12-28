@@ -6,9 +6,9 @@
 use std::path::PathBuf;
 
 use afla_core::events::{
-    Day, DiagnosticsTab, Event, EventDetail, Kind, LEVELS, LogChoice, LogInfo, Period, Record,
-    Reliability, SECURITY, SavedView, Source, csv, day_of, days, level_index, query, visible,
-    worst,
+    Change, Day, DiagnosticsTab, Event, EventDetail, Kind, LEVELS, Line, LogChoice, LogInfo,
+    Period, Record, Reliability, SECURITY, SavedView, Source, csv, day_of, days, diary,
+    level_index, query, visible, worst,
 };
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
@@ -56,6 +56,10 @@ pub struct DiagnosticsState {
     pub history: Option<Result<Reliability, String>>,
     /// Asked to read the history since the page opened.
     pub asked_history: bool,
+    /// The programs in Windows' list and the day each was installed.
+    programs: Vec<(String, i64)>,
+    /// The diary shown now.
+    diary: Vec<Line>,
     /// The day clicked on the chart.
     day: Option<i64>,
     /// The records shown now, and the one open.
@@ -91,6 +95,7 @@ pub struct DiagnosticsState {
 
     scroll: UniformListScrollHandle,
     record_scroll: UniformListScrollHandle,
+    diary_scroll: UniformListScrollHandle,
     logs_scroll: UniformListScrollHandle,
 }
 
@@ -169,13 +174,15 @@ impl DiagnosticsFields {
 // ---------------------------------------------------------------- Reading
 
 pub(crate) fn read_history(cx: &mut Context<AflaApp>) {
-    let task = cx
-        .background_executor()
-        .spawn(async { afla_system::events::reliability() });
+    let task = cx.background_executor().spawn(async {
+        let programs = afla_system::installed::install_days();
+        (afla_system::events::reliability(), programs)
+    });
     cx.spawn(async move |this, cx| {
-        let found = task.await;
+        let (found, programs) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.diagnostics.record = None;
+            this.diagnostics.programs = programs;
             this.diagnostics.history = Some(found);
             cx.notify();
         });
@@ -654,6 +661,7 @@ pub fn render(
                 "diagnostics-tab",
                 [
                     (DiagnosticsTab::Reliability, IconName::Activity),
+                    (DiagnosticsTab::Changes, IconName::ListClock),
                     (DiagnosticsTab::Events, IconName::ScrollText),
                 ]
                 .into_iter()
@@ -668,6 +676,7 @@ pub fn render(
         );
     let body = match tab {
         DiagnosticsTab::Reliability => reliability(app, window, ui, tr, s, cx),
+        DiagnosticsTab::Changes => changes(app, ui, s, cx),
         DiagnosticsTab::Events => events(app, window, ui, tr, s, cx),
     };
     let page = v_flex()
@@ -676,6 +685,228 @@ pub fn render(
         .child(head.flex_shrink_0())
         .children(body);
     list_page("diagnostics", page, &ui.scroll)
+}
+
+/// Windows' history, read when the page opens; else why it is not there.
+fn history<'a>(
+    app: &'a mut AflaApp,
+    at: usize,
+    p: &Palette,
+    cx: &mut Context<AflaApp>,
+) -> Result<&'a Reliability, Vec<AnyElement>> {
+    if !std::mem::replace(&mut app.diagnostics.asked_history, true) {
+        read_history(cx);
+    }
+    let text = match &app.diagnostics.history {
+        Some(Ok(history)) if !(history.index.is_empty() && history.records.is_empty()) => {
+            return Ok(history);
+        }
+        None => text::READING_HISTORY[at].to_string(),
+        Some(Ok(_)) => text::NO_HISTORY[at].to_string(),
+        Some(Err(error)) => error.clone(),
+    };
+    Err(vec![
+        card(p)
+            .child(status_line(IconName::ScrollText, text, p))
+            .into_any_element(),
+    ])
+}
+
+/// How many days back, and the button that reads again.
+fn span_and_refresh(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> [AnyElement; 2] {
+    let at = s.language as usize;
+    [
+        segmented(
+            "diagnostics-days",
+            [7u16, 30, 90]
+                .map(|days| (days, format!("{days} {}", text::DAYS[at]).into()))
+                .to_vec(),
+            s.diagnostics.days,
+            ui,
+            cx,
+            |days, cx| settings_store::save_view(cx, |s| s.diagnostics.days = days),
+        )
+        .into_any_element(),
+        small_button(
+            "history-refresh",
+            text::REFRESH[at],
+            Some(IconName::RefreshCw),
+            ButtonKind::Ghost,
+            cx.listener(|_, _: &ClickEvent, _, cx| read_history(cx)),
+            ui,
+            cx,
+        )
+        .into_any_element(),
+    ]
+}
+
+/// The diary: what was installed, updated and removed each day, next to that
+/// day's errors.
+fn changes(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Vec<AnyElement> {
+    let p = ui.p;
+    let at = s.language as usize;
+    if let Err(why) = history(app, at, &p, cx) {
+        return why;
+    }
+    let state = &mut app.diagnostics;
+    let Some(Ok(found)) = &state.history else {
+        return Vec::new();
+    };
+    let today = day_of(local(Local::now().timestamp()));
+    let first = today - i64::from(s.diagnostics.days) + 1;
+    let shown = s.diagnostics.changes;
+    state.diary = diary(found, &state.programs, first, shown, local);
+    let count = state.diary.len();
+    let mut types = h_flex().flex_wrap().gap_2().flex_1();
+    for (group, (name, icon)) in text::CHANGE_GROUPS.iter().zip(CHANGE_ICONS).enumerate() {
+        types = types.child(small_button(
+            format!("diary-group-{group}"),
+            name[at],
+            Some(icon),
+            ButtonKind::Choice(shown[group]),
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                settings_store::save_view(cx, |s| {
+                    s.diagnostics.changes[group] = !s.diagnostics.changes[group];
+                });
+            },
+            ui,
+            cx,
+        ));
+    }
+    let row_palette = p;
+    let rows = uniform_list(
+        "diary-list",
+        count,
+        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            range
+                .filter_map(|row| diary_row(this, row, &row_palette, at, cx))
+                .collect::<Vec<_>>()
+        }),
+    );
+    let list = card(&p)
+        .flex_1()
+        .min_h(size_px(LIST_MIN_HEIGHT))
+        .gap_3()
+        .child(body_text(text::CHANGES_TEXT[at], &p))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_3()
+                .items_center()
+                .child(types)
+                .children(span_and_refresh(ui, s, cx)),
+        )
+        .when(count == 0, |card| {
+            card.child(body_text(text::NO_CHANGES[at], &p))
+        })
+        .child(fast_list("diary", rows, &app.diagnostics.diary_scroll));
+    vec![list.into_any_element()]
+}
+
+/// In the order of [`Change::group`].
+const CHANGE_ICONS: [IconName; 4] = [
+    IconName::Package,
+    IconName::RefreshCw,
+    IconName::Cpu,
+    IconName::CircleX,
+];
+
+fn change_look(change: Change, p: &Palette) -> (IconName, Hsla) {
+    match change {
+        Change::Installed => (IconName::PackagePlus, p.green_text),
+        Change::Removed => (IconName::PackageMinus, p.muted),
+        Change::Updated => (IconName::RefreshCw, p.accent_text),
+        Change::Driver => (IconName::Cpu, p.accent_text),
+        Change::Refused => (IconName::TriangleAlert, p.risk[2]),
+        Change::Failure => (IconName::CircleX, p.danger_text),
+    }
+}
+
+fn diary_row(
+    app: &AflaApp,
+    row: usize,
+    p: &Palette,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let row_line = match app.diagnostics.diary.get(row)? {
+        Line::Day {
+            number,
+            changes,
+            errors,
+        } => {
+            let of = |count: usize, [one, many]: [Both; 2]| {
+                (count > 0).then(|| format!("{count} {}", if count == 1 { one } else { many }[at]))
+            };
+            let said = [
+                of(*changes, text::CHANGE_COUNT),
+                of(*errors, text::ERROR_COUNT),
+            ];
+            return Some(
+                h_flex()
+                    .w_full()
+                    .h(row_height(p))
+                    .gap_4()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(section_title(date(*number, "%d/%m/%Y")))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .child(said.into_iter().flatten().collect::<Vec<_>>().join(" · ")),
+                    )
+                    .into_any_element(),
+            );
+        }
+        line => line,
+    };
+    let Line::One {
+        change,
+        name,
+        time: when,
+        times,
+        record,
+    } = row_line
+    else {
+        return None;
+    };
+    let (icon, color) = change_look(*change, p);
+    let record = *record;
+    let kind = text::CHANGE_NAMES[*change as usize][at];
+    let said = match times {
+        1 => kind.to_string(),
+        times => format!(
+            "{kind} · {}",
+            text::TIMES[at].replace("{n}", &times.to_string())
+        ),
+    };
+    let detail = crate::details::Detail {
+        title: name.clone().into(),
+        short: kind.into(),
+        more: text::FROM_LIST[at].into(),
+        facts: Vec::new(),
+        writes: None,
+    };
+    let clock = record.map(|_| {
+        DateTime::from_timestamp(local(*when), 0)
+            .map_or_else(String::new, |time| time.format("%H:%M").to_string())
+    });
+    Some(
+        line(("diary-row", row), name, p)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                match record {
+                    Some(_) => this.diagnostics.record = record,
+                    None => crate::details::open(detail.clone(), cx),
+                }
+                cx.notify();
+            }))
+            .child(Icon::new(icon).size(size_px(18.)).text_color(color))
+            .child(row_text(name.clone(), said, p))
+            .children(clock.map(|clock| cell(clock, 60., p)))
+            .into_any_element(),
+    )
 }
 
 fn reliability(
@@ -688,23 +919,11 @@ fn reliability(
 ) -> Vec<AnyElement> {
     let p = ui.p;
     let at = s.language as usize;
-    if !std::mem::replace(&mut app.diagnostics.asked_history, true) {
-        read_history(cx);
+    if let Err(why) = history(app, at, &p, cx) {
+        return why;
     }
-    let history = match &app.diagnostics.history {
-        Some(Ok(history)) if !(history.index.is_empty() && history.records.is_empty()) => history,
-        other => {
-            let text = match other {
-                None => text::READING_HISTORY[at].to_string(),
-                Some(Ok(_)) => text::NO_HISTORY[at].to_string(),
-                Some(Err(error)) => error.clone(),
-            };
-            return vec![
-                card(&p)
-                    .child(status_line(IconName::ScrollText, text, &p))
-                    .into_any_element(),
-            ];
-        }
+    let Some(history) = app.diagnostics.history() else {
+        return Vec::new();
     };
     let span = s.diagnostics.days;
     let today = day_of(local(Local::now().timestamp()));
@@ -782,25 +1001,7 @@ fn reliability(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(text::INDEX[at]),
         )
-        .child(segmented(
-            "diagnostics-days",
-            [7u16, 30, 90]
-                .map(|days| (days, format!("{days} {}", text::DAYS[at]).into()))
-                .to_vec(),
-            span,
-            ui,
-            cx,
-            |days, cx| settings_store::save_view(cx, |s| s.diagnostics.days = days),
-        ))
-        .child(small_button(
-            "history-refresh",
-            text::REFRESH[at],
-            Some(IconName::RefreshCw),
-            ButtonKind::Ghost,
-            cx.listener(|_, _: &ClickEvent, _, cx| read_history(cx)),
-            ui,
-            cx,
-        ))
+        .children(span_and_refresh(ui, s, cx))
         .child(small_button(
             "history-export",
             text::EXPORT[at],

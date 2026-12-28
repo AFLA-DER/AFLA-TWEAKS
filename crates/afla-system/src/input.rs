@@ -370,7 +370,10 @@ fn each(input: &RAWINPUT, mut hear: impl FnMut(What)) {
             (mouse, mouse.Anonymous.Anonymous)
         };
         if mouse.lLastX != 0 || mouse.lLastY != 0 {
-            hear(What::Move(input.header.hDevice.0 as isize));
+            hear(What::Move {
+                device: input.header.hDevice.0 as isize,
+                far: (mouse.lLastX.unsigned_abs()).saturating_add(mouse.lLastY.unsigned_abs()),
+            });
         }
         let flags = u32::from(buttons.usButtonFlags);
         for button in 0..5 {
@@ -532,7 +535,7 @@ mod tests {
         assert_eq!(
             heard,
             [
-                What::Move(0),
+                What::Move { device: 0, far: 3 },
                 What::Button {
                     button: 0,
                     down: true

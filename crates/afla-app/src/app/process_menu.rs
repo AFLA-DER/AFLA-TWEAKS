@@ -23,6 +23,7 @@ use super::AflaApp;
 use crate::i18n::{Tr, tr};
 use crate::pages::Page;
 use crate::processes::{ProcessesEvent, priority_label};
+use crate::resident_link::{self, TweakError};
 use crate::settings_page::refresh_label;
 use crate::settings_store::{self, notice, settings};
 use crate::widgets::{
@@ -433,9 +434,46 @@ impl AflaApp {
         let Some(menu) = self.process_menu.take() else {
             return;
         };
-        let tr = tr(cx);
         let process = menu.process;
         match system::set_priority(&process, priority) {
+            // Pro has a part with the administrator's rights: it can.
+            Err(ProcessError::NeedsAdmin) => {
+                let job = resident_link::process_priority(cx, &process, priority);
+                cx.spawn(async move |this, cx| {
+                    let answer = job.answer.await.unwrap_or(Err(TweakError::NoResident));
+                    let result = match answer {
+                        Ok(_) => Ok(()),
+                        Err(TweakError::NoResident) => Err(ProcessError::NeedsAdmin),
+                        Err(TweakError::Failed(error)) if error == system::GONE => {
+                            Err(ProcessError::Gone)
+                        }
+                        Err(TweakError::Failed(error)) if error == system::PROTECTED => {
+                            Err(ProcessError::Protected)
+                        }
+                        Err(error) => Err(ProcessError::Failed(
+                            cx.update(|cx| resident_link::error_text(cx, error)),
+                        )),
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.priority_answered(&process, priority, result, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            result => self.priority_answered(&process, priority, result, cx),
+        }
+    }
+
+    fn priority_answered(
+        &mut self,
+        process: &ProcessInfo,
+        priority: Priority,
+        result: Result<(), ProcessError>,
+        cx: &mut Context<Self>,
+    ) {
+        let tr = tr(cx);
+        match result {
             Ok(()) => settings_store::set_notice_in(
                 cx,
                 LogTag::Processes,
@@ -444,7 +482,7 @@ impl AflaApp {
                     .replace("{priority}", priority_label(priority, tr)),
                 true,
             ),
-            Err(error) => self.process_failed(&process, error, tr.process_protected_priority, cx),
+            Err(error) => self.process_failed(process, error, tr.process_protected_priority, cx),
         }
     }
 

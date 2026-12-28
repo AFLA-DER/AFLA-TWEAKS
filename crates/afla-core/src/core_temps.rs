@@ -23,6 +23,12 @@ impl CoreTemps {
     pub fn read(&self) -> usize {
         self.cores.iter().flatten().count()
     }
+
+    /// The processor's degrees: its own sensor, else the hottest core's.
+    pub fn hottest(&self) -> Option<f64> {
+        let cores = self.cores.iter().flatten().copied().max_by(f64::total_cmp);
+        self.package.or(cores)
+    }
 }
 
 /// A list where no core answered is no list.

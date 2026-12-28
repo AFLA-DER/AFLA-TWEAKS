@@ -107,7 +107,7 @@ type Answer = Sender<Result<CoreTemps, String>>;
 static READER: Mutex<Option<Sender<Answer>>> = Mutex::new(None);
 
 /// One reading. The driver stays open between readings close to each other.
-pub(crate) fn read() -> Result<CoreTemps, String> {
+pub fn read() -> Result<CoreTemps, String> {
     let (reply, answer) = channel();
     let mut reader = READER
         .lock()

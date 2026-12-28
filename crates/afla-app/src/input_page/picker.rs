@@ -24,6 +24,8 @@ pub enum For {
     Macro,
     /// A measurement of Live monitor.
     Measure,
+    /// The size of a screen.
+    Screen,
 }
 
 #[derive(Default)]
@@ -120,6 +122,7 @@ fn picked(app: &mut AflaApp, one: Found, cx: &mut Context<AflaApp>) {
         For::Profile => games::add(app, one, cx),
         For::Macro => macros::aim(app, one, cx),
         For::Measure => crate::app_measure::aim(app, one, cx),
+        For::Screen => crate::hardware_page::custom::aim(app, one, cx),
     }
     cx.notify();
 }

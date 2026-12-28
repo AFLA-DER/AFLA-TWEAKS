@@ -97,7 +97,7 @@ impl Watch {
             let wait = self.again_at.is_some_and(|at| at > Instant::now());
             if !wait && (self.applied.is_some() || !self.profiles.is_idle()) {
                 let front = self.programs.look();
-                let running: Vec<PathBuf> = self.programs.open.values().cloned().collect();
+                let running = self.programs.files();
                 let applied = self.applied.as_ref();
                 let done = match step(&self.profiles, &running, front.as_deref(), applied) {
                     Step::Nothing if self.pending => self.finish(),
@@ -236,9 +236,17 @@ pub(crate) struct Programs {
 }
 
 impl Programs {
+    pub(crate) fn by_number(self) -> HashMap<u32, PathBuf> {
+        self.open
+    }
+
     /// Whether one of the open programs is this.
     pub(crate) fn has(&self, is: impl Fn(&Path) -> bool) -> bool {
         self.open.values().any(|file| is(file))
+    }
+
+    pub(crate) fn files(&self) -> Vec<PathBuf> {
+        self.open.values().cloned().collect()
     }
 
     /// Looks again; the file of the program in front.

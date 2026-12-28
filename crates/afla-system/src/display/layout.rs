@@ -34,6 +34,11 @@ pub fn names() -> Vec<(String, String)> {
 }
 
 #[cfg(not(windows))]
+pub fn stretched(_name: &str) -> Option<bool> {
+    None
+}
+
+#[cfg(not(windows))]
 pub fn place(_screens: &[Placed]) -> Result<(), i32> {
     Err(0)
 }
@@ -51,7 +56,7 @@ pub fn put_back() -> Result<(), i32> {
 #[cfg(windows)]
 pub(super) use imp::{Target, targets};
 #[cfg(windows)]
-pub use imp::{keep, names, place, put_back, spots};
+pub use imp::{keep, names, place, put_back, spots, stretched};
 
 #[cfg(windows)]
 mod imp {
@@ -259,6 +264,16 @@ mod imp {
         pub device: String,
         pub adapter: LUID,
         pub number: u32,
+        /// What it draws, for the color profiles.
+        pub source: u32,
+    }
+
+    /// Whether the picture fills the whole screen, whatever its shape; `None`:
+    /// Windows doesn't say.
+    pub fn stretched(name: &str) -> Option<bool> {
+        let config = Config::now().ok()?;
+        let path = (config.paths.iter()).find(|path| device(path).as_deref() == Some(name))?;
+        Some(path.targetInfo.scaling == DISPLAYCONFIG_SCALING_STRETCHED)
     }
 
     pub fn targets() -> Vec<Target> {
@@ -271,6 +286,7 @@ mod imp {
                     device: device(path)?,
                     adapter: path.targetInfo.adapterId,
                     number: path.targetInfo.id,
+                    source: path.sourceInfo.id,
                 })
             })
             .collect()

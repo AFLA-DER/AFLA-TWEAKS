@@ -9,10 +9,12 @@ use std::sync::{Mutex, PoisonError};
 use afla_core::graphics::{Level, Part, ScreenColors, VIDEO_LEVELS, Video, note};
 use afla_core::light::{self, Light};
 use afla_core::log::LogTag;
+use afla_core::night_light::NightLight;
 use afla_core::originals::Original;
 use afla_system::display::filter::{self, Filter, State as FilterState};
 use afla_system::display::hdr::{self, Hdr};
-use afla_system::display::{Monitor, curve, layout};
+use afla_system::display::profiles::{self, Profiles};
+use afla_system::display::{Monitor, curve, layout, night};
 use afla_system::graphics;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -21,8 +23,10 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, dev_env};
 use crate::i18n::graphics as text;
+use crate::i18n::screen as screen_text;
 use crate::input_page::reel::{self, Back, Look, Target};
 use crate::motion::reveal;
+use crate::settings_page::row;
 use crate::settings_store::{self, change_with_original};
 use crate::switch::switch;
 use crate::widgets::{
@@ -33,7 +37,13 @@ use crate::widgets::{
 /// Before the changes of this page in the originals.
 pub const PREFIX: &str = "screen/";
 /// The HDR of one screen, before its path.
-const HDR: &str = "hdr";
+pub const HDR: &str = "hdr";
+/// Automatic color management for apps on one screen, before its path.
+pub const WIDE: &str = "wide";
+/// The color profile of one screen, before its path.
+pub const PROFILE: &str = "profile";
+/// Windows' night light.
+pub const NIGHT: &str = "night";
 /// HDR in the videos of the web.
 const HDR_VIDEO: &str = "hdr-video";
 /// Windows' color filter.
@@ -70,8 +80,13 @@ pub struct Colors {
     read: Option<Reading>,
     bars: Vec<Bar>,
     videos: Vec<(Video, u32)>,
-    hdr: Vec<Hdr>,
+    pub hdr: Vec<Hdr>,
     hdr_video: Option<u32>,
+    /// Microsoft's app that calibrates HDR, when it is installed.
+    calibration: Option<String>,
+    /// Windows' night light, once read.
+    pub night: Option<Result<NightLight, String>>,
+    pub profiles: Vec<Profiles>,
     /// Windows' color filter, once read.
     filter: Option<Result<FilterState, String>>,
     /// The keys of what the app changed here and still knows the original of.
@@ -141,12 +156,16 @@ fn changed_keys() -> Vec<String> {
 
 /// Asks Windows and the drivers, off the window's thread.
 pub fn read(cx: &mut Context<AflaApp>) {
+    super::custom::read(cx);
     let colors = cx
         .background_executor()
         .spawn(async { (reading(), changed_keys()) });
     let hdr = cx
         .background_executor()
         .spawn(async { (hdr::read(), hdr::video(), filter::read()) });
+    let managed = cx
+        .background_executor()
+        .spawn(async { (night::read(), profiles::read(), hdr::calibration()) });
     let videos = cx.background_executor().spawn(async { graphics::videos() });
     cx.spawn(async move |this, cx| {
         let hdr = hdr.await;
@@ -154,6 +173,14 @@ pub fn read(cx: &mut Context<AflaApp>) {
             let colors = &mut this.hardware.colors;
             (colors.hdr, colors.hdr_video) = (hdr.0, hdr.1);
             colors.filter = Some(made_up().map_or(hdr.2, Ok));
+            reel::settled(cx);
+            cx.notify();
+        });
+        let managed = managed.await;
+        let _ = this.update(cx, |this, cx| {
+            let colors = &mut this.hardware.colors;
+            colors.night = Some(managed.0);
+            (colors.profiles, colors.calibration) = (managed.1, managed.2);
             reel::settled(cx);
             cx.notify();
         });
@@ -283,7 +310,7 @@ fn follow(app: &mut AflaApp, device: &str, cx: &mut Context<AflaApp>) {
 
 /// Does a change off the window's thread; when it fails, says it and shows
 /// what is there.
-fn work(cx: &mut Context<AflaApp>, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
+pub fn work(cx: &mut Context<AflaApp>, job: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let task = cx.background_executor().spawn(async move {
         let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
         (job(), changed_keys())
@@ -380,31 +407,51 @@ fn set_video(app: &mut AflaApp, video: Video, level: u32, cx: &mut Context<AflaA
     });
 }
 
-fn set_hdr(app: &mut AflaApp, id: &str, on: bool, cx: &mut Context<AflaApp>) {
+/// Turns `HDR` or `WIDE` on or off for a screen.
+pub fn set_advanced(
+    app: &mut AflaApp,
+    id: &str,
+    what: &'static str,
+    on: bool,
+    cx: &mut Context<AflaApp>,
+) {
     let Some(one) = app.hardware.colors.hdr.iter_mut().find(|one| one.id == id) else {
         return;
     };
-    one.on = on;
+    match what {
+        HDR => one.on = on,
+        _ => one.wide = on,
+    }
     cx.notify();
     let id = id.to_string();
     let task = cx.background_executor().spawn(async move {
         let _one = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
         let [was, now] = [!on, on].map(|on| Some(Original::Number(on.into())));
-        change_with_original(&format!("{PREFIX}{HDR}/{id}"), was, now, || {
-            hdr::set(&id, on)
+        change_with_original(&format!("{PREFIX}{what}/{id}"), was, now, || {
+            put_advanced(&id, what, on)
         })
     });
     cx.spawn(async move |this, cx| {
         let result = task.await;
         let _ = this.update(cx, |_, cx| {
             if let Err(error) = result {
-                let said = text::HDR_FAILED[crate::i18n::at(cx)];
+                let said = match what {
+                    HDR => text::HDR_FAILED,
+                    _ => text::SET_FAILED,
+                }[crate::i18n::at(cx)];
                 settings_store::set_failure_in(cx, LogTag::Windows, format!("{said}: {error}"));
             }
             after_switch(cx);
         });
     })
     .detach();
+}
+
+fn put_advanced(id: &str, what: &str, on: bool) -> Result<(), String> {
+    match what {
+        HDR => hdr::set(id, on),
+        _ => hdr::set_wide(id, on),
+    }
 }
 
 fn set_hdr_video(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
@@ -427,9 +474,19 @@ pub fn undo(key: &str) -> Result<(), String> {
     let all = settings_store::originals();
     let original = all.get(key).ok_or("no original")?;
     let rest = key.strip_prefix(PREFIX).ok_or("unknown key")?;
-    if let (FILTER, Some(Original::Text(before))) = (rest, original) {
-        let before = filter::read()?.back_to(before).ok_or("unknown filter")?;
-        filter::set(before)?;
+    if let Some(Original::Text(before)) = original {
+        match rest.split_once('/') {
+            Some((PROFILE, id)) => {
+                profiles::choose(id, (!before.is_empty()).then_some(before))?;
+            }
+            None if rest == NIGHT => {
+                night::set(NightLight::from_text(before).ok_or("unknown night light")?)?;
+            }
+            None if rest == FILTER => {
+                filter::set(filter::read()?.back_to(before).ok_or("unknown filter")?)?;
+            }
+            _ => return Err("unknown key".into()),
+        }
         return settings_store::edit_originals(|all| all.forget(key));
     }
     let before = match original {
@@ -443,8 +500,8 @@ pub fn undo(key: &str) -> Result<(), String> {
         let before = before.ok_or("no original")?;
         match rest.split_once('/') {
             None => graphics::set_video(Video::of(rest).ok_or("unknown key")?, before)?,
-            Some((HDR, id)) => {
-                hdr::set(id, before != 0)?;
+            Some((what @ (HDR | WIDE), id)) => {
+                put_advanced(id, what, before != 0)?;
                 settings_store::restore_lights();
             }
             Some((part, id)) => {
@@ -504,12 +561,15 @@ fn colors_of(changed: &[String], id: &str) -> Vec<String> {
 pub fn change_title(rest: &str, at: usize) -> String {
     match rest.split_once('/') {
         Some((HDR, _)) => text::HDR_SCREEN[at].to_string(),
+        Some((WIDE, _)) => screen_text::WIDE[at].to_string(),
+        Some((PROFILE, _)) => screen_text::PROFILE[at].to_string(),
         Some((part, _)) => match Part::of(part) {
             Some(part) => format!("{}: {}", text::COLORS[at], text::part(part)[at]),
             None => text::COLORS[at].to_string(),
         },
         None if rest == HDR_VIDEO => text::HDR_VIDEO[at].to_string(),
         None if rest == FILTER => text::FILTERS[at].to_string(),
+        None if rest == NIGHT => screen_text::NIGHT[at].to_string(),
         None => Video::of(rest).map_or(rest.to_string(), |video| {
             text::video(video)[0][at].to_string()
         }),
@@ -705,8 +765,8 @@ pub fn colors_card(
         ))
 }
 
-/// HDR on the chosen screen and in the videos, and Windows' own page to
-/// calibrate it.
+/// HDR on the chosen screen and in the videos, and Microsoft's app that
+/// calibrates it.
 pub fn hdr_card(
     app: &AflaApp,
     monitor: &Monitor,
@@ -719,12 +779,24 @@ pub fn hdr_card(
     let state = &app.hardware.colors;
     let hdr = hdr_of(app, monitor)?;
     let any = state.hdr.iter().any(|one| one.can);
-    let windows = small_button(
-        "hw-hdr-windows",
-        text::HDR_WINDOWS[at],
-        Some(IconName::ExternalLink),
+    let installed = state.calibration.clone();
+    let calibrate = small_button(
+        "hw-hdr-calibrate",
+        match installed {
+            Some(_) => screen_text::HDR_CALIBRATE[at],
+            None => screen_text::HDR_GET[at],
+        },
+        Some(match installed {
+            Some(_) => IconName::Play,
+            None => IconName::ExternalLink,
+        }),
         ButtonKind::Secondary,
-        |_, _, cx| cx.open_url("ms-settings:display-hdr"),
+        move |_, _, cx| match &installed {
+            Some(app) => {
+                let _ = std::process::Command::new("explorer.exe").arg(app).spawn();
+            }
+            None => cx.open_url(hdr::CALIBRATION),
+        },
         ui,
         cx,
     );
@@ -733,25 +805,20 @@ pub fn hdr_card(
     } else {
         text::HDR_NONE[at].replace("{name}", &super::named(monitor, number))
     };
-    let turn = |control: AnyElement| h_flex().justify_end().child(control);
+
     let screen = hdr.can.then(|| {
         let id = hdr.id.clone();
         let on = hdr.on;
         let toggle = switch(
             format!("hw-hdr-{}", hdr.device),
             on,
-            move |this, _, cx| set_hdr(this, &id, !on, cx),
+            move |this, _, cx| set_advanced(this, &id, HDR, !on, cx),
             ui,
             cx,
         );
-        super::setting(
-            text::HDR_SCREEN[at],
-            text::HDR_SCREEN_NOTE[at],
-            turn(toggle),
-            &p,
-        )
+        row(text::HDR_SCREEN[at], text::HDR_SCREEN_NOTE[at], toggle, &p)
     });
-    let video = any.then(|| {
+    let video = {
         let on = state.hdr_video.unwrap_or_default() != 0;
         let toggle = switch(
             "hw-hdr-video",
@@ -760,20 +827,24 @@ pub fn hdr_card(
             ui,
             cx,
         );
-        super::setting(
+        row(
             text::HDR_VIDEO[at],
-            text::HDR_VIDEO_NOTE[at],
-            turn(toggle),
+            if any {
+                text::HDR_VIDEO_NOTE[at]
+            } else {
+                screen_text::HDR_VIDEO_NO_SCREEN[at]
+            },
+            toggle,
             &p,
         )
-    });
+    };
     let rtx = (any.then(|| video_row(app, Video::RtxHdr, ui, at, cx))).flatten();
     Some(
         card(&p)
             .gap_4()
-            .child(crate::widgets::headline(IconName::Sun, "HDR", said, &ui.p).child(windows))
+            .child(crate::widgets::headline(IconName::Sun, "HDR", said, &ui.p).child(calibrate))
             .children(screen)
-            .children(video)
+            .child(video)
             .children(rtx),
     )
 }

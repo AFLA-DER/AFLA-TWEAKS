@@ -7,7 +7,11 @@ pub const SUBTITLE: Both = [
     "How stable the PC is and what Windows records: errors, warnings and everything else.",
 ];
 /// In the order of `DiagnosticsTab`.
-pub const TABS: [Both; 2] = [["Affidabilità", "Reliability"], ["Eventi", "Events"]];
+pub const TABS: [Both; 3] = [
+    ["Affidabilità", "Reliability"],
+    ["Cosa è cambiato", "What changed"],
+    ["Eventi", "Events"],
+];
 pub const REFRESH: Both = ["Aggiorna", "Refresh"];
 pub const EXPORT: Both = ["Esporta", "Export"];
 pub const EXPORTED: Both = ["Salvato in", "Saved to"];
@@ -55,6 +59,39 @@ pub const HISTORY_SEARCH: Both = [
 pub const NOTHING_FILTERED: Both = [
     "Niente con questi filtri. Accendi altri tipi o cancella la ricerca.",
     "Nothing with these filters. Turn on other types or clear the search.",
+];
+
+// What changed.
+pub const CHANGES_TEXT: Both = [
+    "Programmi, driver e aggiornamenti giorno per giorno, accanto agli errori. Se un problema è nato in un certo giorno, guarda cosa è cambiato poco prima.",
+    "Programs, drivers and updates day by day, next to the errors. If a problem started on a certain day, look at what changed just before.",
+];
+pub const NO_CHANGES: Both = [
+    "Nessun cambiamento con queste scelte. Prova un periodo più lungo o accendi altri tipi.",
+    "No changes with these choices. Try a longer period or turn on other types.",
+];
+/// In the order of `Change::group`.
+pub const CHANGE_GROUPS: [Both; 4] = [
+    ["Programmi", "Programs"],
+    ["Aggiornamenti", "Updates"],
+    ["Driver", "Drivers"],
+    ["Errori", "Errors"],
+];
+/// In the order of `Change`.
+pub const CHANGE_NAMES: [Both; 6] = [
+    ["Installato", "Installed"],
+    ["Rimosso", "Removed"],
+    ["Aggiornato", "Updated"],
+    ["Driver installato", "Driver installed"],
+    ["Non riuscito", "Didn't work"],
+    ["Errore", "Error"],
+];
+pub const CHANGE_COUNT: [Both; 2] = [["cambiamento", "change"], ["cambiamenti", "changes"]];
+pub const ERROR_COUNT: [Both; 2] = [["errore", "error"], ["errori", "errors"]];
+pub const TIMES: Both = ["{n} volte", "{n} times"];
+pub const FROM_LIST: Both = [
+    "Lo dice l'elenco dei programmi installati di Windows, che segna solo il giorno dell'ultima installazione o dell'ultimo aggiornamento.",
+    "Windows' list of installed programs says it, and it only keeps the day of the last installation or update.",
 ];
 
 // Events.

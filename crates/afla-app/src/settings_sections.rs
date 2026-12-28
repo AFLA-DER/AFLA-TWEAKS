@@ -307,10 +307,11 @@ pub fn notifications(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
             );
             row(title[at], about[at], control, &p)
         };
-    let kinds: [(&'static str, NotifyField); 5] = [
+    let kinds: [(&'static str, NotifyField); 6] = [
         ("notify-updates", |n| &mut n.updates),
         ("notify-programs", |n| &mut n.programs),
         ("notify-disk", |n| &mut n.disk_space),
+        ("notify-heat", |n| &mut n.heat),
         ("notify-backup", |n| &mut n.backup),
         ("notify-cleanup", |n| &mut n.cleanup),
     ];

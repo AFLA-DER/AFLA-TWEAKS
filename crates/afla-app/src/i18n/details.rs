@@ -411,7 +411,7 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
             ],
         ),
     ];
-    let of_notify: [Both; 5] = [
+    let of_notify: [Both; 6] = [
         [
             "Ti dice quando esce una versione nuova di AFLA TWEAKS e, se lo hai scelto, quando è pronta da installare.",
             "Tells you when a new version of AFLA TWEAKS is out and, if you chose so, when it is ready to install.",
@@ -423,6 +423,10 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
         [
             "Avvisa quando un disco ha poco spazio libero. Sotto quella soglia Windows può rallentare e gli aggiornamenti possono non riuscire.",
             "Warns when a disk has little free space. Below that level Windows can slow down and updates can fail.",
+        ],
+        [
+            "Avvisa dopo alcuni minuti sopra 87 gradi per la scheda video e 90 per il processore. Il processore si legge solo in modalità Pro, con le temperature dei core accese in Monitor live.",
+            "Warns after some minutes above 87 degrees for the graphics card and 90 for the processor. The processor is read only in Pro mode, with the core temperatures turned on in Live monitor.",
         ],
         [
             "Dice quando un backup è stato fatto o non è riuscito, così sai di poter tornare indietro.",

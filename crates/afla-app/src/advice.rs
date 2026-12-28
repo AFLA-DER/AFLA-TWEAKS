@@ -9,6 +9,7 @@ use afla_core::advice::{
     Topic, review,
 };
 use afla_core::log::LogTag;
+use afla_core::notifications::NotificationKind;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakFilter;
 use afla_core::winget::G_HELPER;
@@ -38,6 +39,7 @@ pub struct AdviceState {
     started: bool,
     processor: Heat,
     card: Heat,
+    watching: bool,
     /// The graphics card said its temperature in this launch.
     card_spoke: bool,
 }
@@ -97,7 +99,7 @@ fn quick() -> Quick {
 }
 
 /// Reads the PC, off the window's thread. At the first visit also what is
-/// slow, once per launch: the failures, and the temperatures from then on.
+/// slow, once per launch: the failures.
 pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if !settings(cx).home.advice || dev_env("AFLA_DEV_ADVICE").is_some() {
         return;
@@ -142,15 +144,21 @@ pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
-    watch_heat(cx);
 }
 
 /// The temperatures, once a minute: a game heats the PC while the app is
-/// behind it.
-fn watch_heat(cx: &mut Context<AflaApp>) {
+/// behind it. For the home page's advice and for the bell.
+pub fn watch_heat(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if dev_env("AFLA_DEV_ADVICE").is_some() || std::mem::replace(&mut app.advice.watching, true) {
+        return;
+    }
     cx.spawn(async move |this, cx| {
         loop {
-            if !cx.update(|cx| settings(cx).home.advice) {
+            let wanted = cx.update(|cx| {
+                let s = settings(cx);
+                s.home.advice || s.notify.heat
+            });
+            if !wanted {
                 cx.background_executor().timer(HEAT_EVERY).await;
                 continue;
             }
@@ -171,7 +179,7 @@ fn watch_heat(cx: &mut Context<AflaApp>) {
             let alive = this.update(cx, |this, cx| {
                 let minute = now_unix() / 60;
                 let state = &mut this.advice;
-                state.card.push(minute, card, HOT_CARD);
+                let hot_card = state.card.warns(minute, card, HOT_CARD);
                 state.facts.hot_card = match card {
                     None => Seen::Unread,
                     // Asleep, or a card that never says: not known until it
@@ -182,18 +190,23 @@ fn watch_heat(cx: &mut Context<AflaApp>) {
                         Seen::Is(state.card.said(minute))
                     }
                 };
+                let mut hot_processor = None;
                 state.facts.hot_processor = match processor {
                     None => Seen::NotChecked,
                     Some(temps) => {
-                        let hottest = temps.ok().and_then(|temps| {
-                            let cores =
-                                temps.cores.iter().flatten().copied().max_by(f64::total_cmp);
-                            temps.package.or(cores)
-                        });
-                        state.processor.push(minute, hottest, HOT_PROCESSOR);
+                        let hottest = temps.ok().and_then(|temps| temps.hottest());
+                        hot_processor = state.processor.warns(minute, hottest, HOT_PROCESSOR);
                         Seen::read(hottest.map(|_| state.processor.said(minute)))
                     }
                 };
+                for (card, degrees) in [(true, hot_card), (false, hot_processor)] {
+                    if let Some(degrees) = degrees
+                        && settings(cx).notify.heat
+                    {
+                        let kind = NotificationKind::TooHot { card, degrees };
+                        crate::notifications::push(cx, kind);
+                    }
+                }
                 cx.notify();
             });
             if alive.is_err() {

@@ -196,6 +196,17 @@ fn queue(
                     cx,
                 ));
             }
+            // The program's own uninstaller goes on, the queue too.
+            DownloadState::Installing if download.kind == InstallKind::Uninstall => {
+                let act: ClickHandler = Box::new(|_, _, cx| downloads::cancel(cx));
+                actions = actions.child(icon(
+                    "download-skip",
+                    IconName::ArrowRight,
+                    crate::i18n::uninstall::SKIP[at],
+                    Some(act),
+                    cx,
+                ));
+            }
             // An installer at work is never cut short.
             DownloadState::Preparing | DownloadState::Downloading => {
                 let act: ClickHandler = Box::new(|_, _, cx| downloads::cancel(cx));

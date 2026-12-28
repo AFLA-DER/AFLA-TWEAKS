@@ -45,6 +45,8 @@ pub struct DiskTestState {
     shown: Option<u64>,
     /// The one it is compared with.
     against: Option<u64>,
+    /// The test whose "Delete" was clicked once; inside, `None` is all.
+    deleting: Option<Option<u64>>,
 }
 
 impl Drop for DiskTestState {
@@ -77,6 +79,7 @@ fn drives() -> Vec<DiskReading> {
 
 pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.disk_test.asked = true;
+    app.disk_test.deleting = None;
     if app.disk_test.running.is_none() {
         app.disk_test.saved = settings_store::disk_tests();
     }
@@ -855,6 +858,7 @@ fn history(
                 cx,
             )
         });
+        let delete = (!running).then(|| delete_button(state, Some(when), ui, at, cx));
         h_flex()
             .flex_wrap()
             .gap_3()
@@ -874,14 +878,60 @@ fn history(
             .children(beside.then(|| badge(text::COMPARED[at], Tone::Accent, &p)))
             .children(compare)
             .children(show)
+            .children(delete)
     });
     let rows: Vec<Div> = rows.collect();
+    // With only one, its own button is enough.
+    let all = (!running && rows.len() > 1).then(|| delete_button(state, None, ui, at, cx));
     card(&p)
-        .child(headline(
-            IconName::ListClock,
-            text::HISTORY[at],
-            text::HISTORY_TEXT[at],
-            &p,
-        ))
+        .child(
+            headline(
+                IconName::ListClock,
+                text::HISTORY[at],
+                text::HISTORY_TEXT[at],
+                &p,
+            )
+            .children(all),
+        )
         .children(rows)
+}
+
+/// Deletes a saved test, or all of them (`None`), at the second click.
+fn delete_button(
+    state: &DiskTestState,
+    when: Option<u64>,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> impl IntoElement + use<> {
+    let armed = state.deleting == Some(when);
+    let (label, kind) = match (armed, when) {
+        (true, _) => (text::DELETE_SURE, ButtonKind::Danger),
+        (false, Some(_)) => (text::DELETE, ButtonKind::Ghost),
+        (false, None) => (text::DELETE_ALL, ButtonKind::Ghost),
+    };
+    small_button(
+        format!("disk-test-delete-{}", when.unwrap_or(0)),
+        label[at],
+        Some(IconName::Trash),
+        kind,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            let state = &mut this.disk_test;
+            cx.notify();
+            if state.deleting != Some(when) {
+                state.deleting = Some(when);
+                return;
+            }
+            state.deleting = None;
+            let gone = |one: u64| when.is_none_or(|when| when == one);
+            state.saved.reports.retain(|report| !gone(report.when));
+            state.shown = state.shown.filter(|shown| !gone(*shown));
+            state.against = state.against.filter(|other| !gone(*other));
+            if dev_env("AFLA_DEV_DISK_TEST").is_none() {
+                settings_store::save_disk_tests(&state.saved);
+            }
+        }),
+        ui,
+        cx,
+    )
 }

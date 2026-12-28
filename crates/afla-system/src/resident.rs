@@ -16,6 +16,7 @@
 //! ([`serve`] and [`start`]), stays until every caller has moved to the new one.
 
 use crate::admin_tweaks::{AdminError, AdminTweaks, admin_tweak};
+use crate::processes::ProcessError;
 use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
 use afla_core::driver_choices::{Picked, Wish};
 use afla_core::drivers::{UpdateRef, Vendor};
@@ -205,6 +206,60 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             let body = match result {
                 Ok(point) => serde_json::json!({ "ok": true, "restore_point": point }),
                 Err(error) => serde_json::json!({ "ok": false, "err": error.code() }),
+            };
+            (body, false)
+        }
+        // Only an entry Windows has: its place and its name are looked for in
+        // the list read here.
+        Some("startup_set") => {
+            let source = request.get("source").cloned().unwrap_or_default();
+            let source = serde_json::from_value(source).ok();
+            let name = request.get("name").and_then(|name| name.as_str());
+            let on = request.get("on").and_then(|on| on.as_bool());
+            let entry = crate::startup::list()
+                .into_iter()
+                .find(|entry| Some(entry.source) == source && Some(entry.name.as_str()) == name);
+            let result = match (entry, on) {
+                (Some(entry), Some(on)) => {
+                    crate::startup::set_enabled(entry.source, &entry.name, on)
+                }
+                _ => Err("unknown entry".into()),
+            };
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // A process this window may not touch, such as the app's own one with
+        // the administrator: its number, the program it must still be and one
+        // of the priorities the user can pick.
+        Some("process_priority") => {
+            let pid = request.get("pid").and_then(|pid| pid.as_u64());
+            let path = request.get("path").and_then(|path| path.as_str());
+            let priority = request.get("priority").cloned().unwrap_or_default();
+            let result = match (
+                pid.and_then(|pid| u32::try_from(pid).ok()),
+                path,
+                serde_json::from_value(priority),
+            ) {
+                (Some(pid), Some(path), Ok(priority)) => {
+                    crate::processes::set_priority_of(pid, Path::new(path), priority)
+                }
+                _ => Err(ProcessError::Failed("incomplete request".into())),
+            };
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    let error = match error {
+                        ProcessError::Failed(error) => error,
+                        ProcessError::Gone => crate::processes::GONE.into(),
+                        _ => crate::processes::PROTECTED.into(),
+                    };
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
             };
             (body, false)
         }
@@ -410,6 +465,21 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             working_on(None);
             let body = match result {
                 Ok(restart) => serde_json::json!({ "ok": true, "restart": restart }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // How worn the drives are, and how much each process moves on the
+        // network: numbers, read only.
+        Some(kind @ ("disk_wear" | "net_usage")) => {
+            let found = match kind {
+                "disk_wear" => crate::disk_wear::read().map(|disks| serde_json::json!(disks)),
+                _ => crate::net_usage::read().map(|reading| serde_json::json!(reading)),
+            };
+            let body = match found {
+                Ok(found) => serde_json::json!({ "ok": true, "found": found }),
                 Err(error) => {
                     serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
                 }

@@ -202,6 +202,10 @@ pub const HISTORY_TEXT: Both = [
     "Aprine una per rivedere tutti i numeri, o mettila a confronto con quella sullo schermo.",
     "Open one to see all its numbers again, or compare it with the one on screen.",
 ];
+pub const DELETE: Both = ["Elimina", "Delete"];
+pub const DELETE_ALL: Both = ["Elimina tutte", "Delete all"];
+/// After the first click.
+pub const DELETE_SURE: Both = ["Sicuro? Elimina", "Sure? Delete"];
 pub const OPEN: Both = ["Apri", "Open"];
 pub const SHOWN: Both = ["Sullo schermo", "On screen"];
 pub const COMPARED: Both = ["A confronto", "Compared"];

@@ -712,8 +712,12 @@ pub const PACE_USUAL: Both = ["Tra un segnale e l'altro", "Between two signals"]
 pub const PACE_WORST: Both = ["Attesa più lunga: {n} ms", "Longest wait: {n} ms"];
 pub const PACE_MISSING: Both = ["Segnali persi", "Missing signals"];
 pub const PACE_MISSING_TEXT: Both = [
-    "Conta solo se muovi il mouse veloce.",
-    "It counts only while you move the mouse fast.",
+    "Turni saltati mentre lo muovi veloce. Fino all'1% è normale.",
+    "Turns skipped while you move it fast. Up to 1% is normal.",
+];
+pub const PACE_MISSING_WHOLE: Both = [
+    "Segnali persi: a 1000 Hz il mouse ha un turno ogni millesimo di secondo per dire dove si trova. Se si muove e salta un turno, quel segnale è perso; quelli arrivati in ritardo non contano. Dal 5% in su il puntatore può andare a scatti: avvicina il ricevitore, prova un'altra presa USB o abbassa la frequenza.",
+    "Missing signals: at 1000 Hz the mouse has a turn every thousandth of a second to say where it is. If it moves and skips a turn, that signal is missing; the late ones don't count. From 5% up the pointer may stutter: move the receiver closer, try another USB socket or lower the rate.",
 ];
 pub const DELAY: Both = ["Ritardo del segnale", "Signal delay"];
 pub const DELAY_TEXT: Both = [

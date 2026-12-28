@@ -838,7 +838,16 @@ impl Installer {
                 };
                 self.play(
                     move || install_files(&files, &stage),
-                    |program| install::start(&program),
+                    |program| {
+                        // The window never runs as administrator, not even
+                        // when the installer does.
+                        if afla_system::processes::is_elevated()
+                            && afla_system::resident::launch_unelevated_at(&program, "").is_ok()
+                        {
+                            return Ok(());
+                        }
+                        install::start(&program)
+                    },
                     cx,
                 );
             }
@@ -964,6 +973,12 @@ fn install_files(files: &Files, stage: &AtomicUsize) -> Result<PathBuf, String> 
         let _ = std::fs::remove_dir(old);
     }
     crate::legal::save_acceptance();
+    // The setup lets the user choose again: without it, Base is chosen.
+    if afla_system::processes::is_elevated()
+        && let Err(error) = settings_store::choose_pro_first()
+    {
+        eprintln!("Pro not chosen for the setup: {error}");
+    }
     stage.store(STAGES.len() - 1, Ordering::Relaxed);
     Ok(program)
 }

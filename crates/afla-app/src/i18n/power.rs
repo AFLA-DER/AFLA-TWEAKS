@@ -1,5 +1,7 @@
 //! Texts of the Power page.
 
+use afla_core::power;
+
 use super::Both;
 
 pub const SUBTITLE: Both = [
@@ -105,16 +107,93 @@ pub const SUGGESTED_BATTERY: [Both; 3] = [
 ];
 pub const CREATE: Both = ["Crea e usa", "Create and use"];
 pub const SETTINGS_OF: Both = ["Impostazioni di \"{name}\"", "Settings of \"{name}\""];
-pub const PROCESSOR: Both = ["Processore", "Processor"];
-pub const COOLER: Both = [
-    "Per temperature più basse metti il massimo al 99% invece del 100%: di solito spegne il turbo boost. Il processore scalda molto meno e perde un po' di velocità nei lavori pesanti.",
-    "For lower temperatures set the maximum to 99% instead of 100%: it usually turns turbo boost off. The processor runs much cooler and loses some speed in heavy work.",
-];
+/// A group of the plan: its name, and what it is good for.
+pub fn section(id: &str) -> [Both; 2] {
+    match id {
+        power::PROCESSOR => [
+            ["Processore", "Processor"],
+            [
+                "Per temperature più basse metti il massimo al 99% invece del 100%: di solito spegne il turbo boost. Il processore scalda molto meno e perde un po' di velocità nei lavori pesanti.",
+                "For lower temperatures set the maximum to 99% instead of 100%: it usually turns turbo boost off. The processor runs much cooler and loses some speed in heavy work.",
+            ],
+        ],
+        power::SCREEN => [
+            ["Schermo", "Display"],
+            [
+                "Quando si spegne da solo e quanto è luminoso.",
+                "When it turns off by itself, and how bright it is.",
+            ],
+        ],
+        power::DISK => [
+            ["Dischi", "Drives"],
+            [
+                "Dopo quanto un disco fermo va a riposo. Con \"Mai\" un disco rigido risponde subito, senza ripartire ogni volta.",
+                "How long before an unused drive rests. With \"Never\" a hard disk answers at once, without spinning up each time.",
+            ],
+        ],
+        power::SLEEP => [
+            ["Sospensione", "Sleep"],
+            [
+                "Dopo quanto il PC va a riposo e che cosa può risvegliarlo.",
+                "How long before the PC goes to sleep, and what can wake it.",
+            ],
+        ],
+        power::PCIE => [
+            ["PCI Express", "PCI Express"],
+            [
+                "Il risparmio sul collegamento di scheda video e SSD. Spento, rispondono prima e consumano un po' di più.",
+                "The saving on the link of the graphics card and SSDs. Off, they answer sooner and use a little more power.",
+            ],
+        ],
+        power::USB => [
+            ["USB", "USB"],
+            [
+                "Se una periferica si stacca o si risveglia tardi, spegni la sospensione selettiva.",
+                "If a device disconnects or wakes up late, turn selective suspend off.",
+            ],
+        ],
+        power::GRAPHICS => [
+            ["Grafica", "Graphics"],
+            [
+                "Quanto risparmia la grafica integrata nel processore.",
+                "How much the processor's integrated graphics saves.",
+            ],
+        ],
+        power::WIFI => [
+            ["Wi-Fi", "Wi-Fi"],
+            [
+                "Con le prestazioni massime la rete è più stabile e la batteria dura un po' meno.",
+                "At maximum performance the network is steadier and the battery lasts a little less.",
+            ],
+        ],
+        power::BUTTONS => [
+            ["Pulsanti e coperchio", "Buttons and lid"],
+            [
+                "Che cosa fa il PC quando premi l'accensione o chiudi il coperchio.",
+                "What the PC does when you press the power button or close the lid.",
+            ],
+        ],
+        power::BATTERY => [
+            ["Batteria", "Battery"],
+            [
+                "A quale carica Windows ti avvisa, e che cosa fa quando sta per finire.",
+                "At which charge Windows warns you, and what it does when it is about to run out.",
+            ],
+        ],
+        _ => [
+            ["Risparmio energia", "Energy saver"],
+            [
+                "Con quanta carica parte da solo e quanto abbassa lo schermo.",
+                "At which charge it starts by itself, and how much it dims the screen.",
+            ],
+        ],
+    }
+}
 pub const MAXIMUM: Both = ["Massimo", "Maximum"];
 pub const MINIMUM: Both = ["Minimo", "Minimum"];
 /// Plugged in, then on battery.
 pub const SUPPLY: [Both; 2] = [["Collegato", "Plugged in"], ["A batteria", "On battery"]];
-pub const MAIN: Both = ["Le più usate", "The most used"];
+
 pub const ALL: Both = ["Tutte le impostazioni", "All settings"];
 pub const ALL_TEXT: Both = [
     "Tutto quello che Windows ha nelle impostazioni avanzate del piano.",

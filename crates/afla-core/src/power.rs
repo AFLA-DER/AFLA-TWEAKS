@@ -41,17 +41,34 @@ const SAVING_2: &str = "36687f9e-e3a5-4dbf-b1dc-15eb381c6865";
 /// How many cores never go to rest, in a hundred.
 const AWAKE_CORES: &str = "0cc5b647-c1df-4637-891a-dec35c318583";
 const AWAKE_CORES_1: &str = "0cc5b647-c1df-4637-891a-dec35c318584";
-const USB: &str = "2a737441-1930-4402-8d77-b2bebba308a3";
+pub const USB: &str = "2a737441-1930-4402-8d77-b2bebba308a3";
 const USB_SUSPEND: &str = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
-const WIFI: &str = "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1";
+pub const WIFI: &str = "19cbb8fa-5279-450e-9fac-8a3d5fedd0c1";
 const WIFI_SAVING: &str = "12bbebe6-58d6-4636-95bb-3217ef867c1a";
-const GRAPHICS: &str = "5fb4938d-1ee8-4b0f-9a3c-5036b0ab995c";
+pub const GRAPHICS: &str = "5fb4938d-1ee8-4b0f-9a3c-5036b0ab995c";
 const GRAPHICS_SAVING: &str = "dd848b2a-8a5d-4451-9ae2-39cd41658f6c";
-const ENERGY_SAVER: &str = "de830923-a562-41af-a086-e3a2c6bad2da";
+pub const ENERGY_SAVER: &str = "de830923-a562-41af-a086-e3a2c6bad2da";
 /// The charge under which Windows' energy saver starts by itself.
 const ENERGY_SAVER_AT: &str = "e69653ca-cf7f-4f05-aa73-cb833fa90ad4";
 
-/// The settings the page shows first, whatever the plan.
+pub const BATTERY: &str = "e73a048d-bf27-4f12-9731-8b2076e8891f";
+
+/// The groups with a card of their own, in the page's order.
+pub const SECTIONS: [&str; 11] = [
+    PROCESSOR,
+    SCREEN,
+    DISK,
+    SLEEP,
+    PCIE,
+    USB,
+    GRAPHICS,
+    WIFI,
+    BUTTONS,
+    BATTERY,
+    ENERGY_SAVER,
+];
+
+/// The settings the cards show even when Windows hides them.
 pub const FIRST: [(&str, &str); 9] = [
     (PROCESSOR, PROCESSOR_MAX),
     (PROCESSOR, PROCESSOR_MIN),

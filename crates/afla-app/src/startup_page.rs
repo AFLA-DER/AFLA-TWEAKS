@@ -17,6 +17,7 @@ use crate::app::{AflaApp, dev_env};
 use crate::details::Detail;
 use crate::i18n::{Tr, startup as text};
 use crate::pages::Page;
+use crate::resident_link::{self, TweakError};
 use crate::settings_store;
 use crate::widgets::*;
 
@@ -158,37 +159,65 @@ fn set_own(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
+/// Turns one entry on or off in Windows. Those of all the users need the
+/// administrator: the resident has it.
+pub(crate) fn write(
+    entry: &StartupEntry,
+    on: bool,
+    cx: &App,
+) -> impl Future<Output = Result<(), TweakError>> + use<> {
+    let job = (!entry.source.is_user()).then(|| resident_link::startup_set(cx, entry, on));
+    let entry = entry.clone();
+    async move {
+        if let Some(job) = job {
+            let answer = job.answer.await.unwrap_or(Err(TweakError::NoResident));
+            // Without a resident the app itself may have the rights.
+            if answer != Err(TweakError::NoResident) || !afla_system::processes::is_elevated() {
+                return answer.map(|_| ());
+            }
+        }
+        afla_system::startup::set_enabled(entry.source, &entry.name, on).map_err(TweakError::Failed)
+    }
+}
+
 /// Turns one entry on or off: a backup first when the user asked for one
 /// before every change, then a notification and a log line.
-fn set(app: &mut AflaApp, entry: &StartupEntry, on: bool, cx: &mut Context<AflaApp>) {
+fn set(entry: &StartupEntry, on: bool, cx: &mut Context<AflaApp>) {
     if settings_store::settings(cx).backups.before_changes {
         settings_store::auto_backup(cx);
     }
-    let tr = crate::i18n::tr(cx);
-    match afla_system::startup::set_enabled(entry.source, &entry.name, on) {
-        Ok(()) => {
-            let done = if on {
-                tr.startup_turned_on
-            } else {
-                tr.startup_turned_off
-            };
-            settings_store::set_notice_in(
-                cx,
-                LogTag::Windows,
-                format!("{done}: {}", entry.name),
-                true,
-            );
-            // The switch moves at once; the list is read again after.
-            for shown in app.programs.startup.iter_mut().flatten() {
-                if shown.source == entry.source && shown.name == entry.name {
-                    shown.enabled = on;
+    let job = write(entry, on, cx);
+    let entry = entry.clone();
+    cx.spawn(async move |this, cx| {
+        let result = job.await;
+        let _ = this.update(cx, |app, cx| {
+            let tr = crate::i18n::tr(cx);
+            match result {
+                Ok(()) => {
+                    let done = if on {
+                        tr.startup_turned_on
+                    } else {
+                        tr.startup_turned_off
+                    };
+                    let said = format!("{done}: {}", entry.name);
+                    settings_store::set_notice_in(cx, LogTag::Windows, said, true);
+                    // The switch moves at once; the list is read again after.
+                    for shown in app.programs.startup.iter_mut().flatten() {
+                        if shown.source == entry.source && shown.name == entry.name {
+                            shown.enabled = on;
+                        }
+                    }
+                }
+                Err(error) => {
+                    let error = resident_link::error_text(cx, error);
+                    settings_store::set_failure_in(cx, LogTag::Windows, error)
                 }
             }
-        }
-        Err(error) => settings_store::set_failure_in(cx, LogTag::Windows, error),
-    }
-    reload(app, cx);
-    cx.notify();
+            reload(app, cx);
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// What the program is for.
@@ -527,7 +556,7 @@ pub fn render(
                                 if own {
                                     set_own(this, !on, cx)
                                 } else {
-                                    set(this, &entry, !on, cx)
+                                    set(&entry, !on, cx)
                                 }
                             },
                             ui,

@@ -3,6 +3,7 @@
 //! one service at a time, with the same requests as the rest of the page.
 
 use afla_core::service_plan::{Facts, Left, Row, Saved, State, Use, of_apps, plan};
+use afla_core::startup::StartupEntry;
 
 use super::*;
 use crate::i18n::{Both, service_plan as text};
@@ -12,6 +13,9 @@ use crate::theme::Palette;
 pub(super) struct Window {
     /// None while they are read.
     facts: Option<Facts>,
+    /// The programs of the Startup page, without Windows' own: many apps
+    /// start from there and have no service.
+    startup: Vec<StartupEntry>,
     saved: Saved,
     /// The second step: what changes.
     changes: bool,
@@ -22,19 +26,24 @@ pub(super) struct Window {
 pub(super) fn open(app: &mut AflaApp, changes: bool, cx: &mut Context<AflaApp>) {
     app.services.plan = Some(Window {
         facts: None,
+        startup: Vec::new(),
         saved: settings_store::service_plan(),
         changes,
         progress: None,
     });
     cx.notify();
-    let task = cx
-        .background_executor()
-        .spawn(async { afla_system::services::plan_facts() });
+    let task = cx.background_executor().spawn(async {
+        let mut startup = afla_system::startup::list();
+        startup.retain(|entry| !entry.windows);
+        startup.sort_by_key(|entry| entry.name.to_lowercase());
+        (afla_system::services::plan_facts(), startup)
+    });
     cx.spawn(async move |this, cx| {
-        let facts = task.await;
+        let (facts, startup) = task.await;
         let _ = this.update(cx, |this, cx| {
             if let Some(window) = &mut this.services.plan {
                 window.facts = Some(facts);
+                window.startup = startup;
                 cx.notify();
             }
         });
@@ -99,10 +108,27 @@ fn flip(saved: &mut Saved, name: String) {
 /// One to change: its name, its title, and the new start or its original.
 type Job = (String, String, Option<StartKind>);
 
-/// Changes them one after the other. The restore point is the day's, so only
-/// the first may make it.
-fn change(app: &mut AflaApp, jobs: Vec<Job>, back: bool, cx: &mut Context<AflaApp>) {
-    if jobs.is_empty() || app.services.busy {
+/// The programs to turn on or off, and whether each is ticked.
+fn starts(window: &Window) -> Vec<(&StartupEntry, bool, bool)> {
+    (window.startup.iter())
+        .filter_map(|entry| {
+            let key = entry.key();
+            let on = *window.saved.startup.get(&key)?;
+            (on != entry.enabled).then(|| (entry, on, !window.saved.flipped.contains(&key)))
+        })
+        .collect()
+}
+
+/// Changes them one after the other, the programs that start with the PC
+/// first. The restore point is the day's, so only the first may make it.
+fn change(
+    app: &mut AflaApp,
+    starts: Vec<(StartupEntry, bool)>,
+    jobs: Vec<Job>,
+    back: bool,
+    cx: &mut Context<AflaApp>,
+) {
+    if jobs.is_empty() && starts.is_empty() || app.services.busy {
         return;
     }
     if settings_store::settings(cx).backups.before_changes {
@@ -111,15 +137,44 @@ fn change(app: &mut AflaApp, jobs: Vec<Job>, back: bool, cx: &mut Context<AflaAp
     app.services.busy = true;
     cx.notify();
     cx.spawn(async move |this, cx| {
-        let all = jobs.len();
+        let first = starts.len();
+        let all = first + jobs.len();
         let (mut done, mut failed) = (0, Vec::new());
         let mut no_point = false;
+        let step = |this: &mut AflaApp, at: usize, cx: &mut Context<AflaApp>| {
+            if let Some(window) = &mut this.services.plan {
+                window.progress = Some((at + 1, all));
+            }
+            cx.notify();
+        };
+        for (at, (entry, on)) in starts.into_iter().enumerate() {
+            let job = this.update(cx, |this, cx| {
+                step(this, at, cx);
+                crate::startup_page::write(&entry, on, cx)
+            });
+            let Ok(job) = job else { return };
+            if let Err(error) = job.await {
+                failed.push((entry.name, error));
+                continue;
+            }
+            done += 1;
+            let key = entry.key();
+            let mut saved = settings_store::service_plan();
+            saved.startup.remove(&key);
+            settings_store::save_service_plan(&saved);
+            let _ = this.update(cx, |this, _| {
+                if let Some(window) = &mut this.services.plan {
+                    window.saved.startup.remove(&key);
+                    let mut all = window.startup.iter_mut();
+                    if let Some(entry) = all.find(|entry| entry.key() == key) {
+                        entry.enabled = on;
+                    }
+                }
+            });
+        }
         for (at, (name, title, start)) in jobs.into_iter().enumerate() {
             let job = this.update(cx, |this, cx| {
-                if let Some(window) = &mut this.services.plan {
-                    window.progress = Some((at + 1, all));
-                }
-                cx.notify();
+                step(this, first + at, cx);
                 let what = text::TITLE[crate::i18n::at(cx)];
                 crate::resident_link::service_start(cx, &name, what, start)
             });
@@ -177,6 +232,7 @@ fn change(app: &mut AflaApp, jobs: Vec<Job>, back: bool, cx: &mut Context<AflaAp
                 settings_store::set_failure_in(cx, LogTag::Windows, said);
             }
             reload(cx);
+            crate::startup_page::reload(this, cx);
         });
     })
     .detach();
@@ -317,7 +373,29 @@ fn questions(
     let rest = || (0..2).map(|_| div().px_2().w(size_px(TILE)).flex_grow(1.));
     let mut body = vec![body_text(s.explain.pick(text::ASK)[at], &p).into_any_element()];
     let uses = grid().children(tiles).children(rest());
-    if !apps.is_empty() {
+    let any = !apps.is_empty() || !window.startup.is_empty();
+    if any {
+        let programs = window.startup.iter().map(|entry| {
+            let key = entry.key();
+            let on = (window.saved.startup.get(&key).copied()).unwrap_or(entry.enabled);
+            let was = entry.enabled;
+            let about = entry.command.clone().into();
+            tile(line(entry.name.clone().into(), about, &p), &p)
+                .id(SharedString::from(format!("service-start-{key}")))
+                .role(Role::CheckBox)
+                .aria_label(entry.name.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    edit(this, cx, |saved| {
+                        saved.flipped.remove(&key);
+                        match !on == was {
+                            true => saved.startup.remove(&key),
+                            false => saved.startup.insert(key.clone(), !on),
+                        };
+                    })
+                }))
+                .child(check_box(on, &p))
+        });
+        let programs: Vec<_> = programs.collect();
         let tiles = apps.iter().map(|service| {
             let on = facts.starts(&window.saved, service);
             let name = service.name.to_lowercase();
@@ -339,7 +417,7 @@ fn questions(
                 .gap_1()
                 .child(eyebrow(text::APPS[at], &p))
                 .child(body_text(text::APPS_NOTE[at], &p).text_xs())
-                .child(grid().children(tiles).children(rest()))
+                .child(grid().children(programs).children(tiles).children(rest()))
                 .into_any_element(),
         );
     }
@@ -347,9 +425,7 @@ fn questions(
         v_flex()
             .gap_1()
             // Alone, the questions need no name.
-            .when(!apps.is_empty(), |part| {
-                part.child(eyebrow(text::USES[at], &p))
-            })
+            .when(any, |part| part.child(eyebrow(text::USES[at], &p)))
             .child(uses)
             .into_any_element(),
     );
@@ -461,6 +537,30 @@ fn changes(
             body.push(change_group(place, name, !windows, &some, ui, at, cx));
         }
     }
+    let programs = starts(window);
+    if !programs.is_empty() {
+        let lines = programs.iter().map(|&(entry, on, picked)| {
+            let key = entry.key();
+            let about = if on { text::STARTS } else { text::STAYS };
+            line(entry.name.clone().into(), about[at].into(), &p)
+                .w_full()
+                .id(SharedString::from(format!("service-plan-{key}")))
+                .role(Role::CheckBox)
+                .aria_label(entry.name.clone())
+                .cursor_pointer()
+                .hover(|line| line.bg(p.raised))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    edit(this, cx, |saved| flip(saved, key.clone()))
+                }))
+                .child(check_box(picked, &p))
+        });
+        let name = format!("{} ({})", text::PROGRAMS[at], programs.len());
+        let group = v_flex()
+            .gap_1()
+            .child(eyebrow(&name, &p))
+            .children(lines.collect::<Vec<_>>());
+        body.insert(0, group.into_any_element());
+    }
     let nothing = body.is_empty();
     let done: Vec<&Row> = rows.iter().filter(|row| row.state == State::Done).collect();
     if !done.is_empty() {
@@ -480,7 +580,7 @@ fn changes(
                         Some(IconName::RotateCcw),
                         ButtonKind::Ghost,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            change(this, vec![one.clone()], true, cx)
+                            change(this, Vec::new(), vec![one.clone()], true, cx)
                         }),
                         ui,
                         cx,
@@ -563,7 +663,7 @@ fn changes(
                 Some(IconName::RotateCcw),
                 ButtonKind::Secondary,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    change(this, back.clone(), true, cx)
+                    change(this, Vec::new(), back.clone(), true, cx)
                 }),
                 ui,
                 cx,
@@ -585,15 +685,19 @@ fn changes(
             _ => None,
         })
         .collect();
-    if !set.is_empty() {
+    let programs: Vec<(StartupEntry, bool)> = (programs.into_iter())
+        .filter(|(_, _, picked)| *picked)
+        .map(|(entry, on, _)| (entry.clone(), on))
+        .collect();
+    if !set.is_empty() || !programs.is_empty() {
         actions.push(
             button(
                 "service-plan-apply",
-                count(text::APPLY, set.len()),
+                count(text::APPLY, set.len() + programs.len()),
                 Some(IconName::Check),
                 ButtonKind::Primary,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    change(this, set.clone(), false, cx)
+                    change(this, programs.clone(), set.clone(), false, cx)
                 }),
                 ui,
                 cx,

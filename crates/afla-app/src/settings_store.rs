@@ -1058,6 +1058,19 @@ fn mouse_file(name: &str) -> Option<String> {
     read(data_dir().map(|dir| dir.join(name)))
 }
 
+/// The size the screens take in each game.
+pub fn screen_rules() -> afla_core::screen_rules::Rules {
+    mouse_file(afla_system::screen_watch::RULES)
+        .map(|text| afla_core::screen_rules::Rules::from_json(&text))
+        .unwrap_or_default()
+}
+
+pub fn save_screen_rules(all: &afla_core::screen_rules::Rules) -> Result<(), String> {
+    let folder = data_dir().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&folder.join(afla_system::screen_watch::RULES), &text).map_err(|error| error.to_string())
+}
+
 /// What the mouse does in each game.
 pub fn mouse_profiles() -> afla_core::mouse_profiles::Profiles {
     mouse_file(afla_system::mouse_watch::PROFILES)
@@ -1727,6 +1740,17 @@ fn welcome_path() -> Option<PathBuf> {
 /// bring the setup back.
 pub fn welcome_done() -> bool {
     welcome_path().is_none_or(|path| path.exists())
+}
+
+/// For the installer run as administrator, before the app opens the first
+/// time: the setup finds Pro already chosen.
+pub fn choose_pro_first() -> std::io::Result<()> {
+    let Some(path) = settings_path().filter(|_| !welcome_done()) else {
+        return Ok(());
+    };
+    let mut settings = crate::read_settings_capped(&path);
+    settings.mode = afla_core::settings::UiMode::Pro;
+    write(&path, &settings.to_json())
 }
 
 pub fn finish_welcome() {

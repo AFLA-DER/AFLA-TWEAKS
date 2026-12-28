@@ -19,6 +19,7 @@ use gpui_kit::component::input::{InputEvent, InputState as Field};
 use super::*;
 use crate::app_measure::{self, Number};
 use crate::hardware_page::colors::{self, Knob};
+use crate::hardware_page::night;
 use crate::linux_page::setup;
 use crate::motion::{Motion, REEL_MS, REEL_SHIFT, ease_out_strong};
 
@@ -57,6 +58,8 @@ pub enum Target {
     Macro(Part),
     /// A number of Windows' color filter.
     Filter(Knob),
+    /// A number of Windows' night light.
+    Night(night::Knob),
     /// How much of the PC a distribution may use, or all of Linux.
     Linux(Option<String>, Limit),
     /// A number of the measurement made while an app is open.
@@ -108,6 +111,10 @@ pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<Afl
         }
         Target::Filter(knob) => {
             colors::set_knob(app, *knob, value, cx);
+            Told::Done
+        }
+        Target::Night(knob) => {
+            night::set_knob(app, *knob, value, cx);
             Told::Done
         }
         Target::Measure(number) => {
@@ -185,6 +192,7 @@ pub enum Back {
     Macros(Macros),
     Remaps(afla_core::remap::Remaps),
     Filter(Knob, u32),
+    Night(night::Knob, u32),
     Linux(Option<String>, Limit, Option<u32>),
     Measure(Number, u32),
 }
@@ -329,6 +337,10 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         }
         Back::Filter(knob, value) => {
             colors::set_knob(app, knob, value, cx);
+            Told::Done
+        }
+        Back::Night(knob, value) => {
+            night::set_knob(app, knob, value, cx);
             Told::Done
         }
         Back::Measure(number, value) => {

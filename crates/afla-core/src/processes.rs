@@ -503,7 +503,7 @@ fn total_of(list: &[ProcessInfo]) -> ProcessInfo {
 }
 
 /// A Windows priority class, from the lowest to the highest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Priority {
     Idle,
     BelowNormal,

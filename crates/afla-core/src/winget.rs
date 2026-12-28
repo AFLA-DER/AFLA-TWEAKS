@@ -203,6 +203,11 @@ impl ChosenList {
         self.0.clear();
     }
 
+    /// Keeps only those whose id passes.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.0.retain(|(id, _)| keep(id));
+    }
+
     /// Empties the list, handing over what it held, in order.
     pub fn take(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.0)

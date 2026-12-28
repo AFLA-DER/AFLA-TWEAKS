@@ -65,6 +65,11 @@ pub struct StartupState {
 }
 
 impl StartupEntry {
+    /// Its place and its name, in lower case: two places can have one name.
+    pub fn key(&self) -> String {
+        format!("{:?}/{}", self.source, self.name).to_lowercase()
+    }
+
     pub fn state(&self) -> StartupState {
         StartupState {
             source: self.source,

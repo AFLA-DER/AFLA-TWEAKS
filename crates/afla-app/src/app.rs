@@ -406,6 +406,7 @@ pub struct AflaApp {
     pub(crate) disk_test: crate::disk_test_page::DiskTestState,
     pub(crate) input: crate::input_page::InputState,
     pub(crate) network: crate::network_page::NetworkState,
+    pub(crate) wear: crate::disk_wear::WearState,
     pub(crate) linux: crate::linux_page::LinuxState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
@@ -1224,6 +1225,7 @@ impl AflaApp {
             disk_test: Default::default(),
             input: Default::default(),
             network: Default::default(),
+            wear: Default::default(),
             linux: Default::default(),
             drivers: Default::default(),
             service_query,
@@ -1330,10 +1332,21 @@ impl AflaApp {
             app.page_scroll.scroll_to_top_of_item(block);
         }
         // Development builds only: AFLA_DEV_SCROLL_PX=<n> scrolls the first page down
-        // by n pixels (long pages such as the design catalog).
+        // by n pixels (long pages such as the design catalog), again once what it
+        // reads is there.
         if let Some(down) = dev_env("AFLA_DEV_SCROLL_PX").and_then(|down| down.parse::<f32>().ok())
         {
             app.page_scroll.set_offset(point(px(0.), px(-down)));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(4))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.page_scroll.set_offset(point(px(0.), px(-down)));
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         // Development builds only: AFLA_DEV_SEARCH=<text> opens the search with that text.
         if let Some(query) = dev_env("AFLA_DEV_SEARCH") {
@@ -1459,6 +1472,7 @@ impl AflaApp {
         crate::cleanup_page::show_report_if_any(&mut app, cx);
         app.check_protected(cx);
         app.start_backup_watch(cx);
+        crate::advice::watch_heat(&mut app, cx);
         app
     }
 
@@ -1802,6 +1816,7 @@ impl AflaApp {
                 self.read_again(false, cx);
             }
             Page::Network => self.network.asked = false,
+            Page::Monitor => self.wear.asked = false,
             Page::Linux => self.linux.opened(),
             Page::Downloads | Page::Settings => self.speed_draft = crate::schedule::file(cx).speed,
             Page::Dashboard => {

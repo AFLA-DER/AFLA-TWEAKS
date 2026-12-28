@@ -2265,6 +2265,98 @@ pub fn floating_panel(p: &Palette) -> Div {
         .shadow(shadow)
 }
 
+/// The dropdown that is open, by its key.
+struct OpenDropdown(Option<SharedString>);
+
+impl Default for OpenDropdown {
+    /// Development builds only: AFLA_DEV_DROPDOWN=key starts with one open.
+    fn default() -> Self {
+        Self(crate::app::dev_env("AFLA_DEV_DROPDOWN").map(SharedString::from))
+    }
+}
+
+impl Global for OpenDropdown {}
+
+/// A button with the value in use that opens the others under it: for more
+/// values than `segmented` has room for. An option may have a small note.
+pub fn dropdown<T: HoverHost, V: Clone + PartialEq + 'static>(
+    key: impl Into<SharedString>,
+    shown: impl Into<SharedString>,
+    options: Vec<(V, SharedString, Option<SharedString>)>,
+    now: Option<V>,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    pick: impl Fn(&mut T, V, &mut Window, &mut Context<T>) + 'static,
+) -> AnyElement {
+    let p = ui.p;
+    let key: SharedString = key.into();
+    let open = cx.default_global::<OpenDropdown>().0.as_ref() == Some(&key);
+    let own = key.clone();
+    let button = small_button(
+        key.clone(),
+        shown,
+        Some(IconName::ChevronsUpDown),
+        ButtonKind::Secondary,
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.default_global::<OpenDropdown>().0 = (!open).then(|| own.clone());
+            cx.notify();
+        }),
+        ui,
+        cx,
+    );
+    let panel = open.then(|| {
+        let pick = Rc::new(pick);
+        let mut rows = Vec::new();
+        for (index, (value, name, note)) in options.into_iter().enumerate() {
+            let picture = div().size(size_px(16.)).flex_shrink_0().children(
+                (now.as_ref() == Some(&value)).then(|| {
+                    Icon::new(IconName::Check)
+                        .size(size_px(16.))
+                        .text_color(p.accent)
+                }),
+            );
+            let pick = pick.clone();
+            rows.push(menu_row_pictured(
+                format!("{key}-{index}"),
+                picture.into_any_element(),
+                name,
+                note,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.default_global::<OpenDropdown>().0 = None;
+                    pick(this, value.clone(), window, cx);
+                    cx.notify();
+                }),
+                ui,
+                cx,
+            ));
+        }
+        let own = key.clone();
+        let list = floating_panel(&p)
+            .id("dropdown-list")
+            .min_w(size_px(200.))
+            .max_h(size_px(300.))
+            .occlude()
+            .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                // Its button closes it by itself.
+                if !this.hover_mut().is(&own) {
+                    cx.default_global::<OpenDropdown>().0 = None;
+                    cx.notify();
+                }
+            }))
+            .children(rows);
+        let place = anchored()
+            .snap_to_window_with_margin(px(12.))
+            .child(crate::app::scroll_area("dropdown-list", list));
+        deferred(div().absolute().top(size_px(36.)).left_0().child(place)).with_priority(3)
+    });
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(button)
+        .children(panel)
+        .into_any_element()
+}
+
 /// The small menu of a right click, at the mouse and inside the window. A
 /// click anywhere else closes it. No dimming (see `modal`).
 #[allow(clippy::too_many_arguments)]

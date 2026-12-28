@@ -382,7 +382,7 @@ fn page_keywords(page: Page) -> &'static str {
             "home dashboard panoramica overview inizio start benvenuto welcome ciao hi saluto greeting ottimizzazioni attive active backup"
         }
         Page::Monitor => {
-            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt moduli modules slot xmp expo ddr4 ddr5 profilo misura misurare measure gioco game giochi games background sottofondo scorciatoia shortcut durata limite limiti limits benchmark"
+            "monitor grafici charts tempo reale live temperature temperatura temperatures frequenza clock mhz ghz cpu gpu ram memoria memory disco disk rete network uso usage prestazioni performance minimo minimum medio average massimo maximum registra record ventola fan watt moduli modules slot xmp expo ddr4 ddr5 profilo misura misurare measure gioco game giochi games background sottofondo scorciatoia shortcut durata limite limiti limits benchmark usura dischi wear disk health salute smart ssd nvme ore hours scritti written"
         }
         Page::Processes => {
             "processi processes app task manager gestione attivita chiudi termina end task priorita priority gpu riavvia esplora risorse restart windows explorer percorso file location"
@@ -413,7 +413,7 @@ fn page_keywords(page: Page) -> &'static str {
             "in arrivo coming next soon roadmap futuro future novita prossime versioni next versions idee ideas"
         }
         Page::Network => {
-            "rete network internet wifi dns cambia change velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection"
+            "rete network internet wifi dns cambia change velocita speed test speedtest ping latenza latency jitter bufferbloat pacchetti persi packet loss download upload cavo cable lan router connessione connection chi usa internet who uses programma program scarica carica traffico traffic banda bandwidth consumo dati data usage"
         }
         Page::Programs => {
             "programmi programs installa install aggiorna update winget download scarica app consigliate recommended icone icons browser giochi games disinstalla debloat preinstallate preinstalled bloatware rimuovi remove uninstall peso size aggiornamenti automatici automatic updates pianifica schedule più tardi later limite velocita speed limit tracce traces residui leftovers registro registry microsoft store origine source sistema system avvio startup esecuzione automatica"
@@ -440,13 +440,13 @@ fn page_keywords(page: Page) -> &'static str {
             "ripara riparazioni repair fix sfc dism wmi defender antivirus ricerca search icone icons cache microsoft store dns hosts tcp ip winsock schede di rete network adapters reset spooler stampa print bluetooth audio suono sound"
         }
         Page::Diagnostics => {
-            "diagnostica diagnostics problemi problems errori errors affidabilita reliability stabilita stability eventi events visualizzatore viewer event log registro crash arresto anomalo blocco freeze schermata blu blue screen bsod avvisi warnings xml evtx"
+            "diagnostica diagnostics problemi problems errori errors affidabilita reliability stabilita stability eventi events visualizzatore viewer event log registro crash arresto anomalo blocco freeze schermata blu blue screen bsod avvisi warnings xml evtx cosa e cambiato what changed diario diary installato installed aggiornato updated rimosso removed"
         }
         Page::Drivers => {
             "driver drivers aggiorna update installa install scheda video gpu graphics card nvidia amd intel profile inspector nvidiaprofileinspector pannello di controllo control panel nvidia app adrenalin amd software profili profiles firmware componenti components dispositivi devices"
         }
         Page::Hardware => {
-            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast gamma brillantezza hdr streaming calibra calibrate calibrazione calibration immagine di prova test picture trascina drag disposizione arrangement rtx video super resolution vsr amd upscale daltonismo daltonico daltonici modalita mode color blind blindness filtro filtri filter filters deuteranopia protanopia tritanopia accessibilita accessibility"
+            "hardware monitor schermo display frequenza refresh rate hz 144 hertz risoluzione resolution 1080p 1440p 4k nitidezza cavo cable hdmi displayport ruota rotate orientamento orientation verticale portrait colori colors vivacità vibrance digital saturazione saturation tonalità hue luminosità brightness contrasto contrast gamma brillantezza hdr streaming calibra calibrate calibrazione calibration immagine di prova test picture trascina drag disposizione arrangement rtx video super resolution vsr amd upscale daltonismo daltonico daltonici modalita mode color blind blindness filtro filtri filter filters deuteranopia protanopia tritanopia accessibilita accessibility risoluzione personalizzata su misura custom stretched allungata 4:3 5:4 1:1 16:10 bande nere black bars pixel luce notturna night light blu blue profilo colore color profile icc icm gestione automatica del colore color management dccw taratura"
         }
         Page::Backup => {
             "backup ripristina restore esporta export importa import salva save punto di ripristino restore point system restore copia dei driver copy drivers torna indietro undo annulla modifiche changes"

@@ -241,7 +241,7 @@ mod tests {
         ] {
             assert_eq!(level.perm_internet_desc, normal.perm_internet_desc);
             assert_eq!(level.net_programs_base, normal.net_programs_base);
-            assert_eq!(level.cleanup_confirm_now, normal.cleanup_confirm_now);
+            assert_eq!(level.cleanup_confirm, normal.cleanup_confirm);
         }
     }
 }

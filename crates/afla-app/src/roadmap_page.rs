@@ -24,7 +24,7 @@ const fn item(icon: IconName, title: Both, text: Both) -> Item {
 }
 
 /// The nearest first.
-const ITEMS: [Item; 13] = [
+const ITEMS: [Item; 9] = [
     item(
         IconName::Package,
         ["Windows su misura", "Windows made to measure"],
@@ -58,22 +58,6 @@ const ITEMS: [Item; 13] = [
         ],
     ),
     item(
-        IconName::HeartPulse,
-        ["Usura dei dischi", "Disk wear"],
-        [
-            "Usura, ore d'uso e temperatura di ogni SSD e disco. Oggi la Home avvisa solo se Windows segnala un problema.",
-            "Wear, hours of use and temperature of each SSD and disk. Today Home only warns when Windows reports a problem.",
-        ],
-    ),
-    item(
-        IconName::Thermometer,
-        ["Avviso di temperatura", "Temperature warning"],
-        [
-            "Una notifica se il processore o la scheda video restano troppo caldi, mentre fai altro. Oggi lo dice la Home.",
-            "A notification if the processor or the graphics card stays too hot while you do something else. Today Home says it.",
-        ],
-    ),
-    item(
         IconName::Trophy,
         ["Riepilogo della partita", "Game summary"],
         [
@@ -95,22 +79,6 @@ const ITEMS: [Item; 13] = [
         [
             "Guarda processore, memoria, disco, temperature e avvio, e dice la causa più probabile.",
             "Looks at processor, memory, disk, temperatures and startup, and says the most likely cause.",
-        ],
-    ),
-    item(
-        IconName::ListClock,
-        ["Cosa è cambiato", "What changed"],
-        [
-            "Un diario di programmi, driver e aggiornamenti installati, accanto agli errori.",
-            "A diary of the programs, drivers and updates installed, next to the errors.",
-        ],
-    ),
-    item(
-        IconName::Wifi,
-        ["Chi usa Internet", "Who uses the Internet"],
-        [
-            "Quale programma sta scaricando o caricando in questo momento.",
-            "Which program is downloading or uploading right now.",
         ],
     ),
     item(

@@ -57,10 +57,9 @@ pub const LIVE: Both = [
 ];
 pub const SCREENS: Both = ["Disposizione degli schermi", "Arrangement of the screens"];
 pub const SCREENS_TEXT: Both = [
-    "Trascina uno schermo per spostarlo accanto a un altro. L'angolo rosso cambia la risoluzione. Windows cambia solo quando premi Applica.",
-    "Drag a screen to move it beside another. The red corner changes the resolution. Windows changes only when you press Apply.",
+    "Trascina uno schermo per spostarlo accanto a un altro. Risoluzione e orientamento si scelgono sulla sua immagine, o con l'angolo rosso e la freccia. Windows cambia solo quando premi Applica.",
+    "Drag a screen to move it beside another. Pick its resolution and orientation on its picture, or with the red corner and the arrow. Windows changes only when you press Apply.",
 ];
-pub const SCREEN_SIZE: Both = ["Risoluzione", "Resolution"];
 pub const TURN_IT: Both = ["Gira lo schermo", "Turn the screen"];
 pub const SCREEN_TURN: Both = ["Orientamento", "Orientation"];
 /// In the order of `Turn::ALL`.

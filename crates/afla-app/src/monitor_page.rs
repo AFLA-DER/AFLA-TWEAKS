@@ -166,7 +166,7 @@ fn as_text(
 }
 
 pub fn render(
-    app: &AflaApp,
+    app: &mut AflaApp,
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
@@ -253,6 +253,7 @@ pub fn render(
         }
         blocks.push(grid.into_any_element());
     }
+    blocks.push(crate::disk_wear::page_card(app, ui, s, cx).into_any_element());
     let about = match &cores {
         Some(Ok(temps)) if temps.cores.is_empty() => match temps.table {
             Some(table) => {

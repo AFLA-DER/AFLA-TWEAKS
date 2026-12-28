@@ -104,6 +104,8 @@ pub struct NotifyOptions {
     /// Programs installed, updated or removed, and updates found for them.
     pub programs: bool,
     pub disk_space: bool,
+    /// The processor or the graphics card stays too hot.
+    pub heat: bool,
     pub backup: bool,
     /// The scheduled cleanup is over.
     pub cleanup: bool,
@@ -117,6 +119,7 @@ impl Default for NotifyOptions {
             updates: true,
             programs: true,
             disk_space: true,
+            heat: true,
             backup: true,
             cleanup: true,
         }

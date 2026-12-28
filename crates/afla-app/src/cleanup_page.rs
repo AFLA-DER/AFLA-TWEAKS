@@ -50,8 +50,11 @@ pub struct Cleanup {
     /// The resident answered at the last scan: once it is ready, a scan made
     /// while it was starting is made again.
     resident: bool,
-    /// What the last cleanup did, shown after the app opened again.
+    /// What the last cleanup did.
     report: Option<CleanupReport>,
+    /// The items with files the app itself was using: they go only while it
+    /// is closed, if the user wants.
+    left: Vec<CleanupItem>,
     /// The phantom devices (Pro), none until listed.
     devices: Option<Vec<Phantom>>,
     /// The devices picked to be removed, by instance ID.
@@ -225,9 +228,9 @@ fn scan(app: &mut AflaApp, mode: UiMode, cx: &mut Context<AflaApp>) {
     .detach();
 }
 
-/// Cleans the ticked items: Windows' first, in the resident with the app
-/// open; then, if any of the account's are ticked, the app closes and its
-/// copy cleans them (TRD §5.3).
+/// Cleans the ticked items with the app open: Windows' in the resident, then
+/// the account's. What the app itself is using stays, and the page offers to
+/// start it again to clean that too (the user's request, 28/12/2026).
 fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     let ticked: Vec<CleanupItem> = shown(s.mode).filter(|item| s.cleanup.has(*item)).collect();
     app.cleanup.confirm = false;
@@ -243,7 +246,9 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     }
     app.cleanup.busy = true;
     app.cleanup.cleaning = true;
+    app.cleanup.left.clear();
     cx.notify();
+    let rules = crate::cleanup_plan::rules(crate::schedule::file(cx), false);
     let answer =
         (!admin.is_empty()).then(|| follow(crate::resident_link::cleanup(cx, true, &admin), cx));
     cx.spawn(async move |this, cx| {
@@ -259,20 +264,43 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
                 Err(_) => report.skipped.push(failure(TweakError::NoResident)),
             }
         }
+        let mut left = Vec::new();
+        for item in own {
+            let _ = this.update(cx, |this, cx| {
+                this.cleanup.working_on = Some(item.key().to_string());
+                cx.notify();
+            });
+            let rules = rules.clone();
+            let done = cx.background_executor().spawn(async move {
+                let mut report = CleanupReport::default();
+                afla_system::cleanup::run(item, &rules, &mut report);
+                report
+            });
+            let done = done.await;
+            if done.skipped.iter().any(in_use_here) {
+                left.push(item);
+            }
+            report.freed.files += done.freed.files;
+            report.freed.bytes += done.freed.bytes;
+            report.skipped.extend(done.skipped);
+        }
         let _ = this.update(cx, |this, cx| {
             this.cleanup.cleaning = false;
             this.cleanup.busy = false;
             this.cleanup.working_on = None;
-            if own.is_empty() {
-                announce(this, report, cx);
-                this.cleanup.scan = None;
-                cx.notify();
-            } else {
-                close_and_clean(this, &own, &report, cx);
-            }
+            this.cleanup.left = left;
+            announce(this, report, cx);
+            this.cleanup.scan = None;
+            cx.notify();
         });
     })
     .detach();
+}
+
+/// The file stayed because this app has it open.
+fn in_use_here(file: &Skipped) -> bool {
+    matches!(&file.reason, SkipReason::InUse { by }
+        if by.iter().any(|name| name.contains("AFLA TWEAKS")))
 }
 
 /// Shows on the bar the item the resident is on, until the request ends.
@@ -583,17 +611,10 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
     card.child(actions)
 }
 
-/// Leaves what the resident did for the copy, starts it with the account's
-/// items, then closes the app.
-fn close_and_clean(
-    app: &mut AflaApp,
-    own: &[CleanupItem],
-    done: &CleanupReport,
-    cx: &mut Context<AflaApp>,
-) {
-    if done.freed.files > 0 || !done.skipped.is_empty() {
-        save_report(done);
-    }
+/// Starts the copy that cleans what the app was using, then closes the app:
+/// the copy opens it again with the result.
+fn close_and_clean(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let own = std::mem::take(&mut app.cleanup.left);
     let started = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .arg(CLEANUP_ARG)
@@ -604,15 +625,33 @@ fn close_and_clean(
     match started {
         Ok(_) => cx.quit(),
         Err(error) => {
-            // The copy did not start: what the resident did shows now.
-            if let Some(path) = report_path() {
-                let _ = std::fs::remove_file(path);
-            }
+            app.cleanup.left = own;
             settings_store::set_failure_in(cx, LogTag::Windows, error);
-            announce(app, done.clone(), cx);
             cx.notify();
         }
     }
+}
+
+/// "Some files are the app's own": the button that starts it again.
+fn own_files_card(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    card(&p).child(
+        headline(
+            IconName::RotateCcw,
+            tr.cleanup_own_title,
+            tr.cleanup_own_text,
+            &p,
+        )
+        .child(button(
+            "cleanup-own",
+            tr.cleanup_own_go,
+            Some(IconName::RotateCcw),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, _, cx| close_and_clean(this, cx)),
+            ui,
+            cx,
+        )),
+    )
 }
 
 /// A skipped file's reason, in words.
@@ -696,7 +735,7 @@ pub fn render(
     let mut found_total = 0;
     let mut ticked = 0;
     let mut items = 0;
-    let mut own_ticked = false;
+
     // The account's items, then Windows' (Pro), each with what its ticked
     // items free.
     let mut groups: [Vec<AnyElement>; 2] = [Vec::new(), Vec::new()];
@@ -713,7 +752,6 @@ pub fn render(
             total += free;
             subtotals[group] += free;
             ticked += 1;
-            own_ticked |= !item.needs_admin();
         }
         groups[group].push(item_row(item, on, sweep, index, busy, tr, &p, cx));
     }
@@ -724,7 +762,6 @@ pub fn render(
             found: found_total,
             ticked,
             items,
-            own_ticked,
         },
         s,
         ui,
@@ -732,6 +769,9 @@ pub fn render(
         cx,
     );
     let mut blocks = Vec::new();
+    if !app.cleanup.left.is_empty() && !busy {
+        blocks.push(own_files_card(ui, tr, cx).into_any_element());
+    }
     if let Some(report) = &app.cleanup.report {
         blocks.push(report_card(report, tr, &p).into_any_element());
     }
@@ -792,8 +832,6 @@ struct Summary {
     found: u64,
     ticked: usize,
     items: usize,
-    /// One of the account's items is ticked: the app closes to clean.
-    own_ticked: bool,
 }
 
 /// The bar that stays at the top while the page scrolls: what the ticked
@@ -847,11 +885,7 @@ fn summary_bar(
                     .text_color(p.danger_text)
                     .child(crate::i18n::settings::KEEP_LOST[tr.at()])
             }))
-            .child(if sum.own_ticked {
-                tr.cleanup_confirm
-            } else {
-                tr.cleanup_confirm_now
-            })
+            .child(tr.cleanup_confirm)
     } else if let Some(now) = app
         .cleanup
         .working_on

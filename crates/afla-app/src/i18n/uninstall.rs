@@ -14,3 +14,21 @@ pub const STUCK: Both = [
 pub const CLOSE_NOW: Both = ["Chiudi ora", "Close now"];
 pub const CLOSE_AND_GO: Both = ["Chiudi e disinstalla", "Close and uninstall"];
 pub const CLOSING: Both = ["Chiusura in corso…", "Closing…"];
+pub const IN_STEAM: Both = [
+    "Conferma nella finestra di Steam",
+    "Confirm in Steam's window",
+];
+pub const SKIPPED: Both = ["Saltato", "Skipped"];
+pub const SKIP: Both = ["Salta e continua", "Skip and go on"];
+pub const SKIP_TIP: Both = [
+    "Passa al programma dopo. La finestra di disinstallazione di questo, se è aperta, resta aperta.",
+    "Goes on to the next program. This one's uninstall window, if open, stays open.",
+];
+pub const SKIPPED_LOG: Both = [
+    "{name}: disinstallazione saltata",
+    "{name}: uninstall skipped",
+];
+pub const STEAM_LATE: Both = [
+    "Steam non l'ha tolto entro 5 minuti",
+    "Steam did not remove it within 5 minutes",
+];

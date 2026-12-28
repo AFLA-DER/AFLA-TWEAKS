@@ -13,6 +13,7 @@ pub mod color_picker;
 pub mod details;
 pub mod diagnostics;
 pub mod disk_test;
+pub mod disk_wear;
 pub mod downloads;
 pub mod driver_parts;
 pub mod graphics;
@@ -23,8 +24,10 @@ mod levels;
 pub mod linux;
 pub mod monitor;
 pub mod more_tweaks;
+pub mod net_usage;
 pub mod personalize;
 pub mod power;
+pub mod screen;
 pub mod service_plan;
 pub mod settings;
 pub mod startup;
@@ -600,7 +603,9 @@ pub struct Tr {
     pub cleanup_unknown: &'static str,
     pub cleanup_group_user: &'static str,
     pub cleanup_group_windows: &'static str,
-    pub cleanup_confirm_now: &'static str,
+    pub cleanup_own_title: &'static str,
+    pub cleanup_own_text: &'static str,
+    pub cleanup_own_go: &'static str,
     pub cleanup_working: &'static str,
     pub devices_title: &'static str,
     pub devices_desc: &'static str,
@@ -1014,6 +1019,7 @@ pub struct Tr {
     pub title_line_red: &'static str,
     pub welcome_mode_title: &'static str,
     pub welcome_mode_text: &'static str,
+    pub mode_suggested: &'static str,
     pub home_opt_donate: &'static str,
     pub home_opt_donate_desc: &'static str,
     /// Monday first.
@@ -1788,7 +1794,7 @@ pub static IT: Tr = Tr {
     cleanup_picked: "Voci scelte: {n} di {all}",
     cleanup_rescan: "Ricalcola",
     cleanup_clean: "Pulisci",
-    cleanup_confirm: "AFLA TWEAKS si chiude, elimina i file e si riapre con il risultato. I file eliminati non vanno nel Cestino: l'operazione non si può annullare.",
+    cleanup_confirm: "I file eliminati non vanno nel Cestino: l'operazione non si può annullare.",
     cleanup_cancel: "Annulla",
     cleanup_delete: "Elimina",
     cleanup_done: "Pulizia fatta",
@@ -1825,7 +1831,9 @@ pub static IT: Tr = Tr {
     cleanup_unknown: "Non disponibile",
     cleanup_group_user: "Il tuo account",
     cleanup_group_windows: "Windows, con l'amministratore",
-    cleanup_confirm_now: "Pulisco subito le voci di Windows. I file eliminati non vanno nel Cestino: l'operazione non si può annullare.",
+    cleanup_own_title: "Restano i file di AFLA TWEAKS",
+    cleanup_own_text: "L'app li sta usando. Se la riavvii, li elimina mentre è chiusa e si riapre con il risultato.",
+    cleanup_own_go: "Riavvia e pulisci",
     cleanup_working: "Pulizia in corso…",
     devices_title: "Dispositivi fantasma",
     devices_desc: "Dispositivi collegati in passato e ora assenti, come una chiavetta o delle cuffie. Uno rimosso torna solo da un punto di ripristino: se la Protezione sistema è attiva, prima di rimuovere ne creo uno (uno al giorno). Senza punti di ripristino, per rivederlo ricollegalo al PC: Windows lo installa di nuovo, ma senza le impostazioni che avevi cambiato, come il numero della porta COM. Al massimo 30 per volta.",
@@ -2190,7 +2198,8 @@ pub static IT: Tr = Tr {
     title_line_grey: "Grigia",
     title_line_red: "Colorata",
     welcome_mode_title: "Base o Pro?",
-    welcome_mode_text: "Base è semplice e pensata per chi inizia, Pro mostra ogni dettaglio tecnico per gli esperti. Si cambia quando vuoi in Impostazioni › Aspetto.",
+    welcome_mode_text: "Ti suggeriamo Pro: serve per usare tutte le funzioni dell'app, e Windows ti chiede il permesso di amministratore. Base è più semplice, con meno voci. Si cambia quando vuoi in Impostazioni › Aspetto.",
+    mode_suggested: "Consigliata",
     home_opt_donate: "Supporta",
     home_opt_donate_desc: "In basso a sinistra: il cuore per sostenere il progetto.",
     weekdays: [
@@ -3238,7 +3247,7 @@ pub static EN: Tr = Tr {
     cleanup_picked: "Items picked: {n} of {all}",
     cleanup_rescan: "Count again",
     cleanup_clean: "Clean",
-    cleanup_confirm: "AFLA TWEAKS closes, deletes the files and opens again with the result. Deleted files do not go to the Recycle Bin: this cannot be undone.",
+    cleanup_confirm: "Deleted files do not go to the Recycle Bin: this cannot be undone.",
     cleanup_cancel: "Cancel",
     cleanup_delete: "Delete",
     cleanup_done: "Cleanup done",
@@ -3275,7 +3284,9 @@ pub static EN: Tr = Tr {
     cleanup_unknown: "Not available",
     cleanup_group_user: "Your account",
     cleanup_group_windows: "Windows, with administrator",
-    cleanup_confirm_now: "The Windows items are cleaned now. Deleted files do not go to the Recycle Bin: this cannot be undone.",
+    cleanup_own_title: "AFLA TWEAKS' own files are left",
+    cleanup_own_text: "The app is using them. If you restart it, they are deleted while it is closed and it opens again with the result.",
+    cleanup_own_go: "Restart and clean",
     cleanup_working: "Cleaning…",
     devices_title: "Phantom devices",
     devices_desc: "Devices connected in the past and now absent, such as a USB stick or a headset. A removed one comes back only from a restore point: if System Protection is on, I make one before removing (one a day). Without restore points, connect it to the PC again to see it: Windows installs it again, but without the settings you had changed, such as its COM port number. At most 30 at a time.",
@@ -3640,7 +3651,8 @@ pub static EN: Tr = Tr {
     title_line_grey: "Grey",
     title_line_red: "Colored",
     welcome_mode_title: "Base or Pro?",
-    welcome_mode_text: "Base is simple and made for new users, Pro shows every technical detail for experts. Change it any time in Settings › Appearance.",
+    welcome_mode_text: "We suggest Pro: it's needed to use everything the app can do, and Windows asks you for administrator permission. Base is simpler, with fewer items. Change it any time in Settings › Appearance.",
+    mode_suggested: "Suggested",
     home_opt_donate: "Support",
     home_opt_donate_desc: "Bottom left: the heart to support the project, with two lines on what it supports.",
     weekdays: [

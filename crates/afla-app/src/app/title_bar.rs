@@ -603,6 +603,10 @@ impl AflaApp {
                     item.kind,
                     afla_core::notifications::NotificationKind::BackupDue { .. }
                 );
+                let opens_monitor = matches!(
+                    item.kind,
+                    afla_core::notifications::NotificationKind::TooHot { .. }
+                );
                 let opens_programs = notifications::program_notice(&item.kind);
                 let key = format!("notification-{id}");
                 let row = h_flex()
@@ -626,6 +630,9 @@ impl AflaApp {
                         }
                         if opens_backup {
                             this.navigate(Page::Backup, cx);
+                        }
+                        if opens_monitor {
+                            this.navigate(Page::Monitor, cx);
                         }
                         if let Some(only_updates) = opens_programs {
                             this.title_panel = None;

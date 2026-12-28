@@ -412,6 +412,14 @@ impl Heat {
         }
     }
 
+    /// The same, telling the degrees only when they have just become too
+    /// many: the moment to warn, once.
+    pub fn warns(&mut self, minute: u64, degrees: Option<f64>, limit: f64) -> Option<f64> {
+        let known = self.said(minute).is_some();
+        self.push(minute, degrees, limit);
+        self.said(minute).filter(|_| !known)
+    }
+
     pub fn said(&self, minute: u64) -> Option<f64> {
         let (when, top) = self.last?;
         (minute.saturating_sub(when) <= Self::SAID_FOR).then_some(top)
@@ -654,5 +662,18 @@ mod tests {
         heat.push(8, None, 90.);
         assert_eq!(heat.said(60), Some(97.));
         assert_eq!(heat.said(68), None);
+    }
+
+    #[test]
+    fn heat_warns_once() {
+        let mut heat = Heat::default();
+        let warned: Vec<u64> = (0..30)
+            .filter(|minute| heat.warns(*minute, Some(95.), 90.).is_some())
+            .collect();
+        assert_eq!(warned.len(), 1);
+        for minute in 30..120 {
+            assert_eq!(heat.warns(minute, Some(60.), 90.), None);
+        }
+        assert!((120..140).any(|minute| heat.warns(minute, Some(95.), 90.).is_some()));
     }
 }

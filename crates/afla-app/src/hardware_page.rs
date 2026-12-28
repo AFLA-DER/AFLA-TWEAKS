@@ -29,6 +29,8 @@ use crate::widgets::{
 };
 
 pub mod colors;
+pub mod custom;
+pub mod night;
 pub mod picture;
 
 /// How long a new rate or resolution waits to be kept before the one before
@@ -46,6 +48,7 @@ pub struct HardwareState {
     /// The diagonals corrected by hand (`settings_store::screen_sizes`).
     sizes: std::collections::BTreeMap<String, u16>,
     pub colors: colors::Colors,
+    pub custom: custom::Custom,
     /// The window with the picture to set the colors by.
     picture: Option<AnyWindowHandle>,
     /// The monitor shown, by its Windows name.
@@ -528,7 +531,6 @@ pub fn render(
     if let Some(number) = number {
         screens::choose(app, number);
     }
-    let state = &app.hardware;
     let info = Page::Hardware.info(s.language, s.mode);
     let header = page_header_with(
         info.title,
@@ -549,20 +551,26 @@ pub fn render(
         &p,
     );
     let mut blocks = vec![header.into_any_element()];
-    match state.chosen() {
+    match app.hardware.chosen().cloned().as_ref() {
         None => {
             let none = card(&p).child(body_text(tr.hw_no_monitors, &p));
             blocks.push(none.into_any_element());
         }
         Some(monitor) => {
             let at = tr.at();
-            blocks.push(screens_card(app, monitor, number, ui, tr, cx).into_any_element());
+            let custom = custom::row(app, monitor, ui, at, window, cx);
+            blocks.push(screens_card(app, monitor, number, custom, ui, tr, cx).into_any_element());
+            blocks.push(custom::games_card(app, ui, at, window, cx).into_any_element());
             let colors = colors::colors_card(app, monitor, number, ui, at, cx);
             blocks.push(colors.into_any_element());
+            let managed = night::management_card(app, monitor, number, ui, at, cx);
+            blocks.extend(managed.map(|managed| reveal(managed, "hw-managed", ui.m)));
             let hdr = colors::hdr_card(app, monitor, number, ui, at, cx);
             blocks.extend(hdr.map(|hdr| reveal(hdr, "hw-hdr", ui.m)));
         }
     }
+    let light = night::night_card(app, ui, tr.at(), window, cx);
+    blocks.extend(light.map(|light| reveal(light, "hw-night-card", ui.m)));
     let video = colors::video_card(app, ui, tr.at(), cx);
     blocks.extend(video.map(|video| reveal(video, "hw-videos", ui.m)));
     let filter = colors::filter_card(app, ui, tr.at(), window, cx);
@@ -734,7 +742,9 @@ fn setting(name: &'static str, note: &'static str, control: Div, p: &Palette) ->
                 .w(size_px(NAMES))
                 .gap_1()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(div().text_xs().text_color(p.muted).child(note)),
+                .when(!note.is_empty(), |words| {
+                    words.child(div().text_xs().text_color(p.muted).child(note))
+                }),
         )
         .child(control.flex_1().min_w(size_px(300.)))
 }
@@ -744,6 +754,7 @@ fn screens_card(
     app: &AflaApp,
     monitor: &Monitor,
     number: Option<usize>,
+    custom: Div,
     ui: &Ui,
     tr: &'static Tr,
     cx: &mut Context<AflaApp>,
@@ -791,11 +802,14 @@ fn screens_card(
         )
     });
     let waiting = state.pending.is_some() || app.look.arranging.on_trial();
+    let [resolution, rate] = mode_rows(monitor, waiting, ui, tr, cx);
     let about = v_flex()
         .gap_4()
         .child(name)
         .children(motherboard)
-        .children(mode_rows(monitor, waiting, ui, tr, cx))
+        .child(resolution)
+        .child(custom)
+        .child(rate)
         .children(number.and_then(|number| turn_row(app, number, ui, tr.at(), cx)))
         .children(number.and_then(|number| size_row(app, number, ui, tr.at(), cx)));
     // Another screen's settings come in as a page does.

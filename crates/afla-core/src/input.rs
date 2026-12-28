@@ -28,6 +28,11 @@ const RATE_AT_LEAST: Duration = Duration::from_millis(500);
 /// The history of the rate: this many values, each over this long.
 pub const SLICES: usize = 60;
 const SLICE: Duration = Duration::from_millis(100);
+/// Steps of the sensor in one signal: fewer, and the mouse may have had
+/// nothing to say at its next turn.
+const FAST: u32 = 4;
+/// Fast signals enough to say how many never came.
+const FAST_ENOUGH: usize = 100;
 
 /// Whether Fn is down in a report of an ASUS keyboard: Windows never hears
 /// that key, but the keyboard also sends a map of all the ones that are down.
@@ -51,7 +56,10 @@ pub enum What {
     /// Up or away from the user is positive.
     Wheel(i16),
     /// The mouse it comes from: two are never counted together.
-    Move(isize),
+    Move {
+        device: isize,
+        far: u32,
+    },
     Lost,
 }
 
@@ -150,7 +158,8 @@ impl KeyTest {
 /// How many times a second the mouse says where it is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rate {
-    times: VecDeque<Duration>,
+    /// When each signal came, and whether the mouse was moving fast.
+    times: VecDeque<(Duration, bool)>,
     device: isize,
     pub now: Option<f32>,
     pub best: Option<f32>,
@@ -166,18 +175,19 @@ pub struct Pace {
     /// Milliseconds between two signals: the usual and the longest wait.
     pub usual: f32,
     pub worst: f32,
-    /// Out of a hundred, the signals that did not come.
-    pub missing: f32,
+    /// Out of a hundred, the signals that did not come while the mouse moved
+    /// fast; `None` until it did for long enough.
+    pub missing: Option<f32>,
 }
 
 impl Rate {
-    fn moved(&mut self, device: isize, at: Duration) {
-        let last = self.times.back().copied();
+    fn moved(&mut self, device: isize, far: u32, at: Duration) {
+        let last = self.times.back().map(|(last, _)| *last);
         if self.device != device || last.is_none_or(|last| at.saturating_sub(last) > STILL) {
             self.times.clear();
         }
         self.device = device;
-        self.times.push_back(at);
+        self.times.push_back((at, far >= FAST));
         let slice = at.as_millis() / SLICE.as_millis();
         match self.slices.back_mut() {
             Some((last, count)) if *last == slice => *count += 1,
@@ -191,11 +201,11 @@ impl Rate {
         while self
             .times
             .front()
-            .is_some_and(|first| at.saturating_sub(*first) > RATE_OVER)
+            .is_some_and(|(first, _)| at.saturating_sub(*first) > RATE_OVER)
         {
             self.times.pop_front();
         }
-        let first = self.times.front().copied().unwrap_or(at);
+        let first = self.times.front().map_or(at, |(first, _)| *first);
         let over = at.saturating_sub(first);
         if over >= RATE_AT_LEAST {
             let now = (self.times.len() - 1) as f32 / over.as_secs_f32();
@@ -220,31 +230,38 @@ impl Rate {
     /// `None` until the mouse has moved long enough.
     pub fn pace(&self) -> Option<Pace> {
         const RATES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
-        let (first, last) = (self.times.front()?, self.times.back()?);
+        let ((first, _), (last, _)) = (self.times.front()?, self.times.back()?);
         if last.saturating_sub(*first) < RATE_AT_LEAST {
             return None;
         }
+        // Each wait, and whether the mouse was fast before and after it.
         let times = self.times.iter().zip(self.times.iter().skip(1));
-        let mut waits: Vec<f32> = times
-            .map(|(one, next)| (*next - *one).as_secs_f32() * 1000.)
+        let all: Vec<(f32, bool)> = times
+            .map(|((one, fast), (next, still))| {
+                ((*next - *one).as_secs_f32() * 1000., *fast && *still)
+            })
             .collect();
+        let mut waits: Vec<f32> = all.iter().map(|(wait, _)| *wait).collect();
         waits.sort_by(f32::total_cmp);
         let usual = waits[waits.len() / 2];
         // The nearest by ratio: 700 is nearer to 500 than to 1000.
         let off = |rate: &u32| (*rate as f32 * usual / 1000.).ln().abs();
         let set = (RATES.into_iter()).min_by(|one, other| off(one).total_cmp(&off(other)))?;
         let every = 1000. / set as f32;
-        // A late signal pushes the next one closer: only a wait as long as
-        // two or more is a signal that never came.
-        let lost: f32 = (waits.iter())
-            .map(|wait| (wait / every).round() - 1.)
-            .filter(|lost| *lost > 0.)
-            .fold(0., |all, lost| all + lost);
+        // A wait as long as two or more has empty turns in it. Signals that
+        // come right after another were only late, as when the PC was busy:
+        // each fills one of them.
+        let fast: Vec<f32> = (all.iter().filter(|(_, fast)| *fast))
+            .map(|(wait, _)| *wait)
+            .collect();
+        let turns = fast.iter().map(|wait| (wait / every).round() - 1.);
+        let lost = turns.sum::<f32>().max(0.);
+        let missing = (fast.len() >= FAST_ENOUGH).then(|| 100. * lost / (lost + fast.len() as f32));
         Some(Pace {
             set,
             usual,
             worst: *waits.last()?,
-            missing: 100. * lost / (lost + waits.len() as f32),
+            missing,
         })
     }
 }
@@ -262,6 +279,12 @@ pub struct MouseTest {
 }
 
 impl MouseTest {
+    /// The last step of the wheel: which one it was, and whether it went up.
+    pub fn last_turn(&self) -> Option<(u32, bool)> {
+        let (_, up) = self.last_wheel?;
+        Some((self.up + self.down, up))
+    }
+
     /// As `KeyTest::new_clock`.
     pub fn new_clock(&mut self) {
         self.held = Default::default();
@@ -297,7 +320,7 @@ impl MouseTest {
                 }
                 self.last_wheel = Some((event.at, up));
             }
-            What::Move(device) => self.rate.moved(device, event.at),
+            What::Move { device, far } => self.rate.moved(device, far, event.at),
             What::Lost => self.held = Default::default(),
             _ => {}
         }
@@ -590,7 +613,7 @@ mod tests {
             mouse.hear(at(start, What::Wheel(if start == 100 { -1 } else { 1 })));
             mouse.rate.now = None;
             for ms in 0..1200 {
-                mouse.hear(at(start + ms, What::Move(1)));
+                mouse.hear(at(start + ms, moved(1)));
             }
             let now = mouse.rate.now.unwrap();
             assert!((950. ..1050.).contains(&now), "{now}");
@@ -681,36 +704,56 @@ mod tests {
         for ms in (0..1000).filter(|ms| ms % 100 != 7) {
             // Never exactly on time.
             let at = Duration::from_micros(ms * 1000 + ms % 3 * 100);
-            test.hear(Event {
-                at,
-                what: What::Move(1),
-            });
+            test.hear(Event { at, what: moved(1) });
         }
         let pace = test.rate.pace().unwrap();
         assert_eq!(pace.set, 1000);
         assert!((pace.usual - 1.).abs() < 0.2, "{pace:?}");
         assert!((1.8..2.3).contains(&pace.worst), "{pace:?}");
-        assert!((pace.missing - 1.).abs() < 0.1, "{pace:?}");
+        assert!((pace.missing.unwrap() - 1.).abs() < 0.1, "{pace:?}");
         let history = test.rate.history();
         assert!((history[SLICES - 1] - 990.).abs() < 1.);
         assert_eq!(history[0], 0.);
+    }
+
+    /// The PC was busy for a while and then got them all together: late, not
+    /// lost. A slow hand has nothing to say at some turns.
+    #[test]
+    fn late_signals_and_slow_movements_are_not_missing() {
+        let mut test = MouseTest::default();
+        for ms in 0..1000u64 {
+            let busy = (500..520).contains(&ms);
+            test.hear(at(if busy { 520 } else { ms }, moved(1)));
+        }
+        let pace = test.rate.pace().unwrap();
+        assert!(pace.missing.unwrap() < 0.2, "{pace:?}");
+        let mut test = MouseTest::default();
+        for ms in (0..1000).filter(|ms| ms % 3 != 0) {
+            let what = What::Move { device: 1, far: 1 };
+            test.hear(at(ms, what));
+        }
+        assert_eq!(test.rate.pace().unwrap().missing, None);
+    }
+
+    fn moved(device: isize) -> What {
+        What::Move { device, far: 9 }
     }
 
     #[test]
     fn the_rate_counts_only_a_steady_movement_of_one_mouse() {
         let mut test = MouseTest::default();
         for ms in 0..400 {
-            test.hear(at(ms, What::Move(1)));
+            test.hear(at(ms, moved(1)));
         }
         assert_eq!(test.rate.now, None, "too short to say");
         // A pause: it starts over.
         for ms in 2000..3500 {
-            test.hear(at(ms, What::Move(1)));
+            test.hear(at(ms, moved(1)));
         }
         assert!((test.rate.now.unwrap() - 1000.).abs() < 2.);
         // Another mouse, 125 times a second.
         for step in 0..150 {
-            test.hear(at(3500 + step * 8, What::Move(2)));
+            test.hear(at(3500 + step * 8, moved(2)));
         }
         assert!((test.rate.now.unwrap() - 125.).abs() < 2.);
         assert!((test.rate.best.unwrap() - 1000.).abs() < 2.);

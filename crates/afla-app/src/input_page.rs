@@ -133,7 +133,7 @@ pub struct InputState {
     key_menu: Option<Point<Pixels>>,
     device: device::Device,
     games: games::Games,
-    picker: picker::Picker,
+    pub picker: picker::Picker,
     ports: ports::Ports,
     lights: lights::Lights,
     each: key_colors::Each,
@@ -590,7 +590,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                 state.mouse.hear(Event { at, what });
             };
             for ms in 0..1200 {
-                hear(ms, What::Move(1));
+                hear(ms, What::Move { device: 1, far: 9 });
             }
             for (ms, button, down) in [(0, 0, true), (70, 0, false), (85, 0, true), (99, 1, true)] {
                 hear(2000 + ms, What::Button { button, down });

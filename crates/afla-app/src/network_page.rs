@@ -51,6 +51,7 @@ pub struct NetworkState {
     changed: bool,
     /// The DNS to confirm.
     ask: Option<DnsChoice>,
+    pub who: crate::net_usage::Who,
     /// The resident is changing it.
     busy: bool,
 }
@@ -282,6 +283,7 @@ pub fn render(
         blocks.push(results(report, ui, s, cx).into_any_element());
         blocks.push(tips(report, ui, s, cx).into_any_element());
     }
+    blocks.push(crate::net_usage::page_card(app, ui, s, cx).into_any_element());
     // In Pro always: the way back must not need a working connection.
     if s.mode == UiMode::Pro || app.network.report.is_some() {
         blocks.push(dns(&app.network, ui, s, cx).into_any_element());
