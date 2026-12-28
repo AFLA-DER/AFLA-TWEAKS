@@ -27,7 +27,13 @@ pub struct RamState {
 impl RamState {
     pub fn new() -> Self {
         let saved = settings_store::ram_chips();
-        let same = saved.modules == modules(afla_system::memory::slots());
+        let slots = afla_system::memory::slots();
+        // Modules without a name can't be told from others of the same size.
+        let named = slots
+            .iter()
+            .filter_map(|slot| slot.module.as_ref())
+            .all(|module| !module.model.is_empty());
+        let same = named && saved.modules == modules(slots);
         Self {
             chips: if same { saved.chips } else { Vec::new() },
             work: None,
@@ -76,7 +82,10 @@ pub fn line(
         Profile::On(_) => Tone::Success,
         _ => Tone::Neutral,
     };
-    let ask = (!read && afla_system::ram_chip::can_read(slots)).then(|| {
+    // Once read, only the button to do it again: the BIOS may have let go of
+    // the chips, or the modules may be others.
+    let shows = !read || s.mode == UiMode::Pro;
+    let ask = (shows && afla_system::ram_chip::can_read(slots)).then(|| {
         let control = match app.ram.work {
             Some(work) => div()
                 .text_color(p.muted)
@@ -88,7 +97,11 @@ pub fn line(
                 .into_any_element(),
             None => small_button(
                 "ram-chip",
-                text::RAM_READ[at],
+                if read {
+                    text::RAM_AGAIN[at]
+                } else {
+                    text::RAM_READ[at]
+                },
                 None,
                 ButtonKind::Secondary,
                 cx.listener(|app, _: &ClickEvent, _, cx| press(app, cx)),
@@ -105,7 +118,7 @@ pub fn line(
                     .flex_1()
                     .min_w_0()
                     .text_color(p.dim)
-                    .child(text::RAM_READ_TEXT[at]),
+                    .children((!read).then_some(text::RAM_READ_TEXT[at])),
             )
             .child(div().flex_shrink_0().child(control))
     });
@@ -178,7 +191,11 @@ pub fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     settings_store::set_notice_in(cx, LogTag::App, text::RAM_DONE[at], true);
                 }
                 Err(error) => {
-                    let said = format!("{}: {error}", text::RAM_FAILED[at]);
+                    let said = if error == afla_system::ram_chip::NOT_BACK {
+                        text::RAM_NOT_BACK[at].to_string()
+                    } else {
+                        format!("{}: {error}", text::RAM_FAILED[at])
+                    };
                     settings_store::set_failure_in(cx, LogTag::App, said);
                 }
             }

@@ -53,7 +53,8 @@ pub enum Profile {
     Off { best: u32, now: u32 },
     /// The best profile is as fast as no profile.
     Same(u32),
-    /// Faster than without a profile, and not at the speed of any.
+    /// Faster than without a profile, and not at the speed of any: set by
+    /// hand, or slowed down by the motherboard.
     Other { best: u32, now: u32 },
     /// The modules don't have a profile in common.
     Mixed,

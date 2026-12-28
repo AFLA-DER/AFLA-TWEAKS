@@ -227,10 +227,13 @@ fn read_ddr4(wire: &impl Wire, modules: usize) -> Result<Vec<Chip>, String> {
     };
     let done = read();
     // Whatever happened: some PCs don't start again with the second page on.
-    turn_ddr4(wire, false)?;
+    turn_ddr4(wire, false).map_err(|_| NOT_BACK)?;
     done?;
     found.iter().map(|(_, spd)| ram_chip::ddr4(spd)).collect()
 }
+
+/// The window shows it in the user's language.
+pub const NOT_BACK: &str = "ram_page_not_back";
 
 fn answered(some: usize, all: usize) -> String {
     format!("{some} memory modules out of {all} answered")
@@ -395,6 +398,8 @@ mod tests {
         sent: RefCell<usize>,
         /// Turns the page without saying yes.
         shy: bool,
+        /// DDR4 chips that never go back to the first page.
+        stuck: bool,
         /// Another program turns the page back after this many messages.
         meddled_after: Option<usize>,
     }
@@ -444,7 +449,7 @@ mod tests {
                 Ask::Ddr4Turn { second } => {
                     assert!(!self.ddr5);
                     self.writes.borrow_mut().push(ask);
-                    *pages = [u8::from(second); 8];
+                    *pages = [u8::from(second || self.stuck); 8];
                     if self.shy { Err(Fault::Silent) } else { Ok(0) }
                 }
             }
@@ -629,6 +634,16 @@ mod tests {
             assert!(fake.writes.borrow().len() > 1);
             assert_eq!(*fake.pages.borrow(), [0; 8]);
         }
+    }
+
+    #[test]
+    fn ddr4_chips_that_stay_on_the_second_page_have_their_own_error() {
+        let fake = Fake {
+            chips: vec![(0, ddr4(true))],
+            stuck: true,
+            ..Fake::default()
+        };
+        assert_eq!(read_ddr4(&fake, 1), Err(NOT_BACK.into()));
     }
 
     #[test]

@@ -177,6 +177,7 @@ pub const RATED: Both = ["dichiarato per {speed}", "declared for {speed}"];
 pub const PROFILE: Both = ["Profilo XMP o EXPO", "XMP or EXPO profile"];
 
 pub const RAM_READ: Both = ["Leggi dal chip", "Read from the chip"];
+pub const RAM_AGAIN: Both = ["Rileggi dal chip", "Read the chip again"];
 pub const RAM_READ_TEXT: Both = [
     "I profili sono scritti nel chip dei moduli. L'app li legge con PawnIO: gira la pagina del chip e poi la rimette, senza toccare i dati salvati. Provato finora solo su DDR5 con processore AMD.",
     "The profiles are written in the modules' chip. The app reads them with PawnIO: it turns the chip's page and then puts it back, without touching the saved data. Tried so far only on DDR5 with an AMD processor.",
@@ -198,6 +199,10 @@ pub const RAM_YES: [Both; 2] = [
 pub const RAM_DONE: Both = [
     "Chip della RAM letto: il profilo è nella scheda della memoria.",
     "RAM chip read: the profile is in the memory card.",
+];
+pub const RAM_NOT_BACK: Both = [
+    "La pagina del chip della RAM non è tornata com'era. Non riavviare il PC: salva il lavoro, spegnilo del tutto, stacca l'alimentazione per qualche secondo e riaccendilo.",
+    "The RAM chip's page did not go back. Don't restart the PC: save your work, shut it down completely, unplug the power for a few seconds and turn it on again.",
 ];
 pub const RAM_FAILED: Both = ["Chip della RAM non letto", "RAM chip not read"];
 
@@ -268,10 +273,10 @@ fn profile_words(profile: Profile) -> [Both; 2] {
             ],
         ],
         Profile::Other { .. } => [
-            ["Velocità impostata a mano", "Speed set by hand"],
+            ["Velocità diversa dai profili", "Not a profile's speed"],
             [
-                "Letto dal chip: la memoria va a {now}, che non è la velocità di nessun suo profilo. Il più veloce è da {best}.",
-                "Read from the chip: the memory runs at {now}, which is not the speed of any of its profiles. The fastest is for {best}.",
+                "Letto dal chip: la memoria va a {now}, che non è la velocità di nessun suo profilo. Il più veloce è da {best}. Può averla scelta chi ha impostato il BIOS, o la scheda madre.",
+                "Read from the chip: the memory runs at {now}, which is not the speed of any of its profiles. The fastest is for {best}. Whoever set up the BIOS may have chosen it, or the motherboard.",
             ],
         ],
         Profile::Mixed => [
