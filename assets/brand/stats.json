@@ -1,13 +1,27 @@
 {
-    "stars":  0,
-    "downloads":  [
-                      {
-                          "date":  "2026-11-30",
-                          "total":  0
-                      },
-                      {
-                          "date":  "2026-12-07",
-                          "total":  0
-                      }
-                  ]
+  "updated": "2026-12-28 23:53",
+  "days": [
+    { "date": "2026-12-07", "downloads": 0, "stars": 0 },
+    { "date": "2026-12-08", "downloads": null, "stars": 2 },
+    { "date": "2026-12-09", "downloads": null, "stars": 2 },
+    { "date": "2026-12-10", "downloads": null, "stars": 2 },
+    { "date": "2026-12-11", "downloads": null, "stars": 2 },
+    { "date": "2026-12-12", "downloads": null, "stars": 2 },
+    { "date": "2026-12-13", "downloads": 4, "stars": 2 },
+    { "date": "2026-12-14", "downloads": null, "stars": 2 },
+    { "date": "2026-12-15", "downloads": null, "stars": 2 },
+    { "date": "2026-12-16", "downloads": null, "stars": 2 },
+    { "date": "2026-12-17", "downloads": null, "stars": 2 },
+    { "date": "2026-12-18", "downloads": null, "stars": 2 },
+    { "date": "2026-12-19", "downloads": null, "stars": 2 },
+    { "date": "2026-12-20", "downloads": 4, "stars": 2 },
+    { "date": "2026-12-21", "downloads": null, "stars": 2 },
+    { "date": "2026-12-22", "downloads": null, "stars": 2 },
+    { "date": "2026-12-23", "downloads": null, "stars": 2 },
+    { "date": "2026-12-24", "downloads": null, "stars": 2 },
+    { "date": "2026-12-25", "downloads": null, "stars": 2 },
+    { "date": "2026-12-26", "downloads": null, "stars": 3 },
+    { "date": "2026-12-27", "downloads": 31, "stars": 4 },
+    { "date": "2026-12-28", "downloads": 34, "stars": 4 }
+  ]
 }

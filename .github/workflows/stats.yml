@@ -1,19 +1,26 @@
-# Refresh of the README banner, every hour: GitHub stars and total release downloads.
+# Refresh of the README banner, about every hour: GitHub stars and release downloads.
+# The banner shows the totals day by day: every run updates today's point, and a new day starts at midnight in
+# Italy. The days before stay as their last run left them.
 # The banner and its data live on the "stats" branch, not on main, so main gets no daily bot commit.
 # That branch always holds a single commit (banner.png and stats.json), replaced on every run.
 # On the first run, when the branch doesn't exist yet, the history starts from assets/brand/stats.json on main.
+# On the first run that finds the old weekly data on the branch, update-stats.ps1 turns it into daily points.
 # The README shows it as ../../raw/stats/banner.png, a path inside the repository, so it works while the repository is private.
 name: Update stats banner
 
 on:
   schedule:
-    # Every hour, so that one run comes soon after midnight in Italy, when the banner's day changes.
-    # A single run set for midnight would not do: GitHub starts scheduled runs late, by up to 20 hours.
-    - cron: "3 * * * *"
+    # Three tries an hour, away from its busy start: GitHub starts scheduled runs late and drops many of them.
+    # With one try an hour, from 26 to 28 December 2026 it ran two to five times a day.
+    - cron: "17,37,57 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# Never two runs at once: the later one could publish the older numbers.
+concurrency:
+  group: stats
 
 jobs:
   stats:

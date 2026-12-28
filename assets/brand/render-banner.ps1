@@ -1,5 +1,7 @@
 # Renders assets/brand/banner.xaml to assets/banner.png at 2x (2560x1280) using WPF, built into Windows.
-# Numbers and chart come from assets/brand/stats.json (see update-stats.ps1).
+# Numbers and bars come from assets/brand/stats.json (see update-stats.ps1).
+# The chart has two lines, downloads in red and stars in yellow, with one point per day: the totals, so that they
+# grow day by day. Each line has its own scale, because the downloads are many more than the stars.
 # Fonts (SIL Open Font License) are downloaded once from Google Fonts into -Fonts if missing.
 # Usage: powershell -STA -File assets\brand\render-banner.ps1
 
@@ -48,12 +50,22 @@ foreach ($name in $fontSpecs.Keys) {
 
 # --- Stats ---
 $stats = Get-Content -Raw $StatsFile | ConvertFrom-Json
-$series = @($stats.downloads | Where-Object { $_ } | Select-Object -Last 12)
-$stars = [int]$stats.stars
-$total = if ($series.Count) { [int]$series[-1].total } else { 0 }
+$days = @{}
+foreach ($entry in $stats.days) { $days[$entry.date] = $entry }
+if (-not $days.Count) { throw "No days in $StatsFile" }
+$last = [datetime]::ParseExact(($days.Keys | Sort-Object | Select-Object -Last 1), "yyyy-MM-dd", $inv)
+$total = $days[$last.ToString("yyyy-MM-dd")].downloads
+$stars = $days[$last.ToString("yyyy-MM-dd")].stars
 
-function Format-Date([string]$iso) {
-    [datetime]::ParseExact($iso, "yyyy-MM-dd", $inv).ToString("MMM d", $en).ToUpper()
+# The totals: 9,999 stays whole, above it 12.3K, 456K, 7.8M. On the scales, where there is less room: 999, 1.2K, 12K.
+# Always cut, never rounded up.
+function Format-Count($number, [double]$whole = 10000, [double]$decimal = 100) {
+    $size = [double]$number
+    if ($size -lt $whole) { return $size.ToString("N0", $en) }
+    $unit = 0
+    while ($size -ge 1000) { $size /= 1000; $unit++ }
+    $digits = if ($size -lt $decimal) { [math]::Floor($size * 10) / 10 } else { [math]::Floor($size) }
+    $digits.ToString("0.#", $en) + @("", "K", "M", "B")[$unit]
 }
 
 function Get-NiceMax([double]$max) {
@@ -66,56 +78,65 @@ function Get-NiceMax([double]$max) {
     return 10 * $base
 }
 
-$w = 354; $h = 110
-$lineBrush = "#262628"
+# --- Chart: the last 30 days; a line goes straight over the days nobody read, no point is made up for them ---
+$w = 412; $h = 120
+$dates = @($days.Keys | Sort-Object | Where-Object { [datetime]$_ -gt $last.AddDays(-30) })
+$first = [datetime]$dates[0]
+$span = [math]::Max(1, ($last - $first).Days)
+$side = 44; $plotWidth = $w - 2 * $side  # the downloads' scale stands on the left of the lines, the stars' on the right
 $sb = New-Object Text.StringBuilder
-$monoAttrs = 'FontFamily="{StaticResource Mono}" FontWeight="Medium" FontSize="16" Foreground="{StaticResource Dim}"'
-
-if ($series.Count -ge 2) {
-    $nice = Get-NiceMax ([double]($series | Measure-Object -Property total -Maximum).Maximum)
-    foreach ($y in 0, ($h / 2), $h) {
-        [void]$sb.Append("<Line X1=`"0`" Y1=`"$y`" X2=`"$w`" Y2=`"$y`" Stroke=`"$lineBrush`" StrokeThickness=`"1`"/>")
-    }
-    [void]$sb.Append("<TextBlock Canvas.Left=`"2`" Canvas.Top=`"3`" Text=`"$(([double]$nice).ToString('N0', $en))`" $monoAttrs/>")
-    [void]$sb.Append("<TextBlock Canvas.Left=`"2`" Canvas.Top=`"$($h / 2 - 22)`" Text=`"$(([double]($nice / 2)).ToString('N0', $en))`" $monoAttrs/>")
-
-    $pts = for ($i = 0; $i -lt $series.Count; $i++) {
-        $x = $i * $w / ($series.Count - 1)
-        $y = $h - ([double]$series[$i].total / $nice * $h)
-        "{0},{1}" -f $x.ToString("F2", $inv), $y.ToString("F2", $inv)
-    }
-    $line = $pts -join " "
-    $area = "M" + ($pts -join " L") + " L$w,$h L0,$h Z"
-    [void]$sb.Append("<Path Data=`"$area`"><Path.Fill><LinearGradientBrush StartPoint=`"0,0`" EndPoint=`"0,1`"><GradientStop Color=`"#5200E070`" Offset=`"0`"/><GradientStop Color=`"#0000E070`" Offset=`"1`"/></LinearGradientBrush></Path.Fill></Path>")
-    [void]$sb.Append("<Polyline Points=`"$line`" Stroke=`"{StaticResource Green}`" StrokeThickness=`"3`" StrokeLineJoin=`"Round`" StrokeStartLineCap=`"Round`" StrokeEndLineCap=`"Round`"/>")
-    $last = $pts[-1].Split(",")
-    $cx = [double]::Parse($last[0], $inv) - 5; $cy = [double]::Parse($last[1], $inv) - 5
-    [void]$sb.Append("<Ellipse Canvas.Left=`"$($cx.ToString('F2', $inv))`" Canvas.Top=`"$($cy.ToString('F2', $inv))`" Width=`"10`" Height=`"10`" Fill=`"{StaticResource Green}`"/>")
-
-    $xStart = Format-Date $series[0].date
-    $xEnd = Format-Date $series[-1].date
-    $status = "AS OF $xEnd"
-} else {
-    # Empty state before the first release
-    [void]$sb.Append("<Line X1=`"0`" Y1=`"$h`" X2=`"$w`" Y2=`"$h`" Stroke=`"$lineBrush`" StrokeThickness=`"1`"/>")
-    [void]$sb.Append("<Line X1=`"0`" Y1=`"$($h / 2)`" X2=`"$w`" Y2=`"$($h / 2)`" Stroke=`"$lineBrush`" StrokeThickness=`"1`" StrokeDashArray=`"2 4`"/>")
-    [void]$sb.Append("<TextBlock Canvas.Left=`"0`" Canvas.Top=`"$($h / 2 - 34)`" Width=`"$w`" TextAlignment=`"Center`" Text=`"Chart starts with the first release`" FontFamily=`"{StaticResource Text}`" FontWeight=`"Medium`" FontSize=`"17`" Foreground=`"{StaticResource Muted}`"/>")
-    $xStart = ""
-    $xEnd = ""
-    $status = "NO RELEASE YET"
+foreach ($y in 0, ($h / 2), $h) {
+    [void]$sb.Append("<Line X1=`"$side`" Y1=`"$y`" X2=`"$($w - $side)`" Y2=`"$y`" Stroke=`"{StaticResource Line}`" StrokeThickness=`"1`"/>")
 }
+
+$lines = @(
+    @{ Name = "stars"; Color = "E3B341"; Label = "Canvas.Left=`"$($w - $side + 12)`"" }
+    @{ Name = "downloads"; Color = "FF0033"; Label = "Canvas.Right=`"$($w - $side + 12)`"" }
+)
+foreach ($line in $lines) {
+    $known = @($dates | Where-Object { $null -ne $days[$_].($line.Name) })
+    if (-not $known.Count) { continue }
+    $nice = Get-NiceMax ($known | ForEach-Object { $days[$_].($line.Name) } | Measure-Object -Maximum).Maximum
+    $points = @($known | ForEach-Object {
+        $x = $side + ([datetime]$_ - $first).Days * $plotWidth / $span
+        $y = $h - $days[$_].($line.Name) / $nice * $h
+        [string]::Format($inv, "{0:F2},{1:F2}", $x, $y)
+    })
+    $from = $points[0].Split(",")[0]
+    $to, $end = $points[-1].Split(",")
+    $color = $line.Color
+    [void]$sb.Append("<Path Data=`"M$($points -join ' L') L$to,$h L$from,$h Z`"><Path.Fill><LinearGradientBrush StartPoint=`"0,0`" EndPoint=`"0,1`"><GradientStop Color=`"#40$color`" Offset=`"0`"/><GradientStop Color=`"#00$color`" Offset=`"1`"/></LinearGradientBrush></Path.Fill></Path>")
+    [void]$sb.Append("<Polyline Points=`"$($points -join ' ')`" Stroke=`"#$color`" StrokeThickness=`"3`" StrokeLineJoin=`"Round`" StrokeStartLineCap=`"Round`" StrokeEndLineCap=`"Round`"/>")
+    [void]$sb.Append([string]::Format($inv, '<Ellipse Canvas.Left="{0:F2}" Canvas.Top="{1:F2}" Width="10" Height="10" Fill="#{2}"/>',
+        ([double]::Parse($to, $inv) - 5), ([double]::Parse($end, $inv) - 5), $color))
+    foreach ($label in @{ Top = -10; Value = $nice }, @{ Top = ($h / 2 - 10); Value = ($nice / 2) }) {
+        [void]$sb.Append("<TextBlock $($line.Label) Canvas.Top=`"$($label.Top)`" Text=`"$(Format-Count $label.Value 1000 10)`" FontFamily=`"{StaticResource Mono}`" FontWeight=`"Bold`" FontSize=`"16`" Foreground=`"#$color`"/>")
+    }
+}
+# The day halfway, under its own point of the lines
+if ($span -ge 2) {
+    $half = [math]::Floor($span / 2)
+    [void]$sb.Append([string]::Format($inv, '<TextBlock Canvas.Left="{0:F2}" Canvas.Top="{1}" Width="80" TextAlignment="Center" Text="{2}" FontFamily="{{StaticResource Mono}}" FontWeight="Medium" FontSize="16" Foreground="{{StaticResource Dim}}"/>',
+        ($side + $half * $plotWidth / $span - 40), ($h + 10), $first.AddDays($half).ToString("MMM d", $en).ToUpper()))
+}
+$xStart = $first.ToString("MMM d", $en).ToUpper()
+$xEnd = $last.ToString("MMM d", $en).ToUpper()
+
+# When the numbers were read, Italian time: "DEC 28, 17:16".
+$status = $xEnd
+if ($stats.updated) { $status += ", " + $stats.updated.Substring(11) }
 
 # --- Build and render ---
 $fontsUri = ([Uri]((Resolve-Path $Fonts).Path + "\")).AbsoluteUri
 $xaml = [IO.File]::ReadAllText((Join-Path $brandDir "banner.xaml"), [Text.Encoding]::UTF8)
 $values = [ordered]@{
     "@FONTS@"     = $fontsUri
-    "@DOWNLOADS@" = ([double]$total).ToString("N0", $en)
-    "@STARS@"     = ([double]$stars).ToString("N0", $en)
     "@STATUS@"    = $status
+    "@DOWNLOADS@" = Format-Count $total
+    "@STARS@"     = Format-Count $stars
+    "@CHART@"     = $sb.ToString()
     "@XSTART@"    = $xStart
     "@XEND@"      = $xEnd
-    "@CHART@"     = $sb.ToString()
 }
 foreach ($key in $values.Keys) { $xaml = $xaml.Replace($key, $values[$key]) }
 

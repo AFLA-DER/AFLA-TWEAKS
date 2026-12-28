@@ -1,10 +1,10 @@
 <!--
   AFLA TWEAKS README banner (1280x640). Rendered to assets/banner.png by render-banner.ps1.
-  Layout: the red name is the thesis on the left; on the right, the project's public numbers (downloads, stars)
+  Layout: on the left the logo, the red name and what the app is, all on one center line; on the right, the project's public numbers (downloads, stars)
   in a card drawn like the cards of the app.
   Tokens are the app's dark theme (crates/afla-app/src/theme.rs): background #121213 · surface #19191B ·
   raised #212123 · border #262628 · border strong #353538 · text #EDEDEF · muted #ADADB2 · dim #97979D ·
-  red #FF0033 · green #00E070. Radii: panel 16, tile 12, inner 8.
+  red #FF0033 · yellow #E3B341 (stars). Radii: panel 16, tile 12, inner 8.
   Type: Archivo Expanded Black (name) · Archivo SemiExpanded (numbers) · Archivo (text) · JetBrains Mono (labels)
   Placeholders (@...@) are filled by the render script from stats.json.
 -->
@@ -25,10 +25,12 @@
     <SolidColorBrush x:Key="Muted" Color="#ADADB2"/>
     <SolidColorBrush x:Key="Dim" Color="#97979D"/>
     <SolidColorBrush x:Key="Red" Color="#FF0033"/>
-    <SolidColorBrush x:Key="Green" Color="#00E070"/>
+    <SolidColorBrush x:Key="Yellow" Color="#E3B341"/>
     <!-- The app's icon badge: the icon color at 14% behind, 28% on the border -->
     <SolidColorBrush x:Key="BadgeFill" Color="#24FF0033"/>
     <SolidColorBrush x:Key="BadgeLine" Color="#47FF0033"/>
+    <SolidColorBrush x:Key="StarFill" Color="#24E3B341"/>
+    <SolidColorBrush x:Key="StarLine" Color="#47E3B341"/>
     <Style x:Key="Icon" TargetType="Path">
       <Setter Property="Stroke" Value="#FF0033"/>
       <Setter Property="StrokeThickness" Value="2"/>
@@ -36,22 +38,30 @@
       <Setter Property="StrokeEndLineCap" Value="Round"/>
       <Setter Property="StrokeLineJoin" Value="Round"/>
     </Style>
+    <Style x:Key="Chip" TargetType="Border">
+      <Setter Property="Margin" Value="0,0,12,0"/>
+      <Setter Property="Padding" Value="14,9,16,9"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Background" Value="{StaticResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource LineStrong}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
   </Grid.Resources>
 
   <!-- The only glow: behind the logo and the name, as on the app's Home -->
   <Rectangle>
     <Rectangle.Fill>
-      <RadialGradientBrush Center="0.2,0.42" GradientOrigin="0.2,0.42" RadiusX="0.46" RadiusY="0.8">
+      <RadialGradientBrush Center="0.277,0.42" GradientOrigin="0.277,0.42" RadiusX="0.46" RadiusY="0.8">
         <GradientStop Color="#26FF0033" Offset="0"/>
         <GradientStop Color="#00FF0033" Offset="0.75"/>
       </RadialGradientBrush>
     </Rectangle.Fill>
   </Rectangle>
 
-  <!-- Identity -->
-  <StackPanel Margin="96,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center">
+  <!-- Identity: centered in the space left of the panel -->
+  <StackPanel Width="708" HorizontalAlignment="Left" VerticalAlignment="Center">
     <!-- The wings logo (assets/icon-256.png, transparent) with the same red glow it has in the app -->
-    <Image x:Name="Logo" Width="148" Height="148" Margin="-24,-24,0,-24" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality">
+    <Image x:Name="Logo" Width="148" Height="148" Margin="0,-24,0,-24" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality">
       <Image.Effect>
         <DropShadowEffect ShadowDepth="0" BlurRadius="36" Color="#FF0033" Opacity="0.55"/>
       </Image.Effect>
@@ -61,27 +71,56 @@
       <StackPanel.Effect>
         <DropShadowEffect ShadowDepth="0" BlurRadius="44" Color="#FF0033" Opacity="0.4"/>
       </StackPanel.Effect>
-      <TextBlock Text="AFLA" FontFamily="{StaticResource Wordmark}" FontWeight="Black" FontSize="92"
+      <TextBlock Text="AFLA" HorizontalAlignment="Center" FontFamily="{StaticResource Wordmark}" FontWeight="Black" FontSize="92"
                  Foreground="{StaticResource Red}" LineStackingStrategy="BlockLineHeight" LineHeight="84"/>
-      <TextBlock Text="TWEAKS" FontFamily="{StaticResource Wordmark}" FontWeight="Black" FontSize="92"
+      <TextBlock Text="TWEAKS" HorizontalAlignment="Center" FontFamily="{StaticResource Wordmark}" FontWeight="Black" FontSize="92"
                  Foreground="{StaticResource Red}" LineStackingStrategy="BlockLineHeight" LineHeight="84"/>
     </StackPanel>
 
-    <StackPanel Margin="0,28,0,0">
-      <TextBlock Text="Monitor, clean and optimize Windows&#160;11." FontFamily="{StaticResource Text}"
-                 FontWeight="Medium" FontSize="27" Foreground="{StaticResource Fg}"/>
-      <TextBlock Text="Free, open source, works offline." Margin="0,4,0,0" FontFamily="{StaticResource Text}"
-                 FontWeight="Normal" FontSize="27" Foreground="{StaticResource Muted}"/>
+    <TextBlock Text="Monitor, clean and optimize Windows&#160;11." Margin="0,28,0,0" HorizontalAlignment="Center"
+               FontFamily="{StaticResource Text}" FontWeight="SemiBold" FontSize="28" Foreground="{StaticResource Fg}"/>
+
+    <StackPanel Orientation="Horizontal" Margin="0,22,0,0" HorizontalAlignment="Center">
+      <Border Style="{StaticResource Chip}">
+        <StackPanel Orientation="Horizontal">
+          <Viewbox Width="19" Height="19" Margin="0,0,9,0">
+            <Canvas Width="24" Height="24">
+              <Path Style="{StaticResource Icon}" Data="M20.42 4.58a5.4 5.4 0 0 0-7.65 0L12 5.36l-.77-.78a5.4 5.4 0 0 0-7.65 7.65L12 20.65l8.42-8.42a5.4 5.4 0 0 0 0-7.65z"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock Text="Free" VerticalAlignment="Center" FontFamily="{StaticResource Text}" FontWeight="SemiBold" FontSize="20" Foreground="{StaticResource Fg}"/>
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Chip}">
+        <StackPanel Orientation="Horizontal">
+          <Viewbox Width="19" Height="19" Margin="0,0,9,0">
+            <Canvas Width="24" Height="24">
+              <Path Style="{StaticResource Icon}" Data="M16 18l6-6-6-6 M8 6l-6 6 6 6"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock Text="Open source" VerticalAlignment="Center" FontFamily="{StaticResource Text}" FontWeight="SemiBold" FontSize="20" Foreground="{StaticResource Fg}"/>
+        </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Chip}" Margin="0">
+        <StackPanel Orientation="Horizontal">
+          <Viewbox Width="19" Height="19" Margin="0,0,9,0">
+            <Canvas Width="24" Height="24">
+              <Path Style="{StaticResource Icon}" Data="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z M9 12l2 2 4-4"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock Text="No account" VerticalAlignment="Center" FontFamily="{StaticResource Text}" FontWeight="SemiBold" FontSize="20" Foreground="{StaticResource Fg}"/>
+        </StackPanel>
+      </Border>
     </StackPanel>
 
-    <TextBlock Margin="0,26,0,0" FontFamily="{StaticResource Mono}" FontWeight="Medium" FontSize="18"
+    <TextBlock Margin="0,22,0,0" HorizontalAlignment="Center" FontFamily="{StaticResource Mono}" FontWeight="Medium" FontSize="17"
                Foreground="{StaticResource Dim}">
-      <Run Text="WINDOWS 11 · RUST · GPL-3.0 · "/><Run Text="ALPHA" FontWeight="Bold" Foreground="#FF3340"/>
+      <Run Text="RUST · GPL-3.0 · "/><Run Text="ALPHA" FontWeight="Bold" Foreground="#FF3340"/>
     </TextBlock>
   </StackPanel>
 
   <!-- Project stats, as an app panel -->
-  <Border Width="440" Margin="0,0,88,0" Padding="28" HorizontalAlignment="Right" VerticalAlignment="Center"
+  <Border Width="500" Margin="0,0,72,0" Padding="28" HorizontalAlignment="Right" VerticalAlignment="Center"
           Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16">
     <StackPanel>
       <Grid>
@@ -117,10 +156,10 @@
 
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Border Width="44" Height="44" CornerRadius="13" VerticalAlignment="Top" Margin="0,4,14,0"
-                  Background="{StaticResource BadgeFill}" BorderBrush="{StaticResource BadgeLine}" BorderThickness="1">
+                  Background="{StaticResource StarFill}" BorderBrush="{StaticResource StarLine}" BorderThickness="1">
             <Viewbox Width="22" Height="22">
               <Canvas Width="24" Height="24">
-                <Path Style="{StaticResource Icon}" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                <Path Style="{StaticResource Icon}" Stroke="{StaticResource Yellow}" Data="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
               </Canvas>
             </Viewbox>
           </Border>
@@ -132,21 +171,19 @@
         </StackPanel>
       </Grid>
 
-      <!-- Cumulative downloads chart, generated from stats.json -->
-      <Border Margin="0,24,0,0" Padding="14,14,14,10" CornerRadius="12" Background="#161618" BorderBrush="{StaticResource Line}" BorderThickness="1">
+      <!-- Downloads and stars day by day, generated from stats.json -->
+      <Border Margin="0,22,0,0" Padding="14,18,14,10" CornerRadius="12" Background="#161618" BorderBrush="{StaticResource Line}" BorderThickness="1">
         <StackPanel>
-          <Canvas Width="354" Height="110" HorizontalAlignment="Left">@CHART@</Canvas>
-          <Grid Margin="0,10,0,0">
+          <Canvas Width="412" Height="120" HorizontalAlignment="Left">@CHART@</Canvas>
+          <Grid Margin="44,10,44,0">
             <TextBlock Text="@XSTART@" HorizontalAlignment="Left" FontFamily="{StaticResource Mono}" FontWeight="Medium" FontSize="16" Foreground="{StaticResource Dim}"/>
             <TextBlock Text="@XEND@" HorizontalAlignment="Right" FontFamily="{StaticResource Mono}" FontWeight="Medium" FontSize="16" Foreground="{StaticResource Dim}"/>
           </Grid>
         </StackPanel>
       </Border>
 
-      <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
-        <Ellipse Width="8" Height="8" Fill="{StaticResource Green}" VerticalAlignment="Center"/>
-        <TextBlock Text="Total downloads, updated daily" Margin="10,0,0,0" FontFamily="{StaticResource Text}" FontWeight="Medium" FontSize="17" Foreground="{StaticResource Muted}"/>
-      </StackPanel>
+      <TextBlock Text="Totals day by day. Each color has its own scale." Margin="0,16,0,0" FontFamily="{StaticResource Text}"
+                 FontWeight="Medium" FontSize="17" Foreground="{StaticResource Muted}"/>
     </StackPanel>
   </Border>
 </Grid>
