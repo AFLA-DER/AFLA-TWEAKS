@@ -24,6 +24,8 @@ pub const APPLIED: &str = "mouse-before.json";
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 const RETRY_AFTER: Duration = Duration::from_secs(10);
 const BATTERY_EVERY: Duration = Duration::from_secs(10 * 60);
+/// On the cable it goes faster, and the notice at 80% must not come late.
+const CHARGING_EVERY: Duration = Duration::from_secs(60);
 
 /// Starts to watch, on a thread that lasts as long as the program. The window
 /// and the icon by the clock both call it: only one of them works at a time.
@@ -85,6 +87,7 @@ impl Watch {
         self.applied = text.ok().and_then(|text| serde_json::from_str(&text).ok());
         self.pending = self.applied.is_some();
         let mut battery_at: Option<Instant> = None;
+        let mut battery_every = BATTERY_EVERY;
         loop {
             self.reload();
             let wait = self.again_at.is_some_and(|at| at > Instant::now());
@@ -101,12 +104,16 @@ impl Watch {
                 // The mouse sleeps, is away or belongs to another program.
                 self.again_at = done.err().map(|_| Instant::now() + RETRY_AFTER);
             }
-            if battery_at.is_none_or(|at| at.elapsed() >= BATTERY_EVERY) {
+            if battery_at.is_none_or(|at| at.elapsed() >= battery_every) {
                 battery_at = Some(Instant::now());
                 if let Some(Ok(link)) = mouse_device::connect()
                     && let Ok(Some(battery)) = link.battery()
                 {
                     note_battery(&self.folder, link.name(), battery);
+                    battery_every = match battery.charging {
+                        true => CHARGING_EVERY,
+                        false => BATTERY_EVERY,
+                    };
                 }
             }
             std::thread::sleep(LOOK_EVERY);

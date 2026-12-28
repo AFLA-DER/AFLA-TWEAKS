@@ -1769,6 +1769,12 @@ pub struct ServeConfig {
     pub language: Language,
     /// One click on the icon opens the app, not only a double click.
     pub single_click: bool,
+    /// The mouse's battery by the clock, and the folder where it is written.
+    pub battery: afla_core::battery_icon::Look,
+    pub folder: Option<PathBuf>,
+    pub battery_words: fn(Language) -> afla_core::battery_icon::Words,
+    /// Shows a Windows notification: its title and its text.
+    pub notify: fn(&str, &str),
     /// Starts the window as soon as the resident serves.
     pub open_window: bool,
     /// Debug builds: starts programs through Explorer even without the
@@ -1823,6 +1829,15 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
     };
     if config.open_window {
         core.dispatch(TrayInput::Open, now_us(), None);
+    }
+    core.battery.set(config.battery);
+    if let Some(folder) = config.folder {
+        let showing = core.clone();
+        std::thread::spawn(move || {
+            let words = || (config.battery_words)(*lock(&showing.language));
+            let clicks = |input, at_us| showing.click(input, at_us);
+            crate::battery_icon::run(&folder, &showing.battery, words, config.notify, clicks);
+        });
     }
     let checking = core.clone();
     std::thread::spawn(move || checking.keep_updates_checked(admin, via_shell));
@@ -2192,6 +2207,7 @@ struct Core {
     language: Mutex<Language>,
     /// One click on the icon opens the app (`settings_changed`).
     single_click: AtomicBool,
+    battery: crate::battery_icon::Control,
     signed_in: Arc<AtomicBool>,
     clients: Arc<Mutex<Clients>>,
     /// The events connections' inboxes. Locked after `clients`, never before.
@@ -2235,6 +2251,7 @@ fn start_core(
         texts: setup.texts,
         language: Mutex::new(setup.language),
         single_click: AtomicBool::new(setup.single_click),
+        battery: Default::default(),
         signed_in: setup.signed_in,
         clients: Arc::new(Mutex::new(Clients::new())),
         events: Mutex::new(HashMap::new()),
@@ -2495,6 +2512,11 @@ impl Core {
                         if let Some(single) = click.flatten() {
                             self.single_click.store(single, Ordering::SeqCst);
                         }
+                        // Optional too.
+                        let battery = serde_json::from_value(request["battery"].clone());
+                        if let Ok(battery) = battery {
+                            self.battery.set(battery);
+                        }
                         *lock(&self.language) = language;
                         self.show_tooltip();
                         ok()
@@ -2658,6 +2680,7 @@ impl Core {
         if !self.work.wait_idle(within) {
             eprintln!("Resident: ending while a job still runs");
         }
+        self.battery.close();
         let mut slot = lock(&self.icon);
         slot.closed = true;
         if let Some(icon) = &slot.icon {

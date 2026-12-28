@@ -9,6 +9,8 @@ pub mod admin_tweaks;
 pub mod advice;
 pub mod app_watch;
 pub mod atomic_file;
+#[cfg(windows)]
+pub mod battery_icon;
 pub mod browser;
 pub mod clean_driver;
 pub mod cleanup;

@@ -76,6 +76,12 @@ pub fn run(
     imp::run(tooltip, ready, on_input, on_session_end)
 }
 
+/// The small icon's size at the primary monitor's DPI.
+#[cfg(windows)]
+pub(crate) fn icon_px() -> i32 {
+    imp::icon_px()
+}
+
 /// The monitor nearest to a point: its id, its area and its work area (without
 /// the taskbar), all in physical pixels.
 pub fn monitor_at(x: i32, y: i32) -> Option<Monitor> {

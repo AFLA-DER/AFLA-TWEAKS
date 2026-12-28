@@ -319,6 +319,7 @@ fn serve(
     replace: Option<u32>,
     language: Language,
     single_click: bool,
+    battery: afla_core::battery_icon::Look,
     open_window: bool,
 ) -> i32 {
     watch_devices();
@@ -328,6 +329,13 @@ fn serve(
         texts: tray_texts(),
         language,
         single_click,
+        battery,
+        folder: settings_store::data_dir(),
+        battery_words: i18n::input::battery_words,
+        notify: |title, text| {
+            let icon = settings_store::data_dir().map(|dir| dir.join("notification-icon.png"));
+            schedule::show_notice(icon.as_deref(), title, text, true);
+        },
         open_window,
         // Development builds only: AFLA_DEV_FORCE_SHELL_LAUNCH=1 starts the
         // windows through Explorer even without the administrator.
@@ -410,6 +418,7 @@ fn run_launcher() -> i32 {
         None,
         settings.language,
         settings.tray_single_click,
+        settings.battery_icon,
         open_window,
     )
 }
@@ -539,6 +548,7 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
             replace,
             language.unwrap_or_default(),
             false,
+            Default::default(),
             false,
         ),
         // The protected task's: it never reads %APPDATA% (TRD §4.2); the
@@ -548,7 +558,14 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
             if resident::continue_beneath_window() {
                 return Some(0);
             }
-            serve(None, None, Language::default(), false, false)
+            serve(
+                None,
+                None,
+                Language::default(),
+                false,
+                Default::default(),
+                false,
+            )
         }
         Role::ResidentExit => exit_resident(),
         Role::Menu { x, y, at_us } => {

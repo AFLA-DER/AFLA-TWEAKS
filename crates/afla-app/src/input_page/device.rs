@@ -1,11 +1,18 @@
 //! The settings inside the mouse, for the mice the app can talk to, and its
 //! battery. Every change is read again from the mouse before it is shown.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use super::reel::{self, Back, Look, Target, Told};
 use super::*;
 use crate::color_picker::{self, For};
+use afla_core::battery_icon::{Look as ClockLook, Theme, draw};
 use afla_core::look::Rgb;
-use afla_core::mouse::{Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, dpi_steps};
+use afla_core::mouse::{
+    Battery, Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, dpi_steps,
+};
 use afla_core::mouse_profiles::Applied;
 use afla_core::originals::Originals;
 use afla_system::hid::Trouble;
@@ -433,7 +440,8 @@ pub fn settings(
     ]
 }
 
-/// The battery and how it goes down, for a mouse that has one.
+/// The battery and how it goes down, for a mouse that has one; as last read
+/// while it sleeps.
 pub fn charge(
     app: &AflaApp,
     days: u8,
@@ -442,9 +450,14 @@ pub fn charge(
     cx: &mut Context<AflaApp>,
 ) -> Option<AnyElement> {
     let device = &app.input.device;
-    let state = device.heard.as_ref()?.as_ref().ok()?;
-    let _ = state.battery?;
-    Some(battery(device, state, days, ui, at, cx).into_any_element())
+    let now = match device.heard.as_ref()? {
+        Ok(state) => state.battery?,
+        Err(_) => device.charges.list.last().map(|last| Battery {
+            percent: last.percent,
+            charging: last.charging,
+        })?,
+    };
+    Some(battery(device, now, days, ui, at, cx).into_any_element())
 }
 
 fn dpi(state: &State, ui: &Ui, at: usize, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
@@ -708,21 +721,26 @@ pub fn dial_reel(
 
 fn battery(
     device: &Device,
-    state: &State,
+    now: Battery,
     days: u8,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let now = state.battery.unwrap_or(afla_core::mouse::Battery {
-        percent: 0,
-        charging: false,
-    });
     let low = now.percent <= 15 && !now.charging;
     let drain = device.charges.drain().filter(|_| !now.charging);
     let words = match drain {
-        _ if now.charging => text::CHARGING[at].to_string(),
+        _ if now.charging => {
+            let words = text::battery_words(settings_store::settings(cx).language);
+            match device.charges.minutes(now) {
+                _ if now.percent >= 100 => words.full.to_string(),
+                Some(left) => words
+                    .full_in
+                    .replace("{time}", &afla_core::battery_icon::time(left, &words)),
+                None => words.charging.to_string(),
+            }
+        }
         Some(drain) => {
             let left = f32::from(now.percent) / drain;
             let mut drain = format!("{drain:.1}");
@@ -793,6 +811,108 @@ fn battery(
                 .text_color(p.muted)
                 .child(text::BATTERY_TEXT[at]),
         )
+        .child(clock_icon(now, ui, at, cx))
+}
+
+/// The themes of the icon by the clock, each as it would be now.
+fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let p = ui.p;
+    let look = settings_store::settings(cx).battery_icon;
+    let mut themes = h_flex().flex_wrap().gap_2();
+    for (theme, name) in Theme::ALL.into_iter().zip(text::CLOCK_THEMES) {
+        let key = format!("mouse-clock-{theme:?}");
+        let picture = match theme {
+            Theme::Off => Icon::new(IconName::EyeOff)
+                .size(size_px(22.))
+                .text_color(p.muted)
+                .into_any_element(),
+            _ => img(picture(ClockLook { theme, ..look }, now, !p.is_dark))
+                .size(size_px(28.))
+                .into_any_element(),
+        };
+        let content = v_flex()
+            .w(size_px(92.))
+            .py_3()
+            .gap_2()
+            .items_center()
+            .child(h_flex().h(size_px(28.)).items_center().child(picture))
+            .child(div().text_sm().child(name[at]))
+            .id(SharedString::from(key.clone()))
+            .role(Role::RadioButton)
+            .aria_label(name[at])
+            .aria_selected(look.theme == theme)
+            .tab_index(0)
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                settings_store::update(cx, |s| s.battery_icon.theme = theme);
+            }));
+        themes = themes.child(choice_card(key, look.theme == theme, content, ui, cx));
+    }
+    let heading = |title: Both, words: Both| {
+        v_flex()
+            .gap_1()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title[at]))
+            .child(body_text(words[at], &p))
+    };
+    let mut row = |key, on, words: Both, flip: fn(&mut ClockLook)| {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(crate::switch::switch(
+                key,
+                on,
+                move |_, _, cx| settings_store::update(cx, |s| flip(&mut s.battery_icon)),
+                ui,
+                cx,
+            ))
+            .child(div().text_sm().child(words[at]))
+    };
+    let colors = (look.theme != Theme::Off).then(|| {
+        row(
+            "mouse-clock-colors",
+            look.colors,
+            text::CLOCK_COLORS,
+            |look| look.colors = !look.colors,
+        )
+    });
+    let full = row("mouse-tell-full", look.tell_full, text::TELL_FULL, |look| {
+        look.tell_full = !look.tell_full
+    });
+    let low = row("mouse-tell-low", look.tell_low, text::TELL_LOW, |look| {
+        look.tell_low = !look.tell_low
+    });
+    v_flex()
+        .gap_3()
+        .pt_4()
+        .border_t_1()
+        .border_color(p.border)
+        .child(heading(text::CLOCK, text::CLOCK_TEXT))
+        .child(themes)
+        .children(colors)
+        .child(heading(text::TELL, text::TELL_TEXT).pt_2())
+        .child(full)
+        .child(low)
+}
+
+/// Drawn once each: a new picture on every frame would fill the graphics card.
+fn picture(look: ClockLook, now: Battery, light: bool) -> Arc<RenderImage> {
+    type Drawn = HashMap<(ClockLook, u8, bool, bool), Arc<RenderImage>>;
+    thread_local! {
+        static DRAWN: RefCell<Drawn> = RefCell::default();
+    }
+    const PX: u32 = 84;
+    DRAWN.with_borrow_mut(|drawn| {
+        let key = (look, now.percent, now.charging, light);
+        let new = || {
+            let mut pixels = image::RgbaImage::from_raw(PX, PX, draw(look, now, light, PX))
+                .unwrap_or_else(|| image::RgbaImage::new(PX, PX));
+            // The graphics card's order.
+            for dot in pixels.pixels_mut() {
+                dot.0.swap(0, 2);
+            }
+            Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+        };
+        drawn.entry(key).or_insert_with(new).clone()
+    })
 }
 
 /// Development builds only: a mouse that isn't there.

@@ -522,19 +522,42 @@ impl Charges {
             .collect()
     }
 
-    /// Percent lost in an hour since the last charge; `None` until enough
-    /// was seen to say it.
+    /// Percent lost in an hour, the last time it was used long enough to say it.
     pub fn drain(&self) -> Option<f32> {
-        let last = self.list.last()?;
-        let mut first = last;
-        for one in self.list.iter().rev() {
-            if one.charging || one.percent < first.percent || first.at - one.at > GAP {
-                break;
+        self.pace(false, 2 * HOUR)
+    }
+
+    /// Percent gained or lost in an hour, over the newest stretch that went
+    /// one way for at least `least` seconds.
+    fn pace(&self, charging: bool, least: u64) -> Option<f32> {
+        let mut list = self.list.iter().rev().peekable();
+        while let Some(last) = list.next() {
+            let mut first = last;
+            while let Some(one) = list.next_if(|one| {
+                let back = match charging {
+                    true => one.percent <= first.percent,
+                    false => one.percent >= first.percent,
+                };
+                one.charging == last.charging && back && first.at - one.at <= GAP
+            }) {
+                first = one;
             }
-            first = one;
+            let (moved, time) = (first.percent.abs_diff(last.percent), last.at - first.at);
+            if last.charging == charging && moved >= 3 && time >= least {
+                return Some(f32::from(moved) * HOUR as f32 / time as f32);
+            }
         }
-        let (lost, time) = (first.percent - last.percent, last.at - first.at);
-        (lost >= 3 && time >= 2 * HOUR).then(|| f32::from(lost) * HOUR as f32 / time as f32)
+        None
+    }
+
+    /// About how many minutes the battery lasts or, on the cable, takes to
+    /// fill; `None` until enough was seen to say it.
+    pub fn minutes(&self, now: Battery) -> Option<u32> {
+        let (left, pace) = match now.charging {
+            true => (100u8.saturating_sub(now.percent), self.pace(true, 600)?),
+            false => (now.percent, self.drain()?),
+        };
+        Some((f32::from(left) / pace * 60.).round() as u32)
     }
 }
 
@@ -720,7 +743,8 @@ mod tests {
         assert_eq!(day.len(), 24);
         assert_eq!(day[0], None);
         assert_eq!(day[23], Some(80.));
-        // Off for a day: what happened in between is not known.
+        // Off for a day: what happened in between is not known, and the pace
+        // stays the one of before.
         all.add(
             "a",
             Charge {
@@ -729,7 +753,7 @@ mod tests {
                 charging: false,
             },
         );
-        assert_eq!(all.drain(), None);
+        assert!((all.drain().unwrap() - 2.).abs() < 0.01);
         all.add(
             "b",
             Charge {
@@ -738,7 +762,7 @@ mod tests {
                 charging: false,
             },
         );
-        assert_eq!(all.list.len(), 1);
+        assert_eq!((all.list.len(), all.drain()), (1, None));
     }
 
     #[test]

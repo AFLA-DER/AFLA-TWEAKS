@@ -6,6 +6,7 @@
 pub mod advice;
 pub mod app_measure;
 pub mod backup;
+pub mod battery_icon;
 pub mod board;
 pub mod changelog;
 pub mod cleanup;

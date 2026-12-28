@@ -278,7 +278,7 @@ pub(crate) fn show_notice(icon: Option<&std::path::Path>, title: &str, text: &st
     if let Some(icon) = icon
         && std::fs::read(icon).ok().as_deref() != Some(ICON)
     {
-        let _ = std::fs::write(icon, ICON);
+        let _ = afla_system::atomic_file::write(icon, ICON);
     }
     if let Err(error) = afla_system::toast::show(title, text, icon, sound) {
         eprintln!("Windows notification not shown: {error}");

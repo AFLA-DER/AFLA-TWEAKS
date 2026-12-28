@@ -1,9 +1,11 @@
 //! Texts of the Keyboard, Mouse, Macros and USB pages.
 
+use afla_core::battery_icon::Words;
 use afla_core::input::Setting;
 use afla_core::key_lights::Value;
 use afla_core::macros::{Button, Problem};
 use afla_core::mouse::Dial;
+use afla_core::settings::Language;
 
 use super::Both;
 use crate::input_page::magnetic::Part;
@@ -860,7 +862,6 @@ pub fn dial_text(which: Dial) -> Both {
 }
 
 pub const BATTERY: Both = ["Batteria", "Battery"];
-pub const CHARGING: Both = ["In carica.", "Charging."];
 /// "{n}" percent an hour, "{hours}" left.
 pub const DRAIN: Both = [
     "Cala di circa {n}% all'ora: restano più o meno {hours} ore.",
@@ -880,9 +881,73 @@ pub const BATTERY_EMPTY: Both = [
     "No data in this period yet.",
 ];
 pub const BATTERY_TEXT: Both = [
-    "L'app la segna ogni 10 minuti mentre è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
-    "The app notes it every 10 minutes while it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
+    "L'app la segna ogni 10 minuti, ogni minuto mentre è in carica, se è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
+    "The app notes it every 10 minutes, every minute while charging, if it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
 ];
+
+pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];
+pub const CLOCK_TEXT: Both = [
+    "Passaci sopra con il mouse per leggere quanto dura ancora, o quanto manca alla carica completa. Resta anche con la finestra chiusa. Windows può metterla dietro la freccetta: trascinala fuori per averla sempre in vista.",
+    "Point at it to read how long it still lasts, or how long until it is full. It stays with the window closed too. Windows can put it behind the little arrow: drag it out to keep it always in view.",
+];
+/// In the order of `afla_core::battery_icon::Theme::ALL`.
+pub const CLOCK_THEMES: [Both; 6] = [
+    ["Nessuna", "None"],
+    ["Pila", "Battery"],
+    ["Tacche", "Bars"],
+    ["Anello", "Ring"],
+    ["Mouse", "Mouse"],
+    ["Numero", "Number"],
+];
+pub const CLOCK_COLORS: Both = ["Colori secondo la carica", "Colors by charge"];
+pub const TELL: Both = ["Avvisi", "Reminders"];
+pub const TELL_TEXT: Both = [
+    "Tra il 20% e l'80% la batteria si consuma meno e dura più anni. Gli avvisi arrivano con l'app aperta o con la sua icona accanto all'orologio.",
+    "Between 20% and 80% the battery wears out less and lasts more years. The reminders come with the app open or with its icon by the clock.",
+];
+pub const TELL_FULL: Both = [
+    "All'80%, per staccare il cavo",
+    "At 80%, to unplug the cable",
+];
+pub const TELL_LOW: Both = ["Al 20%, per ricaricare", "At 20%, to charge it"];
+
+/// What the icon by the clock and its notices say.
+pub fn battery_words(language: Language) -> Words {
+    match language {
+        Language::It => Words {
+            left: "Dura ancora circa {time}",
+            full_in: "In carica, piena tra circa {time}",
+            full: "Carica completa",
+            charging: "In carica",
+            unknown: "Durata: serve ancora un po' di uso",
+            days: "{n} giorni",
+            tell_full: [
+                "Puoi staccare il mouse",
+                "{mouse} è al {n}%. Fermandosi qui la batteria dura più anni.",
+            ],
+            tell_low: [
+                "Ricarica il mouse",
+                "{mouse} è al {n}%. Meglio non farlo scaricare del tutto.",
+            ],
+        },
+        Language::En => Words {
+            left: "About {time} left",
+            full_in: "Charging, full in about {time}",
+            full: "Fully charged",
+            charging: "Charging",
+            unknown: "Time left: it needs a little more use",
+            days: "{n} days",
+            tell_full: [
+                "You can unplug the mouse",
+                "{mouse} is at {n}%. Stopping here, the battery lasts more years.",
+            ],
+            tell_low: [
+                "Charge the mouse",
+                "{mouse} is at {n}%. Better not to let it run out.",
+            ],
+        },
+    }
+}
 
 pub const GAMES: Both = [
     "Un mouse diverso per ogni gioco",

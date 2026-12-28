@@ -630,12 +630,13 @@ pub struct ResidentLink {
 impl Global for ResidentLink {}
 
 /// The settings the icon by the clock follows, sent to the resident with
-/// `settings_changed`: its tooltip's language, and whether one click opens
-/// the app.
+/// `settings_changed`: its tooltip's language, whether one click opens the
+/// app, and the mouse's battery beside it.
 #[derive(Clone, Copy, PartialEq)]
 pub struct IconSettings {
     language: Language,
     single_click: bool,
+    battery: afla_core::battery_icon::Look,
 }
 
 impl IconSettings {
@@ -643,11 +644,16 @@ impl IconSettings {
         Self {
             language: settings.language,
             single_click: settings.tray_single_click,
+            battery: settings.battery_icon,
         }
     }
 
     pub fn fields(self) -> serde_json::Value {
-        serde_json::json!({ "language": self.language, "single_click": self.single_click })
+        serde_json::json!({
+            "language": self.language,
+            "single_click": self.single_click,
+            "battery": self.battery,
+        })
     }
 }
 
@@ -1535,7 +1541,16 @@ mod icon_tests {
                 };
                 assert_eq!(
                     IconSettings::of(&settings).fields(),
-                    serde_json::json!({ "language": name, "single_click": single_click })
+                    serde_json::json!({
+                        "language": name,
+                        "single_click": single_click,
+                        "battery": {
+                            "theme": "off",
+                            "colors": true,
+                            "tell_full": true,
+                            "tell_low": true,
+                        },
+                    })
                 );
             }
         }

@@ -768,6 +768,8 @@ pub struct Settings {
     pub saved_colors: crate::hsv::Saved,
     /// Days of the chart of the mouse's battery: 1, 7 or 30 (since 0.5.0).
     pub battery_days: u8,
+    /// The icon by the clock with the mouse's battery (since 0.5.0).
+    pub battery_icon: crate::battery_icon::Look,
     /// How the Live monitor page was left (since 0.3.0).
     pub monitor: crate::monitor::MonitorView,
     /// How the Optimization page lays out its optimizations (since 28/11/2026).
@@ -847,6 +849,7 @@ impl Default for Settings {
             asus_glow: None,
             saved_colors: Default::default(),
             battery_days: 1,
+            battery_icon: Default::default(),
             monitor: Default::default(),
             optimize_layout: ViewLayout::default(),
             optimize: OptimizeView::default(),
@@ -1087,6 +1090,11 @@ mod tests {
             keys_inside: true,
             mouse_view: crate::input::MouseView::Games,
             battery_days: 7,
+            battery_icon: crate::battery_icon::Look {
+                theme: crate::battery_icon::Theme::Ring,
+                colors: false,
+                ..Default::default()
+            },
             asus_glow: Some(crate::key_lights::AsusGlow {
                 color: 0x55ff,
                 ..Default::default()
