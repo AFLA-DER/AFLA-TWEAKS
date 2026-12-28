@@ -22,18 +22,12 @@ pub fn render(
         MouseView::Settings => {
             device::follow(app, cx);
             let options = options(app, s, ui, at, window, cx);
-            let mut page = vec![beside(
+            vec![beside(
                 buttons(app, ui, at, cx),
                 options,
                 s.text_factor(),
                 cx,
-            )];
-            page.extend(makers(&app.input, ui, at, cx));
-            page
-        }
-        MouseView::Battery => {
-            device::follow(app, cx);
-            vec![device::charge(app, s.battery_days, ui, at, cx)]
+            )]
         }
         MouseView::Games => vec![games::render(app, ui, at, window, cx)],
         MouseView::Icon => {
@@ -208,8 +202,13 @@ fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyE
         )
         .children(low.map(|words| attention(words, &p)))
         .children(told.warning.map(|words| attention(words, &p)))
-        .child(h_flex().justify_center().child(drawing))
-        .children(told.facts)
+        .child(
+            h_flex()
+                .justify_center()
+                .child(drawing.children(device::battery(&state.device, ui, at, cx))),
+        )
+        // The options beside it say the same, where they can be set.
+        .children(told.facts.filter(|_| device::inside(state).is_none()))
         .into_any_element()
 }
 
@@ -244,6 +243,15 @@ const NAMES: [(Button, f32, f32); 5] = [
 ];
 const NAME_WIDE: f32 = 128.;
 const NAME_TALL: f32 = 48.;
+
+/// The empty corner of the drawing, under the names on its right.
+pub fn corner() -> Div {
+    v_flex()
+        .absolute()
+        .left(size_px(NAMES[4].1))
+        .top(size_px(172.))
+        .w(size_px(NAME_WIDE))
+}
 
 /// How long the wheel takes to turn by a notch.
 const TURN_MS: (f32, f32) = (160., 160.);
@@ -594,12 +602,7 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
     let used = *test != MouseTest::default();
     let turned = test.up + test.down > 0;
     let skips = text::WHEEL_SKIPS[at].replace("{n}", &test.skips.to_string());
-    // In the empty corner of the drawing, under the names on its right.
-    let wheel = v_flex()
-        .absolute()
-        .left(size_px(NAMES[4].1))
-        .top(size_px(172.))
-        .w(size_px(NAME_WIDE))
+    let wheel = corner()
         .px_3()
         .gap_1()
         .child(eyebrow(text::WHEEL[at], &p))

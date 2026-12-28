@@ -250,15 +250,20 @@ pub struct Words {
 /// What the pointer over the icon reads: the mouse, its charge, and how long
 /// it lasts or takes to fill.
 pub fn tip(charges: &Charges, now: Battery, words: &Words) -> String {
+    let how_long = how_long(charges, now, words);
+    format!("{} · {}%\n{how_long}", charges.mouse, now.percent)
+}
+
+/// How long the battery lasts or, on the cable, takes to fill.
+pub fn how_long(charges: &Charges, now: Battery, words: &Words) -> String {
     let time = charges.minutes(now).map(|minutes| time(minutes, words));
-    let how_long = match (now.charging, time) {
+    match (now.charging, time) {
         (true, _) if now.percent >= 100 => words.full.to_string(),
         (true, Some(time)) => words.full_in.replace("{time}", &time),
         (true, None) => words.charging.to_string(),
         (false, Some(time)) => words.left.replace("{time}", &time),
         (false, None) => words.unknown.to_string(),
-    };
-    format!("{} · {}%\n{how_long}", charges.mouse, now.percent)
+    }
 }
 
 /// A time that is only an estimate: "25 min", "1 h 20 min", "35 h", "6 days".

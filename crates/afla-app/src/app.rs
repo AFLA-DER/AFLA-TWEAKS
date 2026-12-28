@@ -2108,6 +2108,7 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape" && self.programs.leftovers.close() {
+            crate::uninstall_open::own_last(self, cx);
             cx.notify();
             cx.stop_propagation();
             return;

@@ -75,9 +75,8 @@ pub const KEYBOARD_VIEWS: [Both; 3] = [
     ["Luci", "Lights"],
 ];
 /// In the order of `MouseView`.
-pub const MOUSE_VIEWS: [Both; 4] = [
+pub const MOUSE_VIEWS: [Both; 3] = [
     ["Regolazioni", "Settings"],
-    ["Batteria", "Battery"],
     ["Profili", "Profiles"],
     ["Icona", "Icon"],
 ];
@@ -429,8 +428,6 @@ pub const ACCELERATION_TEXT: Both = [
 ];
 pub const BACK: Both = ["Rimetti com'era", "Put it back"];
 pub const RESTORED: Both = ["Valori di prima rimessi", "Values from before put back"];
-
-pub const MAKERS: Both = ["Programma del produttore:", "The maker's program:"];
 
 pub const MACROS_TEXT: Both = [
     "Tasti, clic, trascinamenti e rotella che si ripetono da soli, ovunque, in un programma o in una finestra. Funzionano mentre AFLA TWEAKS è aperta, anche ridotta a icona.",
@@ -877,32 +874,19 @@ pub fn dial_text(which: Dial) -> Both {
     }
 }
 
-pub const BATTERY: Both = ["Batteria", "Battery"];
-pub const BATTERY_NONE: Both = [
-    "Ora l'app non legge nessuna batteria: il mouse è spento, è solo a filo oppure non dice la sua carica.",
-    "The app can't read any battery now: the mouse is off, is wired only or doesn't say its charge.",
-];
-/// "{n}" percent an hour, "{hours}" left.
-pub const DRAIN: Both = [
-    "Cala di circa {n}% all'ora: restano più o meno {hours} ore.",
-    "It drops by about {n}% an hour: about {hours} hours are left.",
-];
-pub const DRAIN_UNKNOWN: Both = [
-    "Per stimare quanto dura servono almeno due ore di uso.",
-    "It takes at least two hours of use to estimate how long it lasts.",
-];
 pub const DAYS: [Both; 3] = [
     ["24 ore", "24 hours"],
     ["7 giorni", "7 days"],
     ["30 giorni", "30 days"],
 ];
-pub const BATTERY_EMPTY: Both = [
-    "Ancora nessun dato in questo periodo.",
-    "No data in this period yet.",
-];
+/// "{time}" left, in little room.
+pub const TIME_LEFT: Both = ["Dura ~{time}", "~{time} left"];
+/// Full in "{time}", in little room.
+pub const FULL_IN: Both = ["Piena in ~{time}", "Full in ~{time}"];
+pub const NO_TIME: Both = ["Durata: tra poco", "Time left: soon"];
 pub const BATTERY_TEXT: Both = [
-    "L'app la segna mentre questa pagina è aperta e, con l'icona della batteria accesa, anche accanto all'orologio. Gli spazi vuoti sono momenti in cui non la leggeva o il mouse dormiva.",
-    "The app notes it while this page is open and, with the battery icon on, by the clock too. The gaps are moments when it was not reading it or the mouse was asleep.",
+    "Clicca per cambiare periodo. L'app la segna mentre questa pagina è aperta e, con l'icona della batteria accesa, anche accanto all'orologio. Gli spazi vuoti sono momenti in cui non la leggeva o il mouse dormiva.",
+    "Click to change the period. The app notes it while this page is open and, with the battery icon on, by the clock too. The gaps are moments when it was not reading it or the mouse was asleep.",
 ];
 
 pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];

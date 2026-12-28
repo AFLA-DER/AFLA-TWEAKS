@@ -37,14 +37,14 @@ pub fn render(
             }
             blocks.push(windows(app, true, ui, at, window, cx));
             blocks.extend(wired::inside(app, ui, at, window, cx));
-            blocks.extend(makers(&app.input, ui, at, cx));
+
             blocks
         }
         KeyboardView::Depth => magnetic::render(app, ui, at, window, cx),
         KeyboardView::Lights => {
             let mut blocks = vec![lights::render(app, s, ui, at, window, cx).into_any_element()];
             blocks.extend(key_colors::render(app, s, ui, at, window, cx));
-            blocks.extend(makers(&app.input, ui, at, cx));
+
             blocks
         }
     }

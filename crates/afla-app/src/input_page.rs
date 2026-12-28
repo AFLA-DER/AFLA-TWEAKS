@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use afla_core::board::{Board, FN};
 use afla_core::input::{
-    Event, Key, KeyTest, KeyboardView, Maker, MouseGroup, MouseTest, MouseView, Names, Setting,
-    What,
+    Event, Key, KeyTest, KeyboardView, MouseGroup, MouseTest, MouseView, Names, Setting, What,
 };
 use afla_core::log::LogTag;
 use afla_core::macros::{
@@ -18,7 +17,7 @@ use afla_core::settings::{Settings, UiMode};
 use afla_core::tweaks::TweakId;
 use afla_system::input::{self, Listen};
 use afla_system::macro_player::{Doing, Player};
-use afla_system::maker_apps::{self, Opens};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -121,7 +120,7 @@ pub struct InputState {
     macro_query: Option<Entity<gpui_kit::component::input::InputState>>,
     /// What Windows says.
     windows: Vec<(Setting, u32)>,
-    makers: Vec<(Maker, Option<Opens>)>,
+
     names: Names,
     macros: Macros,
     player: Option<Player>,
@@ -221,25 +220,16 @@ pub(crate) fn open(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     app.input.asked = true;
     let task = cx.background_executor().spawn(async {
         let now = Setting::ALL.map(|setting| (setting, input::read(setting)));
-        let mut makers: Vec<Maker> = input::vendors()
-            .into_iter()
-            .filter_map(Maker::from_vendor)
-            .collect();
-        makers.sort_unstable();
-        let makers: Vec<_> = makers
-            .into_iter()
-            .map(|maker| (maker, maker_apps::find_input(maker)))
-            .collect();
-        (now, makers, afla_system::hid::names())
+        (now, afla_system::hid::names())
     });
     cx.spawn(async move |this, cx| {
-        let (now, makers, names) = task.await;
+        let (now, names) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.input.windows = (now.into_iter())
                 .filter_map(|(setting, now)| Some((setting, now.ok()?)))
                 .collect();
             reel::settled(cx);
-            this.input.makers = makers;
+
             if dev_env("AFLA_DEV_INPUT").is_none() {
                 this.input.names = names;
             }
@@ -754,7 +744,6 @@ pub fn render(
         Page::Mouse => {
             let views = [
                 (MouseView::Settings, IconName::SlidersHorizontal),
-                (MouseView::Battery, IconName::BatteryCharging),
                 (MouseView::Games, IconName::Gamepad2),
                 (MouseView::Icon, IconName::AppWindow),
             ];
@@ -1351,60 +1340,4 @@ fn acceleration(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         &ui.p,
         cx,
     ))
-}
-
-fn makers(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
-    let p = ui.p;
-    if state.makers.is_empty() {
-        return None;
-    }
-    let programs = state.makers.iter().map(|(maker, opens)| {
-        let maker = *maker;
-        let (id, icon, name): (_, _, ClickHandler) = match opens.clone() {
-            Some(opens) => (
-                format!("input-open-{}", maker.name()),
-                IconName::ExternalLink,
-                Box::new(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    let opens = opens.clone();
-                    let job = move || maker_apps::open(&opens);
-                    in_background(job, None, maker.program().into(), |_, _| {}, cx);
-                })),
-            ),
-            None => (
-                format!("input-search-{}", maker.name()),
-                IconName::Search,
-                Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    settings_store::save_view(cx, |s| {
-                        s.programs.startup_view = false;
-                        s.programs.installed_view = false;
-                    });
-                    this.navigate(Page::Programs, cx);
-                    this.program_query.update(cx, |query, cx| {
-                        query.set_value(maker.program(), window, cx);
-                    });
-                    crate::programs_page::search(this, maker.program().into(), true, cx);
-                })),
-            ),
-        };
-        small_button(
-            id,
-            maker.program(),
-            Some(icon),
-            ButtonKind::Ghost,
-            name,
-            ui,
-            cx,
-        )
-    });
-    let programs: Vec<_> = programs.collect();
-    let whole = h_flex()
-        .flex_wrap()
-        .gap_2()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(p.muted)
-        .child(text::MAKERS[at])
-        .children(programs);
-    Some(whole.into_any_element())
 }

@@ -10,7 +10,7 @@ use super::*;
 use crate::color_picker::{self, For};
 use afla_core::battery_icon::{
     BadPicture, EMPTY_ENOUGH, EVERY, Look as ClockLook, Number, PICTURE_BYTES, PICTURE_SIDE,
-    PICTURES, Show, Theme, check_picture, draw, picture_file,
+    PICTURES, Show, Theme, check_picture, draw, how_long, picture_file, time,
 };
 use afla_core::look::Rgb;
 use afla_core::mouse::{
@@ -436,12 +436,8 @@ pub fn told(state: &InputState, at: usize, p: &Palette) -> Said {
     let dpi = (state.stage()).map(|stage| state.stages[stage][0].to_string());
     let rate = state.dials.get(&Dial::Rate);
     let rate = rate.map(|rate| dial_value(Dial::Rate, *rate, at));
-    let battery = state.battery.map(|battery| format!("{}%", battery.percent));
-    let facts = [
-        (text::DPI_TITLE[at], dpi),
-        (text::RATE_SHORT[at], rate),
-        (text::BATTERY[at], battery),
-    ];
+
+    let facts = [(text::DPI_TITLE[at], dpi), (text::RATE_SHORT[at], rate)];
     let facts = (facts.into_iter()).filter_map(|(name, value)| Some(fact(name, value?)));
     let warning = if state.locked {
         Some(text::MOUSE_LOCKED[at])
@@ -487,7 +483,7 @@ pub fn sensor(
     window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Div {
-    let mut rows = v_flex().gap_2();
+    let mut rows = v_flex().gap_1();
     for dial in Dial::ALL {
         if dial == Dial::Stage {
             continue;
@@ -500,32 +496,6 @@ pub fn sensor(
     }
     let back = back(ui, at, cx);
     group(text::MOUSE_SETTINGS_TEXT[at], back, rows, &ui.p)
-}
-
-/// The battery and how it goes down, or that there is none to read.
-pub fn charge(
-    app: &AflaApp,
-    days: u8,
-    ui: &Ui,
-    at: usize,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
-    let device = &app.input.device;
-    if let Some(now) = device.power() {
-        return battery(device, now, days, ui, at, cx).into_any_element();
-    }
-    let words = match device.is_reading() {
-        true => text::READING[at],
-        false => text::BATTERY_NONE[at],
-    };
-    card(&ui.p)
-        .child(headline(
-            IconName::BatteryLow,
-            text::BATTERY[at],
-            words,
-            &ui.p,
-        ))
-        .into_any_element()
 }
 
 /// The icon by the clock, and how the battery is followed for it.
@@ -815,54 +785,42 @@ pub fn dial_reel(
     reel::render(target, look, ui, at, window, cx)
 }
 
-fn battery(
+/// The battery in the corner of the drawing, for a mouse that has one: its
+/// charge, how long it lasts or takes to fill, and how it went down.
+pub fn battery(
     device: &Device,
-    now: Battery,
-    days: u8,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
-) -> Div {
+) -> Option<AnyElement> {
     let p = ui.p;
+    let now = device.power()?;
+    let settings = settings_store::settings(cx);
+    let days = settings.battery_days;
     let low = now.percent <= EMPTY_ENOUGH && !now.charging;
-    let drain = device.charges.drain().filter(|_| !now.charging);
-    let words = match drain {
-        _ if now.charging => {
-            let words = text::battery_words(settings_store::settings(cx).language);
-            match device.charges.minutes(now) {
-                _ if now.percent >= 100 => words.full.to_string(),
-                Some(left) => words
-                    .full_in
-                    .replace("{time}", &afla_core::battery_icon::time(left, &words)),
-                None => words.charging.to_string(),
-            }
-        }
-        Some(drain) => {
-            let left = f32::from(now.percent) / drain;
-            let mut drain = format!("{drain:.1}");
-            if at == 0 {
-                drain = drain.replace('.', ",");
-            }
-            text::DRAIN[at]
-                .replace("{n}", &drain)
-                .replace("{hours}", &format!("{left:.0}"))
-        }
-        None => text::DRAIN_UNKNOWN[at].to_string(),
+    let words = text::battery_words(settings.language);
+    let whole = how_long(&device.charges, now, &words);
+    let left = device.charges.minutes(now);
+    let short = match (now.charging, left) {
+        (true, _) if now.percent >= 100 => words.full.to_string(),
+        (true, None) => words.charging.to_string(),
+        (true, Some(left)) => text::FULL_IN[at].replace("{time}", &time(left, &words)),
+        (false, Some(left)) => text::TIME_LEFT[at].replace("{time}", &time(left, &words)),
+        (false, None) => text::NO_TIME[at].to_string(),
     };
-    let ranges = DAYS.into_iter().zip(text::DAYS.map(|name| name[at].into()));
-    let ranges = segmented("mouse-days", ranges.collect(), days, ui, cx, |days, cx| {
-        settings_store::save_view(cx, |s| s.battery_days = days);
-    });
+    // The days of the chart, one after the other.
+    let range = DAYS.iter().position(|one| *one == days).unwrap_or(0);
+    let next = DAYS[(range + 1) % DAYS.len()];
     let unix = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .map_or(0, |now| now.as_secs());
     let values = device.charges.over(unix, u64::from(days) * 24, BARS);
-    let empty = values.iter().all(Option::is_none);
+
     let bars = h_flex()
         .w_full()
-        .h(size_px(90.))
+        .h(size_px(26.))
         .items_end()
-        .gap(px(2.))
+        .gap(px(1.))
         .border_b_1()
         .border_color(p.border)
         .children(values.into_iter().map(|value| {
@@ -871,7 +829,7 @@ fn battery(
                 .flex_1()
                 .min_w_0()
                 .h(relative(percent / 100.))
-                .rounded_t(px(2.))
+                .rounded_t(px(1.))
                 .bg(if percent <= f32::from(EMPTY_ENOUGH) {
                     p.danger
                 } else {
@@ -879,39 +837,63 @@ fn battery(
                 }
                 .opacity(0.75))
         }));
-    card(&p)
+    let sign = Icon::new(match (now.charging, low) {
+        (true, _) => IconName::BatteryCharging,
+        (_, true) => IconName::BatteryLow,
+        _ => IconName::BatteryFull,
+    });
+    let color = if low { p.danger_text } else { p.green_text };
+    let head = h_flex()
+        .gap_1()
+        .items_center()
+        .child(sign.size(size_px(16.)).text_color(color))
         .child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .child(
-                    headline(
-                        if low {
-                            IconName::BatteryLow
-                        } else {
-                            IconName::BatteryCharging
-                        },
-                        format!("{} {}%", text::BATTERY[at], now.percent),
-                        words,
-                        &p,
-                    )
-                    .flex_1()
-                    .min_w(size_px(260.)),
-                )
-                .child(ranges),
+            div()
+                .flex_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("{}%", now.percent)),
         )
-        .child(if empty {
-            body_text(text::BATTERY_EMPTY[at], &p)
-        } else {
-            bars
-        })
         .child(
             div()
                 .text_xs()
-                .text_color(p.muted)
-                .child(text::BATTERY_TEXT[at]),
-        )
+                .text_color(p.dim)
+                .child(text::DAYS[range][at]),
+        );
+    let name = format!("{}% · {whole}", now.percent);
+    Some(
+        mouse::corner()
+            .id("mouse-battery")
+            .role(Role::Button)
+            .aria_label(name)
+            .tab_index(0)
+            .cursor_pointer()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded(px(R_TILE))
+            .border_1()
+            .border_color(p.border)
+            .hover(|one| one.border_color(p.muted))
+            .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                settings_store::save_view(cx, |s| s.battery_days = next)
+            })
+            .safe_tooltip(cx, move |window, cx| {
+                let whole = whole.clone();
+                Tooltip::element(move |_, _| {
+                    v_flex()
+                        .max_w(size_px(300.))
+                        .gap_1()
+                        .child(whole.clone())
+                        .child(text::BATTERY_TEXT[at])
+                })
+                .build(window, cx)
+            })
+            .child(head)
+            .child(div().truncate().text_xs().text_color(p.muted).child(short))
+            .child(bars)
+            .into_any_element(),
+    )
 }
 
 /// One of the drawings to choose from: the drawing and its name.

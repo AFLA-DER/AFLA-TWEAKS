@@ -164,7 +164,9 @@ pub struct Programs {
     /// The box opened by itself once in this run for each permission.
     consent_shown: HashSet<&'static str>,
     /// The queue of installs and updates is being worked through.
-    installing: bool,
+    pub(crate) installing: bool,
+    /// AFLA TWEAKS was chosen too: it goes after the others and their traces.
+    pub(crate) own_last: bool,
     /// What uninstalled programs left, shown when the queue is over.
     pub(crate) leftovers: crate::leftovers::Review,
 }
@@ -441,7 +443,16 @@ pub(crate) fn updatable_ids(programs: &Programs) -> HashSet<String> {
 /// Moves the chosen programs to the queue (the choice empties: the downloads
 /// panel follows them) and starts it.
 pub(crate) fn start_install(app: &mut AflaApp, kind: InstallKind, cx: &mut Context<AflaApp>) {
-    let programs = take_chosen(app, kind, settings(cx));
+    let (mut programs, mut own) = (take_chosen(app, kind, settings(cx)), Vec::new());
+    if kind == InstallKind::Uninstall {
+        (own, programs) =
+            (programs.into_iter()).partition(|(_, name, _)| crate::uninstall_open::is_own(name));
+        // Not forgotten if another queue starts before its turn.
+        app.programs.own_last |= !own.is_empty();
+        if programs.is_empty() {
+            return crate::uninstall_open::own_last(app, cx);
+        }
+    }
     let traced = kind == InstallKind::Uninstall && !settings(cx).programs.skip_leftovers;
     // Uninstalling: the traces window opens now and follows each program
     // (unless the user unticked the search).
@@ -450,7 +461,11 @@ pub(crate) fn start_install(app: &mut AflaApp, kind: InstallKind, cx: &mut Conte
             .iter()
             .map(|(id, name, _)| (id.clone(), name.clone()))
             .collect();
-        app.programs.leftovers = crate::leftovers::Review::start(&names);
+        let review = &mut app.programs.leftovers;
+        *review = crate::leftovers::Review::start(&names);
+        for (id, name, _) in own {
+            review.add_last(id, name);
+        }
     }
     // The traces window shows each uninstall already; the downloads panel
     // would open under it.
@@ -805,6 +820,10 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 });
             }
             ask_installed(cx);
+            if this.programs.own_last && this.programs.leftovers.nothing_to_show() {
+                this.programs.leftovers.close();
+            }
+            crate::uninstall_open::own_last(this, cx);
             cx.notify();
         });
     })

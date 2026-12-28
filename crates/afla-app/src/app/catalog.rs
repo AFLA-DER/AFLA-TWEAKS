@@ -1266,6 +1266,7 @@ const ICONS: &[IconName] = &[
     IconName::BadgeX,
     IconName::Ban,
     IconName::BatteryCharging,
+    IconName::BatteryFull,
     IconName::BatteryLow,
     IconName::BatteryMedium,
     IconName::Bell,

@@ -351,7 +351,10 @@ fn uninstall_question(
     // Each program with its icon; what other programs need, marked.
     let mut names = h_flex().gap_2().flex_wrap();
     let mut needed: Vec<String> = Vec::new();
-    for (id, name) in chosen.iter() {
+    let (own, others): (Vec<_>, Vec<_>) =
+        (chosen.iter()).partition(|(_, name)| crate::uninstall_open::is_own(name));
+    let with_own = !own.is_empty();
+    for (id, name) in others.into_iter().chain(own) {
         let system = app.programs.is_system(id);
         if system {
             needed.push(name.to_string());
@@ -462,6 +465,14 @@ fn uninstall_question(
         )
         .child(names)
         .child(div().text_sm().text_color(p.muted).child(tr.uninstall_text))
+        .when(with_own, |panel| {
+            panel.child(
+                div()
+                    .text_sm()
+                    .text_color(p.muted)
+                    .child(text::OWN_LAST[at]),
+            )
+        })
         .when(!needed.is_empty(), |panel| {
             panel.child(warning(
                 tr.uninstall_system_warning

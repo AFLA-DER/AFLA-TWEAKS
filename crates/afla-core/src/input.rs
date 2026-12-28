@@ -461,63 +461,6 @@ impl Setting {
     }
 }
 
-/// The makers with a program of their own that WinGet has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Maker {
-    Asus,
-    Corsair,
-    Logitech,
-    Microsoft,
-    Razer,
-    SteelSeries,
-}
-
-impl Maker {
-    /// From the number every USB device carries.
-    pub fn from_vendor(id: u16) -> Option<Self> {
-        Some(match id {
-            0x0b05 => Maker::Asus,
-            0x1b1c => Maker::Corsair,
-            0x046d => Maker::Logitech,
-            0x045e => Maker::Microsoft,
-            0x1532 => Maker::Razer,
-            0x1038 => Maker::SteelSeries,
-            _ => return None,
-        })
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Maker::Asus => "ASUS",
-            Maker::Corsair => "Corsair",
-            Maker::Logitech => "Logitech",
-            Maker::Microsoft => "Microsoft",
-            Maker::Razer => "Razer",
-            Maker::SteelSeries => "SteelSeries",
-        }
-    }
-
-    /// Its program, by the name WinGet finds it with.
-    pub fn program(self) -> &'static str {
-        match self {
-            Maker::Asus => "Armoury Crate",
-            Maker::Corsair => "Corsair iCUE",
-            Maker::Logitech => "Logitech G HUB",
-            Maker::Microsoft => "Mouse and Keyboard Center",
-            Maker::Razer => "Razer Synapse",
-            Maker::SteelSeries => "SteelSeries GG",
-        }
-    }
-}
-
-/// The number of the maker in the name Windows gives a device
-/// (`\\?\HID#VID_046D&PID_C08B&MI_00#…`).
-pub fn vendor(device: &str) -> Option<u16> {
-    let device = device.to_ascii_uppercase();
-    let at = device.find("VID_")? + 4;
-    u16::from_str_radix(device.get(at..at + 4)?, 16).ok()
-}
-
 /// The names of the keyboards and the mice of a PC.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Names {
@@ -584,8 +527,7 @@ pub enum MouseView {
     #[default]
     #[serde(alias = "test")]
     Settings,
-    /// How the battery goes down.
-    Battery,
+
     /// What the mouse does in each game.
     Games,
     /// The battery by the clock.
@@ -799,15 +741,6 @@ mod tests {
                 down: true,
             },
         ));
-    }
-
-    #[test]
-    fn the_maker_is_in_the_name_of_the_device() {
-        let id = vendor(r"\\?\HID#VID_046D&PID_C08B&MI_00#7&2#{378de44c}");
-        assert_eq!(id.and_then(Maker::from_vendor), Some(Maker::Logitech));
-        assert_eq!(vendor(r"\\?\ACPI#ATK3001#4&1#{884b96c3}"), None);
-        assert_eq!(vendor("VID_04"), None);
-        assert_eq!(Maker::from_vendor(0x373e), None);
     }
 
     /// As a ROG Strix G513 sends them.

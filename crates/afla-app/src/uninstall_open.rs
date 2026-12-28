@@ -1,15 +1,18 @@
 //! Before uninstalling: which of the chosen programs are open now, and the
 //! buttons that close them, alone or before uninstalling. An open program
 //! keeps its files busy, and its uninstaller leaves them behind or gives up.
+//! AFLA TWEAKS itself goes last, with its own uninstaller.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use afla_core::log::LogTag;
 use afla_core::winget::InstallKind;
 use afla_system::installed::{running_in, running_now};
 use gpui_kit::*;
 
 use crate::app::AflaApp;
+use crate::i18n::uninstall as text;
 use crate::programs_bar::ProgramsPopup;
 
 /// How long a program has to close by itself, asked as its X does.
@@ -56,6 +59,34 @@ impl StillOpen {
     }
 }
 
+/// AFLA TWEAKS itself, by its name in Windows' list.
+pub fn is_own(name: &str) -> bool {
+    name.eq_ignore_ascii_case(afla_system::install::FOLDER_NAME)
+}
+
+/// Opens the app's own uninstaller, if it was chosen and nothing else is left
+/// to do: the other programs are gone and the window of their traces is
+/// closed. It asks before removing anything and before closing this window.
+pub fn own_last(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let programs = &mut app.programs;
+    if !programs.own_last || programs.installing || programs.leftovers.open {
+        return;
+    }
+    programs.own_last = false;
+    let started = afla_system::install::installed_exe()
+        .ok_or_else(|| text::OWN_MISSING[crate::i18n::at(cx)].to_string())
+        .and_then(|exe| {
+            std::process::Command::new(exe)
+                .arg(afla_system::install::UNINSTALL_ARG)
+                .spawn()
+                .map_err(|error| error.to_string())
+        });
+    if let Err(error) = started {
+        crate::settings_store::set_failure_in(cx, LogTag::Install, error);
+    }
+    cx.notify();
+}
+
 fn places(chosen: Vec<(String, String)>) -> Vec<Place> {
     let apps = afla_system::installed::every_entry();
     let folders: Vec<PathBuf> = apps
@@ -99,8 +130,14 @@ pub fn ask(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         .programs
         .chosen_installed
         .iter()
+        // This window: its uninstaller closes it when its turn comes.
+        .filter(|(_, name)| !is_own(name))
         .map(|(id, name)| (id.to_string(), name.to_string()))
         .collect();
+    if chosen.is_empty() {
+        // Alone, its own window asks.
+        return crate::programs_page::start_install(app, InstallKind::Uninstall, cx);
+    }
     let task = cx.spawn(async move |this, cx| {
         let places = cx
             .background_executor()

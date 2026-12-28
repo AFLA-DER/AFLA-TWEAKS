@@ -14,6 +14,16 @@ pub const STUCK: Both = [
 pub const CLOSE_NOW: Both = ["Chiudi ora", "Close now"];
 pub const CLOSE_AND_GO: Both = ["Chiudi e disinstalla", "Close and uninstall"];
 pub const CLOSING: Both = ["Chiusura in corso…", "Closing…"];
+/// AFLA TWEAKS among the chosen programs.
+pub const OWN_LAST: Both = [
+    "AFLA TWEAKS va per ultima: finite le altre app e le loro tracce, si apre la sua finestra di disinstallazione.",
+    "AFLA TWEAKS goes last: once the other apps and their traces are done, its own uninstall window opens.",
+];
+pub const LAST: Both = ["Per ultima, dopo le altre", "Last, after the others"];
+pub const OWN_MISSING: Both = [
+    "Non trovo il programma di disinstallazione di AFLA TWEAKS. Puoi toglierla da Impostazioni di Windows › App.",
+    "Can't find AFLA TWEAKS' uninstaller. You can remove it from Windows Settings › Apps.",
+];
 pub const IN_STEAM: Both = [
     "Conferma nella finestra di Steam",
     "Confirm in Steam's window",

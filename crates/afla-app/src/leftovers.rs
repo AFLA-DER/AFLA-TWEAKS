@@ -44,6 +44,8 @@ pub enum Progress {
     Failed,
     /// The user went on without waiting for it.
     Skipped,
+    /// AFLA TWEAKS: its uninstaller opens when this window closes.
+    Last,
 }
 
 /// One program: where it is and what it left.
@@ -95,6 +97,23 @@ impl Review {
             open: true,
             ..Self::default()
         }
+    }
+
+    /// AFLA TWEAKS, after all the others.
+    pub fn add_last(&mut self, id: String, name: String) {
+        self.groups.push(Group {
+            id,
+            name,
+            progress: Progress::Last,
+            items: Vec::new(),
+        });
+    }
+
+    /// Every program is gone and left nothing: no one has to read it.
+    pub fn nothing_to_show(&self) -> bool {
+        self.groups.iter().all(|group| {
+            group.items.is_empty() && matches!(group.progress, Progress::Done | Progress::Last)
+        })
     }
 
     /// Whether the window follows the program `id`.
@@ -461,6 +480,7 @@ fn group_block(
         Progress::Uninstalling => (tr.leftovers_uninstalling.to_string(), Tone::Accent),
         Progress::InSteam => (text::IN_STEAM[at].to_string(), Tone::Accent),
         Progress::Skipped => (text::SKIPPED[at].to_string(), Tone::Neutral),
+        Progress::Last => (text::LAST[at].to_string(), Tone::Neutral),
         Progress::Searching => (tr.leftovers_searching.to_string(), Tone::Accent),
         Progress::Done if group.items.is_empty() => (tr.leftovers_none.to_string(), Tone::Success),
         Progress::Done => (
@@ -472,7 +492,8 @@ fn group_block(
     let removing = matches!(group.progress, Progress::Uninstalling | Progress::InSteam);
     let working = removing || group.progress == Progress::Searching;
     // Out of the queue before its turn: it stays, and stays chosen.
-    let take_out = (group.progress == Progress::Waiting).then(|| {
+    let last = group.progress == Progress::Last;
+    let take_out = (last || group.progress == Progress::Waiting).then(|| {
         let (id, name) = (group.id.clone(), group.name.clone());
         icon_button(
             format!("traces-out-{id}"),
@@ -481,6 +502,9 @@ fn group_block(
             28.,
             p.surface,
             Some(Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if last {
+                    this.programs.own_last = false;
+                }
                 crate::downloads::remove(cx, &id);
                 this.programs.leftovers.set(&id, Progress::Skipped);
                 this.programs.chosen_installed.add(&id, &name);
@@ -565,7 +589,11 @@ pub fn overlay(
         return None;
     }
     let p = ui.p;
-    let title = match review.groups.as_slice() {
+    // AFLA TWEAKS leaves its traces to its own uninstaller.
+    let others: Vec<_> = (review.groups.iter())
+        .filter(|group| group.progress != Progress::Last)
+        .collect();
+    let title = match others.as_slice() {
         [group] => tr.leftovers_title_one.replace("{name}", &group.name),
         groups => tr
             .leftovers_title_many
@@ -594,6 +622,7 @@ pub fn overlay(
     };
     let close = |this: &mut AflaApp, _: &ClickEvent, _: &mut Window, cx: &mut Context<AflaApp>| {
         this.programs.leftovers.close();
+        crate::uninstall_open::own_last(this, cx);
         cx.notify();
     };
     let go: ClickHandler = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -730,6 +759,7 @@ pub fn overlay(
     let outside = cx.listener(move |this, _: &ClickEvent, _, cx| {
         if !searching {
             this.programs.leftovers.close();
+            crate::uninstall_open::own_last(this, cx);
             cx.notify();
         }
     });
@@ -841,6 +871,7 @@ fn remove_chosen(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             };
             crate::settings_store::show_tip(cx, sign);
             this.programs.leftovers = Review::default();
+            crate::uninstall_open::own_last(this, cx);
             cx.notify();
         });
     })
@@ -913,6 +944,9 @@ pub fn example() -> Review {
         ],
     );
     review.set("Brave.Brave", Progress::Searching);
+    if crate::app::dev_env("AFLA_DEV_OWN_LAST").is_some() {
+        review.add_last("AFLA TWEAKS".into(), "AFLA TWEAKS".into());
+    }
     review
 }
 
@@ -964,6 +998,22 @@ mod tests {
             r"%LOCALAPPDATA%\notion-updater"
         );
         assert!(!short(&format!(r"{local}Low\Prova")).starts_with("%LOCALAPPDATA%"));
+    }
+
+    /// AFLA TWEAKS waits for the others without holding back their traces.
+    #[test]
+    fn the_app_itself_goes_last() {
+        assert!(crate::uninstall_open::is_own("AFLA TWEAKS"));
+        assert!(!crate::uninstall_open::is_own("AFLA TWEAKS Helper"));
+        let mut review = example();
+        review.add_last(r"ARP\User\X64\AFLA TWEAKS".into(), "AFLA TWEAKS".into());
+        review.found("Brave.Brave", Vec::new());
+        assert!(!review.in_progress());
+        assert!(!review.nothing_to_show(), "Notion left something");
+        review.found("Notion.Notion", Vec::new());
+        assert!(review.nothing_to_show());
+        review.set("Brave.Brave", Progress::Failed);
+        assert!(!review.nothing_to_show(), "a failure is to be read");
     }
 
     #[test]

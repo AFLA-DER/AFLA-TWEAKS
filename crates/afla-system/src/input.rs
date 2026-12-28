@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use afla_core::board::FN;
-use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, asus_fn, vendor};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, asus_fn};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
@@ -415,40 +415,6 @@ fn key(board: &RAWKEYBOARD) -> Option<(Key, bool)> {
     (key & 0x7f != 0).then_some((key, flags & RI_KEY_BREAK == 0))
 }
 
-/// The makers' numbers of the keyboards and the mice on this PC, each once.
-pub fn vendors() -> Vec<u16> {
-    let size = size_of::<RAWINPUTDEVICELIST>() as u32;
-    let mut count = 0;
-    // SAFETY: first only the count, then as many as the list has room for.
-    let list = unsafe {
-        GetRawInputDeviceList(None, &mut count, size);
-        let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
-        let read = GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut count, size);
-        list.truncate(if read == u32::MAX { 0 } else { read as usize });
-        list
-    };
-    let mut found: Vec<u16> = list
-        .iter()
-        .filter(|one| one.dwType == RIM_TYPEKEYBOARD || one.dwType == RIM_TYPEMOUSE)
-        .filter_map(|one| vendor(&name(one.hDevice)?))
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    found
-}
-
-fn name(device: HANDLE) -> Option<String> {
-    let mut len = 0;
-    // SAFETY: first only the length, in characters, then that many.
-    unsafe {
-        GetRawInputDeviceInfoW(Some(device), RIDI_DEVICENAME, None, &mut len);
-        let mut text = vec![0u16; len as usize];
-        let into = Some(text.as_mut_ptr().cast());
-        let read = GetRawInputDeviceInfoW(Some(device), RIDI_DEVICENAME, into, &mut len);
-        (read != u32::MAX).then(|| String::from_utf16_lossy(&text))
-    }
-}
-
 pub fn read(setting: Setting) -> Result<u32, String> {
     let action = match setting {
         Setting::PointerSpeed => SPI_GETMOUSESPEED,
@@ -615,6 +581,5 @@ mod tests {
             println!("{setting:?}: {value}");
             assert!((least..=most).contains(&value));
         }
-        println!("{:x?}", vendors());
     }
 }
