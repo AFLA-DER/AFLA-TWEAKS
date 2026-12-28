@@ -8,7 +8,7 @@ pub const HELP_HINT_AFTER_SECS: u64 = 60;
 /// Seconds on the home page before the donation heart asks for support (once per launch).
 pub const SUPPORT_HINT_AFTER_SECS: u64 = 20;
 
-/// What the home page shows. Everything is on by default.
+/// What the home page shows. All of it is on by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomeOptions {
@@ -28,8 +28,10 @@ pub struct HomeOptions {
     pub discord: bool,
     /// After a minute on the home page, the Discord button offers help.
     pub help_hint: bool,
-    /// "Star it on GitHub", bottom left; its X turns it off.
+    /// "Star it on GitHub", bottom left.
     pub star: bool,
+    /// That button was pressed: it stays yellow.
+    pub starred: bool,
     /// The donation heart, bottom left.
     pub donate: bool,
     /// After a short while on the home page, the heart asks for support.
@@ -48,6 +50,7 @@ impl Default for HomeOptions {
             discord: true,
             help_hint: true,
             star: true,
+            starred: false,
             donate: true,
             support_hint: true,
         }

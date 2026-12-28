@@ -23,7 +23,7 @@ use crate::input_page::device;
 use crate::input_page::reel::{self, Target, Told};
 use crate::personalize_page;
 use crate::settings_store::{self, settings};
-use crate::theme::{GRAPHICS, Palette, from_rgb, to_rgb};
+use crate::theme::{GRAPHICS, Palette, from_rgb, ready_accents, to_rgb};
 use crate::widgets::*;
 
 /// How long the typing and the arrows rest before the color is told.
@@ -267,8 +267,13 @@ fn give(app: &mut AflaApp, who: &For, color: Hsv, cx: &mut Context<AflaApp>) -> 
     match who {
         For::Accent => {
             // One that doesn't show stays in the panel, which says so.
-            if Palette::new(settings(cx).theme).accent_contrast(from_rgb(rgb)) >= GRAPHICS {
-                settings_store::update(cx, |s| s.accent = Accent::Custom(rgb));
+            let theme = settings(cx).theme;
+            if Palette::new(theme).accent_contrast(from_rgb(rgb)) >= GRAPHICS {
+                let ready = ready_accents(theme)
+                    .into_iter()
+                    .find(|(_, color)| to_rgb(*color) == rgb);
+                let accent = ready.map_or(Accent::Custom(rgb), |(accent, _)| accent);
+                settings_store::update(cx, |s| s.accent = accent);
             }
             Told::Done
         }
@@ -738,6 +743,7 @@ pub fn panel(ui: &Ui, window: &Window, cx: &mut Context<AflaApp>) -> Option<AnyE
                     ),
                 ),
         );
+    let ready = (open.who == For::Accent).then(|| ready(rgb_now, &p, at, cx));
     let verdict = (open.who == For::Accent).then(|| verdict(rgb_now, ui, at, cx));
 
     let head = h_flex()
@@ -775,6 +781,7 @@ pub fn panel(ui: &Ui, window: &Window, cx: &mut Context<AflaApp>) -> Option<AnyE
         .child(head)
         .child(table)
         .child(bars)
+        .children(ready)
         .child(kept)
         .child(code)
         .children(verdict);
@@ -819,6 +826,69 @@ fn pure_hue(hue: f32) -> Hsla {
     )
 }
 
+/// A color to choose with a click, with a ring when it is the one in use.
+fn ball(
+    id: impl Into<ElementId>,
+    color: Rgb,
+    chosen: bool,
+    p: &Palette,
+    cx: &mut Context<AflaApp>,
+) -> Stateful<Div> {
+    let accent = p.accent;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .flex_shrink_0()
+        .size(size_px(24.))
+        .p(size_px(2.))
+        .rounded_full()
+        .border_2()
+        .border_color(if chosen { accent } else { transparent_black() })
+        .cursor_pointer()
+        .hover(|dot| dot.border_color(accent.opacity(0.6)))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            take(this, color, cx);
+            write(window, cx);
+            tell(Duration::ZERO, cx);
+        }))
+        .child(
+            div()
+                .size_full()
+                .rounded_full()
+                .border_1()
+                .border_color(p.border_strong)
+                .bg(from_rgb(color)),
+        )
+}
+
+/// The app's two ready colors, by name.
+fn ready(now: Rgb, p: &Palette, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let names = crate::i18n::settings::ACCENTS;
+    let ready = ready_accents(settings(cx).theme);
+    let choices = ready.into_iter().zip(names).enumerate();
+    let choices = choices.map(|(place, ((_, color), name))| {
+        let color = to_rgb(color);
+        let ball = ball(("color-ready", place), color, color == now, p, cx);
+        h_flex()
+            .gap(size_px(6.))
+            .items_center()
+            .child(ball.aria_label(name[at]))
+            .child(div().text_sm().child(name[at]))
+    });
+    let choices: Vec<_> = choices.collect();
+    h_flex()
+        .gap(size_px(14.))
+        .items_center()
+        .child(
+            div()
+                .flex_1()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text::READY[at]),
+        )
+        .children(choices)
+}
+
 /// The colors kept, the same in every picker, and the button that keeps the
 /// one in use or lets it go.
 fn saved(open: &Open, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
@@ -827,14 +897,10 @@ fn saved(open: &Open, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let all = settings(cx).saved_colors;
     let kept = all.has(now);
     let dots = all.0.into_iter().enumerate().map(|(place, color)| {
-        let dot = div()
-            .size(size_px(24.))
-            .p(size_px(2.))
-            .rounded_full()
-            .border_2()
-            .border_color(transparent_black());
         let Some(color) = color else {
-            return dot
+            return div()
+                .size(size_px(24.))
+                .p(size_px(4.))
                 .child(
                     div()
                         .size_full()
@@ -845,25 +911,8 @@ fn saved(open: &Open, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
                 )
                 .into_any_element();
         };
-        dot.id(("color-kept", place))
-            .role(Role::Button)
+        ball(("color-kept", place), color, color == now, &p, cx)
             .aria_label(color.hex())
-            .when(color == now, |dot| dot.border_color(p.accent))
-            .cursor_pointer()
-            .hover(|dot| dot.border_color(p.accent.opacity(0.6)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                take(this, color, cx);
-                write(window, cx);
-                tell(Duration::ZERO, cx);
-            }))
-            .child(
-                div()
-                    .size_full()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(p.border_strong)
-                    .bg(from_rgb(color)),
-            )
             .into_any_element()
     });
     let dots: Vec<_> = dots.collect();

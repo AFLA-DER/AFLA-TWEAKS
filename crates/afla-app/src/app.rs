@@ -302,6 +302,8 @@ pub struct AflaApp {
     /// Development builds only, AFLA_DEV_ZOOM_TOAST=1: the sign stays, for a
     /// screenshot.
     zoom_toast_held: bool,
+    /// The rocket and the thanks of "Star it on GitHub".
+    pub star: crate::star::Star,
     /// The actions menu of a process (Processes page), where it was opened.
     process_menu: Option<process_menu::ProcessMenu>,
     /// The Processes page's columns menu (right click on a title), where it was opened.
@@ -471,6 +473,20 @@ fn read_tweaks() -> Vec<(TweakId, Result<bool, String>)> {
             (id, state)
         })
         .collect()
+}
+
+/// Those the resident is still switching show as the user wants them, on
+/// every page.
+fn as_wanted(
+    mut tweaks: Vec<(TweakId, Result<bool, String>)>,
+    cx: &App,
+) -> Vec<(TweakId, Result<bool, String>)> {
+    for (id, state) in &mut tweaks {
+        if let Some(wanted) = settings_store::admin_wanted(cx, *id) {
+            *state = Ok(wanted);
+        }
+    }
+    tweaks
 }
 
 /// Whether the window position is saved and restored. Screenshot runs and
@@ -1132,6 +1148,7 @@ impl AflaApp {
             zoom_toast: dev_env("AFLA_DEV_ZOOM_TOAST").map(|_| (std::time::Instant::now(), 1)),
             seen_text_scale: settings(cx).text_scale,
             zoom_toast_held: dev_env("AFLA_DEV_ZOOM_TOAST").is_some(),
+            star: Default::default(),
             process_menu: None,
             columns_menu: None,
             admin_needed: false,
@@ -1218,6 +1235,10 @@ impl AflaApp {
             backups: list_backups(),
             catalog,
             _subscriptions: vec![
+                // The resident answered, or was asked: every page shows it.
+                cx.observe_global::<settings_store::AdminPending>(|this, cx| {
+                    this.read_again(false, cx);
+                }),
                 ask_subscription,
                 monitor_subscription,
                 monitor_length_subscription,
@@ -1813,9 +1834,9 @@ impl AflaApp {
         self.backups = list_backups();
     }
 
-    pub fn refresh_tweaks(&mut self) {
+    pub fn refresh_tweaks(&mut self, cx: &App) {
         self.tweak_reads += 1;
-        self.tweaks = read_tweaks();
+        self.tweaks = as_wanted(read_tweaks(), cx);
         self.optimize.admin_applied = settings_store::admin_applied_times();
     }
 
@@ -1839,7 +1860,7 @@ impl AflaApp {
                 }
                 // Read again since, maybe after a change: this one is old.
                 if this.tweak_reads == read {
-                    this.tweaks = tweaks;
+                    this.tweaks = as_wanted(tweaks, cx);
                     this.optimize.admin_applied = admin_applied;
                 }
                 cx.notify();
@@ -2010,7 +2031,7 @@ impl AflaApp {
             Action::Search => self.toggle_search(true, window, cx),
             Action::Undo => {
                 settings_store::undo(cx);
-                self.refresh_tweaks();
+                self.refresh_tweaks(cx);
                 self.refresh_backups();
             }
             Action::Back => self.go_back(cx),
@@ -2030,6 +2051,11 @@ impl AflaApp {
     /// Keys that aren't shortcuts: Esc closes what is open.
     fn other_keys(&mut self, keys: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         if keys.key == "escape" && crate::color_picker::close(self, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if keys.key == "escape" && self.star.close() {
+            cx.notify();
             cx.stop_propagation();
             return;
         }
@@ -3268,6 +3294,7 @@ impl Render for AflaApp {
         let title_menu = self
             .title_menu
             .map(|position| self.title_context_menu(position, window, &ui, tr, cx));
+        let key_menu = crate::input_page::key_menu(self, window, &ui, cx);
         let process_menu = self.process_context_menu(window, &ui, tr, cx);
         let columns_menu = self.columns_context_menu(window, &ui, tr, cx);
         let customizer = self
@@ -3312,6 +3339,8 @@ impl Render for AflaApp {
             self.zoom_toast = Some((std::time::Instant::now(), way));
         }
         let zoom_toast = self.zoom_toast(&p, tr, s, m, window);
+        let (below, pad) = (self.below_bars(s), self.home_measures.pad());
+        let star = crate::star::overlay(self, below, pad, &ui, tr, window, cx);
         let welcome = self
             .welcome
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
@@ -3427,6 +3456,7 @@ impl Render for AflaApp {
             .when_some(backup_offer, |root, overlay| root.child(overlay))
             .when_some(color_picker, |root, panel| root.child(panel))
             .when_some(title_menu, |root, menu| root.child(menu))
+            .when_some(key_menu, |root, menu| root.child(menu))
             .when_some(process_menu, |root, menu| root.child(menu))
             .when_some(columns_menu, |root, menu| root.child(menu))
             .when_some(welcome, |root, welcome| root.child(welcome))
@@ -3435,6 +3465,7 @@ impl Render for AflaApp {
             .when_some(protection, |root, notice| root.child(notice))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
+            .children(star)
             .child(switch_tracker)
             .when_some(picture_drop, |root, layer| root.child(layer))
             .into_any_element()
@@ -3562,21 +3593,30 @@ impl AflaApp {
                         .bg(p.accent),
                 ),
             );
-        // Under the menu too, when it is a bar at the top (new users' layout).
-        let top_bar = s.menu_position == MenuPosition::Top
-            && s.sidebar != SidebarMode::Floating
-            && self.welcome.is_none();
-        let below = TITLE_BAR_HEIGHT + if top_bar { menu::TOP_BAR_HEIGHT } else { 0. };
         Some(
             h_flex()
                 .absolute()
-                .top(size_px(below))
+                .top(size_px(self.below_bars(s)))
                 .left_0()
                 .right_0()
                 .justify_center()
                 .child(pill)
                 .into_any_element(),
         )
+    }
+
+    /// Where the title bar ends, and the menu when it is a bar at the top (new
+    /// users' layout).
+    fn below_bars(&self, s: Settings) -> f32 {
+        let top_bar = s.menu_position == MenuPosition::Top
+            && s.sidebar != SidebarMode::Floating
+            && self.welcome.is_none();
+        TITLE_BAR_HEIGHT + if top_bar { menu::TOP_BAR_HEIGHT } else { 0. }
+    }
+
+    pub fn launch_star(&mut self, cx: &mut Context<Self>) {
+        let pad = self.home_measures.pad();
+        crate::star::launch(self, pad, cx);
     }
 }
 

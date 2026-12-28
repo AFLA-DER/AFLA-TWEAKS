@@ -58,6 +58,7 @@ mod settings_page;
 mod settings_sections;
 mod settings_store;
 mod smooth_scroll;
+mod star;
 mod startup_page;
 mod storage_page;
 mod switch;

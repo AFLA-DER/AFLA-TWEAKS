@@ -829,7 +829,7 @@ fn tweak_toggle(id: TweakId, on: bool) -> Toggle {
         }
         settings_store::remember_hand_switch(cx, id, !on);
         settings_store::set_tweak(cx, id, !on);
-        this.refresh_tweaks();
+        this.refresh_tweaks(cx);
     })
 }
 
@@ -855,7 +855,7 @@ pub fn run_apply_in_one_go(app: &mut AflaApp, ids: Vec<TweakId>, cx: &mut Contex
         settings_store::remember_hand_switch(cx, id, true);
     }
     settings_store::apply_in_one_go(cx, &ids);
-    app.refresh_tweaks();
+    app.refresh_tweaks(cx);
     let number = app
         .optimize
         .sweep
@@ -2543,7 +2543,7 @@ fn restore_dialog(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyEle
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.optimize.restore_confirm = false;
                         settings_store::restore_all_tweaks(cx);
-                        this.refresh_tweaks();
+                        this.refresh_tweaks(cx);
                         cx.notify();
                     }),
                     ui,

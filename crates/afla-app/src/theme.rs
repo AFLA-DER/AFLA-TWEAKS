@@ -148,6 +148,15 @@ fn green_accent(dark: bool) -> Hsla {
     color(if dark { 0x00E070 } else { 0x008A43 })
 }
 
+/// The two ready accents, red and green, as this theme shows them.
+pub fn ready_accents(choice: ThemeChoice) -> [(Accent, Hsla); 2] {
+    let p = Palette::new(choice);
+    [
+        (Accent::Red, p.accent),
+        (Accent::Green, green_accent(p.is_dark)),
+    ]
+}
+
 /// Whether the user's own color does not read on `choice`, which then shows
 /// the red.
 pub fn accent_refused(choice: ThemeChoice, accent: Accent) -> bool {

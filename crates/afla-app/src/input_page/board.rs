@@ -259,6 +259,8 @@ fn list(
 
 /// One for the two pieces of the European Enter.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+/// A right click, where its menu opens.
+pub type OnRight = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// How a key looks and what a click on it does.
 pub struct Skin {
@@ -269,7 +271,12 @@ pub struct Skin {
     pub sign: Hsla,
     /// One more word under its sign, with its color.
     pub note: Option<(String, Hsla)>,
+    /// A bar at its foot, this part of it full.
+    pub level: Option<(f32, Hsla)>,
+    /// What it says with the mouse over it.
+    pub tip: Option<SharedString>,
     pub on_click: Option<OnClick>,
+    pub on_right: Option<OnRight>,
 }
 
 impl Skin {
@@ -282,7 +289,10 @@ impl Skin {
             side: p.border,
             sign: if writes { p.text } else { p.muted },
             note: None,
+            level: None,
+            tip: None,
             on_click: None,
+            on_right: None,
         }
     }
 
@@ -293,7 +303,10 @@ impl Skin {
             side: p.border.opacity(0.5),
             sign: p.muted.opacity(0.45),
             note: None,
+            level: None,
+            tip: None,
             on_click: None,
+            on_right: None,
         }
     }
 
@@ -313,7 +326,8 @@ impl Skin {
             side: p.accent,
             sign: p.on_accent,
             note: self.note.map(|(note, _)| (note, p.on_accent)),
-            on_click: self.on_click,
+            level: self.level.map(|(level, _)| (level, p.on_accent)),
+            ..self
         }
     }
 }
@@ -325,7 +339,8 @@ pub fn draw(
     window: &Window,
     at: usize,
     p: &Palette,
-    mut skin: impl FnMut(Key) -> Skin,
+    cx: &mut Context<AflaApp>,
+    mut skin: impl FnMut(Key, &mut Context<AflaApp>) -> Skin,
 ) -> Div {
     /// How many keys wide the widest one is.
     const WIDEST: f32 = 23.;
@@ -353,7 +368,7 @@ pub fn draw(
             let room = width * 3.2 - 0.7;
             let fit = (room / (label.chars().count() as f32 * 0.56)).clamp(0.7, 1.);
             let label = div().text_size(px(sign * fit)).child(label);
-            one(cell, *key, shape, name, label, sign, skin(*key), p)
+            one(cell, *key, shape, name, label, sign, skin(*key, cx), p, cx)
         }))
     });
     let area = letters.area.clone();
@@ -472,6 +487,7 @@ fn one(
     sign: f32,
     skin: Skin,
     p: &Palette,
+    cx: &App,
 ) -> Div {
     /// Around the key and, as a real one, more under its top.
     const GAP: f32 = 1.5;
@@ -536,6 +552,21 @@ fn one(
                 .text_color(color)
                 .child(note)
         }));
+    let level = skin.level.map(|(level, color)| {
+        place(pieces[0])
+            .px(px(GAP + 6.))
+            .pb(px(GAP + FOOT + 1.5))
+            .flex()
+            .items_end()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(color.opacity(0.22))
+                    .child(div().h_full().w(relative(level)).rounded_full().bg(color)),
+            )
+    });
     let hits = (skin.on_click.iter())
         .flat_map(|click| pieces.iter().enumerate().map(move |piece| (click, piece)))
         .map(|(click, (at, piece))| {
@@ -546,11 +577,22 @@ fn one(
                 .aria_label(name.clone())
                 .cursor_pointer()
                 .on_click(move |event, window, cx| click(event, window, cx))
+                .when_some(skin.on_right.clone(), |hit, right| {
+                    hit.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        right(event, window, cx)
+                    })
+                })
+                .when_some(skin.tip.clone(), |hit, tip| {
+                    hit.safe_tooltip(cx, move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                })
         });
     cell.group(group.clone())
         .children(pieces.iter().copied().map(side))
         .children(pieces.iter().copied().map(top))
         .child(words)
+        .children(level)
         .children(hits)
 }
 
@@ -570,8 +612,8 @@ pub fn marks(held: bool, tried: Option<&Tried>, p: &Palette) -> Option<(Hsla, Hs
 }
 
 /// The keys tried, in their colors.
-pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key) -> Skin {
-    move |key| {
+pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key, &mut Context<AflaApp>) -> Skin {
+    move |key, _| {
         let skin = Skin::plain(key, &p);
         match marks(test.held.contains(&key), test.keys.get(&key), &p) {
             Some((top, side, sign)) => Skin {

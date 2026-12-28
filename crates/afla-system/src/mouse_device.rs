@@ -135,7 +135,12 @@ impl Shark {
     }
 
     fn battery(&self) -> Result<Option<Battery>, Trouble> {
-        self.say(&ask_battery()).map(|reply| told_battery(&reply))
+        let battery = told_battery(&self.say(&ask_battery())?);
+        // The cable gives it power, whatever it says.
+        Ok(battery.map(|battery| Battery {
+            charging: battery.charging || self.on_cable,
+            ..battery
+        }))
     }
 
     fn read(&self) -> Result<State, Trouble> {

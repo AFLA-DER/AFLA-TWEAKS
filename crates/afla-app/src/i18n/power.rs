@@ -32,7 +32,7 @@ pub const SUGGESTED_TEXT: Both = [
     "For desktops and laptops. None of the three turns off the screen or puts the PC to sleep by itself. The app makes them next to your plans, which stay as they are.",
 ];
 pub const ADVISED: Both = ["Consigliato", "Recommended"];
-/// These three in the order of `Suggested::ALL`: who it is for, what it does,
+/// These three in the order of `Suggested`: who it is for, what it does,
 /// and what changes on battery.
 pub const SUGGESTED_FOR: [Both; 3] = [
     [

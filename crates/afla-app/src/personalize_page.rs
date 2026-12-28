@@ -137,6 +137,8 @@ pub struct LookState {
     /// Asked to read it since the page opened.
     pub asked: bool,
     busy: bool,
+    /// Switches clicked while a change was being made: they come after it.
+    waiting: Vec<(&'static str, Switch, bool)>,
     /// The color under the mouse: which one, and what it would do.
     over: Option<(ElementId, Shown)>,
     /// The switch clicked last, until the mouse leaves it: the picture shows
@@ -240,6 +242,7 @@ pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
             if first {
                 screens::dev_draft(this);
             }
+            next(this, cx);
             cx.notify();
         });
     })
@@ -307,14 +310,39 @@ fn set_tweak(app: &mut AflaApp, switch: &Switch, on: bool, cx: &mut Context<Afla
         let apply = on == applied;
         settings_store::remember_hand_switch(cx, id, apply);
         settings_store::set_tweak(cx, id, apply);
-        app.refresh_tweaks();
+        app.refresh_tweaks(cx);
         cx.notify();
+    }
+}
+
+/// The switch clicked first among those that wait.
+fn next(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.look.waiting.is_empty() {
+        return;
+    }
+    let (card, switch, on) = app.look.waiting.remove(0);
+    set(app, card, switch, on, cx);
+    // The others go on showing what they will be.
+    if let Some(read) = &mut app.look.read {
+        for (_, switch, on) in &app.look.waiting {
+            Shown::one(switch, *on).put(read);
+        }
     }
 }
 
 fn set(app: &mut AflaApp, card: &'static str, switch: Switch, on: bool, cx: &mut Context<AflaApp>) {
     let shown = Shown::one(&switch, on);
     app.look.clicked = Some(format!("{card}{}", switch.key));
+    if app.look.busy {
+        let waiting = &mut app.look.waiting;
+        waiting.retain(|(_, other, _)| other.key != switch.key);
+        waiting.push((card, switch, on));
+        if let Some(read) = &mut app.look.read {
+            shown.put(read);
+        }
+        cx.notify();
+        return;
+    }
     if matches!(switch.place, Place::Tweak { .. }) {
         if app.look.show_first(&shown) {
             cx.notify();
@@ -327,6 +355,7 @@ fn set(app: &mut AflaApp, card: &'static str, switch: Switch, on: bool, cx: &mut
                         read.switches.remove(switch.key);
                     }
                     set_tweak(this, &switch, on, cx);
+                    next(this, cx);
                 });
             })
             .detach();
@@ -669,7 +698,7 @@ fn restore(
     for id in ours(switches, cx) {
         settings_store::remember_hand_switch(cx, id, false);
         settings_store::set_tweak(cx, id, false);
-        app.refresh_tweaks();
+        app.refresh_tweaks(cx);
     }
     let done = format!("{}: {title}", text::RESTORED[crate::i18n::at(cx)]);
     let log = done.clone();

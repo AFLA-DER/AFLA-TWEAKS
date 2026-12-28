@@ -1,6 +1,7 @@
 //! The keyboard with magnetic switches: how deep each key acts and what else it
 //! does, one by one or many together.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -69,6 +70,10 @@ pub struct Magnetic {
     /// What each set of values was when it was first read or last saved.
     saved: BTreeMap<u8, Setup>,
     chosen: BTreeSet<Place>,
+    /// The key of the drawing goes up and down with the mouse.
+    pub drag: Option<switch_drawing::Drag>,
+    /// Where that drawing is.
+    pub area: Rc<Cell<Bounds<Pixels>>>,
     /// A change is on its way.
     busy: bool,
 }
@@ -366,6 +371,157 @@ pub fn change_title(rest: &str, at: usize) -> String {
     }
 }
 
+/// As the whole keyboard, with nothing of its own.
+const BASE: Acts = Acts {
+    switch: Switch {
+        mode: Mode::Whole,
+        depth: 0,
+        press: 0,
+        release: 0,
+    },
+    extra: Extra::None,
+};
+
+/// The chosen keys go back to following the whole keyboard.
+fn reset(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let what = text::KEY_RESET[crate::i18n::at(cx)];
+    change(app, what, None, |acts: &mut Acts, _| *acts = BASE, cx);
+}
+
+/// Rapid trigger on or off for the chosen keys.
+fn set_rapid(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
+    let Some(whole) = whole(app) else { return };
+    let turn = |acts: &mut Acts, _| {
+        acts.switch = acts.switch.real(whole);
+        acts.switch.mode = if on { Mode::Rapid } else { Mode::Fixed };
+    };
+    change(app, text::RAPID[crate::i18n::at(cx)], None, turn, cx);
+}
+
+/// The panel of the chosen keys, after the head, the views and the drawing.
+const PANEL: usize = 3;
+
+/// From what the keys type to their switches: the same keys are chosen there.
+pub fn configure(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let state = &mut app.input;
+    let (mut keys, mut places) = (Vec::new(), BTreeSet::new());
+    for of in &state.keys_of.chosen {
+        match of {
+            Of::Key(key) => keys.push(*key),
+            Of::Wired(_, place) => {
+                places.insert(*place);
+            }
+            Of::Button(_) | Of::Step(_) => {}
+        }
+    }
+    state.leave();
+    reel::forget(cx);
+    let state = &mut app.input.magnetic;
+    state.choose(|key| key.is_some_and(|key| keys.contains(&key)));
+    state.chosen.extend(places);
+    settings_store::save_view(cx, |s| s.keyboard_view = KeyboardView::Depth);
+    app.page_scroll.scroll_to_top_of_item(PANEL);
+}
+
+fn right_click(place: Place, cx: &mut Context<AflaApp>) -> board::OnRight {
+    Rc::new(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+        let chosen = &mut this.input.magnetic.chosen;
+        if !chosen.contains(&place) {
+            *chosen = [place].into();
+        }
+        this.input.key_menu = Some(event.position);
+        cx.notify();
+    }))
+}
+
+/// What the menu of the chosen keys says and does.
+pub fn menu(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> (String, Vec<AnyElement>) {
+    let state = &app.input.magnetic;
+    let configure = |this: &mut AflaApp, _: &mut Context<AflaApp>| {
+        this.page_scroll.scroll_to_top_of_item(PANEL);
+    };
+    let name = text::SWITCH_CONFIGURE[at];
+    let icon = IconName::SlidersHorizontal;
+    let mut rows = vec![key_menu_row(
+        "switch-configure",
+        icon,
+        name,
+        configure,
+        ui,
+        cx,
+    )];
+    let first = state.those().next().map(|(_, acts)| *acts);
+    if let (Some(first), Some(whole)) = (first, whole(app))
+        && matches!(first.extra, Extra::None | Extra::Other(..))
+    {
+        let on = first.switch.real(whole).mode == Mode::Rapid;
+        let name = text::RAPID_TURN[usize::from(on)][at];
+        let turn = move |this: &mut AflaApp, cx: &mut Context<AflaApp>| set_rapid(this, !on, cx);
+        rows.push(key_menu_row(
+            "switch-rapid",
+            IconName::Zap,
+            name,
+            turn,
+            ui,
+            cx,
+        ));
+    }
+    let name = text::KEY_RESET[at];
+    rows.push(key_menu_row(
+        "switch-reset",
+        IconName::RotateCcw,
+        name,
+        reset,
+        ui,
+        cx,
+    ));
+    (title(&app.input, at), rows)
+}
+
+/// The chosen key by name, or how many they are.
+fn title(state: &InputState, at: usize) -> String {
+    let of = &state.magnetic;
+    match of.chosen.first() {
+        Some(place) if of.chosen.len() == 1 => {
+            let key = of.seats.get(place).copied();
+            let name = wired::place_name(&state.letters, key, *place, at);
+            text::THE_KEY[at].replace("{key}", &name)
+        }
+        _ => text::KEYS_CHOSEN[at].replace("{n}", &of.chosen.len().to_string()),
+    }
+}
+
+/// All that a key is set to, with the mouse over it.
+fn told(acts: Acts, whole: Switch, name: &str, at: usize) -> String {
+    let real = acts.switch.real(whole);
+    let mm = |value: u8| millimeters(value.into(), at);
+    let mut told = match acts.extra {
+        Extra::Steps(_) => format!("{name}: {}", text::EXTRAS[1][at].to_lowercase()),
+        Extra::Pad(_) => format!("{name}: {}", text::EXTRAS[3][at].to_lowercase()),
+        _ => text::SWITCH_AT[at]
+            .replace("{key}", name)
+            .replace("{n}", &mm(real.depth)),
+    };
+    match acts.extra {
+        Extra::Toggle => told += &format!(", {}", text::EXTRAS[2][at].to_lowercase()),
+        Extra::None | Extra::Other(..) if real.mode == Mode::Rapid => {
+            told += &text::SWITCH_RAPID[at]
+                .replace("{press}", &mm(real.press))
+                .replace("{release}", &mm(real.release));
+        }
+        _ => {}
+    }
+    if acts == BASE {
+        told += text::SWITCH_BASE[at];
+    }
+    told
+}
+
 /// What a key does besides, under its sign.
 fn note(acts: Acts, whole: Switch, at: usize, p: &Palette) -> (String, Hsla) {
     let special = |note: &str| (note.to_string(), p.accent_text);
@@ -378,12 +534,12 @@ fn note(acts: Acts, whole: Switch, at: usize, p: &Palette) -> (String, Hsla) {
         Extra::Toggle => special("on/off"),
         Extra::None | Extra::Other(..) => {
             let real = acts.switch.real(whole);
-            let color = if real.mode == Mode::Rapid {
-                p.green_text
-            } else {
-                p.muted
-            };
-            (tenths(real.depth.into(), at), color)
+            let depth = tenths(real.depth.into(), at);
+            match (real.mode, acts == BASE) {
+                (Mode::Rapid, _) => (format!("{depth} ↕"), p.green_text),
+                (_, true) => (depth, p.dim),
+                (_, false) => (depth, p.text),
+            }
         }
     }
 }
@@ -407,10 +563,18 @@ pub fn render(
     };
     let rows = letters.rows(board);
     let whole = keyboard.whole;
+    // One click one key, as on the other drawings; Ctrl adds.
     let toggle = |place: Place, cx: &mut Context<AflaApp>| -> board::OnClick {
-        Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        Rc::new(cx.listener(move |this, event: &ClickEvent, _, cx| {
             let chosen = &mut this.input.magnetic.chosen;
-            if !chosen.remove(&place) {
+            let adds = board::adds(event.modifiers());
+            let was = chosen.contains(&place) && (adds || chosen.len() == 1);
+            if !adds {
+                chosen.clear();
+            }
+            if was {
+                chosen.remove(&place);
+            } else {
                 chosen.insert(place);
             }
             cx.notify();
@@ -420,14 +584,23 @@ pub fn render(
         let seat = |(place, _): &&(Place, Acts)| state.seats.get(place) == Some(&wanted);
         keyboard.keys.iter().find(seat)
     };
-    let drawing = board::draw(letters, &rows, window, at, &p, |key| {
+    let drawing = board::draw(letters, &rows, window, at, &p, cx, |key, cx| {
         let Some((place, acts)) = find(key) else {
             // This keyboard doesn't have it.
             return Skin::away(&p);
         };
+        let (words, color) = note(*acts, whole, at, &p);
         let skin = Skin {
-            note: Some(note(*acts, whole, at, &p)),
+            level: (!matches!(acts.extra, Extra::Steps(_) | Extra::Pad(_))).then(|| {
+                let depth = acts.switch.real(whole).depth;
+                (f32::from(depth) / f32::from(TRAVEL), color)
+            }),
+            note: Some((words, color)),
+            // The menu opens where it would be.
+            tip: (app.input.key_menu.is_none())
+                .then(|| told(*acts, whole, &letters.name(key, at), at).into()),
             on_click: Some(toggle(*place, cx)),
+            on_right: Some(right_click(*place, cx)),
             ..Skin::plain(key, &p)
         };
         if state.chosen.contains(place) {
@@ -469,14 +642,8 @@ pub fn render(
         move |profile, cx| this.update(cx, |this, cx| use_profile(this, profile, cx)),
     );
     let (unsaved, busy) = (state.unsaved(), state.busy);
-    let name =
-        |place: &Place| wired::place_name(letters, state.seats.get(place).copied(), *place, at);
-    let title = match state.chosen.len() {
-        1 => (state.chosen.first())
-            .map(|place| text::THE_KEY[at].replace("{key}", &name(place)))
-            .unwrap_or_default(),
-        many => text::KEYS_CHOSEN[at].replace("{n}", &many.to_string()),
-    };
+    let title = title(&app.input, at);
+    let own = state.those().any(|(_, acts)| *acts != BASE);
     let first = state.those().next().map(|(_, acts)| Acts {
         switch: acts.switch.real(whole),
         ..*acts
@@ -531,8 +698,27 @@ pub fn render(
             .into_any_element(),
         Some(first) => card(&p)
             .gap_5()
-            .child(section_title(title))
-            .children(controls(first, ui, at, window, cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .min_h(size_px(CHIPS))
+                    .items_center()
+                    .justify_between()
+                    .child(section_title(title))
+                    .children(own.then(|| {
+                        small_button(
+                            "switches-reset",
+                            text::KEY_RESET[at],
+                            Some(IconName::RotateCcw),
+                            ButtonKind::Secondary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| reset(this, cx)),
+                            ui,
+                            cx,
+                        )
+                    })),
+            )
+            .children(controls(app, first, ui, at, window, cx))
             .child(special(app, first, ui, at, window, cx))
             .into_any_element(),
     });
@@ -608,6 +794,7 @@ fn turn(
 /// The values of the chosen keys, beside a drawing of how far they go down.
 /// None for a key whose other function has its own.
 fn controls(
+    app: &AflaApp,
     first: Acts,
     ui: &Ui,
     at: usize,
@@ -632,15 +819,7 @@ fn controls(
         let switch = switch(
             "switches-rapid",
             rapid,
-            move |this, _, cx| {
-                let Some(whole) = whole(this) else { return };
-                let mode = if rapid { Mode::Fixed } else { Mode::Rapid };
-                let turn = |acts: &mut Acts, _| {
-                    acts.switch = acts.switch.real(whole);
-                    acts.switch.mode = mode;
-                };
-                change(this, text::RAPID[at], None, turn, cx);
-            },
+            move |this, _, cx| set_rapid(this, !rapid, cx),
             ui,
             cx,
         );
@@ -661,24 +840,40 @@ fn controls(
             rows.push(turn(part, icon, words[at], first, ui, at, window, cx));
         }
     }
-    // It follows the number while it turns.
-    let depth = Target::Switch(Part::Depth);
-    let shown = reel::shown(&depth, cx).unwrap_or(first.switch.depth.into());
-    Some(beside(
-        &[shown],
-        tuners("switches", cx).children(rows),
-        at,
-        &p,
-    ))
+    // It follows the numbers while they turn.
+    let shown =
+        |part: Part| reel::shown(&Target::Switch(part), cx).unwrap_or(part.of(first).into());
+    let marks = vec![(Part::Depth, shown(Part::Depth))];
+    let rapid = (quick && rapid).then(|| (shown(Part::Press), shown(Part::Release)));
+    let grid = tuners("switches", cx).children(rows);
+    Some(beside(app, marks, rapid, grid, at, &p, cx))
 }
 
 /// The drawing of the switch and, beside it, its settings.
-fn beside(depths: &[u32], settings: Div, at: usize, p: &Palette) -> Div {
+fn beside(
+    app: &AflaApp,
+    marks: Vec<(Part, u32)>,
+    rapid: Option<(u32, u32)>,
+    settings: Div,
+    at: usize,
+    p: &Palette,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let state = &app.input.magnetic;
+    let signs = state.chosen.iter().map(|place| {
+        let key = state.seats.get(place).copied();
+        key.map_or_else(String::new, |key| app.input.letters.label(key).to_string())
+    });
+    let sign = match state.chosen.len() {
+        many @ 5.. => format!("× {many}"),
+        _ => signs.collect::<Vec<_>>().join(" "),
+    };
+    let drawing = switch_drawing::render(marks, rapid, sign, state, at, *p, cx);
     h_flex()
         .flex_wrap()
         .gap_6()
         .items_start()
-        .child(drawn(depths, at, p))
+        .child(drawing)
         .child(div().flex_1().min_w(size_px(300.)).child(settings))
 }
 
@@ -863,15 +1058,16 @@ fn steps_of(
             cx,
         ));
     }
-    let depths = (0..POINTS).map(|point| {
-        let target = Target::Switch(Part::Point(point));
-        reel::shown(&target, cx).unwrap_or(steps.depths[point].into())
+    let marks = (0..POINTS).map(|point| {
+        let part = Part::Point(point);
+        let shown = reel::shown(&Target::Switch(part), cx);
+        (part, shown.unwrap_or(steps.depths[point].into()))
     });
-    let depths: Vec<u32> = depths.collect();
+    let marks = marks.collect();
     v_flex()
         .gap_5()
         .child(div().id("steps-table").overflow_x_scroll().child(table))
-        .child(beside(&depths, grid, at, &p))
+        .child(beside(app, marks, None, grid, at, &p, cx))
 }
 
 /// The sticks, the triggers and the buttons of a game controller.
@@ -975,82 +1171,10 @@ fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
     )
 }
 
-/// A switch seen from the side: its whole way down and where it acts.
-fn drawn(depths: &[u32], at: usize, p: &Palette) -> Div {
-    const TALL: f32 = 132.;
-    let part = |depth: u32| depth as f32 / f32::from(TRAVEL);
-    let deepest = depths.iter().copied().max().unwrap_or_default();
-    let marks = depths.iter().map(|depth| {
-        div()
-            .absolute()
-            .left_0()
-            .top(relative(part(*depth)))
-            .w_full()
-            .h(px(2.))
-            .mt(px(-2.))
-            .bg(p.accent)
-    });
-    v_flex()
-        .w(size_px(104.))
-        .gap_2()
-        .child(
-            div()
-                .mx_auto()
-                .w(size_px(64.))
-                .h(size_px(18.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(p.border_strong)
-                .bg(p.track),
-        )
-        .child(
-            div()
-                .relative()
-                .mx_auto()
-                .w(size_px(26.))
-                .h(size_px(TALL))
-                .overflow_hidden()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(p.border)
-                .bg(p.background)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .w_full()
-                        .h(relative(part(deepest)))
-                        .bg(p.accent.opacity(0.22)),
-                )
-                .children(marks),
-        )
-        .child(
-            div()
-                .text_center()
-                .text_xs()
-                .text_color(p.muted)
-                .child(format!(
-                    "{} / {}",
-                    millimeters(deepest, at),
-                    millimeters(TRAVEL.into(), at)
-                )),
-        )
-}
-
 /// Development builds only: a keyboard that isn't there; `steps` chooses the
 /// key that presses others, and otherwise two opposite ones.
 pub fn made_up(state: &mut InputState, what: &str) {
     let model = afla_core::magnetic::model(0x3434, 0x0e20).expect("a known model");
-    let follows = Acts {
-        switch: Switch {
-            mode: Mode::Whole,
-            depth: 0,
-            press: 0,
-            release: 0,
-        },
-        extra: Extra::None,
-    };
     let fast = Switch {
         mode: Mode::Rapid,
         depth: 8,
@@ -1061,7 +1185,7 @@ pub fn made_up(state: &mut InputState, what: &str) {
     let seats = wired::seats_of("", &keymap);
     let mut keys: Vec<(Place, Acts)> = (keymap.places())
         .filter(|place| place.0 < afla_core::keymap::KNOB)
-        .map(|place| (place, follows))
+        .map(|place| (place, BASE))
         .collect();
     let seat = |key: Key| *seats.iter().find(|(_, one)| **one == key).expect("a key").0;
     let mut steps = Steps::new(0x1a);

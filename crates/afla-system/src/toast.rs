@@ -47,10 +47,11 @@ fn toast_xml(title: &str, text: &str, sound: bool) -> String {
 #[cfg(windows)]
 mod imp {
     use std::path::Path;
+    use std::sync::Once;
 
-    use crate::com::Com;
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Win32::System::Com::CoIncrementMTAUsage;
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::core::HSTRING;
 
@@ -77,18 +78,28 @@ mod imp {
         }
     }
 
+    /// A notification, not shown yet.
+    pub fn make(title: &str, text: &str, sound: bool) -> windows::core::Result<ToastNotification> {
+        // The `windows` crate keeps what it finds the first time, for good.
+        // If COM ended with the thread of the first notification, the second
+        // one would find it gone and the whole process would crash.
+        static COM: Once = Once::new();
+        COM.call_once(|| {
+            // SAFETY: never ended, on purpose. It leaves the threads free to
+            // start COM the way they need.
+            let _ = unsafe { CoIncrementMTAUsage() };
+        });
+        let document = XmlDocument::new()?;
+        document.LoadXml(&HSTRING::from(toast_xml(title, text, sound)))?;
+        ToastNotification::CreateToastNotification(&document)
+    }
+
     pub fn show(title: &str, text: &str, icon: Option<&Path>, sound: bool) -> Result<(), String> {
         set_value("DisplayName", "AFLA TWEAKS")?;
         if let Some(icon) = icon {
             set_value("IconUri", &icon.display().to_string())?;
         }
-        let _com = Com::start();
-        let document = XmlDocument::new().map_err(|error| error.message())?;
-        document
-            .LoadXml(&HSTRING::from(toast_xml(title, text, sound)))
-            .map_err(|error| error.message())?;
-        let toast = ToastNotification::CreateToastNotification(&document)
-            .map_err(|error| error.message())?;
+        let toast = make(title, text, sound).map_err(|error| error.message())?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
             .and_then(|notifier| notifier.Show(&toast))
             .map_err(|error| error.message())
@@ -113,6 +124,20 @@ mod tests {
         assert!(toast_xml("a", "b", false).contains("<audio silent=\"true\"/></toast>"));
         assert!(xml.contains("<text>Tra 30 minuti</text>"));
         assert!(xml.contains("<text>Firefox &amp; &lt;VLC&gt;</text>"));
+    }
+
+    /// Each from a thread of its own, which ends: it used to crash the process.
+    #[cfg(windows)]
+    #[test]
+    fn notifications_one_after_the_other_can_be_made() {
+        for _ in 0..3 {
+            let made = std::thread::spawn(|| {
+                // Another part of the app starting and ending COM.
+                let _com = crate::com::Com::start();
+                imp::make("a", "b", false).map(|_| ())
+            });
+            made.join().unwrap().unwrap();
+        }
     }
 
     /// Shows a real notification. Run it outside the Claude desktop app's

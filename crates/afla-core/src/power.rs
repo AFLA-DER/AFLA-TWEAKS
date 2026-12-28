@@ -216,7 +216,8 @@ const AWAKE: [Wanted; 6] = [
 ];
 
 impl Suggested {
-    pub const ALL: [Self; 3] = [Self::Performance, Self::Balanced, Self::Eco];
+    /// As the page shows them, from the calmest to the fastest.
+    pub const ALL: [Self; 3] = [Self::Eco, Self::Balanced, Self::Performance];
 
     /// The same in every language.
     pub fn name(self) -> &'static str {

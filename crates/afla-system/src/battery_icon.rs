@@ -1,5 +1,6 @@
-//! The mouse's battery by the clock: an icon of its own beside the app's, in
-//! the resident, and the notices to unplug and to charge it. What it shows is what `mouse_watch` wrote down last; it never
+//! The mouse's battery by the clock: a drawing and a number, each an icon of
+//! its own beside the app's, in the resident, and the notices to unplug and to
+//! charge it. What they show is what `mouse_watch` wrote down last; this never
 //! speaks to the mouse. The drawings are in [`afla_core::battery_icon`].
 
 use std::path::{Path, PathBuf};
@@ -7,7 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
-use afla_core::battery_icon::{Look, Notice, Theme, Words, draw, notice, tip};
+use afla_core::battery_icon::{
+    Look, Notice, PICTURE_BYTES, Words, draw, draw_number, notice, picture_file, tip,
+};
 use afla_core::mouse::{Battery, Charges};
 use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_tray_msg, now_us, tooltip_units};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -26,6 +29,7 @@ const WM_LOOK: u32 = WM_APP + 2;
 /// Not the app's own icon's: Windows remembers by number which ones stay in
 /// view.
 const ICON_ID: u32 = 2;
+const NUMBER_ID: u32 = 3;
 const EVERY_MS: u32 = 5_000;
 /// Older than this, it says nothing about now.
 const OLDEST: u64 = 24 * 60 * 60;
@@ -85,13 +89,86 @@ struct Icon<'a, W> {
     told_at: u64,
     words: W,
     notify: fn(&str, &str),
+    spots: [Spot; 2],
+}
+
+/// One place on the taskbar.
+struct Spot {
+    id: u32,
     icon: HICON,
     drawn: Option<Drawn>,
     /// It is on the taskbar.
     shown: bool,
 }
 
-/// Shows the icon while the look asks for one and the mouse's battery is
+impl Spot {
+    fn new(id: u32) -> Self {
+        Self {
+            id,
+            icon: HICON::default(),
+            drawn: None,
+            shown: false,
+        }
+    }
+
+    fn hide(&mut self, window: HWND) {
+        if std::mem::take(&mut self.shown) {
+            // SAFETY: the data is whole.
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window, self.id)) };
+        }
+    }
+
+    /// `now`: what the pixels of `draw` come from; the same as before needs
+    /// nothing new.
+    fn show(&mut self, window: HWND, now: &Drawn, draw: impl FnOnce() -> Vec<u8>) {
+        if self.shown && self.drawn.as_ref() == Some(now) {
+            return;
+        }
+        let pixels = draw();
+        if pixels.is_empty() {
+            return self.hide(window);
+        }
+        let (.., px, tip) = now;
+        let Some(icon) = made(&pixels, *px) else {
+            return;
+        };
+        let mut shell = NOTIFYICONDATAW {
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
+            uCallbackMessage: WM_ICON,
+            hIcon: icon,
+            ..data(window, self.id)
+        };
+        for (slot, unit) in
+            (shell.szTip.iter_mut()).zip(tooltip_units(tip).iter().take(TIP_MAX_UNITS))
+        {
+            *slot = *unit;
+        }
+        // SAFETY: the data is whole, and the icon lives until the next one.
+        unsafe {
+            if self.shown {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &shell);
+            } else if Shell_NotifyIconW(NIM_ADD, &shell).as_bool()
+                || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
+            {
+                self.shown = true;
+                shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
+            }
+        }
+        self.replace(icon);
+        self.drawn = Some(now.clone());
+    }
+
+    fn replace(&mut self, icon: HICON) {
+        let old = std::mem::replace(&mut self.icon, icon);
+        if !old.is_invalid() {
+            // SAFETY: made here, and the shell has the new one.
+            let _ = unsafe { DestroyIcon(old) };
+        }
+    }
+}
+
+/// Shows the icons while the look asks for one and the mouse's battery is
 /// known, until [`Control::close`]. `notify` shows a title and a text;
 /// `on_input` gets each click, with its time.
 pub fn run(
@@ -121,9 +198,7 @@ pub fn run(
         told_at: now_us() / 1_000_000,
         words,
         notify,
-        icon: HICON::default(),
-        drawn: None,
-        shown: false,
+        spots: [ICON_ID, NUMBER_ID].map(Spot::new),
     };
     control.window.store(window.0 as isize, Ordering::SeqCst);
     if control.closed.load(Ordering::SeqCst) {
@@ -145,7 +220,9 @@ pub fn run(
                     }
                 }
                 other if other == taskbar_created => {
-                    icon.shown = false;
+                    for spot in &mut icon.spots {
+                        spot.shown = false;
+                    }
                     icon.refresh(window);
                 }
                 _ => {
@@ -155,7 +232,9 @@ pub fn run(
         }
     }
     control.window.store(0, Ordering::SeqCst);
-    icon.replace(HICON::default());
+    for mut spot in icon.spots {
+        spot.replace(HICON::default());
+    }
 }
 
 /// A hidden window, top-level so that Explorer's "TaskbarCreated" reaches it.
@@ -209,7 +288,9 @@ unsafe extern "system" fn window_proc(
                 LRESULT(0)
             }
             WM_CLOSE | WM_ENDSESSION if message == WM_CLOSE || wparam.0 != 0 => {
-                let _ = Shell_NotifyIconW(NIM_DELETE, &data(window));
+                for id in [ICON_ID, NUMBER_ID] {
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &data(window, id));
+                }
                 let _ = DestroyWindow(window);
                 LRESULT(0)
             }
@@ -222,11 +303,11 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-fn data(window: HWND) -> NOTIFYICONDATAW {
+fn data(window: HWND, id: u32) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
-        uID: ICON_ID,
+        uID: id,
         ..Default::default()
     }
 }
@@ -236,10 +317,9 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         let look = self.control.look();
         let battery = self.battery();
         self.tell(look);
-        let Some(battery) = battery.filter(|_| look.theme != Theme::Off) else {
-            if std::mem::take(&mut self.shown) {
-                // SAFETY: the data is whole.
-                let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window)) };
+        let Some(battery) = battery else {
+            for spot in &mut self.spots {
+                spot.hide(window);
             }
             return;
         };
@@ -248,38 +328,19 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         let light = dword(HKEY_CURRENT_USER, COLORS, "SystemUsesLightTheme") == Some(1);
         let px = crate::tray::icon_px();
         let tip = tip(&self.charges, battery, &(self.words)());
-        let now = (look, battery, light, px, tip.clone());
-        if self.shown && self.drawn.as_ref() == Some(&now) {
-            return;
-        }
-        let Some(icon) = made(&draw(look, battery, light, px as u32), px) else {
-            return;
+        let now = (look, battery, light, px, tip);
+        let picture = || self.picture(look.picture(battery)?);
+        // Read only when it is drawn again.
+        let picture = match self.spots[0].drawn.as_ref() == Some(&now) && self.spots[0].shown {
+            true => None,
+            false => picture(),
         };
-        let mut shell = NOTIFYICONDATAW {
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
-            uCallbackMessage: WM_ICON,
-            hIcon: icon,
-            ..data(window)
-        };
-        for (slot, unit) in
-            (shell.szTip.iter_mut()).zip(tooltip_units(&tip).iter().take(TIP_MAX_UNITS))
-        {
-            *slot = *unit;
-        }
-        // SAFETY: the data is whole, and the icon lives until the next one.
-        unsafe {
-            if self.shown {
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &shell);
-            } else if Shell_NotifyIconW(NIM_ADD, &shell).as_bool()
-                || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
-            {
-                self.shown = true;
-                shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-                let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
-            }
-        }
-        self.replace(icon);
-        self.drawn = Some(now);
+        let [drawing, number] = &mut self.spots;
+        let size = px as u32;
+        drawing.show(window, &now, || {
+            draw(look, battery, light, size, picture.as_deref())
+        });
+        number.show(window, &now, || draw_number(look, battery, light, size));
     }
 
     /// The reminder for the readings written since the last look.
@@ -302,12 +363,11 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         (self.notify)(&title, &text);
     }
 
-    fn replace(&mut self, icon: HICON) {
-        let old = std::mem::replace(&mut self.icon, icon);
-        if !old.is_invalid() {
-            // SAFETY: made here, and the shell has the new one.
-            let _ = unsafe { DestroyIcon(old) };
-        }
+    /// The pixels of one of the user's pictures.
+    fn picture(&self, which: usize) -> Option<Vec<u8>> {
+        let path = self.file.with_file_name(picture_file(which));
+        let size = std::fs::metadata(&path).ok()?.len();
+        (size == PICTURE_BYTES as u64).then(|| std::fs::read(path).ok())?
     }
 
     /// The last battery written down, unless it is too old.
@@ -358,6 +418,7 @@ fn made(pixels: &[u8], px: i32) -> Option<HICON> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use afla_core::battery_icon::{Number, Theme};
 
     #[test]
     fn windows_makes_an_icon_of_every_theme() {
@@ -365,15 +426,20 @@ mod tests {
             percent: 60,
             charging: true,
         };
-        for theme in Theme::ALL.into_iter().skip(1) {
+        let picture = vec![255; PICTURE_BYTES];
+        for (theme, number) in Theme::ALL.into_iter().zip(Number::ALL).skip(1) {
             for px in [16, 20, 24, 32] {
                 let look = Look {
                     theme,
+                    number,
                     ..Look::default()
                 };
-                let icon = made(&draw(look, battery, false, px as u32), px).unwrap();
-                // SAFETY: made just above.
-                unsafe { DestroyIcon(icon) }.unwrap();
+                let drawing = draw(look, battery, false, px as u32, Some(&picture));
+                for pixels in [drawing, draw_number(look, battery, false, px as u32)] {
+                    let icon = made(&pixels, px).unwrap();
+                    // SAFETY: made just above.
+                    unsafe { DestroyIcon(icon) }.unwrap();
+                }
             }
         }
     }

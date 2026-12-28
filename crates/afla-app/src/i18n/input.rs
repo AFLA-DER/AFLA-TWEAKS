@@ -84,8 +84,8 @@ pub const BACK_MOUSE: Both = ["Torna al mouse", "Back to the mouse"];
 pub const MACROS: Both = ["Macro", "Macros"];
 
 pub const KEYS_HINT: Both = [
-    "Clicca un tasto per scegliere cosa fa, o trascina un riquadro sul disegno per cambiarne tanti insieme.",
-    "Click a key to choose what it does, or drag a rectangle over the drawing to change many together.",
+    "Clicca un tasto per scegliere cosa fa, o trascina un riquadro sul disegno per cambiarne tanti insieme. Con il tasto destro li spegni o li rimetti di base.",
+    "Click a key to choose what it does, or drag a rectangle over the drawing to change many together. With a right click you turn them off or put them back to base.",
 ];
 pub const BUTTONS_HINT: Both = [
     "Clicca un pulsante del disegno per scegliere cosa fa. Il sinistro resta un clic.",
@@ -881,14 +881,14 @@ pub const BATTERY_EMPTY: Both = [
     "No data in this period yet.",
 ];
 pub const BATTERY_TEXT: Both = [
-    "L'app la segna ogni 10 minuti, ogni minuto mentre è in carica, se è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
-    "The app notes it every 10 minutes, every minute while charging, if it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
+    "L'app la segna mentre è aperta o accanto all'orologio. Gli spazi vuoti sono momenti in cui era chiusa o il mouse dormiva.",
+    "The app notes it while it is open or by the clock. The gaps are moments when it was closed or the mouse was asleep.",
 ];
 
 pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];
 pub const CLOCK_TEXT: Both = [
-    "Passaci sopra con il mouse per leggere quanto dura ancora, o quanto manca alla carica completa. Resta anche con la finestra chiusa. Windows può metterla dietro la freccetta: trascinala fuori per averla sempre in vista.",
-    "Point at it to read how long it still lasts, or how long until it is full. It stays with the window closed too. Windows can put it behind the little arrow: drag it out to keep it always in view.",
+    "Passaci sopra per leggere quanto dura ancora, o quanto manca alla carica completa. Se Windows la mette dietro la freccetta, trascinala fuori.",
+    "Point at it to read how long it still lasts, or how long until it is full. If Windows puts it behind the little arrow, drag it out.",
 ];
 /// In the order of `afla_core::battery_icon::Theme::ALL`.
 pub const CLOCK_THEMES: [Both; 6] = [
@@ -897,7 +897,65 @@ pub const CLOCK_THEMES: [Both; 6] = [
     ["Tacche", "Bars"],
     ["Anello", "Ring"],
     ["Mouse", "Mouse"],
-    ["Numero", "Number"],
+    ["Le tue immagini", "Your pictures"],
+];
+pub const CLOCK_NUMBER: Both = ["Percentuale", "Percent"];
+pub const CLOCK_NUMBER_TEXT: Both = [
+    "Il numero accanto all'icona, o da solo se non scegli un'icona.",
+    "The number beside the icon, or alone if you choose no icon.",
+];
+/// In the order of `afla_core::battery_icon::Number::ALL`.
+pub const CLOCK_NUMBERS: [Both; 5] = [
+    ["Nessuno", "None"],
+    ["Grande", "Bold"],
+    ["Sottile", "Thin"],
+    ["Pieno", "Filled"],
+    ["Cornice", "Framed"],
+];
+pub const CLOCK_PICTURES_TEXT: Both = [
+    "Quando mostrare ognuna: clicca per sceglierla.",
+    "When each one shows: click to choose it.",
+];
+/// When each picture shows.
+pub const CLOCK_PICTURES: [Both; 3] = [
+    ["Sempre", "Always"],
+    ["In carica", "Charging"],
+    ["Fino al 20%", "Up to 20%"],
+];
+pub const CLOCK_PICTURE_REMOVE: Both = ["Togli l'immagine", "Remove the picture"];
+/// The limits are in `afla_core::battery_icon`.
+pub const CLOCK_PICTURE_RULES: Both = [
+    "PNG, JPG, WebP, BMP o GIF, da 32 a 1024 pixel per lato e fino a 1 MB. Meglio quadrata e con lo sfondo trasparente: accanto all'orologio diventa grande 16-32 pixel. Le ultime due sono facoltative.",
+    "PNG, JPG, WebP, BMP or GIF, from 32 to 1024 pixels a side and up to 1 MB. Better square and with a clear background: by the clock it becomes 16-32 pixels wide. The last two are optional.",
+];
+pub const PICTURE_UNREAD: Both = [
+    "L'app non riesce a leggere questa immagine. Vanno bene PNG, JPG, WebP, BMP e GIF.",
+    "The app can't read this picture. PNG, JPG, WebP, BMP and GIF are fine.",
+];
+pub const PICTURE_HEAVY: Both = [
+    "Questa immagine pesa {n} MB: il massimo è 1 MB.",
+    "This picture is {n} MB: the most is 1 MB.",
+];
+pub const PICTURE_SIZE: Both = [
+    "Questa immagine è {wide} × {high} pixel: ogni lato deve essere tra 32 e 1024.",
+    "This picture is {wide} × {high} pixels: each side must be from 32 to 1024.",
+];
+pub const CLOCK_EVERY: Both = [
+    "Ogni quanto controllare la batteria",
+    "How often to check the battery",
+];
+pub const CLOCK_EVERY_TEXT: Both = [
+    "Più spesso, prima l'icona e gli avvisi si accorgono del cavo.",
+    "The more often, the sooner the icon and the reminders notice the cable.",
+];
+pub const CLOCK_LINE: Both = [
+    "Colori secondo la carica, con una linea sotto l'immagine",
+    "Colors by charge, with a line under the picture",
+];
+/// "{n}" percent left.
+pub const LOW: Both = [
+    "Batteria scarica: resta il {n}%. Collega il cavo per ricaricare il mouse.",
+    "Low battery: {n}% left. Plug in the cable to charge the mouse.",
 ];
 pub const CLOCK_COLORS: Both = ["Colori secondo la carica", "Colors by charge"];
 pub const TELL: Both = ["Avvisi", "Reminders"];
@@ -1099,8 +1157,8 @@ pub const EACH_KINDS: [Both; 5] = [
 
 /// The keyboard with magnetic switches that is plugged in.
 pub const MAGNETIC_TEXT: Both = [
-    "Clicca i tasti da regolare, uno o più insieme. Sul tasto leggi a quanti millimetri scatta, in verde con il rilascio rapido, oppure la sua funzione speciale. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
-    "Click the keys to set, one or more together. On a key you read how many millimeters down it acts, in green with rapid trigger, or its special function. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
+    "Clicca un tasto, o prendine tanti trascinando un riquadro o tenendo premuto Ctrl; con il tasto destro li configuri o li rimetti di base. Su ognuno leggi a quanti millimetri scatta: in grigio se segue la tastiera, in verde con il rilascio rapido. Comandi pubblicati dal produttore, non ancora provati con l'app su una tastiera vera.",
+    "Click a key, or take many by dragging a rectangle or holding Ctrl; with a right click you set them or put them back to base. On each you read how many millimeters down it acts: in gray if it follows the keyboard, in green with rapid trigger. The maker published these commands; nobody has tried them with the app on a real keyboard yet.",
 ];
 /// The sets of values the keyboard remembers.
 pub const PROFILE: Both = ["Profilo", "Profile"];
@@ -1295,6 +1353,23 @@ pub const DEPTH_TEXT: Both = [
     "Quanto premi prima che il tasto conti. Consigliato: 1–1,5 mm per scrivere, meno per muoverti nei giochi.",
     "How far you press before the key counts. Suggested: 1–1.5 mm for typing, less for moving in games.",
 ];
+pub const SWITCH_DRAG: Both = [
+    "Trascina il tasto su o giù, o clicca il righello.",
+    "Drag the key up or down, or click the ruler.",
+];
+pub const SWITCH_CONFIGURE: Both = ["Configura lo switch", "Set the switch"];
+pub const KEY_RESET: Both = ["Rimetti di base", "Back to base"];
+pub const RAPID_TURN: [Both; 2] = [
+    ["Attiva il rilascio rapido", "Turn rapid trigger on"],
+    ["Spegni il rilascio rapido", "Turn rapid trigger off"],
+];
+/// With the mouse over a key: the first with what follows.
+pub const SWITCH_AT: Both = ["{key}: scatta a {n}", "{key}: acts at {n}"];
+pub const SWITCH_RAPID: Both = [
+    ", rilascio rapido (giù {press}, su {release})",
+    ", rapid trigger (down {press}, up {release})",
+];
+pub const SWITCH_BASE: Both = [", come tutta la tastiera", ", as the whole keyboard"];
 pub const RAPID: Both = ["Rilascio rapido", "Rapid trigger"];
 pub const RAPID_TEXT: Both = [
     "Il tasto si stacca appena lo alzi. Utile nei giochi di mira, inutile per scrivere.",

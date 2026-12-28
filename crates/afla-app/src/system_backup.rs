@@ -338,7 +338,7 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
         What::Tweak(id) => {
             settings_store::remember_hand_switch(cx, id, false);
             settings_store::set_tweak(cx, id, false);
-            app.refresh_tweaks();
+            app.refresh_tweaks(cx);
             // An administrator's tweak is undone when the resident answers.
             app.system_backup.busy = true;
             cx.spawn(async move |this, cx| {
@@ -349,7 +349,7 @@ fn undo(app: &mut AflaApp, change: Change, cx: &mut Context<AflaApp>) {
                 }
                 let _ = this.update(cx, |this, cx| {
                     this.system_backup.busy = false;
-                    this.refresh_tweaks();
+                    this.refresh_tweaks(cx);
                     reload(this, Some(change), cx);
                 });
             })

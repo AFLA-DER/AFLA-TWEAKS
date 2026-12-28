@@ -36,8 +36,9 @@ use crate::widgets::{
     headline_in, icon_badge, icon_button, id2, layout_choice, link_button, list_row, loading_balls,
     menu_row, menu_row_pictured, menu_row_with, moving_bar, notice_banner, page, page_header,
     page_header_with, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
-    segmented_with_counts, segmented_with_flags, segmented_with_fonts, segmented_with_icons,
-    size_px, small_button, star_button, status_line, text_field, text_px, usage_bar,
+    segmented_with_colors, segmented_with_counts, segmented_with_flags, segmented_with_fonts,
+    segmented_with_icons, size_px, small_button, star_button, status_line, text_field, text_px,
+    usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -1718,6 +1719,20 @@ fn components(
         cx,
         on_language,
     );
+    // The app's color, in Settings.
+    let accents = crate::theme::ready_accents(settings(cx).theme);
+    let on_language = on_catalog(cx, |c, language| c.language = language);
+    let colors = segmented_with_colors(
+        "catalog-colors",
+        vec![
+            (Language::It, "Italiano".into(), accents[0].1),
+            (Language::En, "English".into(), accents[1].1),
+        ],
+        c.language,
+        ui,
+        cx,
+        on_language,
+    );
     // The Optimization page's filters: each option with its icon and count.
     let on_filter = on_catalog(cx, |c, filter| c.filter = filter);
     let counts = {
@@ -2095,22 +2110,15 @@ fn components(
                     .child(div().text_xs().text_color(p.muted).child(name))
             }),
     );
-    // "Star it on GitHub", resting and lit.
+    // "Star it on GitHub", resting, lit and pressed.
     let stars = h_flex().gap_4().items_center().children(
         [
-            ("catalog-star", ui.clone()),
-            ("catalog-star-lit", lit(ui, "catalog-star-lit")),
+            ("catalog-star", false, ui.clone()),
+            ("catalog-star-lit", false, lit(ui, "catalog-star-lit")),
+            ("catalog-star-pressed", true, ui.clone()),
         ]
-        .map(|(key, ui)| {
-            star_button(
-                key,
-                tr.star_label,
-                tr.star_remove,
-                "https://github.com",
-                Box::new(|_, _, _| {}),
-                &ui,
-                cx,
-            )
+        .map(|(key, starred, ui)| {
+            star_button(key, tr.star_label, starred, Box::new(|_, _, _| {}), &ui, cx)
         }),
     );
 
@@ -2176,6 +2184,7 @@ fn components(
                 .into_any_element(),
         ))
         .child(group("segmented_with_icons", icons.into_any_element()))
+        .child(group("segmented_with_colors", colors.into_any_element()))
         .child(group("segmented_with_counts", counts.into_any_element()))
         .child(group("choice_card", choices.into_any_element()))
         .child(group("layout_choice", layout))
@@ -3873,7 +3882,7 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 17] = [
+        const NOT_COMPONENTS: [&str; 18] = [
             // The frame of a page whose list fills the window.
             "list_page",
             // The clickable `sort_title`, which the catalog shows, and the frame
@@ -3890,6 +3899,8 @@ mod tests {
             "hover_tint",
             "tint",
             "with_rem",
+            // A floating_panel at the mouse.
+            "context_menu",
             "fitting_grid",
             "fitting_columns",
             "page_with_head",

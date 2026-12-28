@@ -467,7 +467,7 @@ fn answer_offer(app: &mut AflaApp, backup: bool, cx: &mut Context<AflaApp>) {
     } else {
         settings_store::remember_hand_switch(cx, id, on);
         settings_store::set_tweak(cx, id, on);
-        app.refresh_tweaks();
+        app.refresh_tweaks(cx);
     }
     app.refresh_backups();
     cx.notify();

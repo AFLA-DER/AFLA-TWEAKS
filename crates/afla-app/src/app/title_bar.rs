@@ -33,7 +33,7 @@ use crate::switch::switch;
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
     ButtonKind, ClickHandler, GlowKind, MONO, R_CONTROL, R_PANEL, Rest, Tone, Ui, badge, body_text,
-    button, card, floating_panel, glow, icon_badge, icon_button, section_title, size_px,
+    button, card, context_menu, glow, icon_badge, icon_button, section_title, size_px,
     small_button, text_px, usage_bar,
 };
 
@@ -2118,16 +2118,6 @@ impl AflaApp {
         tr: &'static Tr,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = ui.p;
-        let factor = settings(cx).text_factor();
-        let viewport = window.viewport_size();
-        let width = px(290. * factor);
-        let height = px(96. * factor);
-        let x = position.x.min(viewport.width - width - px(8.)).max(px(8.));
-        let y = position
-            .y
-            .min(viewport.height - height - px(8.))
-            .max(px(8.));
         let customize = self.menu_row(
             "title-menu-customize",
             IconName::SlidersHorizontal,
@@ -2152,44 +2142,17 @@ impl AflaApp {
                 settings_store::update(cx, |s| s.title_bar = TitleBarLayout::default());
             },
         );
-        let menu = floating_panel(&p)
-            .id("title-menu")
-            .absolute()
-            .left(x)
-            .top(y)
-            .w(width)
-            .occlude()
-            .child(customize)
-            .child(reset);
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.title_menu = None;
-            cx.notify();
-        };
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(
-                // A click anywhere else closes the menu. No dimming (see `modal`).
-                div()
-                    .id("title-menu-backdrop")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| close(this, cx)),
-                    ),
-            )
-            .child(menu)
-            .into_any_element()
+        let close = |this: &mut Self| this.title_menu = None;
+        context_menu(
+            position,
+            290.,
+            None,
+            vec![customize, reset],
+            close,
+            window,
+            &ui.p,
+            cx,
+        )
     }
 
     // ------------------------------------------------------------ Customizer

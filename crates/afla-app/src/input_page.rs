@@ -49,6 +49,7 @@ pub mod picker;
 mod places;
 mod ports;
 pub mod reel;
+mod switch_drawing;
 mod wired;
 
 pub use keyboard::options as keyboard_options;
@@ -128,6 +129,8 @@ pub struct InputState {
     /// The macros were read, in this mode of the app.
     mode: Option<UiMode>,
     ask: Option<Ask>,
+    /// Where the menu of the chosen keys is open.
+    key_menu: Option<Point<Pixels>>,
     device: device::Device,
     games: games::Games,
     picker: picker::Picker,
@@ -141,7 +144,10 @@ pub struct InputState {
 impl InputState {
     /// Closes the question; false when it wasn't open.
     pub fn close_dialog(&mut self) -> bool {
-        self.ask.take().is_some() || self.letters.close() || self.picker.close()
+        self.key_menu.take().is_some()
+            || self.ask.take().is_some()
+            || self.letters.close()
+            || self.picker.close()
     }
 
     /// Another page opens: nothing is heard any more.
@@ -150,6 +156,7 @@ impl InputState {
         self.watching = None;
         self.testing = false;
         self.lost = false;
+        self.key_menu = None;
         self.keys_of.leave();
         self.letters.close();
         self.picker.close();
@@ -525,6 +532,10 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         keyboards: vec!["Keychron K8 Pro".into()],
         mice: vec!["R5 Ultra Mouse 2.4G".into()],
     };
+    let battery = afla_core::mouse::Battery {
+        percent: if what == "low" { 14 } else { 58 },
+        charging: what == "plugged",
+    };
     let mut press = |key, down, after: u64| {
         at += Duration::from_millis(after);
         let what = What::Key { key, down };
@@ -547,13 +558,13 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
                 state.last_key = Some(key);
             }
         }
-        "device" => device::made_up(state, false, false),
+        "device" | "plugged" | "low" => device::made_up(state, false, false, battery),
         "remap" => {
             let of = match page {
                 Page::Mouse => keys::Of::Button(Button::Back),
                 _ => keys::Of::Key(0x3a),
             };
-            device::made_up(state, false, false);
+            device::made_up(state, false, false, battery);
             keys::made_up(state, of);
         }
         "lights" => {
@@ -564,15 +575,15 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         "wired" => wired::made_up(state),
         "ports" => ports::made_up(state),
         "pick" => picker::toggle(app, picker::For::Profile, window, cx),
-        "asleep" => device::made_up(state, true, false),
-        "locked" => device::made_up(state, false, true),
+        "asleep" => device::made_up(state, true, false, battery),
+        "locked" => device::made_up(state, false, true, battery),
         "games" => {
-            device::made_up(state, false, false);
+            device::made_up(state, false, false, battery);
             games::made_up(state);
         }
         "mouse" => {
             state.testing = true;
-            device::made_up(state, false, false);
+            device::made_up(state, false, false, battery);
             state.hearing = Some(Hearing::Mouse);
             let mut hear = |ms, what| {
                 let at = Duration::from_millis(ms);
@@ -792,6 +803,50 @@ pub fn render(
         _ => ports::render(app, ui, at, cx),
     });
     crate::widgets::page(page.id(), Some(PAGE_MAX_WIDTH), blocks, &ui.scroll)
+}
+
+/// The menu of a right click on the drawing, for all the chosen keys.
+pub fn key_menu(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let position = app.input.key_menu?;
+    let s = settings_store::settings(cx);
+    let at = s.language as usize;
+    let (title, rows) = match keyboard::shown(app, &s) {
+        KeyboardView::Depth => magnetic::menu(app, ui, at, cx),
+        _ => keys::menu(app, ui, at, cx),
+    };
+    let close = |this: &mut AflaApp| this.input.key_menu = None;
+    Some(crate::widgets::context_menu(
+        position,
+        270.,
+        Some(title.into()),
+        rows,
+        close,
+        window,
+        &ui.p,
+        cx,
+    ))
+}
+
+/// A row of that menu.
+fn key_menu_row(
+    id: &'static str,
+    icon: IconName,
+    name: &'static str,
+    act: impl Fn(&mut AflaApp, &mut Context<AflaApp>) + 'static,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let click = cx.listener(move |this, _: &ClickEvent, _, cx| {
+        this.input.key_menu = None;
+        act(this, cx);
+        cx.notify();
+    });
+    menu_row(id, icon, name, click, ui, cx)
 }
 
 /// The button that opens the test of the page, which starts at once.
@@ -1208,7 +1263,7 @@ fn acceleration(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         let id = TweakId::PointerPrecision;
         settings_store::remember_hand_switch(cx, id, steady);
         settings_store::set_tweak(cx, id, steady);
-        this.refresh_tweaks();
+        this.refresh_tweaks(cx);
         cx.notify();
     };
     let toggle = switch(

@@ -1831,6 +1831,7 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
         core.dispatch(TrayInput::Open, now_us(), None);
     }
     core.battery.set(config.battery);
+    crate::mouse_watch::read_battery_every(config.battery.every);
     if let Some(folder) = config.folder {
         let showing = core.clone();
         std::thread::spawn(move || {
@@ -2514,7 +2515,8 @@ impl Core {
                         }
                         // Optional too.
                         let battery = serde_json::from_value(request["battery"].clone());
-                        if let Ok(battery) = battery {
+                        if let Ok::<afla_core::battery_icon::Look, _>(battery) = battery {
+                            crate::mouse_watch::read_battery_every(battery.every);
                             self.battery.set(battery);
                         }
                         *lock(&self.language) = language;

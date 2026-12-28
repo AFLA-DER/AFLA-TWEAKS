@@ -159,7 +159,7 @@ fn take_back(app: &mut AflaApp, index: usize, onwards: bool, cx: &mut Context<Af
         }
     }
     app.log_menu = None;
-    app.refresh_tweaks();
+    app.refresh_tweaks(cx);
     app.refresh_backups();
     cx.notify();
 }

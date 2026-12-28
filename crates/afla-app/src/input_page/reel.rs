@@ -440,6 +440,22 @@ fn choose(target: &Target, value: u32, at_once: bool, cx: &mut Context<AflaApp>)
     .detach();
 }
 
+/// The thumb goes to a value, or what moves it in its place: told when it is
+/// let go.
+pub fn slide(target: &Target, value: u32, let_go: bool, cx: &mut Context<AflaApp>) {
+    if let_go {
+        return choose(target, value, true, cx);
+    }
+    // Only shown while it moves; a choice at rest waits for it.
+    if let Some(reel) = cx.default_global::<Reels>().all.get_mut(target) {
+        reel.up = value > reel.shown();
+        reel.chosen = Some(value);
+        reel.told = false;
+        reel.turn += 1;
+        cx.notify();
+    }
+}
+
 /// Turns one step; true when there was one.
 fn turn(target: &Target, up: bool, window: &mut Window, cx: &mut Context<AflaApp>) -> bool {
     let reel = cx.default_global::<Reels>().all.get(target);
@@ -478,21 +494,10 @@ fn new_reel(target: &Target, values: Vec<u32>, now: u32, cx: &mut Context<AflaAp
             SliderEvent::Change(place) => (place.end(), false),
             SliderEvent::Release(place) => (place.end(), true),
         };
-        let Some(reel) = cx.default_global::<Reels>().all.get_mut(&of) else {
-            return;
-        };
-        let Some(value) = reel.values.get(place.round() as usize).copied() else {
-            return;
-        };
-        if let_go {
-            choose(&of, value, true, cx);
-        } else {
-            // Only shown while the thumb moves; a choice at rest waits for it.
-            reel.up = value > reel.shown();
-            reel.chosen = Some(value);
-            reel.told = false;
-            reel.turn += 1;
-            cx.notify();
+        let reel = cx.default_global::<Reels>().all.get(&of);
+        let value = reel.and_then(|reel| reel.values.get(place.round() as usize).copied());
+        if let Some(value) = value {
+            slide(&of, value, let_go, cx);
         }
     });
     Reel {

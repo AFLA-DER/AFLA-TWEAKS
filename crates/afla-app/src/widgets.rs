@@ -1970,6 +1970,22 @@ pub fn segmented_with_flags<T: HoverHost, V: Copy + PartialEq + 'static>(
     segmented_inner(id, options, selected, ui, cx, on_select)
 }
 
+/// Like [`segmented`], with a dot of its color before each option.
+pub fn segmented_with_colors<T: HoverHost, V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: Vec<(V, SharedString, Hsla)>,
+    selected: V,
+    ui: &Ui,
+    cx: &mut Context<T>,
+    on_select: impl Fn(V, &mut App) + 'static,
+) -> Div {
+    let options = options
+        .into_iter()
+        .map(|(value, label, color)| (value, label, None, Some(Mark::Color(color)), None))
+        .collect();
+    segmented_inner(id, options, selected, ui, cx, on_select)
+}
+
 /// Like [`segmented`], with each option written in its own font (the font picker).
 pub fn segmented_with_fonts<T: HoverHost, V: Copy + PartialEq + 'static>(
     id: &'static str,
@@ -2247,6 +2263,76 @@ pub fn floating_panel(p: &Palette) -> Div {
         .border_1()
         .border_color(p.border_strong)
         .shadow(shadow)
+}
+
+/// The small menu of a right click, at the mouse and inside the window. A
+/// click anywhere else closes it. No dimming (see `modal`).
+#[allow(clippy::too_many_arguments)]
+pub fn context_menu<T: 'static>(
+    position: Point<Pixels>,
+    wide: f32,
+    title: Option<SharedString>,
+    rows: Vec<AnyElement>,
+    close: fn(&mut T),
+    window: &Window,
+    p: &Palette,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let factor = crate::settings_store::settings(cx).text_factor();
+    let viewport = window.viewport_size();
+    let width = px(wide * factor);
+    let lines = rows.len() + usize::from(title.is_some());
+    let height = px((20. + 38. * lines as f32) * factor);
+    let x = position.x.min(viewport.width - width - px(8.)).max(px(8.));
+    let y = (position.y)
+        .min(viewport.height - height - px(8.))
+        .max(px(8.));
+    let menu = floating_panel(p)
+        .id("context-menu")
+        .absolute()
+        .left(x)
+        .top(y)
+        .w(width)
+        .occlude()
+        .children(title.map(|title| {
+            div()
+                .px_3()
+                .pt_2()
+                .pb_1()
+                .text_xs()
+                .text_color(p.muted)
+                .truncate()
+                .child(title)
+        }))
+        .children(rows);
+    let shut = cx.listener(move |this: &mut T, _: &MouseDownEvent, _, cx| {
+        close(this);
+        cx.notify();
+    });
+    let shut = Rc::new(shut);
+    let right = shut.clone();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(
+            div()
+                .id("context-menu-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    shut(event, window, cx)
+                })
+                .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    right(event, window, cx)
+                }),
+        )
+        .child(menu)
+        .into_any_element()
 }
 
 /// One row of a floating panel: icon and name, 36 px, the icon red and the row
@@ -2580,72 +2666,50 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
 }
 
 /// GitHub's own yellow for a star, and the ink on it: the same in both themes.
-const STAR: u32 = 0xE3B341;
-const STAR_INK: u32 = 0x1F1A0B;
+pub const STAR: u32 = 0xE3B341;
+pub const STAR_INK: u32 = 0x1F1A0B;
 
-/// "Star it on GitHub" (the author's request of 27/12/2026): a yellow button
-/// with a full star, and the X that takes it away for good.
+/// "Star it on GitHub", like the other round corner buttons of the home page;
+/// yellow once pressed.
 pub fn star_button<T: HoverHost>(
     key: &'static str,
     label: &'static str,
-    remove: &'static str,
-    url: &'static str,
-    on_remove: ClickHandler,
+    starred: bool,
+    on_click: ClickHandler,
     ui: &Ui,
     cx: &mut Context<T>,
 ) -> AnyElement {
+    let p = ui.p;
     let star: Hsla = rgb(STAR).into();
-    let ink: Hsla = rgb(STAR_INK).into();
-    let element = h_flex()
+    let element = div()
         .id(key)
         .role(Role::Button)
         .aria_label(label)
-        .min_w_0()
-        .h(size_px(40.))
-        .pl(size_px(14.))
-        .pr(size_px(6.))
-        .gap_2()
-        .items_center()
+        .flex_shrink_0()
+        .size(size_px(40.))
         .rounded(px(R_TILE))
         .border_1()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(ink)
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
-        .on_click(move |_, _, cx| cx.open_url(url))
+        .safe_tooltip(cx, move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
+        })
+        .on_click(on_click)
         .child(
             svg()
                 .path(crate::assets::STAR_ICON)
-                .flex_shrink_0()
-                .size(size_px(16.))
-                .text_color(ink),
-        )
-        .child(div().min_w_0().truncate().child(label))
-        .child(
-            div()
-                .id(id2(key, "remove"))
-                .role(Role::Button)
-                .aria_label(remove)
-                .flex_shrink_0()
-                .size(size_px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(R_CONTROL))
-                .hover(move |x| x.bg(ink.opacity(0.14)))
-                .safe_tooltip(cx, move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(remove).build(window, cx)
-                })
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_remove(event, window, cx);
-                })
-                .child(
-                    Icon::new(IconName::X)
-                        .size(size_px(14.))
-                        .text_color(ink.opacity(0.75)),
-                ),
+                .size(size_px(18.))
+                .text_color(if starred {
+                    rgb(STAR_INK).into()
+                } else {
+                    p.accent
+                }),
         );
+    if !starred {
+        return glow(element, key, GlowKind::Control, Rest::panel(&p), ui, cx);
+    }
     let rest = Rest {
         bg: star,
         border: star,
@@ -2665,6 +2729,8 @@ pub enum Mark {
     Brand(&'static str),
     /// A picture in its own colors (a flag).
     Flag(&'static str),
+    /// A dot of this color, whatever the choice.
+    Color(Hsla),
 }
 
 impl Mark {
@@ -2681,6 +2747,12 @@ impl Mark {
                 .text_color(color)
                 .into_any_element(),
             Mark::Flag(path) => flag(path, 14.).into_any_element(),
+            Mark::Color(color) => div()
+                .flex_shrink_0()
+                .size(size_px(12.))
+                .rounded_full()
+                .bg(color)
+                .into_any_element(),
         }
     }
 }

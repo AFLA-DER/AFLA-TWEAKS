@@ -1350,16 +1350,20 @@ pub struct AdminSwitch {
     pub batch: Option<u32>,
 }
 
-/// The administrator tweaks waiting for the resident's answer: a second
-/// click on one of them waits too.
+/// The administrator tweaks waiting for the resident's answer, and how the
+/// user wants each: a second click on one of them is done after the answer.
 #[derive(Default)]
-struct AdminPending(std::collections::HashSet<TweakId>);
+pub struct AdminPending(std::collections::HashMap<TweakId, bool>);
 impl Global for AdminPending {}
 
 /// Still waiting for the resident's answer about this one.
 pub fn admin_pending(cx: &App, id: TweakId) -> bool {
-    cx.try_global::<AdminPending>()
-        .is_some_and(|pending| pending.0.contains(&id))
+    admin_wanted(cx, id).is_some()
+}
+
+/// How the user wants this one, while the resident works on it.
+pub fn admin_wanted(cx: &App, id: TweakId) -> Option<bool> {
+    cx.try_global::<AdminPending>()?.0.get(&id).copied()
 }
 
 /// Backup › "Restore point before every tweak": whether these tweaks, which
@@ -1415,7 +1419,8 @@ pub fn switch_admin(cx: &mut App, switch: AdminSwitch, protection: Protection) {
     if cx.try_global::<AdminPending>().is_none() {
         cx.set_global(AdminPending::default());
     }
-    if !cx.global_mut::<AdminPending>().0.insert(switch.id) {
+    let pending = &mut cx.global_mut::<AdminPending>().0;
+    if pending.insert(switch.id, switch.on).is_some() {
         return;
     }
     crate::resident_link::batch_sent(cx, switch);
@@ -1437,7 +1442,8 @@ pub fn switch_admin(cx: &mut App, switch: AdminSwitch, protection: Protection) {
 }
 
 fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakError>) {
-    cx.global_mut::<AdminPending>().0.remove(&switch.id);
+    let wanted = cx.global_mut::<AdminPending>().0.remove(&switch.id);
+    let changed_mind = wanted.is_some_and(|wanted| wanted != switch.on);
     crate::resident_link::batch_answered(cx, switch);
     let tr = tr(cx);
     let AdminSwitch {
@@ -1452,6 +1458,12 @@ fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakE
         // Undo put the originals back, even when those were already optimized.
         Ok(_) if !on => Ok(tr.opt_restored),
         Ok(_) => Err("the values did not change".to_string()),
+        // Switched back meanwhile: it is already as the user wants it.
+        Err(TweakError::ProtectionOff) if changed_mind => {
+            cx.set_global(AppNotice(None));
+            cx.refresh_windows();
+            return;
+        }
         Err(TweakError::ProtectionOff) => {
             // First, so a switch sent again at once keeps its "In corso".
             cx.set_global(AppNotice(None));
@@ -1463,11 +1475,19 @@ fn admin_answered(cx: &mut App, switch: AdminSwitch, result: Result<bool, TweakE
         Err(TweakError::Busy) => Err(tr.resident_busy.to_string()),
         Err(TweakError::Failed(error)) => Err(error),
     };
-    if report_tweak(cx, id, on, was_on, result)
-        && keep
-        && let Some(was_on) = was_on
-    {
-        remember(cx, Undo::Tweak(id, was_on));
+    if report_tweak(cx, id, on, was_on, result) {
+        if keep && let Some(was_on) = was_on {
+            remember(cx, Undo::Tweak(id, was_on));
+        }
+        if changed_mind {
+            let back = AdminSwitch {
+                on: !on,
+                was_on: Some(on),
+                batch: None,
+                ..switch
+            };
+            switch_admin(cx, back, Protection::Ask);
+        }
     }
     cx.refresh_windows();
 }

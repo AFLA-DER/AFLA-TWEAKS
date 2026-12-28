@@ -1,6 +1,8 @@
 //! The Mouse page: its drawing, what each button does, its settings, its
 //! profiles and its test.
 
+use afla_core::battery_icon::{BOLT, EMPTY_ENOUGH};
+use afla_core::mouse::Battery;
 use afla_core::remap::When;
 
 use super::keys::Of;
@@ -18,32 +20,62 @@ pub fn render(
         _ if app.input.testing => test(app, ui, at, cx),
         MouseView::Settings => {
             device::follow(app, cx);
-            let mut blocks = vec![buttons(app, ui, at, window, cx)];
-            blocks.extend(keys::changed(
+            // On the left the mouse and its battery, on the right what can be
+            // set, starting with the chosen button.
+            let mut left = vec![buttons(app, ui, at, cx)];
+            left.extend(device::charge(app, s.battery_days, ui, at, cx));
+            let panel = keys::panel(app, ui, at, window, cx);
+            let mut right: Vec<_> = (panel.into_iter())
+                .map(|panel| card(&ui.p).child(panel).into_any_element())
+                .collect();
+            right.extend(keys::changed(
                 &app.input,
                 keys::Changed::Buttons,
                 ui,
                 at,
                 cx,
             ));
-            blocks.extend(device::settings(app, ui, at, window, cx));
-            blocks.push(windows(app, false, ui, at, window, cx));
-            blocks.extend(device::charge(app, s.battery_days, ui, at, cx));
-            blocks.extend(makers(&app.input, ui, at, cx));
-            blocks
+            let inside = device::settings(app, ui, at, window, cx);
+            let pointer = windows(app, false, ui, at, window, cx);
+            let mut below = Vec::new();
+            // Beside a mouse with nothing to set inside there is room.
+            match inside.is_empty() {
+                true => right.push(pointer),
+                false => below.push(pointer),
+            }
+            right.extend(inside);
+            below.extend(makers(&app.input, ui, at, cx));
+            vec![
+                beside(left, right, s.text_factor(), cx),
+                v_flex().gap_5().children(below).into_any_element(),
+            ]
         }
         MouseView::Games => vec![games::render(app, ui, at, window, cx)],
     }
 }
 
-/// The mouse to click on, and what the chosen button does.
-fn buttons(
-    app: &AflaApp,
-    ui: &Ui,
-    at: usize,
-    window: &mut Window,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
+/// How wide the card with the drawing is.
+const CARD: f32 = WIDE + 42.;
+
+/// Two columns, or one under the other in a narrow window.
+fn beside(left: Vec<AnyElement>, right: Vec<AnyElement>, text_factor: f32, cx: &App) -> AnyElement {
+    let (columns, measure) = fitting_columns("mouse-columns", 2, 430. * text_factor, cx);
+    let (left, right) = (
+        v_flex().gap_5().children(left),
+        v_flex().gap_5().min_w_0().children(right),
+    );
+    let both = div().relative().w_full().flex().gap_5().child(measure);
+    if columns == 1 {
+        return both.flex_col().child(left).child(right).into_any_element();
+    }
+    both.items_start()
+        .child(left.flex_shrink_0().w(size_px(CARD)))
+        .child(right.flex_1())
+        .into_any_element()
+}
+
+/// The mouse to click on.
+fn buttons(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
     let p = ui.p;
     let state = &app.input;
     let on = state.keys_of.all.on;
@@ -68,34 +100,32 @@ fn buttons(
                 clicks: button != Button::Left,
             }
         },
+        plugged(state),
         ui,
         at,
         cx,
     );
     let told = device::told(state, at, &p);
-    let side = match keys::panel(app, ui, at, window, cx) {
-        Some(panel) => panel,
-        None => v_flex()
-            .gap_4()
-            .children(told.facts)
-            .child(body_text(text::BUTTONS_HINT[at], &p)),
-    };
+    let low = (state.device.power())
+        .filter(|now| !now.charging && now.percent <= EMPTY_ENOUGH)
+        .map(|now| text::LOW[at].replace("{n}", &now.percent.to_string()));
     card(&p)
         .gap_5()
         .child(
             headline(IconName::Mouse, told.name, told.words, &p).child(device::again(ui, at, cx)),
         )
+        .children(low.map(|words| attention(words, &p)))
         .children(told.warning.map(|words| attention(words, &p)))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_8()
-                // The drawing stays where it is, whatever is beside it.
-                .items_start()
-                .child(drawing)
-                .child(side.flex_1().min_w(size_px(300.))),
-        )
+        .child(h_flex().justify_center().child(drawing))
+        .children(told.facts)
+        .child(body_text(text::BUTTONS_HINT[at], &p))
         .into_any_element()
+}
+
+/// The battery while it charges: the drawing shows it.
+fn plugged(state: &InputState) -> Option<Battery> {
+    let heard = state.device.heard.as_ref()?.as_ref().ok()?;
+    heard.battery.filter(|battery| battery.charging)
 }
 
 /// A button of the drawing.
@@ -127,6 +157,7 @@ const NAME_TALL: f32 = 48.;
 /// The mouse seen from above, with the name of each button beside it.
 fn drawn(
     mut part: impl FnMut(Button) -> Part,
+    plugged: Option<Battery>,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
@@ -186,13 +217,26 @@ fn drawn(
         .child(
             canvas(
                 |_, _, _| {},
-                move |area, _, window, _| paint(area, colors, &p, window),
+                move |area, _, window, _| paint(area, colors, plugged.is_some(), &p, window),
             )
             .absolute()
             .top_0()
             .left_0()
             .size_full(),
         )
+        .children(plugged.map(|battery| {
+            // Under the bolt.
+            div()
+                .absolute()
+                .left(size_px(170.))
+                .top(size_px(202.))
+                .w(size_px(100.))
+                .text_center()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.accent_text)
+                .child(format!("{}%", battery.percent))
+        }))
         .children(names)
 }
 
@@ -200,6 +244,7 @@ fn drawn(
 fn paint(
     area: Bounds<Pixels>,
     colors: [Option<(Hsla, Hsla, Hsla)>; 5],
+    plugged: bool,
     p: &Palette,
     window: &mut Window,
 ) {
@@ -234,8 +279,21 @@ fn paint(
     let body: Vec<_> = left.into_iter().chain(right).collect();
     // Its shadow on the table.
     let table = Bounds::new(to(164., 60.), size(one * 112., one * 196.));
-    window.paint_drop_shadows(table, Corners::all(one * 56.), &p.card_shadow());
-    for (line, color) in [(None, p.raised), (Some(px(1.5)), p.border_strong)] {
+    let mut shadows = p.card_shadow();
+    let edge = if plugged {
+        shadows.push(BoxShadow {
+            color: p.accent.opacity(0.35),
+            offset: point(px(0.), px(0.)),
+            blur_radius: one * 22.,
+            spread_radius: px(0.),
+            inset: false,
+        });
+        (Some(px(2.5)), p.accent)
+    } else {
+        (Some(px(1.5)), p.border_strong)
+    };
+    window.paint_drop_shadows(table, Corners::all(one * 56.), &shadows);
+    for (line, color) in [(None, p.raised), edge] {
         if let Some(path) = shape(&body, (220., 40.), false, line) {
             window.paint_path(path, color);
         }
@@ -253,6 +311,19 @@ fn paint(
             if let Some(path) = shape(&button, (218.5, 42.5), flipped, line) {
                 window.paint_path(path, color);
             }
+        }
+    }
+    if plugged {
+        // In the palm, 40 high.
+        let corner = |(x, y): (f32, f32)| to(220. + x * 5., 172. + y * 5.);
+        let mut bolt = PathBuilder::fill();
+        bolt.move_to(corner(BOLT[0]));
+        for one in &BOLT[1..] {
+            bolt.line_to(corner(*one));
+        }
+        bolt.close();
+        if let Ok(bolt) = bolt.build() {
+            window.paint_path(bolt, p.accent);
         }
     }
     let mut round = |x: f32, y: f32, wide: f32, tall: f32, color: Hsla, edge: Hsla| {
@@ -344,6 +415,7 @@ fn test(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Any
                 clicks: false,
             }
         },
+        plugged(state),
         ui,
         at,
         cx,

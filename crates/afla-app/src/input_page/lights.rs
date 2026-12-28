@@ -163,7 +163,7 @@ pub fn render(
         let color = color_of(first, s.asus_glow);
         let letters = &app.input.letters;
         let rows = letters.rows(s.board);
-        shown = shown.child(board::draw(letters, &rows, window, at, &p, |key| {
+        shown = shown.child(board::draw(letters, &rows, window, at, &p, cx, |key, _| {
             let skin = board::Skin::plain(key, &p);
             match color {
                 Some(color) => skin.lit(color, &p),

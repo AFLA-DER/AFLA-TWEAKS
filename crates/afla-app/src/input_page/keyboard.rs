@@ -71,7 +71,7 @@ fn keys(
     let state = &app.input;
     let rows = state.letters.rows(s.board);
     let on = state.keys_of.all.on;
-    let drawing = board::draw(&state.letters, &rows, window, at, &p, |key| {
+    let drawing = board::draw(&state.letters, &rows, window, at, &p, cx, |key, cx| {
         // It works inside the keyboard: Windows never hears it.
         if key == afla_core::board::FN {
             return Skin::away(&p);
@@ -90,6 +90,7 @@ fn keys(
                     keys::choose(this, of, board::adds(event.modifiers()), cx);
                 },
             ))),
+            on_right: Some(keys::right_click(of, cx)),
             ..Skin::plain(key, &p)
         };
         if state.keys_of.chosen.contains(&of) {
@@ -165,7 +166,7 @@ fn test(
     let words = if on { text::KEYS_ON } else { text::KEYS_TEXT };
     let rows = state.letters.rows(chosen);
     let tried = board::tried(test, p);
-    let board = board::draw(&state.letters, &rows, window, at, &p, tried);
+    let board = board::draw(&state.letters, &rows, window, at, &p, cx, tried);
     // Not every drawing has Fn: it shows here before it is pressed too.
     let mut others: Vec<Key> = test.keys.keys().copied().collect();
     if !others.contains(&afla_core::board::FN) {

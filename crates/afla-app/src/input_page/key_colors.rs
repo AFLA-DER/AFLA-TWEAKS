@@ -150,7 +150,7 @@ pub fn render(
     };
     let find =
         |wanted: Key| (each.seats.iter()).find_map(|(at, key)| (*key == wanted).then_some(*at));
-    let drawing = board::draw(letters, &rows, window, at, &p, |key| {
+    let drawing = board::draw(letters, &rows, window, at, &p, cx, |key, cx| {
         let Some((place, color)) = find(key).and_then(|place| Some((place, color_of(&place)?)))
         else {
             // A key without a light, or one this keyboard doesn't have.

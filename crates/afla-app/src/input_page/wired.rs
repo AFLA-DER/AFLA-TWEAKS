@@ -446,7 +446,7 @@ pub fn render(
             keys::choose(this, Of::Wired(layer, place), adds, cx);
         }))
     };
-    let drawing = board::draw(&state.letters, &rows, window, at, &p, |key| {
+    let drawing = board::draw(&state.letters, &rows, window, at, &p, cx, |key, cx| {
         let Some((place, (means, own))) =
             find(key).and_then(|place| Some((place, state.wired.means(layer, place)?)))
         else {
@@ -457,6 +457,7 @@ pub fn render(
         let skin = Skin {
             note: note(state, Some(key), means, at).map(|note| (note, color)),
             on_click: Some(click(place, cx)),
+            on_right: Some(keys::right_click(Of::Wired(layer, place), cx)),
             ..Skin::plain(key, &p)
         };
         if chosen.contains(&Of::Wired(layer, place)) {

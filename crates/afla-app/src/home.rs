@@ -132,6 +132,15 @@ pub struct HomeMeasures {
     notifications: Cell<Option<Bounds<Pixels>>>,
     /// The search box under the greeting.
     search: Cell<Option<Bounds<Pixels>>>,
+    /// "Star it on GitHub", where its rocket takes off.
+    star: Cell<Option<Bounds<Pixels>>>,
+}
+
+impl HomeMeasures {
+    /// The middle of the top of the star button.
+    pub fn pad(&self) -> Option<Point<Pixels>> {
+        self.star.get().map(|star| star.top_center())
+    }
 }
 
 /// Space kept between a corner widget and the greeting under it.
@@ -459,21 +468,20 @@ pub fn render(
             .into_any_element()
     });
     // Not together with the request for support: one question at a time.
-    let star = links::GITHUB
-        .filter(|_| options.star && !asking)
-        .map(|url| {
-            crate::widgets::star_button(
-                "home-star",
-                tr.star_label,
-                tr.star_remove,
-                url,
-                Box::new(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    settings_store::update(cx, |s| s.home.star = false);
-                })),
-                ui,
-                cx,
-            )
-        });
+    let star = links::GITHUB.filter(|_| options.star && !asking).map(|_| {
+        let button = crate::widgets::star_button(
+            "home-star",
+            tr.star_label,
+            options.starred,
+            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.launch_star(cx))),
+            ui,
+            cx,
+        );
+        div()
+            .relative()
+            .child(button)
+            .child(measure(&data.measures, |m| &m.star))
+    });
     let discord = options.discord.then(|| {
         div()
             .child(discord_button(data.help_hint, ui, tr, cx))

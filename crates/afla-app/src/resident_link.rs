@@ -672,6 +672,7 @@ pub fn init(cx: &mut App) {
     if started.is_err() {
         return;
     }
+    afla_system::mouse_watch::read_battery_every(icon.battery.every);
     let _ = commands.send(Command::Use(mode));
     cx.set_global(ResidentLink {
         status: Status::Starting,
@@ -689,6 +690,7 @@ pub fn init(cx: &mut App) {
         let icon = IconSettings::of(&now);
         if icon != link.icon {
             link.icon = icon;
+            afla_system::mouse_watch::read_battery_every(icon.battery.every);
             let _ = link.commands.send(Command::Icon(icon));
         }
     })
@@ -1546,7 +1548,10 @@ mod icon_tests {
                         "single_click": single_click,
                         "battery": {
                             "theme": "off",
+                            "number": "off",
                             "colors": true,
+                            "pictures": [0, 0, 0],
+                            "every": 30,
                             "tell_full": true,
                             "tell_low": true,
                         },

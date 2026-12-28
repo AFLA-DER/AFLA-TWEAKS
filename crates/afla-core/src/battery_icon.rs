@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mouse::{Battery, Charge, Charges};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
     /// No icon.
@@ -15,7 +15,17 @@ pub enum Theme {
     Bars,
     Ring,
     Mouse,
-    Number,
+    /// The user's own pictures.
+    Custom,
+}
+
+/// One this version doesn't know is none.
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(from)?;
+        let known = |one: &Self| serde_json::to_value(one).is_ok_and(|one| one == text.as_str());
+        Ok(Self::ALL.into_iter().find(known).unwrap_or_default())
+    }
 }
 
 impl Theme {
@@ -25,8 +35,60 @@ impl Theme {
         Self::Bars,
         Self::Ring,
         Self::Mouse,
-        Self::Number,
+        Self::Custom,
     ];
+}
+
+/// The percent, in an icon of its own beside the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Number {
+    #[default]
+    Off,
+    Bold,
+    Thin,
+    /// Cut out of a full square.
+    Full,
+    /// Inside a border.
+    Framed,
+}
+
+impl Number {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Bold, Self::Thin, Self::Full, Self::Framed];
+}
+
+/// When each of the user's pictures shows: the first always, the others in
+/// its place on the cable and with little charge, if there are.
+pub const PICTURES: usize = 3;
+/// The app keeps each picture as RGBA, this many pixels wide and high.
+pub const PICTURE_SIDE: u32 = 64;
+pub const PICTURE_BYTES: usize = (PICTURE_SIDE * PICTURE_SIDE * 4) as usize;
+
+/// The file of a picture, in the app's folder.
+pub fn picture_file(which: usize) -> String {
+    format!("battery-picture-{}.rgba", which + 1)
+}
+
+/// What a picture must be to be taken.
+pub const PICTURE_LEAST: u32 = 32;
+pub const PICTURE_MOST: u32 = 1024;
+pub const PICTURE_HEAVIEST: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BadPicture {
+    Heavy,
+    Small,
+    Large,
+}
+
+/// Whether a file of `bytes` with a picture of this size can be taken.
+pub fn check_picture(bytes: u64, (wide, high): (u32, u32)) -> Result<(), BadPicture> {
+    match (wide.min(high), wide.max(high)) {
+        _ if bytes > PICTURE_HEAVIEST => Err(BadPicture::Heavy),
+        (short, _) if short < PICTURE_LEAST => Err(BadPicture::Small),
+        (_, long) if long > PICTURE_MOST => Err(BadPicture::Large),
+        _ => Ok(()),
+    }
 }
 
 /// How the user wants it, and what it reminds of.
@@ -34,13 +96,22 @@ impl Theme {
 #[serde(default)]
 pub struct Look {
     pub theme: Theme,
-    /// Green, amber and red by charge; otherwise white or black.
+    pub number: Number,
+    /// Green, amber and red by charge; otherwise white or black. Under the
+    /// user's own picture, a line as long as the charge.
     pub colors: bool,
+    /// When each of the user's pictures was chosen; 0: there is none.
+    pub pictures: [u32; PICTURES],
+    /// Seconds between two readings of the battery.
+    pub every: u16,
     /// Tells to unplug the cable at `FULL_ENOUGH`.
     pub tell_full: bool,
     /// Tells to charge at `EMPTY_ENOUGH`.
     pub tell_low: bool,
 }
+
+/// The choices for `Look::every`.
+pub const EVERY: [u16; 5] = [10, 30, 60, 300, 600];
 
 /// Between these two a battery wears out less.
 pub const FULL_ENOUGH: u8 = 80;
@@ -50,10 +121,26 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             theme: Theme::Off,
+            number: Number::Off,
             colors: true,
+            pictures: [0; PICTURES],
+            every: 30,
             tell_full: true,
             tell_low: true,
         }
+    }
+}
+
+impl Look {
+    /// Which of the user's pictures shows with this charge.
+    pub fn picture(&self, battery: Battery) -> Option<usize> {
+        let wanted = match battery.charging {
+            true => 1,
+            false if battery.percent <= EMPTY_ENOUGH => 2,
+            false => 0,
+        };
+        let there = |which: &usize| self.theme == Theme::Custom && self.pictures[*which] != 0;
+        [wanted, 0].into_iter().find(there)
     }
 }
 
@@ -147,12 +234,10 @@ const SIDE: f32 = 16.;
 type Point = (f32, f32);
 type Color = [f32; 3];
 
-/// The icon as RGBA, `px` by `px`; empty for `Theme::Off`. `light`: it stands
-/// on a light taskbar.
-pub fn draw(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
+/// The drawing's own color, and the one that says the charge.
+fn inks(look: Look, battery: Battery, light: bool) -> [Color; 2] {
     let ink = if light { [0.1; 3] } else { [1.; 3] };
     let percent = battery.percent.min(100);
-    let level = f32::from(percent) / 100.;
     let color = match (look.colors, light) {
         (false, _) => ink,
         (_, true) if battery.charging || percent > MIDDLE => [0., 0.54, 0.26],
@@ -162,6 +247,15 @@ pub fn draw(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
         (_, false) if percent > LOW => [1., 0.72, 0.2],
         (_, false) => [1., 0.3, 0.32],
     };
+    [ink, color]
+}
+
+/// The icon as RGBA, `px` by `px`; empty when there is none. `light`: it
+/// stands on a light taskbar. `picture`: the pixels of [`Look::picture`].
+pub fn draw(look: Look, battery: Battery, light: bool, px: u32, picture: Option<&[u8]>) -> Vec<u8> {
+    let [ink, color] = inks(look, battery, light);
+    let percent = battery.percent.min(100);
+    let level = f32::from(percent) / 100.;
     let mut to = Canvas::new(px);
     let mut bolt = None;
     match look.theme {
@@ -216,12 +310,23 @@ pub fn draw(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
             }
             bolt = Some((8., 8.));
         }
-        Theme::Number => {
-            // Charging, a line below: a bolt would cover the digits.
-            let bottom = if battery.charging { 11.6 } else { 14. };
-            digits(&mut to, percent, color, (bottom - 11., bottom));
-            if battery.charging {
-                to.paint(color, 1., |at| slab(at, (1., 13.8), (15., 15.6), 0.9));
+        Theme::Custom => {
+            let Some(picture) = picture.filter(|all| all.len() == PICTURE_BYTES) else {
+                return Vec::new();
+            };
+            // Room for the line below.
+            let side = if look.colors { 13. } else { SIDE };
+            to.picture(picture, ((SIDE - side) / 2., 0.), side);
+            if look.colors {
+                to.paint(ink, 0.3, |at| slab(at, (0.5, 13.9), (15.5, 15.9), 1.));
+                let end = 0.5 + 15. * level;
+                to.paint(color, 1., |at| {
+                    slab(at, (0.5, 13.9), (15.5, 15.9), 1.).max(at.0 - end)
+                });
+            }
+            // A picture for the cable says it by itself.
+            if look.picture(battery) != Some(1) {
+                bolt = Some((8., side / 2.));
             }
         }
     }
@@ -229,6 +334,39 @@ pub fn draw(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
         let shape = |at: Point| bolt_at((at.0 - center.0, at.1 - center.1));
         to.erase(|at| shape(at) - 1.1);
         to.paint(ink, 1., shape);
+    }
+    to.pixels()
+}
+
+/// The percent alone, as RGBA; empty for `Number::Off`.
+pub fn draw_number(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
+    let [_, color] = inks(look, battery, light);
+    let mut to = Canvas::new(px);
+    // Charging, a line below: a bolt would cover the digits.
+    let (top, bottom) = match battery.charging {
+        true => (0., 12.6),
+        false => (1.2, 14.8),
+    };
+    let frame = |at| slab(at, (0., top), (SIDE, bottom), 3.);
+    let (inside, stroke) = match look.number {
+        Number::Off => return Vec::new(),
+        Number::Bold => (0.3, 0.95),
+        Number::Thin => (0.6, 0.6),
+        Number::Full | Number::Framed => (2.4, 0.65),
+    };
+    let area = [inside, top + inside, SIDE - inside, bottom - inside];
+    let shape = digits(battery.percent.min(100), area, stroke);
+    if look.number == Number::Full {
+        to.paint(color, 1., frame);
+        to.erase(shape);
+    } else {
+        to.paint(color, 1., shape);
+    }
+    if look.number == Number::Framed {
+        to.paint(color, 1., |at| edge(frame(at), 1.));
+    }
+    if battery.charging {
+        to.paint(color, 1., |at| slab(at, (1., 14.), (15., 15.8), 0.9));
     }
     to.pixels()
 }
@@ -255,23 +393,41 @@ fn strokes(digit: u8) -> &'static [&'static [Point]] {
     }
 }
 
-fn digits(to: &mut Canvas, percent: u8, color: Color, (top, bottom): (f32, f32)) {
-    // Where each digit starts, and how wide it is.
-    let cells: &[(u8, f32, f32)] = match percent {
-        100.. => &[(1, 0.9, 2.2), (0, 5.3, 3.6), (0, 11.3, 3.6)],
-        10.. => &[(percent / 10, 1.2, 5.), (percent % 10, 9.6, 5.)],
-        _ => &[(percent, 5.2, 5.6)],
+/// The digits of a percent, `stroke` thick on each side of their lines, inside
+/// left, top, right and bottom.
+fn digits(percent: u8, area: [f32; 4], stroke: f32) -> impl Fn(Point) -> f32 {
+    let [left, top] = [area[0] + stroke, area[1] + stroke];
+    let wide = area[2] - area[0] - 2. * stroke;
+    let high = area[3] - area[1] - 2. * stroke;
+    // How wide each digit is, with the space between two: a 1 takes half.
+    let cells = match percent {
+        100.. => {
+            let gap = 2. * stroke + 0.6;
+            let one = (wide - 2. * gap) / 2.5;
+            vec![
+                (1, 0., one / 2.),
+                (0, one / 2. + gap, one),
+                (0, one * 1.5 + 2. * gap, one),
+            ]
+        }
+        10.. => {
+            let gap = 2. * stroke + 1.2;
+            let one = (wide - gap) / 2.;
+            vec![(percent / 10, 0., one), (percent % 10, one + gap, one)]
+        }
+        _ => vec![(percent, wide * 0.29, wide * 0.42)],
     };
-    for (digit, left, wide) in cells {
-        let place = |(x, y): Point| (left + x * wide, top + 0.9 + y * (bottom - top - 1.8) / 2.);
-        to.paint(color, 1., |at| {
-            strokes(*digit)
-                .iter()
-                .flat_map(|stroke| stroke.windows(2))
-                .map(|pair| line(at, place(pair[0]), place(pair[1])))
-                .fold(f32::MAX, f32::min)
-                - 0.9
-        });
+    let lines: Vec<[Point; 2]> = cells
+        .into_iter()
+        .flat_map(|(digit, from, one)| {
+            let place = move |(x, y): Point| (left + from + x * one, top + y * high / 2.);
+            let pairs = strokes(digit).iter().flat_map(|stroke| stroke.windows(2));
+            pairs.map(move |pair| [place(pair[0]), place(pair[1])])
+        })
+        .collect();
+    move |at| {
+        let far = lines.iter().map(|[from, to]| line(at, *from, *to));
+        far.fold(f32::MAX, f32::min) - stroke
     }
 }
 
@@ -300,19 +456,20 @@ fn line(at: Point, from: Point, to: Point) -> f32 {
     (off.0 - along.0 * part).hypot(off.1 - along.1 * part)
 }
 
-/// A bolt around (0, 0).
+/// The corners of a bolt around (0, 0), 8 high.
+pub const BOLT: [(f32, f32); 6] = [
+    (0.9, -4.),
+    (-2.5, 0.7),
+    (-0.3, 0.7),
+    (-0.9, 4.),
+    (2.5, -0.7),
+    (0.3, -0.7),
+];
+
 fn bolt_at(at: Point) -> f32 {
-    const CORNERS: [Point; 6] = [
-        (0.9, -4.),
-        (-2.5, 0.7),
-        (-0.3, 0.7),
-        (-0.9, 4.),
-        (2.5, -0.7),
-        (0.3, -0.7),
-    ];
     let (mut near, mut inside) = (f32::MAX, false);
-    for (one, from) in CORNERS.iter().enumerate() {
-        let to = CORNERS[(one + 1) % CORNERS.len()];
+    for (one, from) in BOLT.iter().enumerate() {
+        let to = BOLT[(one + 1) % BOLT.len()];
         near = near.min(line(at, *from, to));
         if (from.1 > at.1) != (to.1 > at.1)
             && at.0 < (to.0 - from.0) * (at.1 - from.1) / (to.1 - from.1) + from.0
@@ -368,6 +525,39 @@ impl Canvas {
         });
     }
 
+    /// A picture of the user's, `side` wide from `corner`: each pixel is the
+    /// average of what it covers.
+    fn picture(&mut self, picture: &[u8], corner: Point, side: f32) {
+        let unit = SIDE / self.px as f32;
+        let scale = PICTURE_SIDE as f32 / side;
+        // From where to where a pixel is in the picture.
+        let span = |place: usize, corner: f32| {
+            let from = ((place as f32 + 0.01) * unit - corner) * scale;
+            let to = from + 0.98 * unit * scale;
+            let last = PICTURE_SIDE as f32;
+            (from.floor().clamp(0., last) as usize)..(to.ceil().clamp(0., last) as usize)
+        };
+        let px = self.px as usize;
+        for (place, dot) in self.dots.iter_mut().enumerate() {
+            let (across, down) = (span(place % px, corner.0), span(place / px, corner.1));
+            let whole = (across.len() * down.len()) as f32;
+            let (mut color, mut solid) = ([0.; 3], 0.);
+            for y in down {
+                for x in across.clone() {
+                    let at = (y * PICTURE_SIDE as usize + x) * 4;
+                    let alpha = f32::from(picture[at + 3]) / 255.;
+                    solid += alpha;
+                    for (sum, part) in color.iter_mut().zip(&picture[at..at + 3]) {
+                        *sum += f32::from(*part) / 255. * alpha;
+                    }
+                }
+            }
+            if solid > 0. {
+                *dot = (color.map(|part| part / solid), (solid / whole).min(1.));
+            }
+        }
+    }
+
     fn erase(&mut self, shape: impl Fn(Point) -> f32) {
         self.covered(shape, |(_, solid), much| *solid *= 1. - much);
     }
@@ -388,9 +578,17 @@ mod tests {
     fn drawn(theme: Theme, percent: u8, charging: bool) -> Vec<u8> {
         let look = Look {
             theme,
+            pictures: [1, 0, 0],
             ..Look::default()
         };
-        draw(look, Battery { percent, charging }, false, 32)
+        let picture = [200; PICTURE_BYTES];
+        draw(
+            look,
+            Battery { percent, charging },
+            false,
+            32,
+            Some(&picture),
+        )
     }
 
     #[test]
@@ -412,12 +610,12 @@ mod tests {
                 percent: 10,
                 charging: false,
             };
-            let pixels = draw(look, battery, false, 16);
+            let pixels = draw(look, battery, false, 16, None);
             let (dots, _) = pixels.as_chunks::<4>();
             dots.iter()
                 .any(|dot| dot[3] > 200 && dot[0].abs_diff(dot[1]) > 100)
         };
-        let theme = Theme::Number;
+        let theme = Theme::Bars;
         assert!(red(Look {
             theme,
             ..Look::default()
@@ -427,6 +625,81 @@ mod tests {
             colors: false,
             ..Look::default()
         }));
+    }
+
+    #[test]
+    fn every_number_is_written_its_own_way() {
+        let drawn = |number, percent, charging| {
+            let look = Look {
+                number,
+                ..Look::default()
+            };
+            draw_number(look, Battery { percent, charging }, false, 16)
+        };
+        let all = Number::ALL.map(|number| drawn(number, 47, false));
+        assert!(all[0].is_empty());
+        for (place, one) in all.iter().enumerate().skip(1) {
+            assert_eq!(one.len(), 16 * 16 * 4);
+            assert!(!all[..place].contains(one), "{place}");
+        }
+        for number in Number::ALL.into_iter().skip(1) {
+            let one = drawn(number, 47, false);
+            for (percent, charging) in [(47, true), (48, false), (100, false), (7, false)] {
+                assert_ne!(
+                    one,
+                    drawn(number, percent, charging),
+                    "{number:?} {percent}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_has_rules_and_its_moment() {
+        let small = 10_000;
+        assert_eq!(check_picture(small, (256, 200)), Ok(()));
+        assert_eq!(check_picture(small, (256, 20)), Err(BadPicture::Small));
+        assert_eq!(check_picture(small, (4000, 200)), Err(BadPicture::Large));
+        assert_eq!(check_picture(2 << 20, (256, 256)), Err(BadPicture::Heavy));
+
+        let on = |percent, charging| Battery { percent, charging };
+        let mut look = Look {
+            theme: Theme::Custom,
+            pictures: [5, 6, 0],
+            ..Look::default()
+        };
+        assert_eq!(look.picture(on(50, false)), Some(0));
+        assert_eq!(look.picture(on(50, true)), Some(1));
+        // None for a low battery: the first one stays.
+        assert_eq!(look.picture(on(10, false)), Some(0));
+        look.pictures = [0; PICTURES];
+        assert_eq!(look.picture(on(50, false)), None);
+        assert!(draw(look, on(50, false), false, 16, None).is_empty());
+    }
+
+    #[test]
+    fn a_picture_keeps_its_colors_in_the_small() {
+        let look = Look {
+            theme: Theme::Custom,
+            colors: false,
+            pictures: [1, 0, 0],
+            ..Look::default()
+        };
+        let battery = Battery {
+            percent: 50,
+            charging: false,
+        };
+        let picture = [10, 200, 30, 255].repeat(PICTURE_BYTES / 4);
+        let small = draw(look, battery, false, 16, Some(&picture));
+        assert_eq!(small, [10, 200, 30, 255].repeat(16 * 16));
+    }
+
+    #[test]
+    fn a_theme_of_another_version_is_none() {
+        let look: Look = serde_json::from_str(r#"{"theme":"number","colors":false}"#).unwrap();
+        assert_eq!((look.theme, look.colors), (Theme::Off, false));
+        let look: Look = serde_json::from_str(r#"{"theme":"custom"}"#).unwrap();
+        assert_eq!(look.theme, Theme::Custom);
     }
 
     const WORDS: Words = Words {
@@ -511,8 +784,8 @@ mod tests {
     #[test]
     fn a_percent_out_of_range_is_drawn_as_full() {
         assert_eq!(
-            drawn(Theme::Number, 200, false),
-            drawn(Theme::Number, 100, false)
+            drawn(Theme::Battery, 200, false),
+            drawn(Theme::Battery, 100, false)
         );
     }
 }

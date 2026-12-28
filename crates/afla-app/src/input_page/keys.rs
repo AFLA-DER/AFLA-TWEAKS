@@ -144,6 +144,86 @@ fn set_chosen(app: &mut AflaApp, does: Option<Does>, cx: &mut Context<AflaApp>) 
     set(app, &these, when, does, cx);
 }
 
+/// A right click on a key: it is chosen, if it wasn't already with others, and
+/// the menu opens.
+pub fn right_click(of: Of, cx: &mut Context<AflaApp>) -> board::OnRight {
+    std::rc::Rc::new(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+        if !this.input.keys_of.chosen.contains(&of) {
+            choose_many(this, [of], false, cx);
+        }
+        this.input.key_menu = Some(event.position);
+        cx.notify();
+    }))
+}
+
+/// What the menu of the chosen keys says and does.
+pub fn menu(
+    app: &AflaApp,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> (String, Vec<AnyElement>) {
+    let mut rows = Vec::new();
+    if app.input.magnetic.is_there() {
+        let configure = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+            magnetic::configure(this, cx);
+        };
+        let icon = IconName::ArrowDownToLine;
+        let name = text::SWITCH_CONFIGURE[at];
+        rows.push(key_menu_row("key-switch", icon, name, configure, ui, cx));
+    }
+    let off = |this: &mut AflaApp, cx: &mut Context<AflaApp>| {
+        set_chosen(this, Some(Does::Nothing), cx);
+    };
+    let name = text::DOES[2][at];
+    rows.push(key_menu_row("key-off", IconName::Ban, name, off, ui, cx));
+    let name = text::KEY_RESET[at];
+    rows.push(key_menu_row(
+        "key-reset",
+        IconName::RotateCcw,
+        name,
+        reset,
+        ui,
+        cx,
+    ));
+    (title(&app.input, at), rows)
+}
+
+/// The chosen keys do again what they always did, at every moment.
+fn reset(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    let these = app.input.keys_of.chosen.clone();
+    if these.iter().any(|of| matches!(of, Of::Wired(..))) {
+        return set(app, &these, When::Pressed, None, cx);
+    }
+    hush(app);
+    let turn = |all: &mut Remaps| {
+        for of in &these {
+            if let Of::Key(key) = of {
+                for when in When::ALL {
+                    all.set_key(when, *key, None);
+                }
+            }
+        }
+    };
+    edit(app, turn, cx);
+}
+
+/// The chosen key by name, or how many they are.
+fn title(state: &InputState, at: usize) -> String {
+    let chosen = &state.keys_of.chosen;
+    let letters = &state.letters;
+    match chosen.first() {
+        _ if chosen.len() > 1 => text::KEYS_CHOSEN[at].replace("{n}", &chosen.len().to_string()),
+        Some(Of::Key(key)) => text::THE_KEY[at].replace("{key}", &letters.name(*key, at)),
+        Some(Of::Button(button)) => text::click_of(*button)[at].into(),
+        Some(Of::Wired(layer, place)) => {
+            let name = state.wired.title(letters, *layer, *place, at);
+            text::THE_KEY[at].replace("{key}", &name)
+        }
+        Some(Of::Step(_)) | None => String::new(),
+    }
+}
+
 /// How long a key stays down to be held.
 pub fn set_hold(app: &mut AflaApp, ms: u32, cx: &mut Context<AflaApp>) {
     edit(app, |all| all.hold_ms = ms as u16, cx);
@@ -265,16 +345,7 @@ pub fn panel(
     let own = inside.map_or(does.is_none(), |(_, own)| own);
     let listens = state.hearing == Some(Hearing::Remap);
     let picking = state.keys_of.picking || listens;
-    let title = match of {
-        _ if chosen.len() > 1 => text::KEYS_CHOSEN[at].replace("{n}", &chosen.len().to_string()),
-        Of::Key(key) => text::THE_KEY[at].replace("{key}", &letters.name(key, at)),
-        Of::Button(button) => text::click_of(button)[at].into(),
-        Of::Wired(layer, place) => {
-            let name = state.wired.title(letters, layer, place, at);
-            text::THE_KEY[at].replace("{key}", &name)
-        }
-        Of::Step(_) => String::new(),
-    };
+    let title = title(state, at);
     let words = match (does, inside) {
         _ if mixed => text::DOES_MANY[at].into(),
         (Some(Does::Nothing), _) => text::DOES_NOTHING[at].into(),

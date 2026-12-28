@@ -476,6 +476,16 @@ pub struct Charges {
     pub list: Vec<Charge>,
 }
 
+impl Charges {
+    /// The last one read.
+    pub fn now(&self) -> Option<Battery> {
+        self.list.last().map(|last| Battery {
+            percent: last.percent,
+            charging: last.charging,
+        })
+    }
+}
+
 const HOUR: u64 = 3600;
 const KEPT: u64 = 31 * 24 * HOUR;
 /// Between two values further apart nobody knows what happened.

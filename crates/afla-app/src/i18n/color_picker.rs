@@ -11,6 +11,7 @@ pub const PARTS: [Both; 3] = [
     ["Intensità", "Saturation"],
     ["Luminosità", "Lightness"],
 ];
+pub const READY: Both = ["Dell'app", "The app's"];
 pub const SAVED: Both = ["I tuoi colori", "Your colors"];
 pub const KEEP: Both = [
     "Salva: lo ritrovi in ogni selettore",

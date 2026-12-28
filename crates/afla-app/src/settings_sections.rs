@@ -16,8 +16,10 @@ use crate::i18n::{Tr, monitor, settings as text};
 use crate::settings_page::{refresh_label, row, section};
 use crate::settings_store::{self, notice, settings};
 use crate::switch::switch;
-use crate::theme::to_rgb;
-use crate::widgets::{ButtonKind, Ui, body_text, button, notice_banner, segmented, size_px};
+use crate::theme::{ready_accents, to_rgb};
+use crate::widgets::{
+    ButtonKind, Ui, body_text, button, notice_banner, segmented, segmented_with_colors, size_px,
+};
 
 /// What Settings asks before doing it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -180,28 +182,17 @@ fn delete_data(at: usize, cx: &mut Context<AflaApp>) {
 pub fn accent(ui: &Ui, s: Settings, window: &mut Window, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     let at = s.language as usize;
-    let now = match s.accent {
-        Accent::Red => Some(0),
-        Accent::Green => Some(1),
-        Accent::Custom(_) => None,
-    };
-    let ready = segmented(
+    let ready = segmented_with_colors(
         "accent",
         text::ACCENTS
             .iter()
-            .enumerate()
-            .map(|(index, name)| (Some(index), name[at].into()))
+            .zip(ready_accents(s.theme))
+            .map(|(name, (accent, color))| (accent, name[at].into(), color))
             .collect(),
-        now,
+        s.accent,
         ui,
         cx,
-        |choice, cx| {
-            let accent = match choice {
-                Some(1) => Accent::Green,
-                _ => Accent::Red,
-            };
-            settings_store::update(cx, |s| s.accent = accent)
-        },
+        |accent, cx| settings_store::update(cx, |s| s.accent = accent),
     );
     let color = match s.accent {
         Accent::Custom(color) => color,
@@ -217,7 +208,7 @@ pub fn accent(ui: &Ui, s: Settings, window: &mut Window, cx: &mut Context<AflaAp
     v_flex()
         .gap_3()
         .child(row(text::ACCENT[at], text::ACCENT_TEXT[at], choices, &p))
-        .when(now.is_none(), |part| {
+        .when(matches!(s.accent, Accent::Custom(_)), |part| {
             part.child(div().text_xs().text_color(p.dim).child(text::PICK_NOTE[at]))
         })
 }
