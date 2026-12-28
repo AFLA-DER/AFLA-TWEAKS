@@ -1,4 +1,4 @@
-# Refresh of the README banner, about every hour: GitHub stars and release downloads.
+# Refresh of the README banner, GitHub stars and release downloads: at every new star, and as often as GitHub allows.
 # The banner shows the totals day by day: every run updates today's point, and a new day starts at midnight in
 # Italy. The days before stay as their last run left them.
 # The banner and its data live on the "stats" branch, not on main, so main gets no daily bot commit.
@@ -10,9 +10,13 @@ name: Update stats banner
 
 on:
   schedule:
-    # Three tries an hour, away from its busy start: GitHub starts scheduled runs late and drops many of them.
-    # With one try an hour, from 26 to 28 December 2026 it ran two to five times a day.
-    - cron: "17,37,57 * * * *"
+    # Every 5 minutes, the shortest interval GitHub accepts, from minute 2 to keep away from the busy start of the
+    # hour. Not a promise: GitHub starts scheduled runs late and drops many of them. With one try an hour, from 26
+    # to 28 December 2026 it ran two to five times a day.
+    - cron: "2-57/5 * * * *"
+  # "watch" is GitHub's old name for a star: this runs when someone gives one.
+  watch:
+    types: [started]
   workflow_dispatch:
 
 permissions:
