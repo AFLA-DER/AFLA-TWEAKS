@@ -455,8 +455,7 @@ pub struct Tr {
     pub shortcut_default: &'static str,
     pub shortcut_swapped: &'static str,
     pub shortcut_names: [&'static str; 8],
-    /// Home page counter of active optimizations.
-    pub tweaks_counter: &'static str,
+
     /// Home page.
     pub greeting_morning: &'static str,
     pub greeting_afternoon: &'static str,
@@ -510,7 +509,7 @@ pub struct Tr {
     pub title_bar_desc: &'static str,
     pub customize: &'static str,
     pub home_show: &'static str,
-    pub home_opt_tweaks_desc: &'static str,
+
     pub home_opt_notifications_desc: &'static str,
     pub home_opt_downloads_desc: &'static str,
     pub home_opt_support: &'static str,
@@ -1301,7 +1300,7 @@ pub static IT: Tr = Tr {
         "Problemi",
         "App",
     ],
-    support_text: "AFLA TWEAKS è gratuito e open source. Se ti è utile, sostienilo su Ko-fi con il cuore qui accanto.",
+    support_text: "AFLA TWEAKS è gratuito e open source. Se ti è utile, sostienilo su Ko-fi con il cuore, oppure mettigli una stella su GitHub: la stella è gratis.",
 
     memory: "Memoria",
 
@@ -1685,7 +1684,7 @@ pub static IT: Tr = Tr {
         "Rimpicciolisci",
         "Dimensione normale",
     ],
-    tweaks_counter: "Tweak attivi",
+
     greeting_morning: "Buongiorno",
     greeting_afternoon: "Buon pomeriggio",
     greeting_evening: "Buonasera",
@@ -1738,11 +1737,11 @@ pub static IT: Tr = Tr {
     title_bar_desc: "Quali pulsanti mostrare, in che ordine e con quanti spazi. Si apre anche con un clic destro sulla barra.",
     customize: "Personalizza",
     home_show: "Cosa mostrare",
-    home_opt_tweaks_desc: "In alto a sinistra. Un clic apre Tweak.",
+
     home_opt_notifications_desc: "In alto a destra: le ultime notifiche, con il pulsante per vederle tutte.",
-    home_opt_downloads_desc: "In alto a sinistra, sotto le ottimizzazioni: i download in corso.",
+    home_opt_downloads_desc: "In alto a sinistra: i download in corso.",
     home_opt_support: "Messaggio di supporto",
-    home_opt_support_desc: "Dopo poco nella Home, accanto al cuore compare un messaggio per sostenere AFLA TWEAKS.",
+    home_opt_support_desc: "Dopo poco nella Home, sopra il cuore compare un messaggio per sostenere AFLA TWEAKS.",
     support_hint_title: "Supporta AFLA TWEAKS",
     home_opt_search: "Ricerca al centro",
     home_opt_search_desc: "Nella Home la casella di ricerca lascia la barra del titolo e va al centro.",
@@ -1902,7 +1901,7 @@ pub static IT: Tr = Tr {
     perm_data: "Dati di utilizzo",
     perm_data_desc: "Nessun account, nessuna statistica, nessuna telemetria.",
     perm_none: "Nessuno",
-    donate: "Sostieni",
+    donate: "Supporta",
     website: "Sito",
     community_title: "Community",
     close: "Chiudi",
@@ -2193,7 +2192,7 @@ pub static IT: Tr = Tr {
     title_line_red: "Colorata",
     welcome_mode_title: "Base o Pro?",
     welcome_mode_text: "Base è semplice e pensata per chi inizia, Pro mostra ogni dettaglio tecnico per gli esperti. Si cambia quando vuoi in Impostazioni › Aspetto.",
-    home_opt_donate: "Sostieni",
+    home_opt_donate: "Supporta",
     home_opt_donate_desc: "In basso a sinistra: il cuore per sostenere il progetto.",
     weekdays: [
         "lunedì",
@@ -2343,7 +2342,7 @@ pub static IT: Tr = Tr {
     catalog_type_roles: [
         "Saluto della Home",
         "Titolo di pagina",
-        "Contatore della Home",
+        "Numeri grandi",
         "Titolo di card",
         "Testo in evidenza",
         "Testo normale e descrizioni",
@@ -2425,7 +2424,7 @@ pub static IT: Tr = Tr {
     catalog_demo_names: [
         "Bagliore al passaggio (entra ed esce)",
         "Entrata dei blocchi di pagina",
-        "Entrata della Home e contatore",
+        "Entrata della Home",
         "Menu a tendina",
         "Ricerca (apertura)",
         "Menu fluttuante (apertura)",
@@ -2443,9 +2442,9 @@ pub static IT: Tr = Tr {
     ],
     catalog_show: "Mostra",
     catalog_loading: "Caricamento: sfere che si urtano",
-    catalog_loading_note: "Variante scelta il 1/12/2026: Urto. Le sfere sono bianche; quella che porta l'energia è rossa e all'urto l'energia passa dalla sfera centrale, che si accende di rosso per un attimo, alla successiva. Disegnate a tracciati, si muovono a frazioni di pixel senza scatti (1/12/2026). Si muovono solo con le animazioni Tutte; con Minime e Spente restano ferme, con la prima sfera rossa. Il rosa non c'è: le regole del marchio lo escludono.",
-    catalog_star: "Pulsante della stella su GitHub",
-    catalog_star_note: "Nella Home, in basso a sinistra; si toglie dalle opzioni della Home. Il secondo mostra come si accende sotto il mouse, il terzo com'è dopo il clic, quando parte il razzo.",
+    catalog_loading_note: "Variante scelta il 1/12/2026: Urto. Le sfere sono bianche; quella che porta l'energia è rossa e all'urto l'energia passa dalla sfera centrale, che si accende di rosso per un attimo, alla successiva. Disegnate a tracciati, si muovono a frazioni di pixel senza scatti (1/12/2026). Si muovono solo con le animazioni Tutte; con Minime e Spente non si spostano: si accendono soltanto, una dopo l'altra. Il rosa non c'è: le regole del marchio lo escludono.",
+    catalog_star: "Pulsanti in basso nella Home",
+    catalog_star_note: "Cuore, stella e Discord: a riposo nel colore in evidenza, poi a metà del loro movimento dopo il clic. Il cuore batte in rosso, la stella brilla in giallo e lancia il razzo, Discord gira una volta in blu. Con le animazioni Minime e Spente cambia solo il colore.",
     catalog_scroll_mark: "Scorrimento con la rotellina: il segno del punto di partenza",
     catalog_scroll_states: ["Fermo", "Scorre verso l'alto", "Scorre verso il basso"],
     catalog_table: "Tabella, come nella pagina Processi",
@@ -2546,9 +2545,9 @@ pub static IT: Tr = Tr {
         ],
         [
             "Entrata della Home",
-            "300 ms a pezzo, ritardi 0-64 ms, 8 px; contatore 500 ms dopo 80 ms",
-            "Come le pagine; il contatore conta in 300 ms da subito (nostro)",
-            "Stessa regola delle pagine; il contatore mostra un cambio di stato, ma la Home si apre spesso: più breve (review-animations).",
+            "300 ms a pezzo, ritardi 0-64 ms, 8 px",
+            "Come le pagine",
+            "Stessa regola delle pagine: la Home si apre spesso (review-animations).",
         ],
         [
             "Menu a tendina",
@@ -2761,7 +2760,7 @@ pub static EN: Tr = Tr {
     sections: [
         "Your PC", "Windows", "Programs", "Disk", "Devices", "Problems", "App",
     ],
-    support_text: "AFLA TWEAKS is free and open source. If it helps you, support it on Ko-fi with the heart next to this.",
+    support_text: "AFLA TWEAKS is free and open source. If it helps you, support it on Ko-fi with the heart, or give it a star on GitHub: the star is free.",
 
     memory: "Memory",
 
@@ -3145,7 +3144,7 @@ pub static EN: Tr = Tr {
         "Zoom out",
         "Normal size",
     ],
-    tweaks_counter: "Active tweaks",
+
     greeting_morning: "Good morning",
     greeting_afternoon: "Good afternoon",
     greeting_evening: "Good evening",
@@ -3198,11 +3197,11 @@ pub static EN: Tr = Tr {
     title_bar_desc: "Which buttons show, in what order and with how much space. Also opens with a right click on the bar.",
     customize: "Customize",
     home_show: "What to show",
-    home_opt_tweaks_desc: "Top left. A click opens Tweaks.",
+
     home_opt_notifications_desc: "Top right: the latest notifications, with a button to see them all.",
-    home_opt_downloads_desc: "Top left, under the optimizations: the downloads in progress.",
+    home_opt_downloads_desc: "Top left: the downloads in progress.",
     home_opt_support: "Support message",
-    home_opt_support_desc: "After a short while on the home page, a message next to the heart asks to support AFLA TWEAKS.",
+    home_opt_support_desc: "After a short while on the home page, a message above the heart asks to support AFLA TWEAKS.",
     support_hint_title: "Support AFLA TWEAKS",
     home_opt_search: "Search in the middle",
     home_opt_search_desc: "On the home page the search box leaves the title bar for the middle.",
@@ -3803,7 +3802,7 @@ pub static EN: Tr = Tr {
     catalog_type_roles: [
         "Home greeting",
         "Page title",
-        "Home counter",
+        "Large numbers",
         "Card title",
         "Emphasis",
         "Body text and descriptions",
@@ -3885,7 +3884,7 @@ pub static EN: Tr = Tr {
     catalog_demo_names: [
         "Hover glow (in and out)",
         "Page blocks coming in",
-        "Home coming in, and its counter",
+        "Home coming in",
         "Dropdown list",
         "Search (opening)",
         "Floating menu (opening)",
@@ -3903,9 +3902,9 @@ pub static EN: Tr = Tr {
     ],
     catalog_show: "Show",
     catalog_loading: "Loading: knocking balls",
-    catalog_loading_note: "Variant chosen on 1/12/2026: Knock. The balls are white; the one carrying the energy is red, and at the knock the energy passes through the middle ball, which flashes red for a moment, into the next one. Drawn as paths, they move by fractions of a pixel, without steps (1/12/2026). They move only with All animations; with Minimal and Off they stand still, the first ball red. No pink: the brand rules rule it out.",
-    catalog_star: "Star on GitHub button",
-    catalog_star_note: "On the home page, bottom left; the home page's options take it away. The second shows how it lights under the mouse, the third how it is after the click, when the rocket takes off.",
+    catalog_loading_note: "Variant chosen on 1/12/2026: Knock. The balls are white; the one carrying the energy is red, and at the knock the energy passes through the middle ball, which flashes red for a moment, into the next one. Drawn as paths, they move by fractions of a pixel, without steps (1/12/2026). They move only with All animations; with Minimal and Off they don't move: they only light up, one after the other. No pink: the brand rules rule it out.",
+    catalog_star: "Bottom buttons of the home page",
+    catalog_star_note: "Heart, star and Discord: at rest in the accent color, then halfway through their motion after a click. The heart beats in red, the star shines in yellow and launches the rocket, Discord turns once in blue. With Minimal and Off animations only the color changes.",
     catalog_scroll_mark: "Scrolling with the wheel button: the mark of the starting point",
     catalog_scroll_states: ["Still", "Scrolling up", "Scrolling down"],
     catalog_table: "Table, as on the Processes page",
@@ -4006,9 +4005,9 @@ pub static EN: Tr = Tr {
         ],
         [
             "Home entrance",
-            "300 ms a piece, delays 0-64 ms, 8 px; counter 500 ms after 80 ms",
-            "Like the pages; the counter counts in 300 ms from the start (ours)",
-            "The same rule as pages; the counter shows a change of state, but Home opens often: shorter (review-animations).",
+            "300 ms a piece, delays 0-64 ms, 8 px",
+            "Like the pages",
+            "The same rule as pages: Home opens often (review-animations).",
         ],
         [
             "Dropdown",

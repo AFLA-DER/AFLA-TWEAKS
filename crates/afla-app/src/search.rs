@@ -291,7 +291,7 @@ impl SettingAnchor {
                 "profilo profile nome name immagine image picture avatar foto photo account utente user"
             }
             Self::Home => {
-                "home pagina iniziale start page saluto greeting discord aiuto help notte night ricerca search contatore counter backup consigli advice suggerimenti tips"
+                "home pagina iniziale start page saluto greeting discord aiuto help notte night ricerca search nascondi hide supporta support stella star backup consigli advice suggerimenti tips"
             }
             Self::Downloads => {
                 "download scaricamenti winget programmi programs installa install aggiorna update"

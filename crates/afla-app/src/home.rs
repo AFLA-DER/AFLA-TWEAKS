@@ -1,18 +1,19 @@
 //! The home page, kept to the essentials: a greeting for the time of day with the
-//! user's name and the search box in the middle. Top left, how many
-//! optimizations are on and, under it, the downloads; top right, the latest
-//! notifications. Bottom left the donation heart, which asks for support after
-//! a short while; bottom right a Discord button that offers help after a
-//! minute. Each visit it comes in with a short, quiet motion. What it shows is
-//! chosen with "Options", next to Discord.
+//! user's name and the search box in the middle. Top left the downloads; top
+//! right, the latest notifications. Bottom left "Support", with the donation
+//! heart and the GitHub star, which asks for support after a short while;
+//! bottom right a Discord button that offers help after a minute. Each visit
+//! it comes in with a short, quiet motion. What it shows is chosen with
+//! "Options", next to Discord, or hidden with a right click. It never scrolls:
+//! what doesn't fit in the window shrinks or steps aside (`HomeRoom`).
 
 use crate::widgets::SafeTooltip as _;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
-use afla_core::home::{DayPart, LOGO_RATIO, LogoFit};
-use afla_core::settings::{AnimationLevel, Language, Settings};
-use afla_core::tweaks::TweakCount;
+use afla_core::home::{DayPart, HomeRoom, HomeSection, LOGO_GAP, LOGO_RATIO, LogoFit};
+use afla_core::settings::{Language, Settings};
 use chrono::{Datelike, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
@@ -21,39 +22,44 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
-use crate::assets::DISCORD_ICON;
+use crate::assets::{DISCORD_ICON, STAR_ICON};
 use crate::downloads::{self, DownloadState};
 use crate::i18n::Tr;
 use crate::links;
-use crate::motion::{Motion, ease_out};
+use crate::motion::{HEART_MS, Motion, PRESS_HOLD_MS, SPIN_MS, STAR_SHINE_MS};
 use crate::notifications;
 use crate::pages::Page;
 use crate::settings_store;
 use crate::theme::Palette;
 use crate::widgets::{
-    ButtonKind, GlowKind, MONO, R_PANEL, R_TILE, Rest, Tone, Ui, badge, button, eyebrow, glow,
-    icon_badge, icon_button, scroll_frame, size_px, small_button, text_px, usage_bar,
+    ButtonKind, ClickHandler, GlowKind, MONO, R_PANEL, R_TILE, Rest, STAR, STAR_INK, Tone, Ui,
+    badge, button, eyebrow, glow, icon_badge, icon_button, size_px, small_button, text_px,
+    usage_bar,
 };
 
 /// Height of the search box in the middle (pixels at 100% text).
 pub const SEARCH_HEIGHT: f32 = 52.;
 /// Width of the search box in the middle.
 const SEARCH_WIDTH: f32 = 600.;
-/// Below this height (pixels at 100% text) the page scrolls instead of squeezing.
-const MIN_HEIGHT: f32 = 480.;
+/// On a page lower than this (pixels at 100% text) the corners keep only their
+/// titles, without their lists.
+const SHORT_PAGE: f32 = 540.;
 /// Room kept for the buttons at the bottom (pixels at 100% text).
-const BOTTOM_ROW: f32 = 84.;
-/// The same with a hint open among them, when it can't stay beside the advice.
-const HINT_ROW: f32 = 170.;
-/// What the buttons take at the bottom left and right, a hint's gaps included.
-const LEFT_BUTTONS: f32 = 88.;
-const RIGHT_BUTTONS: f32 = 140.;
+const BOTTOM_ROW: f32 = 88.;
+/// The page's margin alone: the middle is clear of the buttons on its sides.
+const BOTTOM_MARGIN: f32 = 24.;
+/// The same with a hint open above them, when it can't stay beside the advice.
+const HINT_ROW: f32 = 224.;
+/// The night reminder and the space under it.
+const NIGHT_ROW: f32 = 76.;
+/// The page's margin beside a hint, and the space between it and the advice.
+const HINT_MARGIN: f32 = 24. + 16.;
+/// The widest a hint is.
+const HINT_WIDTH: f32 = 330.;
 /// Under this a hint would be a column of single words.
 const HINT_MIN_WIDTH: f32 = 200.;
-/// Width of the corner widgets (optimizations, downloads, notifications).
+/// Width of the corner widgets (downloads, notifications).
 const CORNER_WIDTH: f32 = 300.;
-/// Space between the logo and the greeting, and under the greeting.
-const LOGO_GAP: f32 = 26.;
 
 /// Height (pixels at 100% text) the logo's space has with the floating menu,
 /// whatever the menu is now (`page_height`: the page's height with the floating
@@ -71,7 +77,7 @@ fn floating_logo_height(measures: &HomeMeasures, page_height: f32, factor: f32) 
     // The search sits in the middle: the column above it is half of the rest.
     (page_height - search) / 2. - 2. * LOGO_GAP - f32::from(greeting.size.height) / factor
 }
-/// Height of the optimizations counter, and the least of the other corner widgets.
+/// The least height of the corner widgets.
 const CORNER_MIN_HEIGHT: f32 = 72.;
 /// The notifications grow down to this height, then scroll.
 const NOTIFICATIONS_MAX_HEIGHT: f32 = 320.;
@@ -80,7 +86,6 @@ const NOTIFICATIONS_MIN_HEIGHT: f32 = 76.;
 
 /// What the home page shows, gathered by the app.
 pub struct HomeData {
-    pub tweaks: TweakCount,
     /// The name from the profile, when the user set one.
     pub name: Option<String>,
     /// The search box in the middle, closed or open (the app draws it); `None`
@@ -92,15 +97,14 @@ pub struct HomeData {
     pub help_hint: bool,
     /// The donation heart is asking for support.
     pub support_hint: bool,
+    /// The star was pressed: the thanks are in the place of that request.
+    pub thanks: bool,
+    /// The button just pressed at the bottom, and how far its motion is (0-1).
+    pub pressed: Option<(CornerButton, f32)>,
     /// The bell was clicked here: the notifications widget glows.
     pub notifications_lit: bool,
-    /// Where the counter's flame is in its 2.4 s cycle (0-1), from the clock:
-    /// the app redraws it about 12 times a second, not every frame.
-    pub flame: f32,
     /// Local hour (0-23), for the greeting.
     pub hour: u32,
-    /// How far the counter has counted up (0-1), see `count_progress`.
-    pub count: f32,
     /// The first-run setup is open over the page: the middle stays empty, and
     /// the greeting arrives when the setup ends.
     pub setup: bool,
@@ -119,6 +123,7 @@ pub struct HomeData {
 /// - the space left for the logo decides how large it is drawn.
 #[derive(Default)]
 pub struct HomeMeasures {
+    page: Cell<Option<Bounds<Pixels>>>,
     greeting: Cell<Option<Bounds<Pixels>>>,
     list: Cell<Option<Bounds<Pixels>>>,
     logo: Cell<Option<Bounds<Pixels>>>,
@@ -126,7 +131,7 @@ pub struct HomeMeasures {
     title: Cell<Option<Bounds<Pixels>>>,
     /// The column above the search.
     column: Cell<Option<Bounds<Pixels>>>,
-    /// Top left: optimizations and downloads.
+    /// Top left: the downloads card.
     left: Cell<Option<Bounds<Pixels>>>,
     /// Top right: the notifications card.
     notifications: Cell<Option<Bounds<Pixels>>>,
@@ -217,40 +222,44 @@ pub fn render(
     let options = s.home;
     let part = DayPart::of(data.hour);
 
-    // Top left: the optimizations, and the downloads under them. Top right: the
-    // latest notifications.
-    let tweaks = options.tweaks.then(|| {
-        div()
-            .child(tweaks_chip(data.tweaks, data.count, data.flame, ui, tr, cx))
-            .into_any_element()
+    let factor = s.text_factor();
+    let page = data.measures.page.get();
+    // Pixels at 100% text, as the sizes in this file.
+    let tall = page.map_or(data.page_height, |page| {
+        f32::from(page.size.height) / factor
     });
-    let downloads = options
-        .downloads
-        .then(|| div().child(downloads_widget(ui, tr, cx)).into_any_element());
+    let wide = page.map_or(f32::MAX, |page| f32::from(page.size.width) / factor);
+    let lists = tall >= SHORT_PAGE;
+
+    // Top left: the downloads. Top right: the latest notifications.
+    let downloads = options.downloads.then(|| {
+        hideable(
+            HomeSection::Downloads,
+            downloads_widget(lists, ui, tr, cx),
+            cx,
+        )
+        .relative()
+        .child(measure(&data.measures, |m| &m.left))
+    });
     // The corners are measured outside their entrance motion, where they end up.
     let notifications = options.notifications.then(|| {
-        div()
+        let card = notifications_widget(
+            data.notifications_lit,
+            &data.measures,
+            factor,
+            lists,
+            ui,
+            tr,
+            cx,
+        );
+        hideable(HomeSection::Notifications, card, cx)
             .relative()
-            .child(
-                div()
-                    .child(notifications_widget(
-                        data.notifications_lit,
-                        &data.measures,
-                        s.text_factor(),
-                        ui,
-                        tr,
-                        cx,
-                    ))
-                    .into_any_element(),
-            )
             .child(measure(&data.measures, |m| &m.notifications))
-            .into_any_element()
     });
     if !options.notifications {
         data.measures.notifications.set(None);
     }
-    let left_shown = tweaks.is_some() || downloads.is_some();
-    if !left_shown {
+    if !options.downloads {
         data.measures.left.set(None);
     }
     let top = h_flex()
@@ -260,22 +269,12 @@ pub fn render(
         .gap_4()
         .items_start()
         .justify_between()
-        .child(
-            v_flex()
-                .relative()
-                .gap_3()
-                .items_start()
-                .when_some(tweaks, |column, tweaks| column.child(tweaks))
-                .when_some(downloads, |column, downloads| column.child(downloads))
-                .when(left_shown, |column| {
-                    column.child(measure(&data.measures, |m| &m.left))
-                }),
-        )
-        .child(notifications.unwrap_or_else(|| div().into_any_element()));
+        .child(downloads.unwrap_or_else(div))
+        .child(notifications.unwrap_or_else(div));
 
     // Middle: greeting, the search box, the night reminder.
     let night = (part == DayPart::Night && options.night_notice)
-        .then(|| night_notice(&ui.p, tr).into_any_element());
+        .then(|| hideable(HomeSection::Night, night_notice(&ui.p, tr), cx));
     let search = data.search.map(|search| {
         div()
             .w_full()
@@ -283,45 +282,76 @@ pub fn render(
             .child(search)
             .into_any_element()
     });
-    // The hints next to the bottom buttons stay beside the advice; where they
+    // The hints above the bottom buttons stay beside the advice; where they
     // don't fit there, the advice ends above them.
     let asking = options.donate && data.support_hint && options.support_hint;
-    let helping = options.discord && data.help_hint && options.help_hint;
-    let beside = data.measures.search.get().filter(|_| data.advice.is_some());
-    let beside = beside.map_or(f32::MAX, |page| {
-        (f32::from(page.size.width) / s.text_factor() - SEARCH_WIDTH) / 2.
-    });
-    let (support_room, help_room) = (beside - LEFT_BUTTONS, beside - RIGHT_BUTTONS);
-    let covered = asking && support_room < HINT_MIN_WIDTH || helping && help_room < HINT_MIN_WIDTH;
-    let hint_room = |room: f32| {
-        let fits = (HINT_MIN_WIDTH..330.).contains(&room);
-        div().when(fits, |hint| hint.max_w(size_px(room)))
+    let mut left_hint = data.thanks || asking;
+    let mut helping = options.discord && data.help_hint && options.help_hint;
+    let beside = (wide - SEARCH_WIDTH) / 2. - HINT_MARGIN;
+    let narrow = beside < HINT_MIN_WIDTH;
+    // Over the advice's place they only have to leave room for each other.
+    let hint_width = if narrow {
+        (wide - 2. * HINT_MARGIN) / 2.
+    } else {
+        beside
     };
-    let advice = data.advice.map(|advice| {
-        div()
+    let hint_width = size_px(hint_width.clamp(HINT_MIN_WIDTH, HINT_WIDTH));
+    // How the height is shared: the logo shrinks, then the advice steps aside.
+    let height = |slot: &Cell<Option<Bounds<Pixels>>>| {
+        slot.get()
+            .map_or(0., |area| f32::from(area.size.height) / factor)
+    };
+    let floating = floating_logo_height(&data.measures, data.page_height, factor);
+    let mut room = HomeRoom {
+        page: tall,
+        search: height(&data.measures.search),
+        greeting: height(&data.measures.greeting),
+        corners: column_min(&data.measures, factor) / factor,
+        logo: floating.min(afla_core::home::LOGO_MAX_HEIGHT),
+        night: if night.is_some() { NIGHT_ROW } else { 0. },
+        foot: if narrow { BOTTOM_ROW } else { BOTTOM_MARGIN },
+        advice: data.advice.is_some(),
+    };
+    if narrow && (left_hint || helping) {
+        if room.fits(HINT_ROW) {
+            room.foot = HINT_ROW;
+        } else {
+            // They would cover the search: the lit button calls alone.
+            (left_hint, helping) = (false, false);
+        }
+    }
+    let share = room.share();
+    let night = night.filter(|_| share.night);
+    let advice = data.advice.zip(share.advice).map(|(advice, tall)| {
+        let p = &ui.p;
+        let list = div().max_h(size_px(tall)).child(advice);
+        let list = crate::app::scroll_list("home-advice-list", list, 0., cx);
+        hideable(HomeSection::Advice, list, cx)
             .w_full()
             .max_w(size_px(SEARCH_WIDTH))
             .flex_shrink_0()
-            .child(advice)
+            .overflow_hidden()
+            .rounded(px(R_PANEL))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow(p.card_shadow())
     });
     // The logo goes in what is left of the space above the greeting (in the
     // flow, so it never ends up under the text), keeping clear of the corner
     // widgets sideways. Its size comes from where that space was last measured:
     // the full logo up to 320 px, the wings and the "A" alone when the full one
     // would be too small to read, nothing when even they do not fit.
-    let factor = s.text_factor();
     // With the menu docked at the top the page is shorter than with the floating
     // menu, and the logo would shrink; it keeps the floating size instead (the
-    // user's choice, 27/11/2026), and the search moves down as much as needed.
-    // With the top bar the measured space is not used for the height: the
-    // column grows to fit the logo, so the measure would keep any size it once had.
-    let floating = floating_logo_height(&data.measures, data.page_height, factor);
+    // user's choice, 27/11/2026) while the page has room for it, and the search
+    // moves down as much as needed.
     let fit = data.measures.logo.get().map_or(LogoFit::Hidden, |space| {
-        // Always from the window's height, never from the space left above
-        // the greeting: that one changed with the menu style and the corner
-        // widgets, and the logo with it.
+        // From the window's height, never from the space left above the
+        // greeting: the column grows to fit the logo, so that measure would
+        // keep any size it once had.
         let height = if floating > 0. {
-            floating
+            share.logo
         } else {
             f32::from(space.size.height) / factor
         };
@@ -330,13 +360,7 @@ pub fn render(
             height,
         )
     });
-    // How tall the column above the search must be for that logo (window px).
-    let logo_min = match (fit, data.measures.greeting.get()) {
-        (LogoFit::Full(height) | LogoFit::Emblem(height), Some(greeting)) => {
-            f32::from(greeting.size.height) + (height + 2. * LOGO_GAP) * factor
-        }
-        _ => 0.,
-    };
+
     let picture = match fit {
         LogoFit::Full(height) => Some(
             img(crate::app::home_logo())
@@ -394,7 +418,7 @@ pub fn render(
                         .relative()
                         .flex_1()
                         .flex_basis(px(0.))
-                        .min_h(px(column_min(&data.measures, factor).max(logo_min)))
+                        .min_h(size_px(share.above))
                         .w_full()
                         .child(measure(&data.measures, |m| &m.column))
                         .child(
@@ -440,8 +464,7 @@ pub fn render(
                 })
                 // Under the search: the advice and the night reminder. They sit
                 // in the lower half, so they never push the search up or down
-                // (the padding is on the inner box, as above); when they are
-                // taller than it the page grows and scrolls. They end above
+                // (the padding is on the inner box, as above), and end above
                 // the buttons at the bottom.
                 .child(
                     v_flex().flex_1().flex_basis(px(0.)).w_full().child(
@@ -451,43 +474,80 @@ pub fn render(
                             .items_center()
                             .gap_3()
                             .px_6()
-                            .pt(size_px(26.))
-                            .pb(size_px(if covered { HINT_ROW } else { BOTTOM_ROW }))
+                            .pt(size_px(afla_core::home::UNDER_SEARCH))
                             .children(night)
                             .children(advice),
                     ),
                 )
         });
 
-    // Bottom left: the donation heart, with its request for support next to it
-    // after a while. Bottom right: Discord, with the help hint next to it.
-    let support = asking.then(|| hint_room(support_room).child(support_bubble(ui, tr, cx)));
-    let donate = options.donate.then(|| {
-        div()
-            .child(donate_button(asking, ui, tr, cx))
-            .into_any_element()
+    // Bottom left: the heart and the star under "Support", with the request for
+    // support above them after a while. Bottom right: Discord, with the help
+    // hint above it.
+    let pressed = |which| {
+        let now = data.pressed.filter(|(button, _)| *button == which);
+        now.map(|(_, part)| part)
+    };
+    let left_hint = left_hint.then(|| {
+        let hint = if data.thanks {
+            crate::star::thanks(ui, tr, cx)
+        } else {
+            support_bubble(ui, tr, cx)
+        };
+        div().max_w(hint_width).child(hint)
     });
-    // Not together with the request for support: one question at a time.
-    let star = links::GITHUB.filter(|_| options.star && !asking).map(|_| {
-        let button = crate::widgets::star_button(
-            "home-star",
-            tr.star_label,
-            options.starred,
-            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.launch_star(cx))),
-            ui,
-            cx,
-        );
+    let heart = options.donate.then(|| {
+        let tip = soon(tr.donate, links::DONATE, tr);
+        let lit = pressed(CornerButton::Heart);
+        corner_button("home-donate", CornerButton::Heart, tip, lit, asking, ui, cx)
+    });
+    let star = links::GITHUB.filter(|_| options.star).map(|_| {
+        let tip = tr.star_label.into();
+        let lit = pressed(CornerButton::Star);
+        let button = corner_button("home-star", CornerButton::Star, tip, lit, false, ui, cx);
         div()
             .relative()
             .child(button)
             .child(measure(&data.measures, |m| &m.star))
     });
-    let discord = options.discord.then(|| {
-        div()
-            .child(discord_button(data.help_hint, ui, tr, cx))
-            .into_any_element()
+    let support = (heart.is_some() || star.is_some()).then(|| {
+        let group = h_flex()
+            .gap_1p5()
+            .items_center()
+            .pl_4()
+            .pr_1p5()
+            .py_1p5()
+            .rounded(px(R_PANEL))
+            .bg(ui.p.surface)
+            .border_1()
+            .border_color(ui.p.border)
+            .shadow(ui.p.card_shadow())
+            .child(
+                div()
+                    .mr_1p5()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr.donate),
+            )
+            .children(heart)
+            .children(star);
+        hideable(HomeSection::Support, group, cx)
     });
-    let hint = helping.then(|| hint_room(help_room).child(help_bubble(ui, tr, cx)));
+    let discord = options.discord.then(|| {
+        let tip = soon(tr.discord_tooltip, links::DISCORD, tr);
+        let lit = pressed(CornerButton::Discord);
+        let button = corner_button(
+            "home-discord",
+            CornerButton::Discord,
+            tip,
+            lit,
+            data.help_hint,
+            ui,
+            cx,
+        );
+        hideable(HomeSection::Discord, button, cx)
+    });
+    let hint = helping.then(|| div().max_w(hint_width).child(help_bubble(ui, tr, cx)));
     let customize = crate::widgets::icon_button(
         "home-options",
         IconName::SlidersHorizontal,
@@ -500,27 +560,34 @@ pub fn render(
         ui,
         cx,
     );
-    let bottom = {
-        h_flex()
-            .w_full()
-            .flex_shrink_0()
-            .items_end()
-            .gap_3()
-            .when_some(donate, |row, donate| row.child(donate))
-            .when_some(support, |row, support| row.child(support))
-            .when_some(star, |row, star| row.child(star))
-            .child(div().flex_1())
-            .when_some(hint, |row, hint| row.child(hint))
-            .child(customize)
-            .when_some(discord, |row, discord| row.child(discord))
-    };
-
-    let content = v_flex()
-        .relative()
-        .flex_shrink_0()
+    let bottom = h_flex()
         .w_full()
-        .min_h_full()
-        .child(middle.min_h(size_px(MIN_HEIGHT)))
+        .items_end()
+        .justify_between()
+        .gap_4()
+        .child(
+            v_flex()
+                .gap_3()
+                .items_start()
+                .children(left_hint)
+                .children(support),
+        )
+        .child(
+            v_flex().gap_3().items_end().children(hint).child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(customize)
+                    .children(discord),
+            ),
+        );
+    v_flex()
+        .id("home")
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .child(measure(&data.measures, |m| &m.page))
+        .child(middle)
         .child(div().absolute().top_0().left_0().right_0().p_6().child(top))
         .child(
             div()
@@ -530,14 +597,81 @@ pub fn render(
                 .right_0()
                 .p_6()
                 .child(bottom),
-        );
-    let area = div()
-        .id("home")
-        .size_full()
-        .overflow_y_scroll()
-        .track_scroll(&ui.scroll)
-        .child(content);
-    scroll_frame("home", area, &ui.scroll)
+        )
+        .into_any_element()
+}
+
+/// A right click on `section` opens the menu that hides it.
+pub(crate) fn hideable(
+    section: HomeSection,
+    part: impl IntoElement,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    div().child(part).on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            this.home_menu = Some((event.position, section));
+            cx.notify();
+            cx.stop_propagation();
+        }),
+    )
+}
+
+/// The menu of a right click on a part of the page.
+pub fn section_menu(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let (position, section) = app.home_menu?;
+    let at = tr.at();
+    let name = match section {
+        HomeSection::Notifications => tr.notifications_title,
+        HomeSection::Downloads => tr.downloads_title,
+        HomeSection::Advice => crate::i18n::advice::TITLE[at],
+        HomeSection::Search => tr.home_opt_search,
+        HomeSection::Night => tr.home_opt_night,
+        HomeSection::Support => tr.donate,
+        HomeSection::Discord => tr.home_opt_discord,
+    };
+    let hide = crate::widgets::menu_row(
+        "home-menu-hide",
+        IconName::EyeOff,
+        crate::i18n::graphics::HIDE[at],
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.home_menu = None;
+            settings_store::update(cx, |s| s.home.hide(section));
+            cx.notify();
+        }),
+        ui,
+        cx,
+    );
+    let options = crate::widgets::menu_row(
+        "home-menu-options",
+        IconName::SlidersHorizontal,
+        crate::i18n::transfer::HOME_OPTIONS[at],
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.home_menu = None;
+            this.open_page_options(crate::page_options::PageOptions::Home, cx)
+        }),
+        ui,
+        cx,
+    );
+    let close = |this: &mut AflaApp| this.home_menu = None;
+    let rows = vec![hide, options];
+    let p = &ui.p;
+    Some(crate::widgets::context_menu(
+        position,
+        230.,
+        Some(name.into()),
+        rows,
+        close,
+        window,
+        p,
+        cx,
+    ))
 }
 
 /// The date, then "Good evening Name" (the name in red). With no name yet:
@@ -709,149 +843,6 @@ pub fn key_cap(keys: impl Into<SharedString>, p: &Palette) -> Div {
         .child(keys.into())
 }
 
-/// How long the counter of the home page takes to count up (ms at 1x).
-pub const COUNT_MS: f32 = 300.;
-
-/// How far the counter has counted up, from 0 to 1, `elapsed` after the home
-/// page appeared. It follows the clock, not an animated element, so a glow
-/// under the mouse never starts it again.
-pub fn count_progress(elapsed: std::time::Duration, m: Motion) -> f32 {
-    if !matches!(m.level, AnimationLevel::Full | AnimationLevel::Auto) {
-        return 1.;
-    }
-    // From the start, 300 ms (review of 1/12/2026: it was 500 ms after 80,
-    // on a page opened tens of times a day).
-    let duration = m.ms(COUNT_MS).as_secs_f32();
-    ease_out((elapsed.as_secs_f32() / duration).clamp(0., 1.))
-}
-
-/// The bar and the icon go from grey (none on) to brand red (all on).
-fn counter_color(fraction: f32, p: &Palette) -> Hsla {
-    p.dim.blend(p.accent.opacity(fraction.clamp(0., 1.)))
-}
-
-/// Top left: the name with its bar under it, which fills as the count goes up
-/// (grey turning red as more are on), and "6/6" on the right. With all of them
-/// on, number and bar burn like a flame: only their colors move. A click opens
-/// the Optimization page.
-fn tweaks_chip(
-    count: TweakCount,
-    progress: f32,
-    flame_t: f32,
-    ui: &Ui,
-    tr: &'static Tr,
-    cx: &mut Context<AflaApp>,
-) -> AnyElement {
-    let p = ui.p;
-    let m = ui.m;
-    let key = "home-tweaks";
-    let shown = (count.on as f32 * progress).round() as usize;
-    let percent = count.percent() * progress;
-    let color = counter_color(percent / 100., &p);
-    let complete = count.total > 0 && count.on == count.total && progress >= 1.;
-    let bar = div().w_full().child(usage_bar(percent, color, 4., &p));
-    let number = h_flex()
-        .flex_shrink_0()
-        .items_baseline()
-        .child(
-            div()
-                .font_family(MONO)
-                .text_size(text_px(22.))
-                .line_height(text_px(24.))
-                .font_weight(FontWeight::BOLD)
-                .child(shown.to_string()),
-        )
-        .child(
-            div()
-                .font_family(MONO)
-                .text_size(text_px(14.))
-                .text_color(p.muted)
-                .child(format!("/{}", count.total)),
-        );
-    let (bar, number) = if complete && !m.off() {
-        // The flame: reds that flicker, from deep to the brand's to a hot tip.
-        let flame = p.flame;
-        let text = p.flame_text;
-        let burn = move |t: f32| {
-            let wave = |phase: f32, speed: f32| {
-                0.5 + 0.5 * (std::f32::consts::TAU * (t * speed + phase)).sin()
-            };
-            let a = wave(0., 1.) * 0.7 + wave(0.3, 3.) * 0.3;
-            let b = wave(0.5, 2.) * 0.6 + wave(0.1, 5.) * 0.4;
-            (
-                flame[0].blend(flame[1].opacity(a)),
-                flame[1].blend(flame[2].opacity(b)),
-                text[0].blend(text[1].opacity(a)),
-            )
-        };
-        let (start, end, number_color) = burn(flame_t);
-        let bar = div()
-            .w_full()
-            .h(size_px(4.))
-            .rounded_full()
-            .bg(linear_gradient(
-                90.,
-                linear_color_stop(start, 0.),
-                linear_color_stop(end, 1.),
-            ))
-            .into_any_element();
-        (bar, number.text_color(number_color).into_any_element())
-    } else if complete {
-        let flame = p.flame;
-        let bar = div()
-            .w_full()
-            .h(size_px(4.))
-            .rounded_full()
-            .bg(linear_gradient(
-                90.,
-                linear_color_stop(flame[0], 0.),
-                linear_color_stop(flame[2], 1.),
-            ))
-            .into_any_element();
-        (bar, number.text_color(p.flame_text[0]).into_any_element())
-    } else {
-        (bar.into_any_element(), number.into_any_element())
-    };
-    let chip = h_flex()
-        .id(key)
-        .w(size_px(CORNER_WIDTH))
-        .min_h(size_px(CORNER_MIN_HEIGHT))
-        .gap_3()
-        .items_center()
-        .pl_3()
-        .pr_4()
-        .py_2p5()
-        .rounded(px(R_TILE))
-        .border_1()
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.navigate(Page::Optimize, cx)))
-        .child(icon_badge(
-            IconName::Zap,
-            if ui.hover.is(key) || complete {
-                p.accent
-            } else {
-                color
-            },
-            34.,
-            &p,
-        ))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(size_px(8.))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr.tweaks_counter),
-                )
-                .child(bar),
-        )
-        .child(number);
-    glow(chip, key, GlowKind::Card, Rest::panel(&p), ui, cx)
-}
-
 /// Key of the notifications widget: the bell in the title bar makes it glow
 /// on the home page instead of opening its panel.
 pub const NOTIFICATIONS_KEY: &str = "home-notifications";
@@ -863,6 +854,7 @@ fn notifications_widget(
     lit: bool,
     measures: &Rc<HomeMeasures>,
     text_factor: f32,
+    list: bool,
     ui: &Ui,
     tr: &'static Tr,
     cx: &mut Context<AflaApp>,
@@ -908,10 +900,11 @@ fn notifications_widget(
                 cx,
             ))
         });
-    if shown.is_empty() {
+    let list = list && !shown.is_empty();
+    if !list {
         measures.list.set(None);
     }
-    let body = (!shown.is_empty()).then(|| {
+    let body = list.then(|| {
         let mut rows = v_flex().gap_0p5().pr_3();
         for (item, gone) in &shown {
             let (icon, title, text) = notifications::describe(&item.kind, tr, pro);
@@ -1011,10 +1004,15 @@ fn notifications_widget(
     crate::widgets::flash_card(card, NOTIFICATIONS_KEY, lit, &p, m)
 }
 
-/// Top left, under the optimizations: every download (WinGet) with its state,
-/// or a line saying there are none. It isn't a button: with many downloads the
-/// list scrolls, with the wheel or its scrollbar.
-fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+/// Top left: every download (WinGet) with its state, or a line saying there
+/// are none. It isn't a button: with many downloads the list scrolls, with the
+/// wheel or its scrollbar.
+fn downloads_widget(
+    show_list: bool,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
     let p = ui.p;
     let list = downloads::downloads(cx).to_vec();
     let active = downloads::active_count(cx);
@@ -1044,9 +1042,7 @@ fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
         .when(active > 0, |header| {
             header.child(badge(active.to_string(), Tone::Accent, &p))
         });
-    let body = if list.is_empty() {
-        div().into_any_element()
-    } else {
+    let body = (show_list && !list.is_empty()).then(|| {
         let rows = v_flex()
             .gap_2()
             .pr_3()
@@ -1084,9 +1080,11 @@ fn downloads_widget(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyE
             10.,
             cx,
         )
+    });
+    corner_card(&p)
+        .child(header)
+        .children(body)
         .into_any_element()
-    };
-    corner_card(&p).child(header).child(body).into_any_element()
 }
 
 /// The frame of a corner widget.
@@ -1106,17 +1104,140 @@ fn corner_card(p: &Palette) -> Div {
         .shadow(p.card_shadow())
 }
 
-/// Bottom left: a round heart (the donation page, when its address is set).
-/// While it asks for support it glows red, like the Discord button.
-fn donate_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
-    let p = ui.p;
-    let key = "home-donate";
-    let tip: SharedString = match links::DONATE {
-        Some(_) => tr.donate.into(),
-        None => format!("{} · {}", tr.donate, tr.link_soon).into(),
+/// The buttons at the bottom, each with the page it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CornerButton {
+    Heart,
+    Star,
+    Discord,
+}
+
+impl CornerButton {
+    /// Its own color, only while pressed, and what is drawn on it.
+    fn colors(self) -> (Hsla, Hsla) {
+        let (fill, ink) = match self {
+            CornerButton::Heart => (0xE5162F, 0xFFFFFF),
+            CornerButton::Star => (STAR, STAR_INK),
+            CornerButton::Discord => (0x5865F2, 0xFFFFFF),
+        };
+        (rgb(fill).into(), rgb(ink).into())
+    }
+
+    /// How long the press shows.
+    fn lasts(self, m: Motion) -> std::time::Duration {
+        m.ms(match self {
+            _ if !m.full() => PRESS_HOLD_MS,
+            CornerButton::Heart => HEART_MS,
+            CornerButton::Star => STAR_SHINE_MS,
+            CornerButton::Discord => SPIN_MS,
+        })
+    }
+
+    fn url(self) -> Option<&'static str> {
+        match self {
+            CornerButton::Heart => links::DONATE,
+            CornerButton::Star => links::GITHUB,
+            CornerButton::Discord => links::DISCORD,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            CornerButton::Heart => Icon::new(IconName::Heart),
+            CornerButton::Star => Icon::empty().path(STAR_ICON),
+            CornerButton::Discord => Icon::empty().path(DISCORD_ICON),
+        }
+    }
+}
+
+/// How far the press of a bottom button is; `None` once it is over.
+pub fn press_part(
+    press: Option<(CornerButton, Instant)>,
+    m: Motion,
+) -> Option<(CornerButton, f32)> {
+    let (which, since) = press?;
+    let part = since.elapsed().as_secs_f32() / which.lasts(m).as_secs_f32();
+    (part < 1.).then_some((which, part))
+}
+
+/// A bottom button was pressed: it takes its color and moves, then its page
+/// opens (the star has its rocket, `star.rs`).
+fn press(app: &mut AflaApp, which: CornerButton, cx: &mut Context<AflaApp>) {
+    let Some(url) = which.url() else {
+        return;
     };
-    let heart = div()
+    app.corner_press = Some((which, Instant::now()));
+    if which != CornerButton::Discord && app.support_hint {
+        app.close_support_hint(cx);
+    }
+    cx.notify();
+    if which == CornerButton::Star {
+        app.launch_star(cx);
+        return;
+    }
+    let m = Motion::of(cx);
+    if !m.full() {
+        cx.open_url(url);
+        return;
+    }
+    cx.spawn(async move |_, cx| {
+        cx.background_executor().timer(which.lasts(m)).await;
+        cx.update(|cx| cx.open_url(url));
+    })
+    .detach();
+}
+
+/// The words over a button, with "soon" while its address isn't set.
+fn soon(label: &'static str, url: Option<&str>, tr: &'static Tr) -> SharedString {
+    match url {
+        Some(_) => label.into(),
+        None => format!("{label} · {}", tr.link_soon).into(),
+    }
+}
+
+/// Slow at both ends: a turn or a passing light.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// One of the round buttons at the bottom: in the accent color, and in its own
+/// while `pressed` (0-1). While `asking` it glows red.
+pub(crate) fn corner_button(
+    key: &'static str,
+    which: CornerButton,
+    tip: SharedString,
+    pressed: Option<f32>,
+    asking: bool,
+    ui: &Ui,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let p = ui.p;
+    let part = pressed.unwrap_or(0.);
+    let still = !ui.m.full() || pressed.is_none();
+    let (fill, ink) = which.colors();
+    // The color leaves in the last part.
+    let lit = pressed.map_or(0., |part| ((1. - part) / 0.15).clamp(0., 1.));
+    // A beat at `at`: 1 at its strongest.
+    let beat = |at: f32| smooth(1. - ((part - at) / 0.13).abs());
+    let (beating, transform) = match which {
+        _ if still => (0., Transformation::default()),
+        CornerButton::Heart => {
+            let strong = beat(0.12) + 0.6 * beat(0.32) + beat(0.6) + 0.6 * beat(0.8);
+            let grown = 1. + 0.38 * strong;
+            (strong, Transformation::scale(size(grown, grown)))
+        }
+        CornerButton::Star => {
+            let grown = 1. + 0.3 * beat(0.13);
+            (beat(0.13), Transformation::scale(size(grown, grown)))
+        }
+        CornerButton::Discord => (0., Transformation::rotate(percentage(smooth(part)))),
+    };
+    let element = div()
         .id(key)
+        .role(Role::Button)
+        .aria_label(tip.clone())
+        .relative()
         .flex_shrink_0()
         .size(size_px(40.))
         .rounded(px(R_TILE))
@@ -1127,23 +1248,88 @@ fn donate_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>
         .safe_tooltip(cx, move |window, cx| {
             Tooltip::new(tip.clone()).build(window, cx)
         })
-        .when_some(links::DONATE, |button, url| {
-            button
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(url))
+        .when(which.url().is_some(), |button| {
+            let click: ClickHandler =
+                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| press(this, which, cx)));
+            button.cursor_pointer().on_click(click)
         })
         .child(
-            Icon::new(IconName::Heart)
+            which
+                .icon()
                 .size(size_px(18.))
-                .text_color(p.accent),
-        );
-    if !hint {
-        return glow(heart, key, GlowKind::Control, Rest::panel(&p), ui, cx);
+                .text_color(p.accent.blend(ink.opacity(lit)))
+                .transform(transform),
+        )
+        .when(which == CornerButton::Star && !still, |button| {
+            button.child(shine(part))
+        });
+    if pressed.is_none() && asking {
+        return calling(element, key, ui);
     }
-    calling(heart, "home-donate-pulse", ui)
+    if pressed.is_none() {
+        return glow(element, key, GlowKind::Control, Rest::panel(&p), ui, cx);
+    }
+    let mut rest = Rest::panel(&p);
+    rest.bg = rest.bg.blend(fill.opacity(lit));
+    rest.border = rest.border.blend(fill.opacity(lit));
+    rest.shadow.push(BoxShadow {
+        color: fill.opacity(0.45 * lit),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(12. + 14. * beating),
+        spread_radius: px(0.),
+        inset: false,
+    });
+    glow(element, key, GlowKind::CardIn(fill), rest, ui, cx)
 }
 
-/// Next to the heart, after a short while: what supporting AFLA TWEAKS means.
+/// The pressed star's light: it crosses the button once, and four sparks come
+/// and go around it.
+fn shine(part: f32) -> impl IntoElement {
+    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        let unit = f32::from(area.size.width) / 40.;
+        let at = |x: f32, y: f32| area.origin + point(px(x * unit), px(y * unit));
+        let draw = |points: &[Point<Pixels>], color: Hsla, window: &mut Window| {
+            let mut path = PathBuilder::fill();
+            path.add_polygon(points, true);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        };
+        let across = part / 0.45;
+        if across < 1. {
+            // A slanted band, kept off the round corners.
+            let x = -14. + 58. * smooth(across);
+            let band = [(6., 3.), (14., 3.), (6., 37.), (-2., 37.)];
+            let band = band.map(|(along, y)| at((x + along).clamp(3., 37.), y));
+            draw(&band, white().opacity(0.55), window);
+        }
+        for (x, y, round, from) in [
+            (3., 5., 6., 0.1),
+            (38., 9., 7.5, 0.25),
+            (35., 36., 5.5, 0.4),
+            (6., 34., 6.5, 0.55),
+        ] {
+            let age = ((part - from) / 0.4).clamp(0., 1.);
+            let round = round * (age * std::f32::consts::PI).sin();
+            if round < 0.3 {
+                continue;
+            }
+            let points = [0, 1, 2, 3, 4, 5, 6, 7].map(|step| {
+                let far = if step % 2 == 0 { round } else { round * 0.26 };
+                let turn = step as f32 * std::f32::consts::FRAC_PI_4;
+                at(x + far * turn.sin(), y - far * turn.cos())
+            });
+            draw(&points, rgb(0xFFF1B8).into(), window);
+        }
+    };
+    canvas(|_, _, _| (), paint)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// Above the heart, after a short while: what supporting AFLA TWEAKS means.
 /// Closed with its X.
 fn support_bubble(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
     let close = icon_button(
@@ -1163,46 +1349,8 @@ fn support_bubble(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyEle
         tr.support_hint_title,
         tr.support_text,
         close,
-        -1.,
         ui,
     )
-}
-
-/// Bottom right: the Discord button. While it offers help it glows red, with
-/// two soft pulses as it lights up.
-fn discord_button(hint: bool, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
-    let p = ui.p;
-    let key = "home-discord";
-    let tip: SharedString = match links::DISCORD {
-        Some(_) => tr.discord_tooltip.into(),
-        None => format!("{} · {}", tr.discord_tooltip, tr.link_soon).into(),
-    };
-    let element = div()
-        .id(key)
-        .size(size_px(40.))
-        .rounded(px(R_TILE))
-        .border_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .safe_tooltip(cx, move |window, cx| {
-            Tooltip::new(tip.clone()).build(window, cx)
-        })
-        .when_some(links::DISCORD, |button, url| {
-            button
-                .cursor_pointer()
-                .on_click(move |_, _, cx| cx.open_url(url))
-        })
-        .child(
-            svg()
-                .path(DISCORD_ICON)
-                .size(size_px(18.))
-                .text_color(p.accent),
-        );
-    if !hint {
-        return glow(element, key, GlowKind::Control, Rest::panel(&p), ui, cx);
-    }
-    calling(element, "home-discord-pulse", ui)
 }
 
 /// A round corner button calling for attention: red border and tint and a red
@@ -1246,7 +1394,7 @@ pub(crate) fn calling(element: Stateful<Div>, id: &'static str, ui: &Ui) -> AnyE
         .into_any_element()
 }
 
-/// Next to the Discord button: where to ask for help. Closed with its X.
+/// Above the Discord button: where to ask for help. Closed with its X.
 fn help_bubble(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
     let close = icon_button(
         "home-help-close",
@@ -1260,17 +1408,15 @@ fn help_bubble(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElemen
         ui,
         cx,
     );
-    hint_bubble("home-help-in", tr.help_title, tr.help_text, close, 1., ui)
+    hint_bubble("home-help-in", tr.help_title, tr.help_text, close, ui)
 }
 
-/// A small panel with a red edge next to a corner button; it slides in from
-/// the button's side (`from` = 1 from the right, -1 from the left).
+/// A small panel with a red edge above a corner button; it rises from it.
 pub(crate) fn hint_bubble(
     id: &'static str,
     title: &'static str,
     text: &'static str,
     close: AnyElement,
-    from: f32,
     ui: &Ui,
 ) -> AnyElement {
     let p = ui.p;
@@ -1279,7 +1425,7 @@ pub(crate) fn hint_bubble(
     let mut shadow = p.card_shadow();
     shadow.extend(p.glow(0.25));
     let bubble = h_flex()
-        .max_w(size_px(330.))
+        .max_w(size_px(HINT_WIDTH))
         .gap_3()
         .items_start()
         .pl_4()
@@ -1315,8 +1461,8 @@ pub(crate) fn hint_bubble(
                 .with_easing(crate::motion::ease_out_strong),
             // With Minimal animations it only fades: nothing moves.
             move |bubble, t| {
-                let from = if full { from } else { 0. };
-                bubble.opacity(t).left(px((1. - t) * 12. * from))
+                let from = if full { 12. } else { 0. };
+                bubble.opacity(t).top(px((1. - t) * from))
             },
         )
         .into_any_element()

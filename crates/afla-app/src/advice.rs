@@ -25,9 +25,7 @@ use crate::pages::Page;
 use crate::search::Target;
 use crate::settings_store::{self, now_unix, settings};
 use crate::theme::Palette;
-use crate::widgets::{
-    ButtonKind, R_PANEL, Ui, body_text, icon_badge, section_title, size_px, small_button,
-};
+use crate::widgets::{ButtonKind, Ui, body_text, icon_badge, section_title, size_px, small_button};
 
 const DAY: u64 = 86_400;
 /// How often the temperatures are looked at.
@@ -359,7 +357,8 @@ pub fn ignored(app: &AflaApp) -> usize {
     }
 }
 
-/// The box under the home page's search; `None` with nothing to say.
+/// What the box under the home page's search says (the page draws its frame);
+/// `None` with nothing to say.
 pub fn render(
     app: &AflaApp,
     ui: &Ui,
@@ -414,11 +413,6 @@ pub fn render(
         .gap_2()
         .px_4()
         .py_3()
-        .rounded(px(R_PANEL))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.border)
-        .shadow(p.card_shadow())
         .child(header)
         .children(rows)
         .children(unread.map(|note| body_text(note, &p).text_xs()));

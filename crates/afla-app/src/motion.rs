@@ -104,6 +104,15 @@ pub const STAR_IGNITION_MS: f32 = 420.;
 pub const STAR_FLIGHT_MS: f32 = 1300.;
 pub const STAR_SMOKE_MS: f32 = 750.;
 
+/// A bottom button of the home page once pressed (28/12/2026): the heart beats,
+/// Discord turns once around itself, the star shines; the page opens after the
+/// first two, or the browser would cover them. Below Full only the color
+/// changes, for `PRESS_HOLD_MS`, and the page opens at once.
+pub const HEART_MS: f32 = 900.;
+pub const SPIN_MS: f32 = 650.;
+pub const STAR_SHINE_MS: f32 = 1500.;
+pub const PRESS_HOLD_MS: f32 = 900.;
+
 /// A bar for work whose length nobody knows (27/12/2026): a piece goes along it
 /// once in this time, evenly. Full only.
 pub const MOVING_BAR_MS: f32 = 1600.;

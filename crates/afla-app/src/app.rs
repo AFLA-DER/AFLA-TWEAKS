@@ -16,10 +16,10 @@ use afla_core::history::History;
 use afla_core::settings::{
     ExplainLevel, GLOW_MAX, GLOW_MIN, GLOW_STEP, MenuPosition, SIDEBAR_WIDTH_MIN, SearchBarMode,
     Settings, Shortcut, SidebarMode, StartPage, TEXT_SCALE_DEFAULT, TEXT_SCALE_MAX, TEXT_SCALE_MIN,
-    TEXT_SCALE_STEP, UiMode,
+    TEXT_SCALE_STEP,
 };
 use afla_core::tray::CloseDecision;
-use afla_core::tweaks::{TweakCount, TweakId};
+use afla_core::tweaks::TweakId;
 use afla_core::window_state::WindowState;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -291,8 +291,7 @@ pub struct AflaApp {
     pub picture_zoom_field: Entity<InputState>,
     pub text_size_field: Entity<InputState>,
     pub menu_text_size_field: Entity<InputState>,
-    /// A redraw of the counter's flame is already on its way.
-    flame_pending: bool,
+
     /// The text size just changed (when, and which way: 1 bigger, -1
     /// smaller): a small sign shows the new size.
     zoom_toast: Option<(std::time::Instant, i8)>,
@@ -304,6 +303,10 @@ pub struct AflaApp {
     zoom_toast_held: bool,
     /// The rocket and the thanks of "Star it on GitHub".
     pub star: crate::star::Star,
+    /// The button just pressed at the bottom of the home page, and when.
+    pub(crate) corner_press: Option<(home::CornerButton, std::time::Instant)>,
+    /// The menu of a right click on a part of the home page, where it was opened.
+    pub(crate) home_menu: Option<(Point<Pixels>, afla_core::home::HomeSection)>,
     /// The actions menu of a process (Processes page), where it was opened.
     process_menu: Option<process_menu::ProcessMenu>,
     /// The Processes page's columns menu (right click on a title), where it was opened.
@@ -332,8 +335,7 @@ pub struct AflaApp {
     home_visit: u32,
     /// What the home page's advice knows of the PC.
     pub(crate) advice: crate::advice::AdviceState,
-    /// When the home page was first drawn in this visit: its counter counts up from then.
-    home_entered: Option<std::time::Instant>,
+
     /// Where the home page's greeting and notifications were drawn last.
     home_measures: std::rc::Rc<home::HomeMeasures>,
     /// The first-run setup is open at this step.
@@ -1144,7 +1146,7 @@ impl AflaApp {
             picture_zoom_field,
             text_size_field,
             menu_text_size_field,
-            flame_pending: false,
+
             zoom_toast: dev_env("AFLA_DEV_ZOOM_TOAST").map(|_| (std::time::Instant::now(), 1)),
             seen_text_scale: settings(cx).text_scale,
             zoom_toast_held: dev_env("AFLA_DEV_ZOOM_TOAST").is_some(),
@@ -1164,8 +1166,15 @@ impl AflaApp {
             support_hint_shown: false,
             home_visit: 0,
             advice: crate::advice::AdviceState::default(),
-            home_entered: None,
+
             home_measures: Default::default(),
+            corner_press: None,
+            home_menu: dev_env("AFLA_DEV_HOME_MENU").map(|_| {
+                (
+                    point(px(420.), px(120.)),
+                    afla_core::home::HomeSection::Downloads,
+                )
+            }),
             welcome: None,
             legal_pending: crate::legal::needs_acceptance(),
             docs: crate::legal::Docs::default(),
@@ -1738,6 +1747,7 @@ impl AflaApp {
         self.page = page;
         self.title_panel = None;
         self.title_menu = None;
+        self.home_menu = None;
         self.floating_open = false;
         self.top_open = None;
         self.confirm = None;
@@ -1757,7 +1767,7 @@ impl AflaApp {
         cx.set_global(crate::switch::Switches::default());
         self.help_hint = false;
         self.support_hint = false;
-        self.home_entered = None;
+        self.star.close();
         self.autoscroll = None;
         // Live monitor counts from the moment it opens, unless a measurement
         // is going on or its results wait there.
@@ -2180,9 +2190,13 @@ impl AflaApp {
             return;
         }
         if keys.key == "escape"
-            && (self.title_menu.is_some() || self.title_panel.is_some() || self.customizing_title)
+            && (self.title_menu.is_some()
+                || self.home_menu.is_some()
+                || self.title_panel.is_some()
+                || self.customizing_title)
         {
             self.title_menu = None;
+            self.home_menu = None;
             self.title_panel = None;
             self.customizing_title = false;
             cx.notify();
@@ -2819,10 +2833,9 @@ impl AflaApp {
                 tr,
                 cx,
             );
-            return div()
+            return home::hideable(afla_core::home::HomeSection::Search, closed, cx)
                 .relative()
                 .w_full()
-                .child(closed)
                 .child(measure)
                 .into_any_element();
         }
@@ -3126,50 +3139,16 @@ impl Render for AflaApp {
             let content = match self.page {
                 _ if self.catalog.open => catalog::render(self, &ui, tr, window, cx),
                 Page::Dashboard => {
-                    // The counter follows the clock; while it counts, ask for frames.
-                    let entered = *self
-                        .home_entered
-                        .get_or_insert_with(std::time::Instant::now);
-                    let count = home::count_progress(entered.elapsed(), m);
-                    if count < 1. {
+                    // A pressed button follows the clock; while it moves, ask for frames.
+                    let pressed = home::press_part(self.corner_press, m);
+                    if pressed.is_some() {
                         window.request_animation_frame();
                     }
-                    // The medium-risk ones count only in Pro mode, where they are shown.
-                    let visible: Vec<_> = self
-                        .tweaks
-                        .iter()
-                        .filter(|(id, _)| s.mode == UiMode::Pro || !id.pro_only())
-                        .cloned()
-                        .collect();
-                    let tweaks = TweakCount::of(&visible, &settings_store::tweak_journal(cx));
-                    // All on: the counter burns. Its colors follow the clock and the
-                    // page is redrawn about 12 times a second while it does.
-                    let burning = count >= 1.
-                        && !m.off()
-                        && s.home.tweaks
-                        && tweaks.total > 0
-                        && tweaks.on == tweaks.total;
-                    if burning && !self.flame_pending {
-                        self.flame_pending = true;
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(80))
-                                .await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.flame_pending = false;
-                                cx.notify();
-                            });
-                        })
-                        .detach();
-                    }
-                    let flame = (entered.elapsed().as_secs_f32() * m.speed / 2.4).fract();
                     // Also when its switch goes on over this page.
                     if !self.advice.started() {
                         crate::advice::read(self, cx);
                     }
                     let data = home::HomeData {
-                        tweaks,
-                        flame,
                         name: crate::profile::profile(cx)
                             .display_name()
                             .map(str::to_string),
@@ -3181,6 +3160,8 @@ impl Render for AflaApp {
                             .flatten(),
                         help_hint: self.help_hint,
                         support_hint: self.support_hint,
+                        thanks: self.star.thanking(),
+                        pressed,
                         notifications_lit: self.highlight.as_deref()
                             == Some(home::NOTIFICATIONS_KEY),
                         // Development builds only: AFLA_DEV_HOUR=<0-23> picks the greeting.
@@ -3188,7 +3169,6 @@ impl Render for AflaApp {
                             .and_then(|hour| hour.parse().ok())
                             .filter(|hour| *hour < 24)
                             .unwrap_or_else(|| chrono::Timelike::hour(&chrono::Local::now())),
-                        count,
                         setup: self.welcome.is_some(),
                         measures: self.home_measures.clone(),
                         // The page's height with the floating menu, from the window
@@ -3294,6 +3274,7 @@ impl Render for AflaApp {
         let title_menu = self
             .title_menu
             .map(|position| self.title_context_menu(position, window, &ui, tr, cx));
+        let home_menu = home::section_menu(self, window, &ui, tr, cx);
         let key_menu = crate::input_page::key_menu(self, window, &ui, cx);
         let process_menu = self.process_context_menu(window, &ui, tr, cx);
         let columns_menu = self.columns_context_menu(window, &ui, tr, cx);
@@ -3339,8 +3320,7 @@ impl Render for AflaApp {
             self.zoom_toast = Some((std::time::Instant::now(), way));
         }
         let zoom_toast = self.zoom_toast(&p, tr, s, m, window);
-        let (below, pad) = (self.below_bars(s), self.home_measures.pad());
-        let star = crate::star::overlay(self, below, pad, &ui, tr, window, cx);
+        let star = crate::star::overlay(self, self.home_measures.pad(), &ui, window);
         let welcome = self
             .welcome
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
@@ -3456,6 +3436,7 @@ impl Render for AflaApp {
             .when_some(backup_offer, |root, overlay| root.child(overlay))
             .when_some(color_picker, |root, panel| root.child(panel))
             .when_some(title_menu, |root, menu| root.child(menu))
+            .children(home_menu)
             .when_some(key_menu, |root, menu| root.child(menu))
             .when_some(process_menu, |root, menu| root.child(menu))
             .when_some(columns_menu, |root, menu| root.child(menu))

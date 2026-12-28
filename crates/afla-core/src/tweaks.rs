@@ -1437,59 +1437,6 @@ impl TweakFilter {
     }
 }
 
-/// How many optimizations are on, for the counter on the home page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TweakCount {
-    pub on: usize,
-    pub total: usize,
-    /// On because this app turned them on (the others were already on in Windows).
-    pub by_app: usize,
-    /// States that could not be read.
-    pub unknown: usize,
-}
-
-impl TweakCount {
-    /// Counts the states read from Windows; `journal` tells which ones this app changed.
-    pub fn of(states: &[(TweakId, Result<bool, String>)], journal: &TweakJournal) -> Self {
-        let mut count = Self {
-            total: states.len(),
-            ..Self::default()
-        };
-        for (id, state) in states {
-            match state {
-                Ok(true) => {
-                    count.on += 1;
-                    if journal.on_by_app(*id) {
-                        count.by_app += 1;
-                    }
-                }
-                Ok(false) => {}
-                Err(_) => count.unknown += 1,
-            }
-        }
-        count
-    }
-
-    /// Optimizations that are off (not counting the unreadable ones).
-    pub fn off(&self) -> usize {
-        self.total - self.on - self.unknown
-    }
-
-    /// On before this app touched them.
-    pub fn already_on(&self) -> usize {
-        self.on - self.by_app
-    }
-
-    /// Share that is on, from 0 to 100.
-    pub fn percent(&self) -> f32 {
-        if self.total == 0 {
-            0.0
-        } else {
-            self.on as f32 / self.total as f32 * 100.0
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1607,36 +1554,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn counts_on_off_unknown_and_changed_by_the_app() {
-        let mut journal = TweakJournal::default();
-        journal.record(
-            TweakId::GameDvr,
-            vec![SavedValue::Dword { value: Some(1) }],
-            1,
-        );
-        let states = vec![
-            (TweakId::GameMode, Ok(true)),
-            (TweakId::GameDvr, Ok(true)),
-            (TweakId::MenuDelay, Ok(false)),
-            (TweakId::WindowAnimations, Err("access denied".to_string())),
-        ];
-        let count = TweakCount::of(&states, &journal);
-        assert_eq!(
-            count,
-            TweakCount {
-                on: 2,
-                total: 4,
-                by_app: 1,
-                unknown: 1
-            }
-        );
-        assert_eq!(count.off(), 1);
-        assert_eq!(count.already_on(), 1);
-        assert_eq!(count.percent(), 50.0);
-        assert_eq!(TweakCount::default().percent(), 0.0);
-    }
 
     fn dword(value: Option<u32>) -> Vec<SavedValue> {
         vec![SavedValue::Dword { value }]
@@ -1874,8 +1791,7 @@ mod tests {
         assert!(journal.changed_elsewhere(TweakId::GameDvr));
         assert!(!journal.changed_elsewhere(TweakId::GameDvr));
         // Turned on again by someone else: still not the app's.
-        let states = [(TweakId::GameDvr, Ok(true))];
-        assert_eq!(TweakCount::of(&states, &journal).by_app, 0);
+        assert!(!journal.on_by_app(TweakId::GameDvr));
         // Survives a save, and an older file without the list still loads.
         let again = TweakJournal::from_json(&journal.to_json());
         assert!(!again.on_by_app(TweakId::GameDvr));
@@ -1886,7 +1802,7 @@ mod tests {
         );
         // The app switches it itself: it counts again.
         assert!(journal.switched_by_app(TweakId::GameDvr));
-        assert_eq!(TweakCount::of(&states, &journal).by_app, 1);
+        assert!(journal.on_by_app(TweakId::GameDvr));
     }
 
     #[test]

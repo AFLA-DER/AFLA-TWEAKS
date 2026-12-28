@@ -69,12 +69,7 @@ pub struct Palette {
     pub risk_glow: [Hsla; 4],
     /// The colors of the chart series (see [`Series`]).
     pub series: Series,
-    /// The reds of the optimizations counter's flame bar: deep, the brand's,
-    /// and a hot tip.
-    pub flame: [Hsla; 3],
-    /// The reds the flame's number flickers between, readable on the panels
-    /// of each theme (the brand red itself is a little too dark on a dark panel).
-    pub flame_text: [Hsla; 2],
+
     /// Shadow under the white knob of the on/off switch.
     pub knob_shadow: Hsla,
     /// Shadow under a panel that floats over the page (Programs bar panels).
@@ -357,8 +352,7 @@ impl Palette {
                     disk: color(0xC28A00),
                     network: color(0x7C3AED),
                 },
-                flame: [color(0xB80026), color(0xE6002E), color(0xFF3344)],
-                flame_text: [color(0xC8002B), color(0xE0102F)],
+
                 knob_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.35),
                 float_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.45),
                 bar_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.35),
@@ -417,8 +411,7 @@ impl Palette {
                 disk: color(0xFACC15),
                 network: color(0xA78BFA),
             },
-            flame: [color(0xC80028), color(0xFF0033), color(0xFF4A3A)],
-            flame_text: [color(0xFF3340), color(0xFF4545)],
+
             knob_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.35),
             float_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.45),
             bar_shadow: gpui_kit::hsla(0.0, 0.0, 0.0, 0.35),
@@ -777,11 +770,7 @@ fn pairs(p: &Palette) -> Vec<(&'static str, Hsla, Hsla)> {
         pairs.push((name, p.text, over(card, risk, 0.26)));
         pairs.push((explanation, p.muted, over(card, risk, 0.21)));
     }
-    // The optimizations counter burning when all are on (home.rs).
-    let [hot, hotter] = p.flame_text;
-    for flame in [hot, hotter, hot.blend(hotter.opacity(0.5))] {
-        pairs.push(("flame number on a panel", flame, p.surface));
-    }
+
     pairs
 }
 

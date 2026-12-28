@@ -13,7 +13,7 @@ pub const UNDO_SETTING: Both = [
 /// The full explanation of the option called `title`, in the language of `tr`.
 pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
     let at = tr.at();
-    let of_tr: [(&'static str, Both); 39] = [
+    let of_tr: [(&'static str, Both); 38] = [
         (
             tr.menu_position,
             [
@@ -194,13 +194,6 @@ pub fn more(title: &str, tr: &'static Tr) -> Option<&'static str> {
             [
                 "Tornano ai valori iniziali aspetto, menu, scorciatoie, notifiche, permessi Internet e viste delle pagine. Restano i tweak attivi, il profilo, i backup e le copie salvate. Nulla cambia in Windows.",
                 "Look, menu, shortcuts, notifications, Internet permissions and page views go back to the initial values. Tweaks that are on, profile, backups and saved copies stay. Nothing changes in Windows.",
-            ],
-        ),
-        (
-            tr.tweaks_counter,
-            [
-                "Conta i tweak accesi su quelli disponibili per questo PC. In Base non conta quelli visibili solo in Pro. Un clic apre la pagina Tweak.",
-                "Counts the tweaks that are on out of those available on this PC. Base doesn't count the ones shown only in Pro. A click opens the Tweaks page.",
             ],
         ),
         (

@@ -37,8 +37,7 @@ use crate::widgets::{
     menu_row, menu_row_pictured, menu_row_with, moving_bar, notice_banner, page, page_header,
     page_header_with, row_text, scroll_frame, scroll_strip, search_box, section_title, segmented,
     segmented_with_colors, segmented_with_counts, segmented_with_flags, segmented_with_fonts,
-    segmented_with_icons, size_px, small_button, star_button, status_line, text_field, text_px,
-    usage_bar,
+    segmented_with_icons, size_px, small_button, status_line, text_field, text_px, usage_bar,
 };
 use crate::zoom_bar::{self, Zoom};
 use gpui_kit::component::chart::{AreaChart, BarChart, LineChart, PieChart};
@@ -627,11 +626,6 @@ fn palette_colors() -> Vec<(&'static str, Pick)> {
         ("series.gpu", |p| p.series.gpu),
         ("series.disk", |p| p.series.disk),
         ("series.network", |p| p.series.network),
-        ("flame[0] deep", |p| p.flame[0]),
-        ("flame[1] brand", |p| p.flame[1]),
-        ("flame[2] tip", |p| p.flame[2]),
-        ("flame_text[0]", |p| p.flame_text[0]),
-        ("flame_text[1]", |p| p.flame_text[1]),
         ("knob_shadow", |p| p.knob_shadow),
         ("float_shadow", |p| p.float_shadow),
         ("bar_shadow", |p| p.bar_shadow),
@@ -2110,15 +2104,39 @@ fn components(
                     .child(div().text_xs().text_color(p.muted).child(name))
             }),
     );
-    // "Star it on GitHub", resting, lit and pressed.
-    let stars = h_flex().gap_4().items_center().children(
+    // The bottom buttons of the home page: resting, and in the middle of a press.
+    use crate::home::CornerButton;
+    let corner_buttons = h_flex().gap_6().items_center().children(
         [
-            ("catalog-star", false, ui.clone()),
-            ("catalog-star-lit", false, lit(ui, "catalog-star-lit")),
-            ("catalog-star-pressed", true, ui.clone()),
+            ("catalog-heart", CornerButton::Heart, tr.donate, None),
+            ("catalog-star", CornerButton::Star, tr.star_label, None),
+            (
+                "catalog-disc",
+                CornerButton::Discord,
+                tr.home_opt_discord,
+                None,
+            ),
+            (
+                "catalog-heart-on",
+                CornerButton::Heart,
+                tr.donate,
+                Some(0.12),
+            ),
+            (
+                "catalog-star-on",
+                CornerButton::Star,
+                tr.star_label,
+                Some(0.3),
+            ),
+            (
+                "catalog-disc-on",
+                CornerButton::Discord,
+                tr.home_opt_discord,
+                Some(0.3),
+            ),
         ]
-        .map(|(key, starred, ui)| {
-            star_button(key, tr.star_label, starred, Box::new(|_, _, _| {}), &ui, cx)
+        .map(|(key, which, tip, part)| {
+            crate::home::corner_button(key, which, tip.into(), part, false, ui, cx)
         }),
     );
 
@@ -2238,7 +2256,10 @@ fn components(
         ))
         .child(eyebrow(tr.catalog_star, p))
         .child(body_text(tr.catalog_star_note, p))
-        .child(group("star_button", stars.into_any_element()))
+        .child(group(
+            "corner_button (home.rs)",
+            corner_buttons.into_any_element(),
+        ))
         .child(body_text(tr.catalog_to_build, p))
         .into_any_element()
 }
@@ -2403,8 +2424,7 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
     );
 
     // 2. The home page coming in (since 1/12/2026 with the page's own
-    // entrance, its pieces together) and its counter (home::count_progress).
-    let count = crate::home::count_progress(c.replay_since.elapsed(), m);
+    // entrance, its pieces together).
     let arriving = reveal(
         h_flex().gap_2().items_center().children((0..3).map(|_| {
             div()
@@ -2418,22 +2438,14 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
         fresh("catalog-arrive", replay),
         m,
     );
-    let arriving = h_flex().items_center().child(arriving).child(
-        div()
-            .ml_3()
-            .font_family(MONO)
-            .text_size(text_px(22.))
-            .font_weight(FontWeight::BOLD)
-            .child(format!("{}/6", (count * 6.).round())),
-    );
+
     tiles.push(
         demo(
             names[2],
             format!(
-                "{} {} ms · {} ms · {} {} ms",
+                "{} {} ms · {} {} ms",
                 tr.anim_full,
                 crate::motion::REVEAL_MS,
-                crate::home::COUNT_MS,
                 tr.anim_min,
                 crate::motion::REVEAL_FADE_MS
             ),
@@ -2788,7 +2800,6 @@ fn animations(app: &AflaApp, tr: &'static Tr, ui: &Ui, cx: &mut Context<AflaApp>
             tr.help_title,
             tr.help_text,
             close,
-            1.,
             ui,
         ));
     tiles.push(

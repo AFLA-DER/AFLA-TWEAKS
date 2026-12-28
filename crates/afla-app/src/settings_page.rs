@@ -595,16 +595,6 @@ pub(crate) fn home_section(
         };
     let rows = [
         (
-            tr.tweaks_counter,
-            tr.home_opt_tweaks_desc,
-            toggle(
-                "home-opt-tweaks",
-                o.tweaks,
-                |s| s.home.tweaks = !s.home.tweaks,
-                cx,
-            ),
-        ),
-        (
             crate::i18n::advice::TITLE[tr.at()],
             crate::i18n::advice::OPTION[tr.at()],
             toggle(

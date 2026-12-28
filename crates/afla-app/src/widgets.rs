@@ -2521,8 +2521,8 @@ pub fn scroll_strip<T: HoverHost>(
 /// author found the first version jerky).
 ///
 /// It follows the clock (`since`), so whoever shows it asks for the next frame
-/// while it is on screen. With animations Minimal or Off it stands still, the
-/// left ball red, ready to swing (DESIGN-SYSTEM.md §10, repeating animations).
+/// while it is on screen. With animations Minimal or Off nothing moves: the
+/// balls only light up red, one after the other and back (28/12/2026).
 pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
     const BALL: f32 = 12.;
     const GAP: f32 = 1.;
@@ -2543,13 +2543,16 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
     // height, and how red it is (0-1).
     let rest = |index: usize| SIDE + BALL / 2. + index as f32 * (BALL + GAP);
     let floor = JUMP + BALL / 2.;
+    let phase = (since.elapsed().as_secs_f32() * m.speed / 1.2).rem_euclid(1.);
     let balls: [(f32, f32, f32, f32, f32); 3] = if !m.full() {
-        [0, 1, 2].map(|index| {
-            let red = if index == 0 { 1. } else { 0. };
-            (rest(index), floor, BALL / 2., BALL / 2., red)
-        })
+        // Four turns a cycle: left, middle, right, middle.
+        let turn = |at: f32| {
+            let away = (phase * 4. - at).rem_euclid(4.);
+            smooth(1. - away.min(4. - away))
+        };
+        let red = [turn(0.), turn(1.).max(turn(3.)), turn(2.)];
+        [0, 1, 2].map(|index| (rest(index), floor, BALL / 2., BALL / 2., red[index]))
     } else {
-        let phase = (since.elapsed().as_secs_f32() * m.speed / 1.2).rem_euclid(1.);
         // How far out a swing is (0-1): out and back in half a cycle, fastest
         // at the knock, as a pendulum.
         let swing = |from: f32| {
@@ -2668,55 +2671,6 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
 /// GitHub's own yellow for a star, and the ink on it: the same in both themes.
 pub const STAR: u32 = 0xE3B341;
 pub const STAR_INK: u32 = 0x1F1A0B;
-
-/// "Star it on GitHub", like the other round corner buttons of the home page;
-/// yellow once pressed.
-pub fn star_button<T: HoverHost>(
-    key: &'static str,
-    label: &'static str,
-    starred: bool,
-    on_click: ClickHandler,
-    ui: &Ui,
-    cx: &mut Context<T>,
-) -> AnyElement {
-    let p = ui.p;
-    let star: Hsla = rgb(STAR).into();
-    let element = div()
-        .id(key)
-        .role(Role::Button)
-        .aria_label(label)
-        .flex_shrink_0()
-        .size(size_px(40.))
-        .rounded(px(R_TILE))
-        .border_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .safe_tooltip(cx, move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-        })
-        .on_click(on_click)
-        .child(
-            svg()
-                .path(crate::assets::STAR_ICON)
-                .size(size_px(18.))
-                .text_color(if starred {
-                    rgb(STAR_INK).into()
-                } else {
-                    p.accent
-                }),
-        );
-    if !starred {
-        return glow(element, key, GlowKind::Control, Rest::panel(&p), ui, cx);
-    }
-    let rest = Rest {
-        bg: star,
-        border: star,
-        shadow: Vec::new(),
-    };
-    glow(element, key, GlowKind::CardIn(star), rest, ui, cx)
-}
 
 // ---------------------------------------------------------------- Gauges
 

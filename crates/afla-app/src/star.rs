@@ -1,6 +1,7 @@
 //! What follows a click on "Star it on GitHub" (the author's request of
 //! 28/12/2026): a rocket takes off from the button and leaves through the top
-//! of the window, then the project's page opens and the app says thanks.
+//! of the window, then the project's page opens and the app says thanks, in the
+//! home page above the button.
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,6 @@ use crate::motion::{
     Motion, STAR_FLIGHT_MS as FLIGHT, STAR_IGNITION_MS as IGNITION, STAR_SMOKE_MS as SMOKE,
     ease_out, pop_in,
 };
-use crate::settings_store;
 use crate::theme::Palette;
 use crate::widgets::{R_CONTROL, R_TILE, STAR, STAR_INK, Ui, size_px};
 
@@ -41,11 +41,15 @@ impl Star {
     pub fn close(&mut self) -> bool {
         std::mem::take(&mut self.thanks)
     }
+
+    /// Whether the home page shows the thanks.
+    pub fn thanking(&self) -> bool {
+        self.thanks || crate::app::dev_env(HELD).as_deref() == Some("thanks")
+    }
 }
 
 /// `pad`: the middle of the top of the button.
 pub fn launch(app: &mut AflaApp, pad: Option<Point<Pixels>>, cx: &mut Context<AflaApp>) {
-    settings_store::save_view(cx, |s| s.home.starred = true);
     let m = Motion::of(cx);
     let star = &mut app.star;
     star.turn += 1;
@@ -91,52 +95,34 @@ pub fn launch(app: &mut AflaApp, pad: Option<Point<Pixels>>, cx: &mut Context<Af
     .detach();
 }
 
-/// The rocket and the thanks, over every page. `below`: where the bars end.
+/// The rocket, over every page.
 pub fn overlay(
     app: &mut AflaApp,
-    below: f32,
     pad: Option<Point<Pixels>>,
     ui: &Ui,
-    tr: &'static Tr,
     window: &mut Window,
-    cx: &mut Context<AflaApp>,
-) -> Vec<AnyElement> {
-    let mut layers = Vec::new();
+) -> Option<AnyElement> {
     let held = crate::app::dev_env(HELD);
     let age = |since: Instant| since.elapsed().as_secs_f32() * 1000. * ui.m.speed;
     let flight = match held.as_deref().map(str::parse::<f32>) {
         Some(Ok(at)) => pad.map(|pad| (at, pad)),
         _ => (app.star.flight).map(|(since, pad)| (age(since), pad)),
     };
-    if let Some((age, pad)) = flight {
-        if age < IGNITION + FLIGHT + SMOKE {
-            window.request_animation_frame();
-            let p = ui.p;
-            let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
-                draw(age, pad, area.size.width, &p, window);
-            };
-            let layer = canvas(|_, _, _| (), paint).absolute().top_0().left_0();
-            layers.push(layer.size_full().into_any_element());
-        } else {
-            app.star.flight = None;
-        }
+    let (age, pad) = flight?;
+    if age >= IGNITION + FLIGHT + SMOKE {
+        app.star.flight = None;
+        return None;
     }
-    if app.star.thanks || held.as_deref() == Some("thanks") {
-        layers.push(
-            h_flex()
-                .absolute()
-                .top(size_px(below + 12.))
-                .left_0()
-                .right_0()
-                .justify_center()
-                .child(thanks(ui, tr, cx))
-                .into_any_element(),
-        );
-    }
-    layers
+    window.request_animation_frame();
+    let p = ui.p;
+    let paint = move |area: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+        draw(age, pad, area.size.width, &p, window);
+    };
+    let layer = canvas(|_, _, _| (), paint).absolute().top_0().left_0();
+    Some(layer.size_full().into_any_element())
 }
 
-fn thanks(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
+pub fn thanks(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
     let ink: Hsla = rgb(STAR_INK).into();
     let close = div()
         .id("star-thanks-close")
@@ -159,7 +145,7 @@ fn thanks(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
         .id("star-thanks")
         .role(Role::Status)
         .occlude()
-        .max_w(size_px(420.))
+        .max_w(size_px(330.))
         .gap_3()
         .items_start()
         .pl_4()
@@ -187,7 +173,7 @@ fn thanks(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> AnyElement {
                 .child(div().text_xs().child(tr.star_quote_by)),
         )
         .child(close);
-    pop_in(card, "star-thanks-in", -8., ui.m)
+    pop_in(card, "star-thanks-in", 8., ui.m)
 }
 
 /// Where the rocket's foot is after `age` ms, and how far it leans, in
