@@ -174,6 +174,36 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
+                IconName::BatteryCharging,
+                2,
+                t("Batteria del mouse", "The mouse's battery"),
+                t(
+                    "Accanto all'orologio un'icona, un numero o immagini tue mostrano la carica del mouse, e scegli ogni quanto controllarla. Passandoci sopra leggi quanto dura ancora o quanto manca alla carica completa. Se vuoi, un avviso all'80% ti ricorda di staccare il cavo e uno al 20% di ricaricare.",
+                    "By the clock, an icon, a number or pictures of yours show the mouse's charge, and you choose how often it is checked. Point at it to read how long it still lasts or how long until it is full. If you want, a reminder at 80% tells you to unplug the cable and one at 20% to charge it.",
+                ),
+            ),
+            new(
+                IconName::Zap,
+                3,
+                t("Tre piani per l'energia", "Three power plans"),
+                t(
+                    "In Energia trovi AFLA-ECO, AFLA-BALANCED e AFLA-PERFORMANCE: dal più silenzioso al più veloce. Nessuno spegne lo schermo o sospende il PC da solo.",
+                    "In Power you find AFLA-ECO, AFLA-BALANCED and AFLA-PERFORMANCE: from the quietest to the fastest. None of them turns off the screen or puts the PC to sleep by itself.",
+                ),
+            ),
+            new(
+                IconName::MonitorCog,
+                0,
+                t(
+                    "Driver video: scegli la versione",
+                    "Graphics drivers: choose the version",
+                ),
+                t(
+                    "In Driver scegli quale versione del driver NVIDIA o AMD installare, anche una più vecchia di quella che hai.",
+                    "In Drivers you choose which version of the NVIDIA or AMD driver to install, even one older than yours.",
+                ),
+            ),
+            new(
                 IconName::Eye,
                 1,
                 t("Modalità daltonico", "Color blind mode"),
@@ -199,8 +229,8 @@ pub const HISTORY: &[Release] = &[
                 text: t("", ""),
                 points: &[
                     t(
-                        "La pagina In arrivo mette le due parti una accanto all'altra.",
-                        "The Coming next page puts its two parts side by side.",
+                        "La pagina In arrivo mostra tutto quello che manca in un elenco solo, su due colonne.",
+                        "The Coming next page shows everything still to come in one list on two columns.",
                     ),
                     t(
                         "La notifica di poco spazio libero arriva prima per gli SSD: sotto il 25% invece del 20%.",
@@ -213,6 +243,22 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "In Programmi › Avvio clicchi su un programma per sapere a cosa serve, da dove parte e quanta memoria usa.",
                         "In Programs › Startup you click a program to know what it is for, where it starts from and how much memory it uses.",
+                    ),
+                    t(
+                        "Gli interruttori si accendono e si spengono anche trascinandoli: basta una spinta breve o veloce.",
+                        "Switches turn on and off by dragging them too: a short or quick push is enough.",
+                    ),
+                    t(
+                        "Nelle impostazioni e nel selettore dei colori, il rosso e il verde dell'app hanno il loro colore accanto al nome.",
+                        "In the settings and in the color picker, the app's red and green have their color next to the name.",
+                    ),
+                    t(
+                        "Dopo una disinstallazione leggi \"Cerco le tracce…\" appena Windows non elenca più il programma.",
+                        "After an uninstall you read \"Looking for traces…\" as soon as Windows no longer lists the program.",
+                    ),
+                    t(
+                        "Nella Home puoi mettere una stella al progetto su GitHub.",
+                        "In Home you can star the project on GitHub.",
                     ),
                 ],
             },
@@ -234,6 +280,18 @@ pub const HISTORY: &[Release] = &[
                     t(
                         "Con il testo grande o la finestra bassa gli elenchi lunghi restano leggibili: la pagina scorre.",
                         "With large text or a short window the long lists stay readable: the page scrolls.",
+                    ),
+                    t(
+                        "I tweak che chiedono i permessi di amministratore, come \"Freccia sui collegamenti\", mostrano subito lo stato giusto.",
+                        "Tweaks that ask for administrator rights, such as \"Arrow on shortcuts\", show their right state at once.",
+                    ),
+                    t(
+                        "La finestra per scegliere un file si apre sempre, per esempio per lo sfondo in Personalizzazione.",
+                        "The window to pick a file always opens, for example for the background in Personalize.",
+                    ),
+                    t(
+                        "Scorrendo un elenco dentro una pagina, come i piani in Energia, la pagina resta ferma finché l'elenco non finisce.",
+                        "When you scroll a list inside a page, such as the plans in Power, the page stays still until the list reaches its end.",
                     ),
                 ],
             },
@@ -1288,12 +1346,14 @@ fn detail(
                 .child(
                     Icon::new(change.icon)
                         .size(size_px(16.))
+                        .flex_shrink_0()
                         .text_color(p.green_text)
                         .mt_0p5(),
                 )
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .text_color(p.muted)
                         .child(point.get(s.language)),
                 ),
