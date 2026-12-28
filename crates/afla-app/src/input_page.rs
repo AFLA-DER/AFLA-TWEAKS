@@ -752,6 +752,7 @@ pub fn render(
         Page::Mouse => {
             let views = [
                 (MouseView::Settings, IconName::SlidersHorizontal),
+                (MouseView::Battery, IconName::BatteryCharging),
                 (MouseView::Games, IconName::Gamepad2),
                 (MouseView::Icon, IconName::AppWindow),
             ];

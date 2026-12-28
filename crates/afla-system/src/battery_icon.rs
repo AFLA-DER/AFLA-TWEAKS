@@ -7,14 +7,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use afla_core::battery_icon::{
     Look, Notice, PICTURE_BYTES, Show, Words, draw, notice, picture_file, tip,
 };
 use afla_core::mouse::{Battery, Charges};
 use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_battery_msg, now_us, tooltip_units};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
@@ -31,9 +31,10 @@ const WM_LOOK: u32 = WM_APP + 2;
 /// view.
 const ICON_ID: u32 = 2;
 const EVERY_MS: u32 = 5_000;
-/// While it looks for its line among Windows' icons.
-const LOOKING_MS: u32 = 1_000;
-const LOOKS: u8 = 30;
+/// How many refreshes try to bring a new icon in view.
+const TRIES: u8 = 5;
+/// Explorer reads each change of a choice a moment later.
+const HEARD: Duration = Duration::from_millis(300);
 /// Older than this, it says nothing about now.
 const OLDEST: u64 = 24 * 60 * 60;
 /// Far more than a month of charges takes.
@@ -93,8 +94,6 @@ struct Icon<'a, W> {
     words: W,
     notify: fn(&str, &str),
     spot: Spot,
-    /// Milliseconds between two refreshes.
-    every: u32,
 }
 
 /// Its place on the taskbar.
@@ -104,26 +103,36 @@ struct Spot {
     drawn: Option<Drawn>,
     /// It is on the taskbar.
     shown: bool,
-    /// How many more times to look for its line among Windows' icons, which
-    /// Explorer writes a moment after the icon comes.
-    looks: u8,
+    /// How many more times to look whether it is in view; 0: it is, or the
+    /// user hid it.
+    tries: u8,
 }
 
 impl Spot {
-    /// Out of the hidden ones, the first time it is seen.
+    /// Out of the hidden icons, unless the user put it there. The icon stays
+    /// where it is meanwhile: taken away right after the choice, it came back
+    /// hidden.
     fn come_out(&mut self, window: HWND) {
-        if !self.shown || self.looks == 0 {
+        if !self.shown || self.tries == 0 {
             return;
         }
-        self.looks -= 1;
-        match in_view() {
-            None => {}
-            Some(moved) => {
-                self.looks = 0;
-                if moved {
-                    // Added again, Explorer reads where it goes.
-                    self.hide(window);
-                }
+        let just_added = self.tries == TRIES;
+        self.tries -= 1;
+        // Explorer writes it a moment after the icon comes.
+        let Some(line) = own_line() else {
+            return;
+        };
+        match dword(HKEY_CURRENT_USER, &line, CHOICE) {
+            Some(0) => self.tries = 0,
+            None => choose(&line, 1),
+            // It takes a moment to go where it was the last time.
+            Some(_) if just_added => {}
+            Some(_) if in_view(window) => self.tries = 0,
+            // Explorer missed the choice: it only reads one that changes.
+            Some(_) => {
+                choose(&line, 0);
+                std::thread::sleep(HEARD);
+                choose(&line, 1);
             }
         }
     }
@@ -168,9 +177,7 @@ impl Spot {
                 || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
             {
                 self.shown = true;
-                // The program's file may have another name than the last
-                // time, and then Windows takes it for a new icon.
-                self.looks = LOOKS;
+                self.tries = TRIES;
                 shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
             }
@@ -219,7 +226,6 @@ pub fn run(
         words,
         notify,
         spot: Spot::default(),
-        every: EVERY_MS,
     };
     control.window.store(window.0 as isize, Ordering::SeqCst);
     if control.closed.load(Ordering::SeqCst) {
@@ -232,17 +238,7 @@ pub fn run(
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             match message.message {
-                WM_LOOK | WM_TIMER => {
-                    icon.refresh(window);
-                    let every = match icon.spot.shown && icon.spot.looks > 0 {
-                        true => LOOKING_MS,
-                        false => EVERY_MS,
-                    };
-                    if every != icon.every {
-                        icon.every = every;
-                        SetTimer(Some(window), 1, every, None);
-                    }
-                }
+                WM_LOOK | WM_TIMER => icon.refresh(window),
                 WM_ICON => {
                     let input = decode_battery_msg(message.wParam.0, message.lParam.0);
                     if let Some(input) = input {
@@ -341,37 +337,58 @@ fn data(window: HWND) -> NOTIFYICONDATAW {
 const ICONS: &str = r"Control Panel\NotifyIconSettings";
 const CHOICE: &str = "IsPromoted";
 
-/// Puts this program's icon among those in view if nobody chose yet: one that
-/// the user hid stays hidden. Whether it moved; `None`: Windows has no line
-/// for it yet.
-fn in_view() -> Option<bool> {
+/// Where Windows keeps the choice for this program's icon.
+fn own_line() -> Option<String> {
     // Its name now, as Explorer sees it: a copy that was replaced while it ran
     // has another one (`protected`), and an icon of its own for Windows.
     let program = crate::mouse_watch::file_of(std::process::id())?;
     let program = program.to_string_lossy();
-    let line = (subkeys(HKEY_CURRENT_USER, ICONS).into_iter())
+    (subkeys(HKEY_CURRENT_USER, ICONS).into_iter())
         .map(|line| format!(r"{ICONS}\{line}"))
         .find(|line| {
             dword(HKEY_CURRENT_USER, line, "UID") == Some(ICON_ID)
                 && string(HKEY_CURRENT_USER, line, "ExecutablePath")
                     .is_some_and(|path| is_program(&path, &program))
-        })?;
-    if dword(HKEY_CURRENT_USER, &line, CHOICE).is_some() {
-        return Some(false);
-    }
-    let yes = 1u32;
+        })
+}
+
+/// 1: in view; 0: among the hidden ones.
+fn choose(line: &str, choice: u32) {
     // SAFETY: the number lives through the call, and its size is said.
-    let status = unsafe {
-        RegSetKeyValueW(
+    unsafe {
+        let _ = RegSetKeyValueW(
             HKEY_CURRENT_USER,
             &HSTRING::from(line),
             &HSTRING::from(CHOICE),
             REG_DWORD.0,
-            Some((&raw const yes).cast()),
+            Some((&raw const choice).cast()),
             size_of::<u32>() as u32,
-        )
+        );
+    }
+}
+
+/// Whether the icon is on the taskbar itself.
+fn in_view(window: HWND) -> bool {
+    let icon = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: window,
+        uID: ICON_ID,
+        ..Default::default()
     };
-    Some(status.is_ok())
+    let mut bar = RECT::default();
+    // SAFETY: plain calls; the data is whole and lives through them.
+    unsafe {
+        FindWindowW(w!("Shell_TrayWnd"), None)
+            .and_then(|taskbar| GetWindowRect(taskbar, &mut bar))
+            .and_then(|()| Shell_NotifyIconGetRect(&icon))
+            .is_ok_and(|icon| holds(bar, icon))
+    }
+}
+
+/// The hidden icons are in a window of their own, off the taskbar.
+fn holds(bar: RECT, icon: RECT) -> bool {
+    let middle = [(icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2];
+    (bar.left..bar.right).contains(&middle[0]) && (bar.top..bar.bottom).contains(&middle[1])
 }
 
 /// Whether a path as Windows writes it there is this program: a known folder
@@ -397,7 +414,7 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         let Some(battery) = battery else {
             return self.spot.hide(window);
         };
-        self.spot.come_out(window);
+
         // Windows' own colors, not the programs'.
         const COLORS: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         let light = dword(HKEY_CURRENT_USER, COLORS, "SystemUsesLightTheme") == Some(1);
@@ -413,6 +430,7 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         self.spot.show(window, &now, || {
             draw(look, battery, light, px as u32, picture.as_deref())
         });
+        self.spot.come_out(window);
     }
 
     /// The reminder for the readings written since the last look.
@@ -490,6 +508,19 @@ fn made(pixels: &[u8], px: i32) -> Option<HICON> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_icon_is_not_on_the_taskbar() {
+        let rect = |left, top, wide, high| RECT {
+            left,
+            top,
+            right: left + wide,
+            bottom: top + high,
+        };
+        let bar = rect(0, 1020, 1920, 60);
+        assert!(holds(bar, rect(1580, 1020, 40, 60)));
+        assert!(!holds(bar, rect(1474, 897, 50, 50)));
+    }
     use afla_core::battery_icon::Theme;
 
     #[test]

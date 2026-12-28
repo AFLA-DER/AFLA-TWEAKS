@@ -513,17 +513,30 @@ pub fn settings(
     ]
 }
 
-/// The battery and how it goes down, for a mouse that has one.
+/// The battery and how it goes down, or that there is none to read.
 pub fn charge(
     app: &AflaApp,
     days: u8,
     ui: &Ui,
     at: usize,
     cx: &mut Context<AflaApp>,
-) -> Option<AnyElement> {
+) -> AnyElement {
     let device = &app.input.device;
-    let now = device.power()?;
-    Some(battery(device, now, days, ui, at, cx).into_any_element())
+    if let Some(now) = device.power() {
+        return battery(device, now, days, ui, at, cx).into_any_element();
+    }
+    let words = match device.is_reading() {
+        true => text::READING[at],
+        false => text::BATTERY_NONE[at],
+    };
+    card(&ui.p)
+        .child(headline(
+            IconName::BatteryLow,
+            text::BATTERY[at],
+            words,
+            &ui.p,
+        ))
+        .into_any_element()
 }
 
 /// The icon by the clock, and how the battery is followed for it.
@@ -1037,7 +1050,7 @@ fn clock_icon(
         numbers.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
     }
 
-    let sign = show.has_percent().then(|| {
+    let sign = (show == Show::Percent).then(|| {
         let signs = segmented(
             "mouse-clock-sign",
             vec![
@@ -1064,7 +1077,7 @@ fn clock_icon(
         line(text::CLOCK_SIDE[at], sides.into_any_element())
     });
     let custom =
-        (show.has_drawing() && look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
+        (show == Show::Drawing && look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
     let colors = (show != Show::Nothing).then(|| {
         let words = match (show, look.theme) {
             (Show::Drawing, Theme::Custom) => text::CLOCK_LINE,
@@ -1085,7 +1098,7 @@ fn clock_icon(
             card.child(attention(text::CLOCK_NO_MOUSE[at], &p))
         })
         .child(div().grid().grid_cols(4).gap_2().children(shows))
-        .when(show.has_drawing(), |card| {
+        .when(show == Show::Drawing, |card| {
             card.child(heading(
                 text::CLOCK_DRAWING,
                 text::CLOCK_DRAWING_TEXT,

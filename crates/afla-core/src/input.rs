@@ -584,6 +584,8 @@ pub enum MouseView {
     #[default]
     #[serde(alias = "test")]
     Settings,
+    /// How the battery goes down.
+    Battery,
     /// What the mouse does in each game.
     Games,
     /// The battery by the clock.

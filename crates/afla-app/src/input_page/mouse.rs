@@ -21,35 +21,28 @@ pub fn render(
         _ if app.input.testing => test(app, ui, at, cx),
         MouseView::Settings => {
             device::follow(app, cx);
-            // On the left the mouse and its battery, on the right what can be
-            // set, starting with the chosen button.
-            let mut left = vec![buttons(app, ui, at, cx)];
-            left.extend(device::charge(app, s.battery_days, ui, at, cx));
-            let panel = keys::panel(app, ui, at, window, cx);
-            let mut right: Vec<_> = (panel.into_iter())
+            let changed = keys::changed(&app.input, keys::Changed::Buttons, ui, at, cx);
+            // The chosen button, then what is inside the mouse: the first of
+            // them stands beside the drawing.
+            let mut cards: Vec<_> = (keys::panel(app, ui, at, window, cx).into_iter())
                 .map(|panel| card(&ui.p).child(panel).into_any_element())
                 .collect();
-            right.extend(keys::changed(
-                &app.input,
-                keys::Changed::Buttons,
-                ui,
-                at,
-                cx,
-            ));
-            let inside = device::settings(app, ui, at, window, cx);
-            let pointer = windows(app, false, ui, at, window, cx);
-            let mut below = Vec::new();
-            // Beside a mouse with nothing to set inside there is room.
-            match inside.is_empty() {
-                true => right.push(pointer),
-                false => below.push(pointer),
-            }
-            right.extend(inside);
-            below.extend(makers(&app.input, ui, at, cx));
-            vec![
-                beside(left, right, s.text_factor(), cx),
-                v_flex().gap_5().children(below).into_any_element(),
-            ]
+            cards.extend(device::settings(app, ui, at, window, cx));
+            let mut cards = cards.into_iter();
+            let drawing = buttons(app, ui, at, cx);
+            let mut page = vec![match cards.next() {
+                Some(first) => beside(drawing, first, s.text_factor(), cx),
+                None => drawing,
+            }];
+            page.extend(changed);
+            page.extend(cards);
+            page.push(windows(app, false, ui, at, window, cx));
+            page.extend(makers(&app.input, ui, at, cx));
+            page
+        }
+        MouseView::Battery => {
+            device::follow(app, cx);
+            vec![device::charge(app, s.battery_days, ui, at, cx)]
         }
         MouseView::Games => vec![games::render(app, ui, at, window, cx)],
         MouseView::Icon => {
@@ -62,20 +55,16 @@ pub fn render(
 /// How wide the card with the drawing is.
 const CARD: f32 = WIDE + 42.;
 
-/// Two columns, or one under the other in a narrow window.
-fn beside(left: Vec<AnyElement>, right: Vec<AnyElement>, text_factor: f32, cx: &App) -> AnyElement {
+/// Two cards as high as each other, or one under the other in a narrow window.
+fn beside(left: AnyElement, right: AnyElement, text_factor: f32, cx: &App) -> AnyElement {
     let (columns, measure) = fitting_columns("mouse-columns", 2, 430. * text_factor, cx);
-    let (left, right) = (
-        v_flex().gap_5().children(left),
-        v_flex().gap_5().min_w_0().children(right),
-    );
     let both = div().relative().w_full().flex().gap_5().child(measure);
     if columns == 1 {
         return both.flex_col().child(left).child(right).into_any_element();
     }
-    both.items_start()
-        .child(left.flex_shrink_0().w(size_px(CARD)))
-        .child(right.flex_1())
+    let column = || div().grid().grid_cols(1).min_w_0();
+    both.child(column().flex_shrink_0().w(size_px(CARD)).child(left))
+        .child(column().flex_1().child(right))
         .into_any_element()
 }
 

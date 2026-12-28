@@ -76,15 +76,13 @@ pub enum Show {
     Nothing,
     Drawing,
     Percent,
+    /// A bar as high as the charge, beside the percent: a drawing in half of
+    /// a square can't be told from the digits.
     Both,
 }
 
 impl Show {
     pub const ALL: [Self; 4] = [Self::Nothing, Self::Drawing, Self::Percent, Self::Both];
-
-    pub fn has_drawing(self) -> bool {
-        matches!(self, Self::Drawing | Self::Both)
-    }
 
     pub fn has_percent(self) -> bool {
         matches!(self, Self::Percent | Self::Both)
@@ -133,9 +131,9 @@ pub struct Look {
     pub show: Option<Show>,
     pub theme: Theme,
     pub number: Number,
-    /// With the drawing, the percent is on its left; otherwise on its right.
+    /// The percent is on the left of the bar; otherwise on its right.
     pub percent_left: bool,
-    /// The number has its % sign.
+    /// The percent by itself has its % sign; beside the bar there is no room.
     pub sign: bool,
     /// Green, amber and red by charge; otherwise white or black. Under the
     /// user's own picture, a line as long as the charge.
@@ -187,7 +185,7 @@ impl Look {
     /// Chooses what it holds; the drawing and the number chosen before stay.
     pub fn choose(&mut self, show: Show) {
         self.show = Some(show);
-        if show.has_drawing() && self.theme == Theme::Off {
+        if show == Show::Drawing && self.theme == Theme::Off {
             self.theme = Theme::Battery;
         }
         if show.has_percent() && self.number == Number::Off {
@@ -200,17 +198,6 @@ impl Look {
     pub fn whole(mut self) -> Self {
         self.choose(self.shown());
         self
-    }
-
-    /// From where to where the number goes: a square around it and its sign
-    /// needs all the height.
-    fn tall(&self, usual: (f32, f32)) -> (f32, f32) {
-        let square = matches!(self.number, Number::Full | Number::Framed);
-        if square && self.sign {
-            (0., SIDE)
-        } else {
-            usual
-        }
     }
 
     /// Seconds between two readings; 0: without the icon nothing reads it.
@@ -356,56 +343,37 @@ pub fn draw(look: Look, battery: Battery, light: bool, px: u32, picture: Option<
         Show::Nothing => Vec::new(),
         Show::Drawing => draw_theme(look, battery, light, px, picture),
         Show::Percent => draw_number(look, battery, light, px),
-        Show::Both => draw_both(look, battery, light, px, picture),
+        Show::Both => draw_both(look, battery, light, px),
     }
 }
 
-/// The percent and a narrow drawing side by side: an icon is always a square,
-/// so the two share its width. Charging, a line below as under the percent
-/// alone: a bolt would cover them.
-fn draw_both(
-    look: Look,
-    battery: Battery,
-    light: bool,
-    px: u32,
-    picture: Option<&[u8]>,
-) -> Vec<u8> {
-    /// How wide the drawing is.
-    const WIDE: f32 = 5.8;
+/// The percent beside a bar as high as the charge: an icon is always a square,
+/// so the two share its width. The bar has the color and the number is plain,
+/// to tell them apart.
+fn draw_both(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
     let [ink, color] = inks(look, battery, light);
-    let percent = battery.percent.min(100);
-    let level = f32::from(percent) / 100.;
-    // A picture for the cable says it by itself.
-    let charging = battery.charging && look.picture(battery) != Some(1);
-    let (top, low) = if charging { (0., 12.6) } else { (1.7, 14.3) };
-    let (left, digits_at) = match look.percent_left {
-        true => (SIDE - WIDE, 0.),
-        false => (0., WIDE + 0.8),
-    };
     let mut to = Canvas::new(px);
-    if look.theme == Theme::Custom {
-        let Some(picture) = picture.filter(|all| all.len() == PICTURE_BYTES) else {
-            return Vec::new();
-        };
-        to.picture(picture, (left, (top + low - WIDE) / 2.), WIDE);
-    } else {
-        to.stand(
-            look.theme,
-            [left, top, left + WIDE, low],
-            level,
-            [ink, color],
-        );
-    }
-    // A square around the number and its sign takes all the height.
-    let (top, low) = if charging {
+    // On whole pixels: a blurred gap is no gap.
+    let unit = SIDE / px as f32;
+    let [wide, gap] = [3.2, 1.6].map(|size: f32| (size / unit).round().max(2.) * unit);
+    let (left, digits_at) = match look.percent_left {
+        true => (SIDE - wide, 0.),
+        false => (0., wide + gap),
+    };
+    let (top, low) = if battery.charging {
         (0., 12.6)
     } else {
-        look.tall((1.7, 14.3))
+        (1.2, 14.8)
     };
-    let area = [digits_at, top, digits_at + SIDE - WIDE - 0.8, low];
-    to.number(look, percent, area, color);
-    if charging {
-        to.paint(color, 1., |at| slab(at, (1., 14.), (15., 15.8), 0.9));
+    let bar = |at| slab(at, (left, top), (left + wide, low), 1.);
+    let percent = battery.percent.min(100);
+    let from = low - (low - top) * f32::from(percent) / 100.;
+    to.paint(ink, 0.3, bar);
+    to.paint(color, 1., |at| bar(at).max(from - at.1));
+    let area = [digits_at, top, digits_at + SIDE - wide - gap, low];
+    to.number(look.number, false, percent, area, ink);
+    if battery.charging {
+        to.charging(color);
     }
     to.pixels()
 }
@@ -421,6 +389,11 @@ fn draw_theme(
     let [ink, color] = inks(look, battery, light);
     let percent = battery.percent.min(100);
     let level = f32::from(percent) / 100.;
+    // The part of a turn from the top, clockwise, that is charged.
+    let charged = |at: Point| {
+        let turn = (at.0 - 8.).atan2(8. - at.1);
+        turn.rem_euclid(std::f32::consts::TAU) <= level * std::f32::consts::TAU
+    };
     let mut to = Canvas::new(px);
     let mut bolt = None;
     match look.theme {
@@ -449,14 +422,11 @@ fn draw_theme(
         Theme::Ring => {
             let ring = |at: Point| ((at.0 - 8.).hypot(at.1 - 8.) - 6.4).abs() - 1.3;
             to.paint(ink, 0.3, ring);
-            to.paint(color, 1., |at| {
-                // From the top, clockwise.
-                let turn = (at.0 - 8.)
-                    .atan2(8. - at.1)
-                    .rem_euclid(std::f32::consts::TAU);
-                let inside = turn <= level * std::f32::consts::TAU;
-                if inside { ring(at) } else { f32::MAX }
-            });
+            to.paint(
+                color,
+                1.,
+                |at| if charged(at) { ring(at) } else { f32::MAX },
+            );
             bolt = Some((8., 8.));
         }
         Theme::Mouse => {
@@ -476,7 +446,13 @@ fn draw_theme(
             bolt = Some((8., 8.));
         }
         Theme::Circle => {
-            to.stand(look.theme, [0.4, 0.4, 15.6, 15.6], level, [ink, color]);
+            let disc = |at: Point| (at.0 - 8.).hypot(at.1 - 8.) - 7.6;
+            to.paint(ink, 0.3, disc);
+            to.paint(
+                color,
+                1.,
+                |at| if charged(at) { disc(at) } else { f32::MAX },
+            );
             bolt = Some((8., 8.));
         }
         Theme::Custom => {
@@ -514,12 +490,12 @@ fn draw_number(look: Look, battery: Battery, light: bool, px: u32) -> Vec<u8> {
     // Charging, a line below: a bolt would cover the digits.
     let (top, low) = match battery.charging {
         true => (0., 12.6),
-        false => look.tall((1.2, 14.8)),
+        false => (1.2, 14.8),
     };
     let percent = battery.percent.min(100);
-    to.number(look, percent, [0., top, SIDE, low], color);
+    to.number(look.number, look.sign, percent, [0., top, SIDE, low], color);
     if battery.charging {
-        to.paint(color, 1., |at| slab(at, (1., 14.), (15., 15.8), 0.9));
+        to.charging(color);
     }
     to.pixels()
 }
@@ -791,138 +767,53 @@ impl Canvas {
         }
     }
 
-    /// A drawing as full as the charge, inside left, top, right and bottom:
-    /// `inks` as from [`inks`].
-    fn stand(&mut self, theme: Theme, area: [f32; 4], level: f32, [ink, color]: [Color; 2]) {
-        let [left, top, right, low] = area;
-        let (wide, middle) = (right - left, ((left + right) / 2., (top + low) / 2.));
-        let half = wide.min(low - top) / 2.;
-        let far = |at: Point| (at.0 - middle.0).hypot(at.1 - middle.1);
-        // The part of a turn from the top, clockwise, that is charged.
-        let turned = |at: Point| {
-            let turn = (at.0 - middle.0).atan2(middle.1 - at.1);
-            turn.rem_euclid(std::f32::consts::TAU) <= level * std::f32::consts::TAU
-        };
-        match theme {
-            Theme::Off | Theme::Custom => {}
-            Theme::Battery => {
-                let cap = (low - top) * 0.1;
-                let body = |at| slab(at, (left, top + cap), (right, low), wide * 0.27);
-                let tip = |at| {
-                    let side = wide * 0.29;
-                    slab(at, (left + side, top), (right - side, top + cap + 0.2), 0.4)
-                };
-                self.paint(ink, 1., tip);
-                self.paint(ink, 1., |at| edge(body(at), 1.));
-                let inner = |at| body(at) + 1.6;
-                self.fill(inner, (top + cap + 1.6, low - 1.6), level, [ink, color]);
-            }
-            Theme::Mouse => {
-                let body = |at| slab(at, (left, top), (right, low), wide / 2.);
-                self.fill(body, (top, low), level, [ink, color]);
-                let (from, to) = (top + (low - top) * 0.2, top + (low - top) * 0.32);
-                let wheel = |at| line(at, (middle.0, from), (middle.0, to)) - wide * 0.085;
-                self.erase(|at| wheel(at) - 0.7);
-                self.paint(ink, 1., wheel);
-            }
-            Theme::Bars => {
-                let lit = (level * 4.).ceil() as u8;
-                let step = (low - top + 0.9) / 4.;
-                for bar in 0..4 {
-                    let low = low - f32::from(bar) * step;
-                    let shape = |at| slab(at, (left, low - step + 0.9), (right, low), 0.6);
-                    match bar < lit {
-                        true => self.paint(color, 1., shape),
-                        false => self.paint(ink, 0.3, shape),
-                    }
-                }
-            }
-            Theme::Ring => {
-                let ring = |at: Point| (far(at) - half + 0.8).abs() - 0.8;
-                self.paint(ink, 0.3, ring);
-                self.paint(color, 1., |at| if turned(at) { ring(at) } else { f32::MAX });
-            }
-            Theme::Circle => {
-                let disc = |at: Point| far(at) - half;
-                self.paint(ink, 0.3, disc);
-                self.paint(color, 1., |at| if turned(at) { disc(at) } else { f32::MAX });
-            }
-        }
+    /// The line below that says it is on the cable.
+    fn charging(&mut self, color: Color) {
+        self.paint(color, 1., |at| slab(at, (1., 14.), (15., 15.8), 0.9));
     }
 
-    /// The percent inside left, top, right and bottom, as the user wants it
-    /// written. The sign goes beside the digits, or under them where beside
-    /// them none could be read.
-    fn number(&mut self, look: Look, percent: u8, area: [f32; 4], color: Color) {
+    /// The percent inside left, top, right and bottom, with its sign on the
+    /// right if there is one.
+    fn number(&mut self, number: Number, sign: bool, percent: u8, area: [f32; 4], color: Color) {
         let [left, top, right, low] = area;
         let narrow = right - left < 12.;
-        let square = matches!(look.number, Number::Full | Number::Framed);
-        let under = look.sign && (narrow || square);
-        let beside = look.sign && !under;
-        // Three digits, or a square around them, leave less room for each.
-        let (around, stroke) = match (look.number, narrow) {
-            (Number::Full | Number::Framed, true) => ([1.3, 1.6], 0.42),
-            (Number::Full | Number::Framed, false) => ([2.4, 2.2], 0.6),
-            (_, true) if percent == 100 => ([0., 0.8], 0.45),
-            (Number::Thin, true) => ([0., 0.8], 0.5),
-            (_, true) => ([0., 0.8], 0.7),
-            (_, false) if beside && percent == 100 => ([0.1, 0.1], 0.5),
-            (Number::Thin, false) => ([0.6, 0.6], 0.6),
-            (_, false) if beside => ([0.1, 0.1], 0.75),
-            (_, false) => ([0.3, 0.3], 0.95),
+        let square = matches!(number, Number::Full | Number::Framed);
+        let three = percent == 100;
+        // Four signs in a square are a blur: 100 is clear by itself.
+        let sign = sign && !(square && three);
+        // Three digits, a sign or a square around them leave less room.
+        let ([across, down], stroke) = match (square, narrow) {
+            (true, true) => ([1.6, 2.4], if three { 0.36 } else { 0.5 }),
+            (true, false) if sign => ([1.4, 2.8], 0.5),
+            (true, false) => ([2.4, 2.4], 0.65),
+            (false, true) if three => ([0., 0.], 0.5),
+            (false, true) => ([0., 0.], if number == Number::Thin { 0.5 } else { 0.8 }),
+            (false, false) if sign && three => ([0.1, 0.1], 0.5),
+            (false, false) if number == Number::Thin => ([0.6, 0.6], 0.6),
+            (false, false) if sign => ([0.1, 0.1], 0.75),
+            (false, false) => ([0.3, 0.3], 0.95),
         };
-        let [left, right] = [left + around[0], right - around[0]];
-        let [upper, lower] = [top + around[1], low - around[1]];
-        let (written, mark) = if under {
-            let high = ((lower - upper) * 0.36).min(4.6);
-            let (middle, half) = ((left + right) / 2., high * 0.52);
-            let mark = [middle - half, lower - high, middle + half, lower];
-            ([left, upper, right, lower - high - 0.8], Some(mark))
-        } else if beside {
-            // One digit and its sign stay close, in the middle.
-            let nearer = if percent < 10 { 1.6 } else { 0. };
-            let end = right - nearer;
-            let mark = [end - 4.5, lower - 6., end, lower];
-            (
-                [left + nearer, upper, right - 4.9 + nearer, lower],
-                Some(mark),
-            )
-        } else {
-            ([left, upper, right, lower], None)
-        };
-        let digits = digits(percent, written, stroke, look.number);
-        let mark = mark.map(sign);
-        let shape = |at| {
-            let mark = mark.as_ref().map_or(f32::MAX, |mark| mark(at));
-            digits(at).min(mark)
-        };
-        let frame = |at| {
-            let (left, right) = (left - around[0], right + around[0]);
-            slab(at, (left, top), (right, low), if narrow { 1.8 } else { 3. })
-        };
-        if look.number == Number::Full {
+        let [from, upper, to, lower] = [left + across, top + down, right - across, low - down];
+        // One digit and its sign stay close, in the middle.
+        let nearer = if sign && percent < 10 { 1.6 } else { 0. };
+        let (wide, high) = if square { (3.9, 5.2) } else { (4.5, 6.) };
+        let end = to - nearer;
+        let mark = sign.then(|| self::sign([end - wide, lower - high, end, lower]));
+        let to = if sign { to - wide - 0.4 } else { to };
+        let written = [from + nearer, upper, to + nearer, lower];
+        let digits = digits(percent, written, stroke, number);
+        let shape = |at| digits(at).min(mark.as_ref().map_or(f32::MAX, |mark| mark(at)));
+        let frame = |at| slab(at, (left, top), (right, low), if narrow { 2. } else { 3. });
+        if number == Number::Full {
             self.paint(color, 1., frame);
             return self.erase(shape);
         }
         self.paint(color, 1., shape);
-        if look.number == Number::Framed {
+        if number == Number::Framed {
             self.paint(color, 1., |at| {
-                edge(frame(at), if narrow { 0.7 } else { 1. })
+                edge(frame(at), if narrow { 0.8 } else { 1. })
             });
         }
-    }
-
-    /// A shape from `top` to `low`, colored from the bottom up to the level.
-    fn fill(
-        &mut self,
-        shape: impl Fn(Point) -> f32,
-        (top, low): (f32, f32),
-        level: f32,
-        [ink, color]: [Color; 2],
-    ) {
-        let from = low - (low - top) * level;
-        self.paint(ink, 0.3, &shape);
-        self.paint(color, 1., |at| shape(at).max(from - at.1));
     }
 
     fn erase(&mut self, shape: impl Fn(Point) -> f32) {
@@ -987,6 +878,7 @@ mod tests {
         look.choose(Show::Both);
         assert_eq!((look.theme, look.number), (Theme::Ring, Number::Thin));
         let mut new = Look::default();
+        new.choose(Show::Drawing);
         new.choose(Show::Both);
         assert_eq!((new.theme, new.number), (Theme::Battery, Number::Round));
 
@@ -1015,8 +907,7 @@ mod tests {
 
     #[test]
     fn the_percent_is_on_the_side_that_was_chosen() {
-        // The picture is gray and the digits are green.
-        let picture = [200; PICTURE_BYTES];
+        // The digits are white and the bar is green.
         let battery = Battery {
             percent: 88,
             charging: false,
@@ -1024,29 +915,27 @@ mod tests {
         for percent_left in [false, true] {
             let look = Look {
                 show: Some(Show::Both),
-                theme: Theme::Custom,
-                pictures: [1, 0, 0],
                 percent_left,
                 ..Look::default()
             };
-            let pixels = draw(look, battery, false, 32, Some(&picture));
+            let pixels = draw(look, battery, false, 32, None);
             let (dots, _) = pixels.as_chunks::<4>();
             let green = |place: usize| {
                 let dot = dots[16 * 32 + place];
                 dot[3] > 0 && dot[1].abs_diff(dot[0]) > 100
             };
             let (left, right) = ((0..10).any(green), (22..32).any(green));
-            assert_eq!((left, right), (percent_left, !percent_left));
+            assert_eq!((left, right), (!percent_left, percent_left));
         }
     }
 
     #[test]
     fn a_drawing_this_version_does_not_know_is_the_battery() {
-        let look: Look = serde_json::from_str(r#"{"show":"both","theme":"heart"}"#).unwrap();
+        let look: Look = serde_json::from_str(r#"{"show":"drawing","theme":"heart"}"#).unwrap();
         assert_eq!(look.theme, Theme::Off);
         let whole = look.whole();
-        assert_eq!((whole.theme, whole.number), (Theme::Battery, Number::Round));
-        assert_eq!(whole.shown(), Show::Both);
+        assert_eq!(whole.theme, Theme::Battery);
+        assert_eq!(whole.shown(), Show::Drawing);
         assert_eq!(
             Look::default().whole(),
             Look {
@@ -1068,10 +957,10 @@ mod tests {
     }
 
     #[test]
-    fn the_sign_changes_every_number() {
+    fn the_sign_changes_every_number_that_is_alone() {
         for show in [Show::Percent, Show::Both] {
             for number in Number::ALL {
-                for percent in [8, 47, 100] {
+                for percent in [8, 47, 99] {
                     let battery = Battery {
                         percent,
                         charging: false,
@@ -1086,7 +975,9 @@ mod tests {
                         };
                         draw(look, battery, false, 16, None)
                     };
-                    assert_ne!(of(false), of(true), "{show:?} {number:?} {percent}");
+                    let same = of(false) == of(true);
+                    // Beside the bar there is no room for it.
+                    assert_eq!(same, show == Show::Both, "{number:?} {percent}");
                 }
             }
         }

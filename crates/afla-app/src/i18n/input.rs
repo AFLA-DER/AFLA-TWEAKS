@@ -75,8 +75,9 @@ pub const KEYBOARD_VIEWS: [Both; 3] = [
     ["Luci", "Lights"],
 ];
 /// In the order of `MouseView`.
-pub const MOUSE_VIEWS: [Both; 3] = [
+pub const MOUSE_VIEWS: [Both; 4] = [
     ["Regolazioni", "Settings"],
+    ["Batteria", "Battery"],
     ["Profili", "Profiles"],
     ["Icona", "Icon"],
 ];
@@ -870,6 +871,10 @@ pub fn dial_text(which: Dial) -> Both {
 }
 
 pub const BATTERY: Both = ["Batteria", "Battery"];
+pub const BATTERY_NONE: Both = [
+    "Ora l'app non legge nessuna batteria: il mouse è spento, è solo a filo oppure non dice la sua carica.",
+    "The app can't read any battery now: the mouse is off, is wired only or doesn't say its charge.",
+];
 /// "{n}" percent an hour, "{hours}" left.
 pub const DRAIN: Both = [
     "Cala di circa {n}% all'ora: restano più o meno {hours} ore.",
@@ -895,8 +900,8 @@ pub const BATTERY_TEXT: Both = [
 
 pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];
 pub const CLOCK_TEXT: Both = [
-    "Si mette da sola nella barra di Windows, sempre in vista: se la trascini dietro la freccetta, ci resta. Cliccala per aprire una piccola finestra con il mouse, il profilo attivo e i tempi della batteria. Con «Niente» l'app smette di controllare la batteria e non manda avvisi.",
-    "It puts itself on the Windows taskbar, always in view: if you drag it behind the little arrow, it stays there. Click it to open a small window with the mouse, its active profile and how long the battery takes. With \"Nothing\" the app stops checking the battery and sends no reminders.",
+    "Si mette da sola nella barra di Windows entro pochi secondi: se la trascini dietro la freccetta, ci resta. Cliccala per aprire una piccola finestra con il mouse, il profilo attivo e i tempi della batteria. Con «Niente» l'app smette di controllare la batteria e non manda avvisi.",
+    "It puts itself on the Windows taskbar within a few seconds: if you drag it behind the little arrow, it stays there. Click it to open a small window with the mouse, its active profile and how long the battery takes. With \"Nothing\" the app stops checking the battery and sends no reminders.",
 ];
 pub const CLOCK_NO_MOUSE: Both = [
     "Ora l'app non legge la batteria di nessun mouse: qui sotto la carica è un esempio. L'icona compare quando il mouse risponde.",
@@ -907,7 +912,7 @@ pub const CLOCK_SHOWS: [Both; 4] = [
     ["Niente", "Nothing"],
     ["Solo icona", "Icon only"],
     ["Solo percentuale", "Percent only"],
-    ["Icona e percentuale", "Icon and percent"],
+    ["Barra e percentuale", "Bar and percent"],
 ];
 pub const CLOCK_DRAWING: Both = ["Icona", "Icon"];
 pub const CLOCK_DRAWING_TEXT: Both = [
@@ -962,8 +967,8 @@ pub const CLOCK_NUMBERS: [Both; 6] = [
 ];
 pub const CLOCK_SIGN: Both = ["Solo numero o numero e %", "Number only or number and %"];
 pub const CLOCK_SIDE: Both = [
-    "Dove sta rispetto all'icona",
-    "Which side of the icon it is on",
+    "Dove sta rispetto alla barra",
+    "Which side of the bar it is on",
 ];
 pub const CLOCK_SIDES: [Both; 2] = [["A sinistra", "Left"], ["A destra", "Right"]];
 pub const CLOCK_PICTURES_TEXT: Both = [
