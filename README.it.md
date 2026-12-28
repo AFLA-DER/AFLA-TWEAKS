@@ -148,6 +148,8 @@ Alcuni giochi non ammettono i tasti cambiati, e molti vietano le macro e possono
 
 </details>
 
+<a name="se-windows-non-si-avvia"></a>
+
 <details>
 <summary><b>E se Windows non si avvia?</b></summary>
 <br>

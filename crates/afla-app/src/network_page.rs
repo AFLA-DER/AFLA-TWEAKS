@@ -57,6 +57,18 @@ pub struct NetworkState {
 }
 
 impl NetworkState {
+    /// While the test runs, what it downloads and uploads now, in megabits
+    /// per second.
+    pub fn test_now(&self) -> Option<(f32, f32)> {
+        self.running.as_ref()?;
+        let step = self.step.map(|step| (step.phase, step.speed));
+        Some(match step {
+            Some((Phase::Download, Some(speed))) => (speed, 0.),
+            Some((Phase::Upload, Some(speed))) => (0., speed),
+            _ => (0., 0.),
+        })
+    }
+
     /// Closes the question; false when it wasn't open.
     pub fn close_dialog(&mut self) -> bool {
         self.ask.take().is_some()
@@ -415,6 +427,9 @@ fn milliseconds(value: f32) -> String {
 }
 
 pub(crate) fn megabits(value: f32) -> String {
+    if value < 1. {
+        return format!("{:.0} kbit/s", value * 1000.);
+    }
     format!("{} Mbit/s", decimal(value))
 }
 

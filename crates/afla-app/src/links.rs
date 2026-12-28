@@ -67,18 +67,14 @@ mod tests {
 
     #[test]
     fn the_kit_help_leads_to_a_section_of_the_readmes() {
-        // GitHub's anchor: lowercase, spaces as dashes, no apostrophes.
-        let anchor = |title: &str| title.to_lowercase().replace('\'', "").replace(' ', "-");
+        // The section is a question among others, with a name of its own.
         for (link, readme) in KIT_HELP.into_iter().zip([
             include_str!("../../../README.it.md"),
             include_str!("../../../README.md"),
         ]) {
             let (_, wanted) = link.and_then(|link| link.split_once('#')).unwrap();
             assert!(
-                readme
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("## "))
-                    .any(|title| anchor(title.trim()) == wanted),
+                readme.contains(&format!("<a name=\"{wanted}\"></a>")),
                 "{wanted}"
             );
         }

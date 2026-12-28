@@ -148,6 +148,8 @@ Some games don't allow changed keys, and many forbid macros and can ban the acco
 
 </details>
 
+<a name="if-windows-doesnt-start"></a>
+
 <details>
 <summary><b>What if Windows doesn't start?</b></summary>
 <br>

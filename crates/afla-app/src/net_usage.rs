@@ -33,6 +33,7 @@ pub struct Who {
     found: Option<Result<Vec<Row>, String>>,
 }
 
+#[derive(Clone)]
 struct Row {
     usage: Usage,
     file: Option<PathBuf>,
@@ -137,14 +138,39 @@ fn rows(
     (rows.collect(), now, names)
 }
 
-/// In the network test's unit, so the two can be compared.
+const MEGABIT: f64 = 1_000_000. / 8.;
+
+/// As the network test writes it.
 fn speed(bytes: f64) -> String {
-    let megabits = bytes * 8. / 1_000_000.;
-    if megabits < 1. {
-        format!("{:.0} kbit/s", megabits * 1000.)
-    } else {
-        crate::network_page::megabits(megabits as f32)
-    }
+    crate::network_page::megabits((bytes / MEGABIT) as f32)
+}
+
+/// This program as Windows and the list call it.
+const OWN: &str = "AFLA TWEAKS";
+
+/// While the network test runs this program's row has the test's own number:
+/// it is the same data, which Windows tells a second or two later.
+fn with_test(rows: &[Row], (down, up): (f32, f32)) -> Vec<Row> {
+    let mut rows = rows.to_vec();
+    let at = (rows.iter().position(|row| row.usage.name == OWN)).unwrap_or_else(|| {
+        rows.push(Row {
+            usage: Usage {
+                name: OWN.into(),
+                pid: std::process::id(),
+                down: 0.,
+                up: 0.,
+                total: Moved::default(),
+            },
+            file: std::env::current_exe().ok(),
+        });
+        rows.len() - 1
+    });
+    let own = &mut rows[at].usage;
+    own.down = f64::from(down) * MEGABIT;
+    own.up = f64::from(up) * MEGABIT;
+    let busy = |row: &Row| row.usage.down + row.usage.up;
+    rows.sort_by(|a, b| busy(b).total_cmp(&busy(a)));
+    rows
 }
 
 fn made_up() -> Vec<Row> {
@@ -252,7 +278,11 @@ pub fn page_card(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaA
         return panel.child(status_line(IconName::ShieldCheck, text::PRO[at], &p));
     }
     follow(app, cx);
-    let said = match &app.network.who.found {
+    let found = match (&app.network.who.found, app.network.test_now()) {
+        (Some(Ok(rows)), Some(test)) => Some(Ok(with_test(rows, test))),
+        (found, _) => found.clone(),
+    };
+    let said = match &found {
         None => text::READING[at].to_string(),
         Some(Err(error)) => error.clone(),
         Some(Ok(rows)) if rows.is_empty() => text::QUIET[at].to_string(),
@@ -272,4 +302,26 @@ pub fn page_card(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaA
         }
     };
     panel.child(status_line(IconName::Wifi, said, &p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OWN, made_up, speed, with_test};
+
+    #[test]
+    fn the_test_and_the_list_write_the_same_number() {
+        for number in [0., 0.42, 1.05, 32.85, 74.728, 99.95, 940.6] {
+            let rows = with_test(&made_up(), (number, 0.));
+            let own: Vec<_> = rows.iter().filter(|row| row.usage.name == OWN).collect();
+            assert_eq!(own.len(), 1);
+            assert_eq!(
+                speed(own[0].usage.down),
+                crate::network_page::megabits(number)
+            );
+            assert_eq!(speed(own[0].usage.up), "0 kbit/s");
+        }
+        // Not in the list yet: Windows tells it later.
+        let rows = with_test(&[], (0., 16.7));
+        assert_eq!(speed(rows[0].usage.up), "16,7 Mbit/s");
+    }
 }
