@@ -35,6 +35,7 @@ mod logs;
 mod monitor;
 mod monitor_page;
 mod motion;
+mod mouse_card;
 mod net_usage;
 mod network_page;
 mod notifications;
@@ -60,12 +61,13 @@ mod settings_page;
 mod settings_sections;
 mod settings_store;
 mod smooth_scroll;
-mod star;
+
 mod startup_page;
 mod storage_page;
 mod switch;
 mod system_backup;
 mod tasks_page;
+mod thanks;
 mod theme;
 mod transfer;
 mod tray_menu;
@@ -616,7 +618,17 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
         }
         Role::ResidentExit => exit_resident(),
         Role::Menu { x, y, at_us } => {
-            run_menu((x, y), at_us.unwrap_or(entered_us), entered_us);
+            let at_us = at_us.unwrap_or(entered_us);
+            run_popup(at_us, entered_us, move |cx| {
+                tray_menu::open(cx, (x, y), Some(at_us), cold_menu_actions());
+            });
+            return None;
+        }
+        Role::Mouse { x, y, at_us } => {
+            let at_us = at_us.unwrap_or(entered_us);
+            run_popup(at_us, entered_us, move |cx| {
+                tray_menu::open_mouse(cx, (x, y), at_us, cold_mouse_page());
+            });
             return None;
         }
         Role::Spare => {
@@ -677,9 +689,10 @@ fn quit_with_main_window(cx: &mut App) {
     .detach();
 }
 
-/// The menu's own process (`--menu x y [at_us]`): only what it needs to
-/// draw, until a row asks for more (tools\measure.ps1 -TrayMenu times it).
-fn run_menu(anchor: (i32, i32), at_us: u64, entered_us: u64) {
+/// The process of the menu (`--menu x y [at_us]`) or of the mouse's window
+/// (`--mouse`): only what it needs to draw, until a row asks for more
+/// (tools\measure.ps1 -TrayMenu times it).
+fn run_popup(at_us: u64, entered_us: u64, open: impl FnOnce(&mut App) + 'static) {
     tray_menu::log_phase("main", at_us, entered_us);
     gpui_kit::application()
         .with_assets(assets::AppAssets)
@@ -687,7 +700,7 @@ fn run_menu(anchor: (i32, i32), at_us: u64, entered_us: u64) {
             tray_menu::log_phase("platform", at_us, now_us());
             base_init(cx);
             quit_with_main_window(cx);
-            tray_menu::open(cx, anchor, Some(at_us), cold_menu_actions());
+            open(cx);
             if cx.windows().is_empty() {
                 cx.quit();
             }
@@ -756,6 +769,10 @@ fn wake_spare(cx: &mut App, push: Option<Push>) {
             settings_store::init(cx);
             tray_menu::open(cx, (x, y), Some(at_us), cold_menu_actions());
         }
+        Some(Push::ShowMouse { x, y, at_us }) => {
+            settings_store::init(cx);
+            tray_menu::open_mouse(cx, (x, y), at_us, cold_mouse_page());
+        }
         Some(Push::ShowWindow { page }) => {
             settings_store::init(cx);
             open_main_window(cx, tray_requests::page_of(page));
@@ -765,6 +782,11 @@ fn wake_spare(cx: &mut App, push: Option<Push>) {
     if cx.windows().is_empty() {
         cx.quit();
     }
+}
+
+/// What the mouse's window opens from its own process.
+fn cold_mouse_page() -> Rc<dyn Fn(&mut App)> {
+    Rc::new(|cx: &mut App| open_main_window(cx, Some(Page::Mouse)))
 }
 
 /// The rows of the menu in its own process.

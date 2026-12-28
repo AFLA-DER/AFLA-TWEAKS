@@ -244,6 +244,16 @@ pub const NOTHING_BY_HAND: Both = [
 ];
 
 // The explanation level in the first-run setup.
+pub const WELCOME_PERMISSIONS: Both = ["I permessi", "Permissions"];
+pub const WELCOME_PERMISSIONS_TEXT: Both = [
+    "Accettali per far funzionare l'app al meglio. Li cambi quando vuoi in Impostazioni › Permessi.",
+    "Accept them for the app to work at its best. Change them any time in Settings › Permissions.",
+];
+pub const ACCEPT_ALL: Both = ["Accetta tutti i permessi", "Accept all permissions"];
+pub const ACCEPT_ALL_TEXT: Both = [
+    "Riguardano Internet: l'app si collega solo quando usi queste funzioni. Senza un permesso la sua funzione resta ferma, il resto va lo stesso.",
+    "They are about the Internet: the app connects only when you use these features. Without a permission its feature stays off, the rest works all the same.",
+];
 pub const WELCOME_EXPLAIN: Both = [
     "Quanto vuoi che l'app ti spieghi? Cambi quando vuoi in Impostazioni › Generale.",
     "How much should the app explain? Change it any time in Settings › General.",

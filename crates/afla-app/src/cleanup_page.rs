@@ -490,7 +490,11 @@ fn devices_card(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaAp
                         .min_w_0()
                         .text_sm()
                         .text_color(p.text)
-                        .child(class),
+                        // Windows doesn't say what some are.
+                        .child(match class.is_empty() {
+                            true => crate::i18n::graphics::OTHER_DEVICES[tr.at()].into(),
+                            false => class,
+                        }),
                 )
                 .child(
                     div()

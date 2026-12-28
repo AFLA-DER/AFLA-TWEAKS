@@ -9,8 +9,8 @@ use super::reel::{self, Back, Look, Target, Told};
 use super::*;
 use crate::color_picker::{self, For};
 use afla_core::battery_icon::{
-    BadPicture, EMPTY_ENOUGH, EVERY, Look as ClockLook, Number, PICTURE_BYTES, PICTURE_SIDE, Theme,
-    check_picture, draw, draw_number, picture_file,
+    BadPicture, EMPTY_ENOUGH, EVERY, Look as ClockLook, PICTURE_BYTES, PICTURE_SIDE, PICTURES,
+    Show, Theme, check_picture, draw, picture_file,
 };
 use afla_core::look::Rgb;
 use afla_core::mouse::{
@@ -936,18 +936,33 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             .text_color(p.muted)
             .into_any_element()
     };
-    let shown = |drawn, now| {
-        img(picture(drawn, now, !p.is_dark))
+    let shown = |mut look: ClockLook, show, now| {
+        look.choose(show);
+        img(picture(look, now, !p.is_dark))
             .size(size_px(28.))
             .into_any_element()
     };
+    let mut shows = Vec::new();
+    for (show, name) in Show::ALL.into_iter().zip(text::CLOCK_SHOWS) {
+        let picture = match show {
+            Show::Nothing => sign(IconName::EyeOff),
+            _ => shown(look, show, now),
+        };
+        let choose = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| {
+            settings_store::update(cx, |s| s.battery_icon.choose(show))
+        };
+        let key = format!("mouse-show-{show:?}");
+        let chosen = look.shown() == show;
+        shows.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
+    }
+    // What each choice below looks like with the rest as it is.
+    let show = look.shown();
     let mut themes = Vec::new();
     for (theme, name) in Theme::ALL.into_iter().zip(text::CLOCK_THEMES) {
-        let own = theme == Theme::Custom && look.pictures[0] == 0;
-        let picture = match theme {
-            Theme::Off => sign(IconName::EyeOff),
-            _ if own => sign(IconName::ImagePlus),
-            _ => shown(Drawn::Icon(ClockLook { theme, ..look }), now),
+        let own = theme == Theme::Custom && look.pictures == [0; PICTURES];
+        let picture = match own {
+            true => sign(IconName::ImagePlus),
+            false => shown(ClockLook { theme, ..look }, show, now),
         };
         let choose = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| match own {
             true => browse(0, cx),
@@ -958,19 +973,52 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
         themes.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
     }
     let mut numbers = Vec::new();
-    for (number, name) in Number::ALL.into_iter().zip(text::CLOCK_NUMBERS) {
-        let picture = match number {
-            Number::Off => sign(IconName::EyeOff),
-            _ => shown(Drawn::Number(ClockLook { number, ..look }), now),
-        };
+    // The first ones, those there is room for.
+    let styles = look.numbers().iter().copied();
+    for (number, name) in styles.zip(text::CLOCK_NUMBERS) {
+        let picture = shown(ClockLook { number, ..look }, show, now);
         let choose = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| {
             settings_store::update(cx, |s| s.battery_icon.number = number)
         };
         let key = format!("mouse-number-{number:?}");
-        let chosen = look.number == number;
+        let chosen = look.written() == number;
         numbers.push(drawing(key, picture, name[at], chosen, choose, ui, cx));
     }
-    let custom = (look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
+    let labeled = |choice: AnyElement, words: Both| {
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(choice)
+            .child(div().flex_1().min_w_0().text_sm().child(words[at]))
+    };
+    let sign = show.has_percent().then(|| {
+        let signs = segmented(
+            "mouse-clock-sign",
+            vec![
+                (false, now.percent.to_string().into()),
+                (true, format!("{}%", now.percent).into()),
+            ],
+            look.sign,
+            ui,
+            cx,
+            |sign, cx| settings_store::update(cx, |s| s.battery_icon.sign = sign),
+        );
+        labeled(signs.into_any_element(), text::CLOCK_SIGN)
+    });
+    let side = (show == Show::Both).then(|| {
+        let [left, right] = text::CLOCK_SIDES;
+        let sides = segmented(
+            "mouse-clock-side",
+            vec![(true, left[at].into()), (false, right[at].into())],
+            look.percent_left,
+            ui,
+            cx,
+            |left, cx| settings_store::update(cx, |s| s.battery_icon.percent_left = left),
+        );
+        labeled(sides.into_any_element(), text::CLOCK_SIDE)
+    });
+    let custom =
+        (show.has_drawing() && look.theme == Theme::Custom).then(|| pictures(look, ui, at, cx));
     let heading = |title: Both, words: Both| {
         v_flex()
             .gap_1()
@@ -990,9 +1038,9 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             ))
             .child(div().flex_1().min_w_0().text_sm().child(words[at]))
     };
-    let colors = (look.theme != Theme::Off || look.number != Number::Off).then(|| {
-        let words = match look.theme {
-            Theme::Custom => text::CLOCK_LINE,
+    let colors = (show != Show::Nothing).then(|| {
+        let words = match (show, look.theme) {
+            (Show::Drawing, Theme::Custom) => text::CLOCK_LINE,
             _ => text::CLOCK_COLORS,
         };
         row("mouse-clock-colors", look.colors, words, |look| {
@@ -1021,10 +1069,18 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
             text::CLOCK_TEXT[at],
             &p,
         ))
-        .child(div().grid().grid_cols(3).gap_2().children(themes))
+        .child(div().grid().grid_cols(2).gap_2().children(shows))
+        .when(show.has_drawing(), |card| {
+            card.child(heading(text::CLOCK_DRAWING, text::CLOCK_DRAWING_TEXT))
+                .child(div().grid().grid_cols(3).gap_2().children(themes))
+        })
         .children(custom)
-        .child(heading(text::CLOCK_NUMBER, text::CLOCK_NUMBER_TEXT))
-        .child(div().grid().grid_cols(5).gap_2().children(numbers))
+        .when(show.has_percent(), |card| {
+            card.child(heading(text::CLOCK_NUMBER, text::CLOCK_NUMBER_TEXT))
+                .child(div().grid().grid_cols(3).gap_2().children(numbers))
+        })
+        .children(sign)
+        .children(side)
         .children(colors)
         .child(heading(text::CLOCK_EVERY, text::CLOCK_EVERY_TEXT))
         .child(h_flex().child(every))
@@ -1037,9 +1093,15 @@ fn clock_icon(now: Battery, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Di
 fn pictures(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     // As they are, with nothing drawn over.
-    let plain = ClockLook {
-        colors: false,
-        ..look
+    let plain = |which: usize| {
+        let mut pictures = [0; PICTURES];
+        pictures[which] = look.pictures[which];
+        ClockLook {
+            show: Some(Show::Drawing),
+            colors: false,
+            pictures,
+            ..look
+        }
     };
     let moments = [(100, false), (100, true), (0, false)];
     let mut slots = Vec::new();
@@ -1048,7 +1110,7 @@ fn pictures(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
         let name = text::CLOCK_PICTURES[which][at];
         let shown = match there {
             true => img(picture(
-                Drawn::Icon(plain),
+                plain(which),
                 Battery { percent, charging },
                 !p.is_dark,
             ))
@@ -1062,8 +1124,7 @@ fn pictures(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
         let choose = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| browse(which, cx);
         let key = format!("mouse-picture-{which}");
         let slot = drawing(key.clone(), shown, name, false, choose, ui, cx);
-        // The first one is what the others fall back on.
-        let remove = (there && which > 0).then(|| {
+        let remove = there.then(|| {
             div().absolute().top_1().right_1().child(icon_button(
                 format!("{key}-remove"),
                 IconName::X,
@@ -1072,7 +1133,11 @@ fn pictures(look: ClockLook, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
                 p.surface,
                 Some(Box::new(
                     move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                        settings_store::update(cx, |s| s.battery_icon.pictures[which] = 0);
+                        settings_store::update(cx, |s| s.battery_icon.remove_picture(which));
+                        // The app's own small copy: the user's file stays.
+                        if let Some(folder) = settings_store::data_dir() {
+                            let _ = std::fs::remove_file(folder.join(picture_file(which)));
+                        }
                     },
                 )),
                 ui,
@@ -1177,33 +1242,22 @@ fn small(picture: image::DynamicImage) -> Vec<u8> {
     pixels
 }
 
-/// What goes by the clock.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Drawn {
-    Icon(ClockLook),
-    Number(ClockLook),
-}
-
-/// Drawn once each: a new picture on every frame would fill the graphics card.
-fn picture(what: Drawn, now: Battery, light: bool) -> Arc<RenderImage> {
-    type All = HashMap<(Drawn, u8, bool, bool), Arc<RenderImage>>;
+/// The icon, drawn once each: a new picture on every frame would fill the
+/// graphics card.
+fn picture(look: ClockLook, now: Battery, light: bool) -> Arc<RenderImage> {
+    type All = HashMap<(ClockLook, u8, bool, bool), Arc<RenderImage>>;
     thread_local! {
         static DRAWN: RefCell<All> = RefCell::default();
     }
     const PX: u32 = 84;
     DRAWN.with_borrow_mut(|drawn| {
-        let key = (what, now.percent, now.charging, light);
+        let key = (look, now.percent, now.charging, light);
         let new = || {
-            let pixels = match what {
-                Drawn::Number(look) => draw_number(look, now, light, PX),
-                Drawn::Icon(look) => {
-                    let own = look.picture(now).and_then(|which| {
-                        let folder = settings_store::data_dir()?;
-                        std::fs::read(folder.join(picture_file(which))).ok()
-                    });
-                    draw(look, now, light, PX, own.as_deref())
-                }
-            };
+            let own = look.picture(now).and_then(|which| {
+                let folder = settings_store::data_dir()?;
+                std::fs::read(folder.join(picture_file(which))).ok()
+            });
+            let pixels = draw(look, now, light, PX, own.as_deref());
             let mut pixels = image::RgbaImage::from_raw(PX, PX, pixels)
                 .unwrap_or_else(|| image::RgbaImage::new(PX, PX));
             // The graphics card's order.

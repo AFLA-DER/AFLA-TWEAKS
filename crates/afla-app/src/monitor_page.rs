@@ -2,6 +2,11 @@
 //! table with the lowest, average and highest values, measured for as long as
 //! the user wants. The readings come from `monitor.rs`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
 use afla_core::app_measure::LONGEST;
 use afla_core::memory::{self, Slot};
 use afla_core::monitor::{
@@ -16,6 +21,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
+use crate::disk_wear;
 use crate::i18n::Tr;
 use crate::i18n::app_measure as while_text;
 use crate::i18n::monitor as text;
@@ -31,6 +37,22 @@ const GRAPH_HEIGHT: f32 = 84.;
 /// From here the page suggests the 99% cap.
 const HOT: f64 = 90.;
 const VALUE_COLUMN: f32 = 105.;
+/// A row of the complete table.
+const ROW: f32 = 33.;
+/// How far (px) from the window a row is drawn already.
+const ROWS_NEAR: f32 = 300.;
+
+/// Where each part's rows were in the last frame: their top and height, and
+/// the window's height. A PC with many cores has more rows than fit, and
+/// drawing them all is too slow for a 144 Hz screen.
+pub type RowPlaces = Rc<RefCell<HashMap<Part, [f32; 3]>>>;
+
+/// Which of `rows` are near the window.
+fn rows_near([top, height, window]: [f32; 3], rows: usize) -> Range<usize> {
+    let row = (height / rows.max(1) as f32).max(1.);
+    let at = |y: f32| ((y - top) / row).clamp(0., rows as f32);
+    at(-ROWS_NEAR).floor() as usize..at(window + ROWS_NEAR).ceil() as usize
+}
 
 /// A length that isn't among those offered, in minutes.
 fn length_zoom(at: usize) -> Zoom {
@@ -244,16 +266,21 @@ pub fn render(
                 .into_any_element(),
         );
     }
+    disk_wear::follow(app, cx);
+    let shown = parts_of(&measured);
+    let wear = |part| disk_wear::line(app, part, s, &p);
     if s.monitor.complete {
-        blocks.push(table(&measured, &parts, s.monitor, ui, at).into_any_element());
+        let places = &app.monitor_rows;
+        blocks.push(table(&measured, &parts, s.monitor, ui, at, places, wear).into_any_element());
     } else {
         let mut grid = fitting_grid("monitor-cards", 2, CARD_MIN_WIDTH, cx).gap_4();
-        for part in parts_of(&measured) {
-            grid = grid.child(part_card(part, monitor.read(cx), s.monitor.bits, &p, at));
+        for part in shown.iter().copied() {
+            let card = part_card(part, monitor.read(cx), s.monitor.bits, &p, at);
+            grid = grid.child(card.children(wear(part)));
         }
         blocks.push(grid.into_any_element());
     }
-    blocks.push(crate::disk_wear::page_card(app, ui, s, cx).into_any_element());
+    blocks.extend(disk_wear::others(app, &shown, s, &p).map(IntoElement::into_any_element));
     let about = match &cores {
         Some(Ok(temps)) if temps.cores.is_empty() => match temps.table {
             Some(table) => {
@@ -766,8 +793,17 @@ fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) 
         )
 }
 
-/// Every sensor with its value now and its lowest, average and highest.
-fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: usize) -> Div {
+/// Every sensor with its value now and its lowest, average and highest; `wear`:
+/// what a drive says about itself, under its own.
+fn table(
+    measured: &Measurement,
+    parts: &Parts,
+    view: MonitorView,
+    ui: &Ui,
+    at: usize,
+    places: &RowPlaces,
+    wear: impl Fn(Part) -> Option<AnyElement>,
+) -> Div {
     let p = ui.p;
     let cell = |text: SharedString| {
         div()
@@ -800,43 +836,80 @@ fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: 
                         .child(part_name(part, parts, at)),
                 ),
         );
-        for ((_, quantity), stat) in measured
+        let sensors: Vec<_> = measured
             .stats
             .iter()
             .filter(|((of, quantity), _)| *of == part && (view.cores || !quantity.per_thread()))
-        {
-            let Stat { now, min, max, .. } = *stat;
-            panel = panel.child(
-                h_flex()
-                    .py_1p5()
-                    .border_t_1()
-                    .border_color(p.border)
-                    .text_sm()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(sensor_name(*quantity, at)),
-                    )
-                    .children([now, min, stat.average(), max].into_iter().enumerate().map(
-                        |(column, value)| {
-                            // What doesn't change has only its value.
-                            let shown = match quantity.fixed() && column > 0 {
-                                true => "—".to_string(),
-                                false => quantity.text(value, view.bits),
-                            };
-                            cell(shown.into())
-                                .font_family(MONO)
-                                .when(column == 0, |cell| cell.font_weight(FontWeight::BOLD))
-                                .when(column > 0, |cell| cell.text_color(p.muted))
-                        },
-                    )),
-            );
-        }
+            .collect();
+        let count = sensors.len();
+        let near = match places.borrow().get(&part) {
+            Some(place) => rows_near(*place, count),
+            None => 0..count,
+        };
+        let drawn = near.clone();
+        let rows = sensors[near.clone()].iter().zip(near).map(|(sensor, row)| {
+            let ((_, quantity), stat) = sensor;
+            let Stat { now, min, max, .. } = **stat;
+            h_flex()
+                .absolute()
+                .top(size_px(ROW * row as f32))
+                .left_0()
+                .w_full()
+                .h(size_px(ROW))
+                .items_center()
+                .border_t_1()
+                .border_color(p.border)
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(sensor_name(*quantity, at)),
+                )
+                .children([now, min, stat.average(), max].into_iter().enumerate().map(
+                    |(column, value)| {
+                        // What doesn't change has only its value.
+                        let shown = match quantity.fixed() && column > 0 {
+                            true => "—".to_string(),
+                            false => quantity.text(value, view.bits),
+                        };
+                        cell(shown.into())
+                            .font_family(MONO)
+                            .when(column == 0, |cell| cell.font_weight(FontWeight::BOLD))
+                            .when(column > 0, |cell| cell.text_color(p.muted))
+                    },
+                ))
+        });
+        let places = places.clone();
+        let place = canvas(
+            move |area, window, _| {
+                let place = [
+                    f32::from(area.top()),
+                    f32::from(area.size.height),
+                    f32::from(window.viewport_size().height),
+                ];
+                places.borrow_mut().insert(part, place);
+                // Rows not drawn came near: at once in the next frame.
+                let near = rows_near(place, count);
+                if near.start + 4 < drawn.start || near.end > drawn.end + 4 {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        );
+        panel = panel.child(
+            div()
+                .relative()
+                .w_full()
+                .h(size_px(ROW * count as f32))
+                .child(place.absolute().top_0().left_0().size_full())
+                .children(rows),
+        );
         if part == Part::Memory {
             panel = panel.child(modules(afla_system::memory::slots(), &p, at));
         }
+        panel = panel.children(wear(part));
     }
     panel
 }
@@ -845,7 +918,17 @@ fn table(measured: &Measurement, parts: &Parts, view: MonitorView, ui: &Ui, at: 
 mod tests {
     use afla_core::monitor::{Measurement, MonitorView, Part, Parts, Quantity};
 
-    use super::{as_text, clock};
+    use super::{as_text, clock, rows_near};
+
+    #[test]
+    fn only_the_rows_near_the_window_are_drawn() {
+        // A hundred rows of 30 px in a window 900 px high.
+        assert_eq!(rows_near([100., 3_000., 900.], 100), 0..37);
+        assert_eq!(rows_near([-1_500., 3_000., 900.], 100), 40..90);
+        assert_eq!(rows_near([-9_000., 3_000., 900.], 100), 100..100);
+        assert_eq!(rows_near([5_000., 3_000., 900.], 100), 0..0);
+        assert_eq!(rows_near([0., 0., 0.], 0), 0..0);
+    }
 
     #[test]
     fn times_read_like_a_stopwatch() {

@@ -26,10 +26,10 @@ use afla_core::repairs::Repair;
 use afla_core::services::StartKind;
 use afla_core::settings::Language;
 use afla_core::tray::{
-    Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, OPENED_ARG, OpenPage, Push,
-    REPLACE_ARG, RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep, TrayAction,
-    TrayInput, TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG, decode_hello, decode_push, dev_env_value,
-    encode_push, hello_matches, is_control_kind, now_us, start_plan, tooltip,
+    Clients, DEV_ENV_ARG, Found, HelloInfo, LANG_ARG, MENU_ARG, MOUSE_ARG, OPENED_ARG, OpenPage,
+    Push, REPLACE_ARG, RESIDENT_SERVE_ARG, SIGNED_IN_ARG, SPARE_ARG, StartCtx, StartStep,
+    TrayAction, TrayInput, TrayTexts, UPDATE_CHECK_ARG, USER_SID_ARG, decode_hello, decode_push,
+    dev_env_value, encode_push, hello_matches, is_control_kind, now_us, start_plan, tooltip,
 };
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -2002,6 +2002,7 @@ fn click_parameters(action: TrayAction, at_us: u64, signed_in: bool) -> Option<S
         TrayAction::LaunchWindow if signed_in => Some(SIGNED_IN_ARG.to_string()),
         TrayAction::LaunchWindow => Some(OPENED_ARG.to_string()),
         TrayAction::LaunchMenu { x, y } => Some(format!("{MENU_ARG} {x} {y} {at_us}")),
+        TrayAction::LaunchMouse { x, y } => Some(format!("{MOUSE_ARG} {x} {y} {at_us}")),
         TrayAction::LaunchSpare => Some(SPARE_ARG.to_string()),
         _ => None,
     }
@@ -2412,10 +2413,10 @@ impl Core {
             let mut clients = lock(&self.clients);
             let window = clients.window_conns().last().copied();
             let show = Push::ShowWindow { page: order.page };
-            let menu = |x, y| Push::ShowMenu {
-                x,
-                y,
-                at_us: order.at_us,
+            let at_us = order.at_us;
+            let menu = |x, y| match order.input {
+                TrayInput::Mouse { .. } => Push::ShowMouse { x, y, at_us },
+                _ => Push::ShowMenu { x, y, at_us },
             };
             let (pid, conn, push) = match clients.on_input(order.input, order.at_us / 1000) {
                 TrayAction::Nothing | TrayAction::LaunchSpare => continue,
@@ -2423,7 +2424,9 @@ impl Core {
                 TrayAction::ShowMenu { pid, x, y } => (pid, window, menu(x, y)),
                 TrayAction::SpareWindow { conn, pid } => (pid, Some(conn), show),
                 TrayAction::SpareMenu { conn, pid, x, y } => (pid, Some(conn), menu(x, y)),
-                action @ (TrayAction::LaunchWindow | TrayAction::LaunchMenu { .. }) => {
+                action @ (TrayAction::LaunchWindow
+                | TrayAction::LaunchMenu { .. }
+                | TrayAction::LaunchMouse { .. }) => {
                     let launch = launch.clone();
                     std::thread::spawn(move || launch(action, order.at_us));
                     continue;
@@ -4443,12 +4446,16 @@ mod serve_rule_tests {
     }
 
     #[test]
-    fn open_window_takes_no_page_or_settings_only() {
+    fn open_window_takes_no_page_or_one_it_knows() {
         assert_eq!(open_page(&json!({ "kind": "open_window" })), Some(None));
         assert_eq!(open_page(&json!({ "page": null })), Some(None));
         assert_eq!(
             open_page(&json!({ "page": "settings" })),
             Some(Some(OpenPage::Settings))
+        );
+        assert_eq!(
+            open_page(&json!({ "page": "mouse" })),
+            Some(Some(OpenPage::Mouse))
         );
         assert_eq!(open_page(&json!({ "page": "x" })), None);
         assert_eq!(open_page(&json!({ "page": 3 })), None);
@@ -4767,6 +4774,10 @@ mod serve_tests {
         served.core.click(TrayInput::Menu { x: 0, y: 0 }, at_us);
         let first = pushes.recv_timeout(Duration::from_millis(100)).unwrap();
         assert_eq!(first, Push::ShowMenu { x: 0, y: 0, at_us });
+        served.core.click(TrayInput::Mouse { x: 4, y: 5 }, at_us);
+        let mouse = Push::ShowMouse { x: 4, y: 5, at_us };
+        let push = pushes.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(push, mouse);
         for x in 1..=20 {
             served.core.click(TrayInput::Menu { x, y: 0 }, at_us);
         }
@@ -5381,6 +5392,11 @@ mod attach_tests {
         assert_eq!(
             click_parameters(menu, 7, true).as_deref(),
             Some("--menu -5 9 7")
+        );
+        let mouse = TrayAction::LaunchMouse { x: -5, y: 9 };
+        assert_eq!(
+            click_parameters(mouse, 7, true).as_deref(),
+            Some("--mouse -5 9 7")
         );
         let spare = TrayAction::LaunchSpare;
         assert_eq!(click_parameters(spare, 7, true).as_deref(), Some("--spare"));

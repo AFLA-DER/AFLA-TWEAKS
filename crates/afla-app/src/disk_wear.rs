@@ -1,11 +1,13 @@
-//! The drives' wear, in the Live monitor.
+//! The drives' wear, in each drive's card of the Live monitor.
 
 use afla_core::disk_wear::{DiskWear, Verdict, WORN};
 use afla_core::format::{bytes, count, temperature};
+use afla_core::monitor::Part;
 use afla_core::settings::{Settings, UiMode};
 use afla_system::resident::serde_json;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
@@ -15,7 +17,7 @@ use crate::resident_link;
 use crate::theme::Palette;
 use crate::widgets::*;
 
-const BAR: f32 = 120.;
+const BAR: f32 = 90.;
 
 #[derive(Default)]
 pub struct WearState {
@@ -24,7 +26,11 @@ pub struct WearState {
     disks: Option<Result<Vec<DiskWear>, String>>,
 }
 
-pub fn read(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+/// Reads them once each time the page opens.
+pub fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.wear.asked {
+        return;
+    }
     app.wear.asked = true;
     let task = cx
         .background_executor()
@@ -60,18 +66,11 @@ fn kind(disk: &DiskWear, at: usize) -> &'static str {
 }
 
 fn about(disk: &DiskWear, at: usize) -> String {
-    let hours = disk
-        .hours
-        .map(|hours| format!("{}: {}", text::HOURS[at], count(hours)));
-    [
-        Some(kind(disk, at).to_string()),
-        hours,
-        disk.degrees.map(temperature),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ")
+    let kind = kind(disk, at);
+    match disk.hours {
+        Some(hours) => format!("{kind} · {}: {}", text::HOURS[at], count(hours)),
+        None => kind.to_string(),
+    }
 }
 
 fn detail(disk: &DiskWear, at: usize) -> Detail {
@@ -115,30 +114,26 @@ fn detail(disk: &DiskWear, at: usize) -> Detail {
     }
 }
 
-fn row(place: usize, disk: &DiskWear, at: usize, p: &Palette) -> Stateful<Div> {
+/// One drive's wear under `title`: it opens like every other entry.
+fn row(disk: &DiskWear, title: String, s: Settings, p: &Palette) -> AnyElement {
+    let at = s.language as usize;
     let verdict = disk.verdict();
-    let (icon, color) = match verdict {
-        Verdict::Failing => (IconName::CircleX, p.danger_text),
-        Verdict::Worn => (IconName::TriangleAlert, p.risk[2]),
-        Verdict::Good => (IconName::HeartPulse, p.green_text),
-        Verdict::Unknown => (IconName::HardDrive, p.muted),
-    };
     let opened = detail(disk, at);
     let raised = p.raised;
-    h_flex()
-        .id(("disk-wear", place))
+    let line = h_flex()
+        .id(("disk-wear", disk.number as usize))
         .role(Role::Button)
-        .aria_label(disk.name.clone())
-        .py_2()
-        .gap_4()
+        .aria_label(title.clone())
+        .flex_wrap()
+        .pt_3()
+        .gap_3()
         .items_center()
         .border_t_1()
         .border_color(p.border)
         .cursor_pointer()
         .hover(move |row| row.bg(raised))
         .on_click(move |_, _, cx| details::open(opened.clone(), cx))
-        .child(icon_badge(icon, color, 32., p))
-        .child(row_text(disk.name.clone(), about(disk, at), p))
+        .child(row_text(title, about(disk, at), p).min_w(size_px(150.)))
         .children(disk.used.map(|used| {
             let full = if used >= WORN { p.risk[2] } else { p.accent };
             v_flex()
@@ -157,43 +152,48 @@ fn row(place: usize, disk: &DiskWear, at: usize, p: &Palette) -> Stateful<Div> {
                 Verdict::Failing | Verdict::Worn => Tone::Accent,
             },
             p,
-        ))
+        ));
+    let only_pro = disk.used.is_none() && s.mode != UiMode::Pro;
+    v_flex()
+        .gap_1()
+        .child(line)
+        .when(only_pro, |row| {
+            row.child(div().text_xs().text_color(p.muted).child(text::PRO[at]))
+        })
+        .into_any_element()
 }
 
-pub fn page_card(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
-    let p = ui.p;
-    let at = s.language as usize;
-    if !app.wear.asked {
-        read(app, cx);
-    }
-    let line = |said: String| status_line(IconName::HardDrive, said, &p).into_any_element();
-    let mut silent = false;
-    let rows: Vec<AnyElement> = match &app.wear.disks {
-        None => vec![line(text::READING[at].into())],
-        Some(Err(error)) => vec![line(error.clone())],
-        Some(Ok(disks)) if disks.is_empty() => vec![line(text::NONE[at].into())],
-        Some(Ok(disks)) => {
-            silent = disks.iter().any(|disk| disk.used.is_none());
-            let rows = disks.iter().enumerate();
-            rows.map(|(place, disk)| row(place, disk, at, &p).into_any_element())
-                .collect()
-        }
+/// The line in the card of `part`, when it is a drive Windows tells about.
+pub fn line(app: &AflaApp, part: Part, s: Settings, p: &Palette) -> Option<AnyElement> {
+    let Part::Disk(number) = part else {
+        return None;
     };
-    let pro = silent && s.mode != UiMode::Pro;
-    card(&p)
-        .child(
-            headline(IconName::HeartPulse, text::TITLE[at], text::TEXT[at], &p).child(
-                small_button(
-                    "disk-wear-refresh",
-                    text::REFRESH[at],
-                    Some(IconName::RefreshCw),
-                    ButtonKind::Ghost,
-                    cx.listener(|this, _: &ClickEvent, _, cx| read(this, cx)),
-                    ui,
-                    cx,
-                ),
-            ),
+    let disks = app.wear.disks.as_ref()?.as_ref().ok()?;
+    let disk = disks.iter().find(|disk| disk.number == number)?;
+    let title = text::TITLE[s.language as usize].to_string();
+    Some(row(disk, title, s, p))
+}
+
+/// The drives without a card among `shown`, or why none could be read.
+pub fn others(app: &AflaApp, shown: &[Part], s: Settings, p: &Palette) -> Option<Div> {
+    let at = s.language as usize;
+    let rows: Vec<AnyElement> = match app.wear.disks.as_ref()? {
+        Err(error) => {
+            let line = status_line(IconName::HardDrive, error.clone(), p);
+            vec![line.into_any_element()]
+        }
+        Ok(disks) => (disks.iter())
+            .filter(|disk| !shown.contains(&Part::Disk(disk.number)))
+            .map(|disk| row(disk, disk.name.clone(), s, p))
+            .collect(),
+    };
+    let head = || {
+        headline(
+            IconName::HeartPulse,
+            text::OTHERS[at],
+            text::OTHERS_TEXT[at],
+            p,
         )
-        .child(v_flex().children(rows))
-        .children(pro.then(|| div().text_xs().text_color(p.muted).child(text::PRO[at])))
+    };
+    (!rows.is_empty()).then(|| card(p).child(head()).children(rows))
 }

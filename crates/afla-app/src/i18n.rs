@@ -1194,14 +1194,13 @@ pub struct Tr {
     pub catalog_motion_title: &'static str,
     pub catalog_motion_skills_note: &'static str,
     pub catalog_motion_head: [&'static str; 4],
-    pub catalog_motion_rows: [[&'static str; 4]; 28],
+    pub catalog_motion_rows: [[&'static str; 4]; 27],
     pub catalog_sources: &'static str,
     /// "Star it on GitHub".
     pub star_label: &'static str,
     /// After it: the thanks, and who said what.
-    pub star_thanks: &'static str,
-    pub star_quote: &'static str,
-    pub star_quote_by: &'static str,
+    pub thanks: &'static str,
+
     pub catalog_tweaks: &'static str,
     pub catalog_tweaks_note: &'static str,
     pub catalog_corners: &'static str,
@@ -1304,7 +1303,7 @@ pub static IT: Tr = Tr {
         "Problemi",
         "App",
     ],
-    support_text: "AFLA TWEAKS è gratuito e open source. Se ti è utile, sostienilo su Ko-fi con il cuore, oppure mettigli una stella su GitHub: la stella è gratis.",
+    support_text: "AFLA TWEAKS è gratuito e open source. Se ti è utile, puoi supportarlo con una donazione o con una stella su GitHub: la stella è gratis.",
 
     memory: "Memoria",
 
@@ -1746,7 +1745,7 @@ pub static IT: Tr = Tr {
     home_opt_notifications_desc: "In alto a destra: le ultime notifiche, con il pulsante per vederle tutte.",
     home_opt_downloads_desc: "In alto a sinistra: i download in corso.",
     home_opt_support: "Messaggio di supporto",
-    home_opt_support_desc: "Dopo poco nella Home, sopra il cuore compare un messaggio per sostenere AFLA TWEAKS.",
+    home_opt_support_desc: "Dopo poco nella Home, sopra il cuore compare l'invito a supportare AFLA TWEAKS con una donazione o con una stella.",
     support_hint_title: "Supporta AFLA TWEAKS",
     home_opt_search: "Ricerca al centro",
     home_opt_search_desc: "Nella Home la casella di ricerca lascia la barra del titolo e va al centro.",
@@ -2441,7 +2440,7 @@ pub static IT: Tr = Tr {
     catalog_loading: "Caricamento: sfere che si urtano",
     catalog_loading_note: "Variante scelta il 1/12/2026: Urto. Le sfere sono bianche; quella che porta l'energia è rossa e all'urto l'energia passa dalla sfera centrale, che si accende di rosso per un attimo, alla successiva. Disegnate a tracciati, si muovono a frazioni di pixel senza scatti (1/12/2026). Si muovono solo con le animazioni Tutte; con Minime e Spente non si spostano: si accendono soltanto, una dopo l'altra. Il rosa non c'è: le regole del marchio lo escludono.",
     catalog_star: "Pulsanti in basso nella Home",
-    catalog_star_note: "Cuore, stella e Discord: a riposo nel colore in evidenza, poi a metà del loro movimento dopo il clic. Il cuore batte in rosso, la stella brilla in giallo e lancia il razzo, Discord gira una volta in blu. Con le animazioni Minime e Spente cambia solo il colore.",
+    catalog_star_note: "Cuore, stella e Discord: a riposo nel colore in evidenza, poi a metà del loro movimento dopo il clic. Il cuore batte in rosso, la stella brilla in giallo, Discord gira una volta in blu. Con le animazioni Minime e Spente cambia solo il colore.",
     catalog_scroll_mark: "Scorrimento con la rotellina: il segno del punto di partenza",
     catalog_scroll_states: ["Fermo", "Scorre verso l'alto", "Scorre verso il basso"],
     catalog_table: "Tabella, come nella pagina Processi",
@@ -2678,12 +2677,7 @@ pub static IT: Tr = Tr {
             "150 ms con la curva forte",
             "Torna a ogni uscita dalla Home, decine di volte al giorno: più breve (review-animations).",
         ],
-        [
-            "Razzo della stella su GitHub",
-            "Non c'era",
-            "420 ms sul pulsante, 1300 ms di volo, 750 ms di fumo, solo con Tutte; poi il grazie",
-            "Un momento raro può durare di più (emil-design-eng). Accelera come un razzo: è l'unica curva che parte piano.",
-        ],
+
         [
             "Livello Minime",
             "Dissolvenze, ma qualcosa si muoveva (salto della Home, menu)",
@@ -2693,9 +2687,8 @@ pub static IT: Tr = Tr {
     ],
     catalog_sources: "Fonti: la skill apple-design (pagine accessibility, branding, buttons, charts, color, dark-mode, designing-for-macos, gauges, loading, motion, progress-indicators, typography) e le skill emil-design-eng e choreograph di Emil Kowalski. I testi sono riassunti nostri, non citazioni.",
     star_label: "Metti una stella su GitHub",
-    star_thanks: "Grazie per la stella!",
-    star_quote: "«Siamo fatti di materia stellare.»",
-    star_quote_by: "Carl Sagan, astronomo, 1973",
+    thanks: "Se hai supportato lo sviluppo dell'app, ti ringrazio.",
+
     catalog_tweaks: "Schede del menu Tweak",
     catalog_tweaks_note: "Le schede vere della pagina, con stati d'esempio, ogni livello di rischio in ogni vista: si accendono sotto il mouse come nella pagina. Gli interruttori cambiano solo questa pagina, mai Windows. Medio e Alto compaiono solo in Pro.",
     catalog_corners: "Angoli ingranditi 4 volte",
@@ -2757,7 +2750,7 @@ pub static EN: Tr = Tr {
     sections: [
         "Your PC", "Windows", "Programs", "Disk", "Devices", "Problems", "App",
     ],
-    support_text: "AFLA TWEAKS is free and open source. If it helps you, support it on Ko-fi with the heart, or give it a star on GitHub: the star is free.",
+    support_text: "AFLA TWEAKS is free and open source. If it helps you, you can support it with a donation or with a star on GitHub: the star is free.",
 
     memory: "Memory",
 
@@ -3199,7 +3192,7 @@ pub static EN: Tr = Tr {
     home_opt_notifications_desc: "Top right: the latest notifications, with a button to see them all.",
     home_opt_downloads_desc: "Top left: the downloads in progress.",
     home_opt_support: "Support message",
-    home_opt_support_desc: "After a short while on the home page, a message above the heart asks to support AFLA TWEAKS.",
+    home_opt_support_desc: "After a short while on the home page, a message above the heart invites you to support AFLA TWEAKS with a donation or with a star.",
     support_hint_title: "Support AFLA TWEAKS",
     home_opt_search: "Search in the middle",
     home_opt_search_desc: "On the home page the search box leaves the title bar for the middle.",
@@ -3654,7 +3647,7 @@ pub static EN: Tr = Tr {
     welcome_mode_text: "We suggest Pro: it's needed to use everything the app can do, and Windows asks you for administrator permission. Base is simpler, with fewer items. Change it any time in Settings › Appearance.",
     mode_suggested: "Suggested",
     home_opt_donate: "Support",
-    home_opt_donate_desc: "Bottom left: the heart to support the project, with two lines on what it supports.",
+    home_opt_donate_desc: "Bottom left: the heart to support the project.",
     weekdays: [
         "Monday",
         "Tuesday",
@@ -3894,7 +3887,7 @@ pub static EN: Tr = Tr {
     catalog_loading: "Loading: knocking balls",
     catalog_loading_note: "Variant chosen on 1/12/2026: Knock. The balls are white; the one carrying the energy is red, and at the knock the energy passes through the middle ball, which flashes red for a moment, into the next one. Drawn as paths, they move by fractions of a pixel, without steps (1/12/2026). They move only with All animations; with Minimal and Off they don't move: they only light up, one after the other. No pink: the brand rules rule it out.",
     catalog_star: "Bottom buttons of the home page",
-    catalog_star_note: "Heart, star and Discord: at rest in the accent color, then halfway through their motion after a click. The heart beats in red, the star shines in yellow and launches the rocket, Discord turns once in blue. With Minimal and Off animations only the color changes.",
+    catalog_star_note: "Heart, star and Discord: at rest in the accent color, then halfway through their motion after a click. The heart beats in red, the star shines in yellow, Discord turns once in blue. With Minimal and Off animations only the color changes.",
     catalog_scroll_mark: "Scrolling with the wheel button: the mark of the starting point",
     catalog_scroll_states: ["Still", "Scrolling up", "Scrolling down"],
     catalog_table: "Table, as on the Processes page",
@@ -4131,12 +4124,7 @@ pub static EN: Tr = Tr {
             "150 ms on the strong curve",
             "It comes back at every exit from Home, tens of times a day: shorter (review-animations).",
         ],
-        [
-            "Rocket of the star on GitHub",
-            "It wasn't there",
-            "420 ms on the button, 1300 ms of flight, 750 ms of smoke, with All only; then the thanks",
-            "A rare moment can take longer (emil-design-eng). It speeds up as a rocket does: the only curve that starts slowly.",
-        ],
+
         [
             "Minimal level",
             "Fades, but some things moved (the Home hop, menus)",
@@ -4146,9 +4134,8 @@ pub static EN: Tr = Tr {
     ],
     catalog_sources: "Sources: the apple-design skill (pages accessibility, branding, buttons, charts, color, dark-mode, designing-for-macos, gauges, loading, motion, progress-indicators, typography) and Emil Kowalski's emil-design-eng and choreograph skills. The texts are our summaries, not quotes.",
     star_label: "Star it on GitHub",
-    star_thanks: "Thank you for the star!",
-    star_quote: "“We are made of star-stuff.”",
-    star_quote_by: "Carl Sagan, astronomer, 1973",
+    thanks: "If you supported the development of the app, thank you.",
+
     catalog_tweaks: "Tweak cards",
     catalog_tweaks_note: "The page's real cards with made-up states, every risk level in every view: they light under the mouse as on the page. The switches change this page only, never Windows. Medium and High show in Pro mode only.",
     catalog_corners: "Corners enlarged 4 times",

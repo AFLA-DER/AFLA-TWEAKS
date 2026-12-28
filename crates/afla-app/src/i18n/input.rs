@@ -891,31 +891,79 @@ pub const BATTERY_TEXT: Both = [
 
 pub const CLOCK: Both = ["Icona accanto all'orologio", "Icon by the clock"];
 pub const CLOCK_TEXT: Both = [
-    "Passaci sopra per leggere quanto dura ancora, o quanto manca alla carica completa. Se Windows la mette dietro la freccetta, trascinala fuori.",
-    "Point at it to read how long it still lasts, or how long until it is full. If Windows puts it behind the little arrow, drag it out.",
+    "Si mette da sola nella barra di Windows, sempre in vista: se la trascini dietro la freccetta, ci resta. Cliccala per aprire una piccola finestra con il mouse, il profilo attivo e i tempi della batteria.",
+    "It puts itself on the Windows taskbar, always in view: if you drag it behind the little arrow, it stays there. Click it to open a small window with the mouse, its active profile and how long the battery takes.",
 ];
+/// In the order of `afla_core::battery_icon::Show::ALL`.
+pub const CLOCK_SHOWS: [Both; 4] = [
+    ["Niente", "Nothing"],
+    ["Solo icona", "Icon only"],
+    ["Solo percentuale", "Percent only"],
+    ["Icona e percentuale", "Icon and percent"],
+];
+pub const CLOCK_DRAWING: Both = ["Icona", "Icon"];
+pub const CLOCK_DRAWING_TEXT: Both = [
+    "Il disegno che mostra la carica.",
+    "The drawing that shows the charge.",
+];
+/// The small window: the names of its lines and what they can say.
+pub const CARD_PROFILE: Both = ["Profilo attivo", "Active profile"];
+pub const CARD_NO_PROFILE: Both = ["Nessuno", "None"];
+/// On the battery, then on the cable.
+pub const CARD_LASTS: [Both; 2] = [
+    ["Dura ancora", "Time left"],
+    ["Carica piena dura", "A full charge lasts"],
+];
+pub const CARD_FILLS: [Both; 2] = [
+    ["Carica completa in", "Full charge takes"],
+    ["Piena tra", "Full in"],
+];
+pub const CARD_ABOUT: Both = ["circa {time}", "about {time}"];
+pub const CARD_FULL: Both = ["È già piena", "Already full"];
+pub const CARD_UNKNOWN: Both = ["Non si sa ancora", "Not known yet"];
+pub const CARD_LASTS_WHY: Both = [
+    "La durata si stima dopo almeno due ore di uso.",
+    "How long it lasts takes at least two hours of use to estimate.",
+];
+pub const CARD_FILLS_WHY: Both = [
+    "La ricarica si stima dopo aver visto il mouse in carica per almeno dieci minuti.",
+    "The charging time takes at least ten minutes on the cable to estimate.",
+];
+pub const CARD_IN_USE: Both = ["{n}% · a batteria", "{n}% · on battery"];
+pub const CARD_CHARGING: Both = ["{n}% · in carica", "{n}% · charging"];
+pub const CARD_PAGE: Both = ["Apri la pagina Mouse", "Open the Mouse page"];
 /// In the order of `afla_core::battery_icon::Theme::ALL`.
-pub const CLOCK_THEMES: [Both; 6] = [
-    ["Nessuna", "None"],
+pub const CLOCK_THEMES: [Both; 12] = [
     ["Pila", "Battery"],
+    ["Pila in piedi", "Upright battery"],
     ["Tacche", "Bars"],
-    ["Anello", "Ring"],
     ["Mouse", "Mouse"],
+    ["Mouse pieno", "Solid mouse"],
+    ["Anello", "Ring"],
+    ["Torta", "Pie"],
+    ["Fulmine", "Bolt"],
+    ["Cuore", "Heart"],
+    ["Goccia", "Drop"],
+    ["Stella", "Star"],
     ["Le tue immagini", "Your pictures"],
 ];
 pub const CLOCK_NUMBER: Both = ["Percentuale", "Percent"];
-pub const CLOCK_NUMBER_TEXT: Both = [
-    "Il numero accanto all'icona, o da solo se non scegli un'icona.",
-    "The number beside the icon, or alone if you choose no icon.",
-];
+pub const CLOCK_NUMBER_TEXT: Both = ["Come è scritto il numero.", "How the number is written."];
 /// In the order of `afla_core::battery_icon::Number::ALL`.
-pub const CLOCK_NUMBERS: [Both; 5] = [
-    ["Nessuno", "None"],
+pub const CLOCK_NUMBERS: [Both; 6] = [
+    ["Tondo", "Round"],
     ["Grande", "Bold"],
     ["Sottile", "Thin"],
+    ["Inclinato", "Slanted"],
     ["Pieno", "Filled"],
     ["Cornice", "Framed"],
 ];
+pub const CLOCK_SIGN: Both = ["Solo numero o numero e %", "Number only or number and %"];
+pub const CLOCK_SIDE: Both = [
+    "Dove sta rispetto all'icona",
+    "Which side of the icon it is on",
+];
+pub const CLOCK_SIDES: [Both; 2] = [["A sinistra", "Left"], ["A destra", "Right"]];
 pub const CLOCK_PICTURES_TEXT: Both = [
     "Quando mostrare ognuna: clicca per sceglierla.",
     "When each one shows: click to choose it.",

@@ -2,9 +2,9 @@
 //! user's name and the search box in the middle. Top left the downloads; top
 //! right, the latest notifications. Bottom left "Support", with the donation
 //! heart and the GitHub star, which asks for support after a short while;
-//! bottom right a Discord button that offers help after a minute. Each visit
-//! it comes in with a short, quiet motion. What it shows is chosen with
-//! "Options", next to Discord, or hidden with a right click. It never scrolls:
+//! bottom right "Discord", with a button that offers help after a minute. Each
+//! visit it comes in with a short, quiet motion. What it shows is chosen with
+//! the three dots at the bottom, or hidden with a right click. It never scrolls:
 //! what doesn't fit in the window shrinks or steps aside (`HomeRoom`).
 
 use crate::widgets::SafeTooltip as _;
@@ -46,8 +46,9 @@ const SEARCH_WIDTH: f32 = 600.;
 const SHORT_PAGE: f32 = 540.;
 /// Room kept for the buttons at the bottom (pixels at 100% text).
 const BOTTOM_ROW: f32 = 88.;
-/// The page's margin alone: the middle is clear of the buttons on its sides.
-const BOTTOM_MARGIN: f32 = 24.;
+/// The three dots and the space around them: the middle is clear of the
+/// buttons on its sides.
+const BOTTOM_MARGIN: f32 = 44.;
 /// The same with a hint open above them, when it can't stay beside the advice.
 const HINT_ROW: f32 = 224.;
 /// The night reminder and the space under it.
@@ -97,8 +98,9 @@ pub struct HomeData {
     pub help_hint: bool,
     /// The donation heart is asking for support.
     pub support_hint: bool,
-    /// The star was pressed: the thanks are in the place of that request.
-    pub thanks: bool,
+    /// The heart or the star was pressed: the thanks are in the place of that
+    /// request.
+    pub thanks: Option<CornerButton>,
     /// The button just pressed at the bottom, and how far its motion is (0-1).
     pub pressed: Option<(CornerButton, f32)>,
     /// The bell was clicked here: the notifications widget glows.
@@ -137,15 +139,6 @@ pub struct HomeMeasures {
     notifications: Cell<Option<Bounds<Pixels>>>,
     /// The search box under the greeting.
     search: Cell<Option<Bounds<Pixels>>>,
-    /// "Star it on GitHub", where its rocket takes off.
-    star: Cell<Option<Bounds<Pixels>>>,
-}
-
-impl HomeMeasures {
-    /// The middle of the top of the star button.
-    pub fn pad(&self) -> Option<Point<Pixels>> {
-        self.star.get().map(|star| star.top_center())
-    }
 }
 
 /// Space kept between a corner widget and the greeting under it.
@@ -285,7 +278,7 @@ pub fn render(
     // The hints above the bottom buttons stay beside the advice; where they
     // don't fit there, the advice ends above them.
     let asking = options.donate && data.support_hint && options.support_hint;
-    let mut left_hint = data.thanks || asking;
+    let mut left_hint = data.thanks.is_some() || asking;
     let mut helping = options.discord && data.help_hint && options.help_hint;
     let beside = (wide - SEARCH_WIDTH) / 2. - HINT_MARGIN;
     let narrow = beside < HINT_MIN_WIDTH;
@@ -489,10 +482,9 @@ pub fn render(
         now.map(|(_, part)| part)
     };
     let left_hint = left_hint.then(|| {
-        let hint = if data.thanks {
-            crate::star::thanks(ui, tr, cx)
-        } else {
-            support_bubble(ui, tr, cx)
+        let hint = match data.thanks {
+            Some(which) => crate::thanks::card(which, ui, tr, cx),
+            None => support_bubble(ui, tr, cx),
         };
         div().max_w(hint_width).child(hint)
     });
@@ -504,14 +496,11 @@ pub fn render(
     let star = links::GITHUB.filter(|_| options.star).map(|_| {
         let tip = tr.star_label.into();
         let lit = pressed(CornerButton::Star);
-        let button = corner_button("home-star", CornerButton::Star, tip, lit, false, ui, cx);
-        div()
-            .relative()
-            .child(button)
-            .child(measure(&data.measures, |m| &m.star))
+        corner_button("home-star", CornerButton::Star, tip, lit, asking, ui, cx)
     });
-    let support = (heart.is_some() || star.is_some()).then(|| {
-        let group = h_flex()
+    // The buttons beside their name.
+    let named = |name: &'static str| {
+        h_flex()
             .gap_1p5()
             .items_center()
             .pl_4()
@@ -527,10 +516,11 @@ pub fn render(
                     .mr_1p5()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr.donate),
+                    .child(name),
             )
-            .children(heart)
-            .children(star);
+    };
+    let support = (heart.is_some() || star.is_some()).then(|| {
+        let group = named(tr.donate).children(heart).children(star);
         hideable(HomeSection::Support, group, cx)
     });
     let discord = options.discord.then(|| {
@@ -545,21 +535,10 @@ pub fn render(
             ui,
             cx,
         );
-        hideable(HomeSection::Discord, button, cx)
+        hideable(HomeSection::Discord, named("Discord").child(button), cx)
     });
     let hint = helping.then(|| div().max_w(hint_width).child(help_bubble(ui, tr, cx)));
-    let customize = crate::widgets::icon_button(
-        "home-options",
-        IconName::SlidersHorizontal,
-        crate::i18n::transfer::HOME_OPTIONS[tr.at()],
-        40.,
-        ui.p.background,
-        Some(Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.open_page_options(crate::page_options::PageOptions::Home, cx)
-        }))),
-        ui,
-        cx,
-    );
+    let customize = options_dots(tr, &ui.p, cx);
     let bottom = h_flex()
         .w_full()
         .items_end()
@@ -573,13 +552,11 @@ pub fn render(
                 .children(support),
         )
         .child(
-            v_flex().gap_3().items_end().children(hint).child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(customize)
-                    .children(discord),
-            ),
+            v_flex()
+                .gap_3()
+                .items_end()
+                .children(hint)
+                .children(discord),
         );
     v_flex()
         .id("home")
@@ -598,7 +575,45 @@ pub fn render(
                 .p_6()
                 .child(bottom),
         )
+        .child(
+            h_flex()
+                .absolute()
+                .bottom(size_px(10.))
+                .left_0()
+                .w_full()
+                .justify_center()
+                .child(customize),
+        )
         .into_any_element()
+}
+
+/// Three small dots that open what the page shows.
+fn options_dots(tr: &'static Tr, p: &Palette, cx: &mut Context<AflaApp>) -> impl IntoElement {
+    const KEY: &str = "home-options";
+    let (rest, lit) = (p.muted, p.accent);
+    let name = crate::i18n::transfer::HOME_OPTIONS[tr.at()];
+    h_flex()
+        .id(KEY)
+        .group(KEY)
+        .role(Role::Button)
+        .aria_label(name)
+        .w(size_px(44.))
+        .h(size_px(24.))
+        .gap(size_px(5.))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .safe_tooltip(cx, move |window, cx| Tooltip::new(name).build(window, cx))
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.open_page_options(crate::page_options::PageOptions::Home, cx)
+        }))
+        .children((0..3).map(|_| {
+            div()
+                .size(size_px(4.))
+                .rounded_full()
+                .bg(rest)
+                .group_hover(KEY, move |dot| dot.bg(lit))
+        }))
 }
 
 /// A right click on `section` opens the menu that hides it.
@@ -1114,9 +1129,9 @@ pub enum CornerButton {
 
 impl CornerButton {
     /// Its own color, only while pressed, and what is drawn on it.
-    fn colors(self) -> (Hsla, Hsla) {
+    pub fn colors(self) -> (Hsla, Hsla) {
         let (fill, ink) = match self {
-            CornerButton::Heart => (0xE5162F, 0xFFFFFF),
+            CornerButton::Heart => (0xFF0033, 0xFFFFFF),
             CornerButton::Star => (STAR, STAR_INK),
             CornerButton::Discord => (0x5865F2, 0xFFFFFF),
         };
@@ -1133,7 +1148,7 @@ impl CornerButton {
         })
     }
 
-    fn url(self) -> Option<&'static str> {
+    pub fn url(self) -> Option<&'static str> {
         match self {
             CornerButton::Heart => links::DONATE,
             CornerButton::Star => links::GITHUB,
@@ -1141,7 +1156,7 @@ impl CornerButton {
         }
     }
 
-    fn icon(self) -> Icon {
+    pub fn icon(self) -> Icon {
         match self {
             CornerButton::Heart => Icon::new(IconName::Heart),
             CornerButton::Star => Icon::empty().path(STAR_ICON),
@@ -1161,30 +1176,22 @@ pub fn press_part(
 }
 
 /// A bottom button was pressed: it takes its color and moves, then its page
-/// opens (the star has its rocket, `star.rs`).
+/// opens and the app says thanks (`thanks.rs`).
 fn press(app: &mut AflaApp, which: CornerButton, cx: &mut Context<AflaApp>) {
-    let Some(url) = which.url() else {
+    if which.url().is_none() {
         return;
-    };
+    }
     app.corner_press = Some((which, Instant::now()));
     if which != CornerButton::Discord && app.support_hint {
         app.close_support_hint(cx);
     }
-    cx.notify();
-    if which == CornerButton::Star {
-        app.launch_star(cx);
-        return;
-    }
     let m = Motion::of(cx);
-    if !m.full() {
-        cx.open_url(url);
-        return;
-    }
-    cx.spawn(async move |_, cx| {
-        cx.background_executor().timer(which.lasts(m)).await;
-        cx.update(|cx| cx.open_url(url));
-    })
-    .detach();
+    let wait = if m.full() {
+        which.lasts(m)
+    } else {
+        std::time::Duration::ZERO
+    };
+    crate::thanks::open(app, which, wait, cx);
 }
 
 /// The words over a button, with "soon" while its address isn't set.

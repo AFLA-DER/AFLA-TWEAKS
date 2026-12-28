@@ -5,8 +5,8 @@
 //!
 //! Clean install and full uninstall close the app first and delete every file
 //! it made (the author's rule of 2/12/2026). Before the data goes, the user
-//! may restore a backup (the "Original" one is picked first) or keep Windows
-//! as it is.
+//! may restore a backup; none is picked until the user does (the user's rule
+//! of 28/12/2026).
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -396,10 +396,6 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
     };
     let existing = install::installed_folder();
     let backups = settings_store::list_backups();
-    let restore = backups
-        .iter()
-        .find(|backup| backup.first)
-        .map(|backup| backup.path.clone());
     // For both modes: the installer's Uninstall button switches to the
     // uninstall without opening the window again.
     let protected = afla_system::protected::task_exists();
@@ -448,7 +444,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 kit,
                 delete_kit: false,
                 point: PointState::Checking,
-                restore,
+                restore: None,
                 backups,
                 import: None,
                 refused: false,
@@ -509,7 +505,7 @@ impl Installer {
             }
             Some("restore-only") => {
                 self.existing = None;
-                self.step = Step::RestoreOnly;
+                self.show_backups();
             }
             Some("restored") => {
                 self.existing = None;
@@ -743,11 +739,22 @@ impl Installer {
         .detach();
     }
 
+    /// The backups by themselves: here one is always chosen, there is no
+    /// "None".
+    fn show_backups(&mut self) {
+        let first = self.backups.first().map(|backup| backup.path.clone());
+        self.restore = self.restore.take().or(first);
+        self.step = Step::RestoreOnly;
+    }
+
     /// Restores the chosen backup and nothing else: the app is not installed.
     fn restore_only(&mut self, cx: &mut Context<Self>) {
         match self.restore_chosen(cx) {
             Ok(()) => self.step = Step::Restored,
-            Err(error) => self.step = Step::Failed(error),
+            Err(error) => {
+                self.step = Step::Failed(error);
+                self.restore = None;
+            }
         }
         self.backups = settings_store::list_backups();
         cx.notify();
@@ -1256,6 +1263,10 @@ impl Installer {
             None,
             kind,
             cx.listener(|this, _: &ClickEvent, _, cx| {
+                // The one picked there must not follow into an install.
+                if this.step == Step::RestoreOnly {
+                    this.restore = None;
+                }
                 this.step = Step::Form;
                 cx.notify();
             }),
@@ -1612,11 +1623,7 @@ impl Installer {
                 Some(IconName::RotateCcw),
                 ButtonKind::Secondary,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
-                    // Here a backup is always chosen: there is no "None".
-                    if this.restore.is_none() {
-                        this.restore = this.backups.first().map(|backup| backup.path.clone());
-                    }
-                    this.step = Step::RestoreOnly;
+                    this.show_backups();
                     cx.notify();
                 }),
                 ui,

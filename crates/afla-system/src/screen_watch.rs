@@ -163,8 +163,8 @@ mod tests {
         watch.look();
         std::thread::sleep(Duration::from_secs(4));
         let during = display::size(device);
-        let stretched = display::layout::stretched(device);
-        println!("{before:?} -> {during:?}, stretched {stretched:?}");
+        let filling = display::layout::filling(device);
+        println!("{before:?} -> {during:?}, {filling:?}");
         assert!(folder.join(APPLIED).exists());
         write(Vec::new());
         watch.look();

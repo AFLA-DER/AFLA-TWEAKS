@@ -1,6 +1,6 @@
 //! The screens of this PC as one drawing, all in view at once: each one can
-//! be dragged beside another, made bigger or smaller by its corner, and
-//! turned. Windows changes only with "Apply": the arrangement is tried and
+//! be dragged beside another and turned, and is as big as it really is beside
+//! the others. Windows changes only with "Apply": the arrangement is tried and
 //! goes back by itself unless it is kept in time (the user's request,
 //! 24/12/2026). The Display page has the same drawing, with its own insides.
 
@@ -47,8 +47,6 @@ pub enum Spotted {
 /// A screen held with the mouse.
 struct Drag {
     index: usize,
-    /// By its corner: it changes size.
-    corner: bool,
     from: Point<Pixels>,
     start: Vec<Placed>,
     now: Vec<Placed>,
@@ -142,13 +140,10 @@ fn drawn(app: &AflaApp) -> Vec<Placed> {
     }
 }
 
-/// The real sides of the screens, when the drawing shows them and all are
-/// known. Personalization's own is in pixels: there they change size.
-fn real(app: &AflaApp, place: Spotted) -> Option<Vec<(i32, i32)>> {
-    if place != Spotted::Display {
-        return None;
-    }
-    (app.hardware.spots.iter().zip(drawn(app)))
+/// The real sides of the screens, when all are known: with one missing the
+/// drawing goes by the pixels.
+fn real(app: &AflaApp) -> Option<Vec<(i32, i32)>> {
+    (spots(app).iter().zip(drawn(app)))
         .map(|(spot, one)| {
             let sides = panel(app.hardware.inches(spot)?, *spot.sizes.first()?);
             Some(one.turn.size(sides))
@@ -157,9 +152,9 @@ fn real(app: &AflaApp, place: Spotted) -> Option<Vec<(i32, i32)>> {
 }
 
 /// The boxes of a drawing.
-fn shown(app: &AflaApp, place: Spotted) -> Vec<Placed> {
+fn shown(app: &AflaApp) -> Vec<Placed> {
     let screens = drawn(app);
-    match real(app, place) {
+    match real(app) {
         Some(sizes) => resized(&screens, &sizes),
         None => screens,
     }
@@ -180,26 +175,18 @@ fn draw(app: &mut AflaApp, mut screens: Vec<Placed>, cx: &mut Context<AflaApp>) 
 }
 
 /// Changes the size or the turn of the chosen screen.
-fn reshape(app: &mut AflaApp, change: impl Fn(&mut Placed, &Spot), cx: &mut Context<AflaApp>) {
+fn reshape(app: &mut AflaApp, change: impl Fn(&mut Placed), cx: &mut Context<AflaApp>) {
     if on_trial(app) {
         return;
     }
     app.look.arranging.glide();
     let mut screens = drawn(app);
     let index = app.look.arranging.chosen;
-    let Some((one, spot)) = screens.get_mut(index).zip(spots(app).get(index)) else {
+    let Some(one) = screens.get_mut(index) else {
         return;
     };
-    change(one, spot);
+    change(one);
     draw(app, screens, cx);
-}
-
-/// The size of the panel nearest to `width` on the desktop.
-fn nearest(spot: &Spot, turn: Turn, width: f32) -> (i32, i32) {
-    let sizes = spot.sizes.iter().map(|&size| turn.size(size));
-    sizes
-        .min_by_key(|(wide, _)| (*wide as f32 - width).abs() as i32)
-        .unwrap_or((spot.now.width, spot.now.height))
 }
 
 fn drag_to(app: &mut AflaApp, to: Point<Pixels>, cx: &mut Context<AflaApp>) {
@@ -210,15 +197,11 @@ fn drag_to(app: &mut AflaApp, to: Point<Pixels>, cx: &mut Context<AflaApp>) {
     let mut screens = drag.start.clone();
     let across = f32::from(to.x - drag.from.x) / drag.scale;
     let down = f32::from(to.y - drag.from.y) / drag.scale;
-    let Some((one, spot)) = screens.get_mut(drag.index).zip(spots(app).get(drag.index)) else {
+    let Some(one) = screens.get_mut(drag.index) else {
         return;
     };
-    if drag.corner {
-        (one.width, one.height) = nearest(spot, one.turn, one.width as f32 + across);
-    } else {
-        one.x += across as i32;
-        one.y += down as i32;
-    }
+    one.x += across as i32;
+    one.y += down as i32;
     if let Some(drag) = &mut app.look.arranging.drag {
         drag.now.clone_from(&screens);
     }
@@ -241,7 +224,7 @@ fn drop_it(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
     app.look.arranging.glide();
     let mut screens = drag.now;
-    if !drag.corner && screens.len() > 1 && drag.index < screens.len() {
+    if screens.len() > 1 && drag.index < screens.len() {
         // The one let go finds its place first, the others then follow.
         let held = screens.remove(drag.index);
         let place = settle(&held, &screens);
@@ -266,7 +249,7 @@ fn apply(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 /// Draws a screen turned; the others make room for it.
 pub(crate) fn turn(app: &mut AflaApp, index: usize, turn: Turn, cx: &mut Context<AflaApp>) {
     choose(app, index);
-    reshape(app, |one, _| one.turned(turn), cx);
+    reshape(app, |one| one.turned(turn), cx);
 }
 
 /// How a screen is turned in the drawing.
@@ -449,13 +432,13 @@ pub fn restore(before: &str) -> Result<(), String> {
         .map_err(|code| format!("Windows: {code}"))
 }
 
-/// The drawing alone: a box for each screen, to drag, to turn by its arrow and,
-/// with `corner`, to make bigger or smaller. `inside`: what a box shows, from
-/// its number (0 the first), its screen and its width in the drawing.
+/// The drawing alone: a box for each screen, to drag and to turn by its arrow.
+/// `inside`: what a box shows, from its number (0 the first), its screen and
+/// its width in the drawing.
 pub(crate) fn board(
     app: &AflaApp,
     place: Spotted,
-    (height, corner): (f32, bool),
+    height: f32,
     inside: impl Fn(usize, &Placed, f32) -> Vec<AnyElement>,
     ui: &Ui,
     at: usize,
@@ -467,7 +450,7 @@ pub(crate) fn board(
     // Where each goes: the one held follows the mouse.
     let sides = match &arranging.drag {
         Some(drag) if drag.now.len() == screens.len() => drag.now.clone(),
-        _ => shown(app, place),
+        _ => shown(app),
     };
     let chosen = arranging.chosen.min(screens.len().saturating_sub(1));
     let free = !on_trial(app);
@@ -494,44 +477,27 @@ pub(crate) fn board(
         for (index, screen) in screens.iter().enumerate() {
             let here = index == chosen;
             let me = cx.entity();
-            let hold = move |corner: bool| {
-                let me = me.clone();
-                move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                    cx.stop_propagation();
-                    me.update(cx, |this, cx| {
-                        choose(this, index);
-                        if !on_trial(this) {
-                            let start = shown(this, place);
-                            this.look.arranging.drag = Some(Drag {
-                                index,
-                                corner,
-                                from: event.position,
-                                now: start.clone(),
-                                start,
-                                real: real(this, place).is_some(),
-                                scale,
-                            });
-                        }
-                        cx.notify();
-                    });
-                }
+            let hold = move |event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                me.update(cx, |this, cx| {
+                    choose(this, index);
+                    if !on_trial(this) {
+                        let start = shown(this);
+                        this.look.arranging.drag = Some(Drag {
+                            index,
+                            from: event.position,
+                            now: start.clone(),
+                            start,
+                            real: real(this).is_some(),
+                            scale,
+                        });
+                    }
+                    cx.notify();
+                });
             };
             let label = format!("{} {}", text::SCREEN[at], index + 1);
             let size = format!("{} × {}", screen.width, screen.height);
-            let handle = (corner && here && free).then(|| {
-                div()
-                    .id(("look-corner", index))
-                    .absolute()
-                    .right(px(3.))
-                    .bottom(px(3.))
-                    .size(size_px(16.))
-                    .rounded(px(4.))
-                    .bg(p.accent)
-                    .border_2()
-                    .border_color(white())
-                    .cursor(CursorStyle::ResizeUpLeftDownRight)
-                    .on_mouse_down(MouseButton::Left, hold(true))
-            });
+
             let next = Turn::ALL[(screen.turn as usize + 1) % 4];
             let arrow = free.then(|| {
                 div()
@@ -577,10 +543,9 @@ pub(crate) fn board(
                 .when(free, |one| one.cursor_grab())
                 // Picked up from the desk.
                 .when(held == Some(index), |one| one.shadow(p.selected_shadow()))
-                .on_mouse_down(MouseButton::Left, hold(false))
+                .on_mouse_down(MouseButton::Left, hold)
                 .children(inside(index, screen, to[2]))
-                .children(arrow)
-                .children(handle);
+                .children(arrow);
             let laid = |one: Stateful<Div>, [x, y, w, h]: Place| {
                 one.left(px(x)).top(px(y)).w(px(w)).h(px(h))
             };
@@ -724,11 +689,11 @@ pub(super) fn map(
         }),
         slideshow: false,
     };
-    // On its picture each screen has its size and its turn, a click away.
+    // On its picture each screen has its resolution, a click away.
     let free = !on_trial(app);
     let menus: Vec<Cell<Option<Div>>> = (screens.iter().zip(spots(app)).enumerate())
         .map(|(index, (one, spot))| {
-            let menu = free.then(|| menus(index, one, spot, ui, at, cx));
+            let menu = free.then(|| resolution(index, one, spot, ui, cx));
             Cell::new(menu)
         })
         .collect();
@@ -762,7 +727,7 @@ pub(super) fn map(
             .chain(menu)
             .collect()
     };
-    let drawing = board(app, place, (290., true), inside, ui, at, cx);
+    let drawing = board(app, place, 290., inside, ui, at, cx);
     let mut panel = v_flex()
         .gap_4()
         .child(drawing)
@@ -779,15 +744,8 @@ pub(super) fn map(
     panel.into_any_element()
 }
 
-/// The size and the turn of a screen, at the foot of its picture.
-fn menus(
-    index: usize,
-    one: &Placed,
-    spot: &Spot,
-    ui: &Ui,
-    at: usize,
-    cx: &mut Context<AflaApp>,
-) -> Div {
+/// The resolution of a screen, at the foot of its picture.
+fn resolution(index: usize, one: &Placed, spot: &Spot, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
     let named = |(wide, high): (i32, i32)| SharedString::from(format!("{wide} × {high}"));
     let now = one.turn.size((one.width, one.height));
     let sizes = (spot.sizes.iter())
@@ -804,35 +762,19 @@ fn menus(
             choose(this, index);
             reshape(
                 this,
-                |one, _| (one.width, one.height) = one.turn.size(size),
+                |one| (one.width, one.height) = one.turn.size(size),
                 cx,
             )
         },
     );
-    let ways = turns(at);
-    let shown = (ways.iter().find(|(turn, _)| *turn == one.turn))
-        .map_or(SharedString::default(), |(_, name)| name.clone());
-    let way = dropdown(
-        format!("look-screen-turn-{index}"),
-        shown,
-        ways.into_iter()
-            .map(|(turn, name)| (turn, name, None))
-            .collect(),
-        Some(one.turn),
-        ui,
-        cx,
-        move |this: &mut AflaApp, to, _, cx| turn(this, index, to, cx),
-    );
-    v_flex()
+
+    div()
         .absolute()
         .left(size_px(6.))
         .bottom(size_px(6.))
-        .gap_1()
-        .items_start()
-        // They are not a place to drag the screen by.
+        // It is not a place to drag the screen by.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(size)
-        .child(way)
 }
 
 /// Follows the mouse over the whole window, and past it, while a screen is

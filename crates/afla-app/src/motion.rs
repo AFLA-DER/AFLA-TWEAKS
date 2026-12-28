@@ -97,13 +97,6 @@ pub const REEL_SHIFT: f32 = 8.;
 /// goes to its new place. Full only: with the others they are there at once.
 pub const SCREENS_GLIDE_MS: f32 = 240.;
 
-/// The rocket of "Star it on GitHub" (28/12/2026): it lights on the button,
-/// flies out through the top, and its smoke goes. Long because it is seen once
-/// or twice, and it speeds up as rockets do. Full only.
-pub const STAR_IGNITION_MS: f32 = 420.;
-pub const STAR_FLIGHT_MS: f32 = 1300.;
-pub const STAR_SMOKE_MS: f32 = 750.;
-
 /// A bottom button of the home page once pressed (28/12/2026): the heart beats,
 /// Discord turns once around itself, the star shines; the page opens after the
 /// first two, or the browser would cover them. Below Full only the color

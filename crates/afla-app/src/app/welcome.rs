@@ -1,7 +1,8 @@
 //! The first-run setup, shown once after the opening animation: language,
-//! profile, theme, Base or Pro, menu, updates and the Discord community. Every choice applies
-//! at once, so the app behind the panel shows it; "Skip" keeps the choices made
-//! so far. It is not shown again once finished or skipped (`welcome.json`).
+//! profile, theme, Base or Pro, menu, updates, permissions and the Discord
+//! community. Every choice applies at once, so the app behind the panel shows
+//! it; "Skip" keeps the choices made so far. It is not shown again once
+//! finished or skipped (`welcome.json`).
 
 use afla_core::settings::{
     ExplainLevel, Language, MenuPosition, Settings, SidebarMode, ThemeChoice, UiMode,
@@ -19,7 +20,9 @@ use crate::i18n::settings as texts;
 use crate::links;
 use crate::pages::Page;
 use crate::profile;
-use crate::settings_page::{mode_card, position_card, theme_card};
+use crate::settings_page::{
+    internet_lines, mode_card, permission_line, position_card, protected_line, theme_card,
+};
 use crate::settings_store;
 use crate::switch::switch;
 use crate::theme::{PANEL_GLOW, Palette};
@@ -37,6 +40,7 @@ pub(crate) enum WelcomeStep {
     Profile,
     Mode,
     Updates,
+    Permissions,
     Backup,
     Community,
 }
@@ -45,7 +49,7 @@ impl WelcomeStep {
     /// The user's order (27/11/2026): the theme comes before the profile, so the
     /// picture is seen on the background it will have.
     /// The explanation level comes first, so the next steps already follow it.
-    const ALL: [WelcomeStep; 9] = [
+    const ALL: [WelcomeStep; 10] = [
         WelcomeStep::Language,
         WelcomeStep::Explain,
         WelcomeStep::Theme,
@@ -53,6 +57,7 @@ impl WelcomeStep {
         WelcomeStep::Profile,
         WelcomeStep::Mode,
         WelcomeStep::Updates,
+        WelcomeStep::Permissions,
         WelcomeStep::Backup,
         WelcomeStep::Community,
     ];
@@ -78,6 +83,7 @@ impl WelcomeStep {
             WelcomeStep::Mode => "mode",
             WelcomeStep::Menu => "menu",
             WelcomeStep::Updates => "updates",
+            WelcomeStep::Permissions => "permissions",
             WelcomeStep::Backup => "backup",
             WelcomeStep::Community => "community",
         }
@@ -100,6 +106,7 @@ impl WelcomeStep {
             WelcomeStep::Mode => tr.welcome_mode_title,
             WelcomeStep::Menu => tr.welcome_menu_title,
             WelcomeStep::Updates => tr.welcome_updates_title,
+            WelcomeStep::Permissions => texts::WELCOME_PERMISSIONS[tr.at()],
             WelcomeStep::Backup => tr.welcome_backup_title,
             WelcomeStep::Community => tr.welcome_community_title,
         }
@@ -114,6 +121,7 @@ impl WelcomeStep {
             WelcomeStep::Mode => tr.welcome_mode_text,
             WelcomeStep::Menu => tr.welcome_menu_text,
             WelcomeStep::Updates => tr.welcome_updates_text,
+            WelcomeStep::Permissions => texts::WELCOME_PERMISSIONS_TEXT[tr.at()],
             WelcomeStep::Backup => tr.welcome_backup_text,
             WelcomeStep::Community => tr.welcome_community_text,
         }
@@ -333,6 +341,7 @@ impl AflaApp {
                 .into_any_element(),
             WelcomeStep::Menu => menu_step(ui, tr, s, cx).into_any_element(),
             WelcomeStep::Updates => updates_step(ui, tr, s, cx).into_any_element(),
+            WelcomeStep::Permissions => permissions_step(self, ui, tr, s, cx).into_any_element(),
             WelcomeStep::Backup => {
                 backup_step(self.welcome_backup_done, ui, tr, cx).into_any_element()
             }
@@ -621,6 +630,47 @@ fn updates_step(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>
     v_flex().gap_4().children(update_choices(ui, tr, s, cx))
 }
 
+/// Every permission the app asks for: all at once, or one by one. Nothing is
+/// allowed until the user says so.
+fn permissions_step(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let all = s.internet.all_allowed();
+    let accept = switch(
+        "welcome-accept-all",
+        all,
+        move |_, _, cx| settings_store::update(cx, |s| s.internet.set_all(!all)),
+        ui,
+        cx,
+    );
+    let accept = card(&p).border_color(p.accent).child(permission_line(
+        IconName::BadgeCheck,
+        texts::ACCEPT_ALL[tr.at()],
+        texts::ACCEPT_ALL_TEXT[tr.at()],
+        accept.into_any_element(),
+        true,
+        &p,
+    ));
+    // It asks Windows and has a risk of its own: never part of "all".
+    let protected = (s.mode == UiMode::Pro)
+        .then(|| protected_line(app, ui, tr, true, cx))
+        .flatten();
+    v_flex()
+        .gap_4()
+        .child(accept)
+        .child(
+            card(&p)
+                .gap_4()
+                .children(internet_lines(ui, tr, s, true, cx)),
+        )
+        .children(protected.map(|line| card(&p).gap_4().child(line)))
+}
+
 /// The three choices; also used in Settings › About.
 pub(crate) fn update_choices(
     ui: &Ui,
@@ -630,16 +680,16 @@ pub(crate) fn update_choices(
 ) -> [AnyElement; 3] {
     [
         (
-            UpdateMode::Daily,
-            IconName::CalendarSync,
-            tr.update_daily,
-            tr.update_daily_desc,
-        ),
-        (
             UpdateMode::AtLaunch,
             IconName::RefreshCw,
             tr.update_launch,
             tr.update_launch_desc,
+        ),
+        (
+            UpdateMode::Daily,
+            IconName::CalendarSync,
+            tr.update_daily,
+            tr.update_daily_desc,
         ),
         (
             UpdateMode::Manual,

@@ -752,6 +752,11 @@ fn on_push(cx: &mut App, push: Push) {
         Push::ShowMenu { x, y, at_us } => {
             crate::tray_menu::open(cx, (x, y), Some(at_us), menu_actions());
         }
+        Push::ShowMouse { x, y, at_us } => {
+            let page = Some(Page::Mouse);
+            let open = Rc::new(move |cx: &mut App| tray_requests::ask(cx, Ask::Show { page }));
+            crate::tray_menu::open_mouse(cx, (x, y), at_us, open);
+        }
         Push::ShowWindow { page } => tray_requests::ask(
             cx,
             Ask::Show {
@@ -1578,8 +1583,11 @@ mod icon_tests {
                         "language": name,
                         "single_click": single_click,
                         "battery": {
+                            "show": null,
                             "theme": "off",
                             "number": "off",
+                            "percent_left": false,
+                            "sign": false,
                             "colors": true,
                             "pictures": [0, 0, 0],
                             "every": 30,

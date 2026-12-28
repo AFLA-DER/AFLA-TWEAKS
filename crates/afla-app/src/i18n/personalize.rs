@@ -57,8 +57,8 @@ pub const LIVE: Both = [
 ];
 pub const SCREENS: Both = ["Disposizione degli schermi", "Arrangement of the screens"];
 pub const SCREENS_TEXT: Both = [
-    "Trascina uno schermo per spostarlo accanto a un altro. Risoluzione e orientamento si scelgono sulla sua immagine, o con l'angolo rosso e la freccia. Windows cambia solo quando premi Applica.",
-    "Drag a screen to move it beside another. Pick its resolution and orientation on its picture, or with the red corner and the arrow. Windows changes only when you press Apply.",
+    "Trascina uno schermo per spostarlo accanto a un altro. La freccia lo gira, e la risoluzione si sceglie sulla sua immagine. Le misure sono quelle vere: se una è sbagliata, correggila in Schermo. Windows cambia solo quando premi Applica.",
+    "Drag a screen to move it beside another. The arrow turns it, and its resolution is picked on its picture. The sizes are the real ones: if one is wrong, correct it in Display. Windows changes only when you press Apply.",
 ];
 pub const TURN_IT: Both = ["Gira lo schermo", "Turn the screen"];
 pub const SCREEN_TURN: Both = ["Orientamento", "Orientation"];

@@ -84,11 +84,14 @@ pub(crate) fn instances(id: &str) -> Vec<String> {
     imp::instances(id)
 }
 
-/// A connected device that Windows can't use.
+/// A connected device that Windows can't use. Without a driver Windows often
+/// knows neither its name nor its type: Device Manager calls it unknown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trouble {
-    pub name: String,
-    pub class: String,
+    pub name: Option<String>,
+    pub class: Option<String>,
+    /// Its first hardware ID, which says what to look for: `ACPI\VEN_AMDI&DEV_0030`.
+    pub id: String,
     /// Device Manager's number for it: 28 when the driver is missing.
     pub code: u32,
 }
@@ -118,9 +121,9 @@ mod imp {
         SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDeviceInfoW,
     };
     use windows::Win32::Devices::Properties::{
-        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_Driver, DEVPKEY_Device_DriverDate,
-        DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion,
-        DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
+        DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_Driver,
+        DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverProvider,
+        DEVPKEY_Device_DriverVersion, DEVPKEY_Device_HardwareIds, DEVPROPTYPE,
     };
     use windows::Win32::Foundation::{DEVPROPKEY, HWND};
     use windows::core::{GUID, HSTRING, PCWSTR};
@@ -160,16 +163,16 @@ mod imp {
         Some(text(&wide)).filter(|name| !name.trim().is_empty())
     }
 
-    fn class_name(guid: &GUID, list: &List, data: &SP_DEVINFO_DATA) -> String {
+    fn class_name(guid: &GUID, list: &List, data: &SP_DEVINFO_DATA) -> Option<String> {
         let mut wide = [0u16; 256];
         // SAFETY: the buffer lives until the call returns.
         if unsafe { SetupDiGetClassDescriptionW(guid, &mut wide, None) }.is_ok() {
             let name = text(&wide);
             if !name.trim().is_empty() {
-                return name;
+                return Some(name);
             }
         }
-        property(list, data, SPDRP_CLASS).unwrap_or_else(|| "?".into())
+        property(list, data, SPDRP_CLASS)
     }
 
     pub fn phantoms() -> Vec<Phantom> {
@@ -211,7 +214,7 @@ mod imp {
             let name = property(&list, &data, SPDRP_FRIENDLYNAME)
                 .or_else(|| property(&list, &data, SPDRP_DEVICEDESC))
                 .unwrap_or_else(|| id.clone());
-            let class = class_name(&data.ClassGuid, &list, &data);
+            let class = class_name(&data.ClassGuid, &list, &data).unwrap_or_default();
             found.push(Phantom { id, name, class });
         }
         found
@@ -309,7 +312,7 @@ mod imp {
                 .map_or(0, u64::from_le_bytes);
             let device = Device {
                 name,
-                class: class_name(&data.ClassGuid, &list, &data),
+                class: class_name(&data.ClassGuid, &list, &data).unwrap_or_default(),
                 display: data.ClassGuid == GUID_DEVCLASS_DISPLAY,
                 provider: first(&DEVPKEY_Device_DriverProvider).unwrap_or_default(),
                 version,
@@ -391,11 +394,21 @@ mod imp {
             let Some(problem) = problem(data.DevInst).filter(|one| *one != CM_PROB_DISABLED) else {
                 continue;
             };
+            let first = |key| texts(data.DevInst, key).into_iter().next();
+            let id = first(&DEVPKEY_Device_HardwareIds).or_else(|| {
+                let mut wide = [0u16; 512];
+                // SAFETY: the buffer and data live until the call returns.
+                unsafe { SetupDiGetDeviceInstanceIdW(list.0, &data, Some(&mut wide), None) }
+                    .ok()
+                    .map(|()| text(&wide))
+            });
             found.push(Trouble {
                 name: property(&list, &data, SPDRP_FRIENDLYNAME)
                     .or_else(|| property(&list, &data, SPDRP_DEVICEDESC))
-                    .unwrap_or_else(|| "?".into()),
+                    // What the device says of itself.
+                    .or_else(|| first(&DEVPKEY_Device_BusReportedDeviceDesc)),
                 class: class_name(&data.ClassGuid, &list, &data),
+                id: id.unwrap_or_default(),
                 code: problem.0,
             });
         }

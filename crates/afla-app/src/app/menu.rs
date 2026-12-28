@@ -8,6 +8,8 @@
 //!
 //! The title-bar menu button and its shortcut move through the three styles.
 
+use std::time::Duration;
+
 use crate::widgets::SafeTooltip as _;
 use afla_core::settings::{
     AnimationLevel, MenuPosition, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, Settings, SidebarMode,
@@ -21,6 +23,7 @@ use gpui_kit::*;
 use super::{
     AflaApp, COMPACT_WIDTH, EDGE_WIDTH, FLOATING_SLACK, MENU_GAP, MENU_MARGIN, SNAP_WIDTH,
 };
+use crate::home::CornerButton;
 use crate::i18n::Tr;
 use crate::links;
 use crate::pages::{Page, Section};
@@ -712,10 +715,12 @@ impl AflaApp {
             .safe_tooltip(cx, move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
             })
-            .when_some(links::DONATE, |button, url| {
+            .when(links::DONATE.is_some(), |button| {
                 button
                     .cursor_pointer()
-                    .on_click(move |_, _, cx| cx.open_url(url))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        crate::thanks::open(this, CornerButton::Heart, Duration::ZERO, cx)
+                    }))
             })
             .child(
                 Icon::new(IconName::Heart)

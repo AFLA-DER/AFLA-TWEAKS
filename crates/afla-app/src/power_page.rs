@@ -11,7 +11,7 @@ use afla_core::power::{
     self, FIRST, Group, OwnPlans, PROCESSOR, PROCESSOR_MAX, PROCESSOR_MIN, Plan, Setting,
     Suggested, Supply, Values,
 };
-use afla_core::settings::Settings;
+use afla_core::settings::{ExplainLevel, Settings};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -518,7 +518,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
             .into_any_element(),
     );
     for id in power::SECTIONS {
-        let section = section_card(read, id, ui, at, cx);
+        let section = section_card(read, id, ui, s, cx);
         blocks.extend(section.map(IntoElement::into_any_element));
     }
     blocks.push(all_card(s, ui, at, cx).into_any_element());
@@ -528,7 +528,7 @@ pub fn render(app: &mut AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>
                 .settings
                 .iter()
                 .filter(|setting| s.power.hidden || !setting.hidden)
-                .map(|setting| setting_row(read, setting, ui, at, cx))
+                .map(|setting| setting_row(read, setting, ui, s, cx))
                 .collect();
             if !rows.is_empty() {
                 let name = if group.name.is_empty() {
@@ -783,15 +783,47 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
         .child(grid)
 }
 
+/// What a setting does, as the user chose to have things explained: the app's
+/// own words, or Windows' with where the value is kept. Empty when neither has
+/// any.
+fn explained(setting: &Setting, s: Settings) -> String {
+    let ours = text::about(&setting.id).map(|words| words.map(|words| words[s.language as usize]));
+    let of_windows = setting.description.as_str();
+    let [simple, normal] = ours.unwrap_or([of_windows; 2]);
+    if s.explain != ExplainLevel::Technical {
+        return s.explain.pick([simple, normal, normal]).to_string();
+    }
+    let range = match &setting.values {
+        Values::Range { min, max, unit, .. } => format!(" · {min}–{max} {unit}"),
+        Values::Choices(_) => String::new(),
+    };
+    let mut said = match of_windows {
+        "" => normal.to_string(),
+        words => words.to_string(),
+    };
+    if !said.is_empty() {
+        said.push('\n');
+    }
+    said + &format!(r"{}\{}{range}", setting.group, setting.id)
+}
+
+/// The same as a line under a setting's name.
+fn explained_line(setting: &Setting, s: Settings, p: &crate::theme::Palette) -> Option<Div> {
+    let said = explained(setting, s);
+    let line = || div().text_xs().text_color(p.muted).child(said.clone());
+    (!said.is_empty()).then(line)
+}
+
 /// A group of the plan: its settings, each with its values one click away.
 fn section_card(
     read: &Read,
     id: &str,
     ui: &Ui,
-    at: usize,
+    s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
     let p = ui.p;
+    let at = s.language as usize;
     let group = read.groups.iter().find(|group| group.id == id)?;
     let shown = |setting: &&Setting| {
         let first = (FIRST.iter()).any(|(_, id)| *id == setting.id);
@@ -818,18 +850,17 @@ fn section_card(
     let [name, note] = text::section(id).map(|words| words[at]);
     let mut panel = card(&p).child(headline(icon, name, note, &p));
     if id == PROCESSOR {
-        panel = panel.children(processor_levels(read, ui, at, cx));
+        panel = panel.children(processor_levels(read, ui, s, cx));
     }
     for setting in settings {
         let ids = (setting.group.clone(), setting.id.clone());
-        let words = h_flex()
+        let words = v_flex()
             .id(id2("section", &setting.id))
             .role(Role::Button)
             .aria_label(setting.name.clone())
             .flex_1()
             .min_w(size_px(220.))
-            .gap_2()
-            .items_center()
+            .gap_1()
             .cursor_pointer()
             .hover(|row| row.text_color(p.accent_text))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -837,14 +868,20 @@ fn section_card(
                 cx.notify();
             }))
             .child(
-                div()
-                    .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(setting.name.clone()),
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(setting.name.clone()),
+                    )
+                    .when(read.changed(setting), |row| {
+                        row.child(badge(text::CHANGED[at], Tone::Accent, &p))
+                    }),
             )
-            .when(read.changed(setting), |row| {
-                row.child(badge(text::CHANGED[at], Tone::Accent, &p))
-            });
+            .children(explained_line(setting, s, &p));
         let mut row = h_flex()
             .flex_wrap()
             .gap_4()
@@ -887,8 +924,9 @@ fn section_card(
 }
 
 /// The processor's highest and lowest level, a click each.
-fn processor_levels(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Div> {
+fn processor_levels(read: &Read, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Vec<Div> {
     let p = ui.p;
+    let at = s.language as usize;
     let mut rows = Vec::new();
     for (id, name, offered, keys) in [
         (
@@ -907,6 +945,15 @@ fn processor_levels(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
         let Some(setting) = read.setting(PROCESSOR, id) else {
             continue;
         };
+        rows.push(
+            v_flex()
+                .gap_1()
+                .pt_3()
+                .border_t_1()
+                .border_color(p.border)
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
+                .children(explained_line(setting, s, &p)),
+        );
         for supply in read.supplies() {
             let now = setting.now[*supply as usize];
             let mut values = offered.to_vec();
@@ -921,7 +968,14 @@ fn processor_levels(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
                     .flex_wrap()
                     .gap_4()
                     .items_center()
-                    .child(row_text(name[at], text::SUPPLY[supply as usize][at], &p))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(size_px(150.))
+                            .text_sm()
+                            .text_color(p.dim)
+                            .child(text::SUPPLY[supply as usize][at]),
+                    )
                     .child(segmented(
                         keys[supply as usize],
                         values
@@ -964,10 +1018,11 @@ fn setting_row(
     read: &Read,
     setting: &Setting,
     ui: &Ui,
-    at: usize,
+    s: Settings,
     cx: &mut Context<AflaApp>,
 ) -> AnyElement {
     let p = ui.p;
+    let at = s.language as usize;
     let ids = (setting.group.clone(), setting.id.clone());
     h_flex()
         .id(id2("all", &setting.id))
@@ -986,24 +1041,29 @@ fn setting_row(
             cx.notify();
         }))
         .child(
-            h_flex()
+            v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap_2()
-                .items_center()
+                .gap_1()
                 .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .child(setting.name.clone()),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(setting.name.clone()),
+                        )
+                        .when(setting.hidden, |row| {
+                            row.child(badge(text::HIDDEN_BADGE[at], Tone::Neutral, &p))
+                        })
+                        .when(read.changed(setting), |row| {
+                            row.child(badge(text::CHANGED[at], Tone::Accent, &p))
+                        }),
                 )
-                .when(setting.hidden, |row| {
-                    row.child(badge(text::HIDDEN_BADGE[at], Tone::Neutral, &p))
-                })
-                .when(read.changed(setting), |row| {
-                    row.child(badge(text::CHANGED[at], Tone::Accent, &p))
-                }),
+                .children(explained_line(setting, s, &p)),
         )
         .children(read.supplies().iter().map(|supply| {
             div()
@@ -1135,12 +1195,11 @@ pub fn dialog(
         let read = read(app)?;
         let (group, id) = app.power.open.as_ref()?;
         let setting = read.setting(group, id)?;
-        let description = if setting.description.is_empty() {
-            text::NO_DESCRIPTION[at].to_string()
-        } else {
-            setting.description.clone()
-        };
-        let mut body = v_flex().gap_4().child(body_text(description, &p));
+        let mut said = explained(setting, s);
+        if said.is_empty() {
+            said = text::NO_DESCRIPTION[at].to_string();
+        }
+        let mut body = v_flex().gap_4().child(body_text(said, &p));
         for supply in read.supplies().iter().copied() {
             let now = setting.now[supply as usize];
             let mut choices = h_flex().flex_wrap().gap_2();
@@ -1225,6 +1284,36 @@ pub fn dialog(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_cards_show_is_explained_in_easy_words() {
+        use super::{ExplainLevel, FIRST, Setting, Settings, Values, explained};
+        for (group, id) in FIRST {
+            assert!(super::text::about(id).is_some(), "{id}");
+            let setting = Setting {
+                group: group.into(),
+                id: id.into(),
+                name: String::new(),
+                description: "Windows".into(),
+                hidden: false,
+                values: Values::Choices(Vec::new()),
+                now: [0; 2],
+            };
+            let said = |explain| {
+                let s = Settings {
+                    explain,
+                    ..Default::default()
+                };
+                explained(&setting, s)
+            };
+            assert_ne!(said(ExplainLevel::Simple), said(ExplainLevel::Normal));
+            assert!(!said(ExplainLevel::Normal).contains("Windows\n"));
+            assert_eq!(
+                said(ExplainLevel::Technical),
+                format!("Windows\n{group}\\{id}")
+            );
+        }
+    }
+
     use afla_core::power::{Setting, Values};
 
     use super::value_text;

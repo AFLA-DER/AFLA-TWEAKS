@@ -23,6 +23,7 @@ use afla_core::winget::{
     Recommended, icon_file_name, icons_to_remove, sort_installed,
 };
 use afla_system::advice;
+use afla_system::installed::SteamRemoval;
 use afla_system::maker_apps::MakerApp;
 use afla_system::msi::Product;
 use afla_system::profile_inspector;
@@ -820,11 +821,11 @@ async fn skipped(stop: &std::sync::atomic::AtomicBool, executor: &BackgroundExec
 /// How long Steam has to remove a game: it asks the user first.
 const STEAM_WITHIN: Duration = Duration::from_secs(5 * 60);
 
-/// Asks Steam to remove one of its games and waits until Windows no longer
-/// lists it: Steam says nothing when the user cancels.
+/// Asks Steam to remove one of its games and waits until it is gone, whether
+/// Steam closes or not: it says nothing when the user cancels.
 async fn remove_from_steam(
     this: &WeakEntity<AflaApp>,
-    address: String,
+    game: SteamRemoval,
     job: &Download,
     stop: &std::sync::atomic::AtomicBool,
     cx: &mut AsyncApp,
@@ -832,18 +833,19 @@ async fn remove_from_steam(
     let _ = this.update(cx, |this, cx| {
         let progress = crate::leftovers::Progress::InSteam;
         this.programs.leftovers.set(&job.id, progress);
-        cx.open_url(&address);
+        cx.open_url(&game.address);
         cx.notify();
     });
+    let game = Arc::new(game);
     let started = Instant::now();
     while started.elapsed() < STEAM_WITHIN && !stop.load(std::sync::atomic::Ordering::Relaxed) {
         cx.background_executor().timer(Duration::from_secs(1)).await;
-        let (id, name) = (job.id.clone(), job.name.clone());
-        let listed = cx
+        let (id, name, game) = (job.id.clone(), job.name.clone(), game.clone());
+        let gone = cx
             .background_executor()
-            .spawn(async move { crate::leftovers::still_installed(&id, &name) })
+            .spawn(async move { game.done() || !crate::leftovers::still_installed(&id, &name) })
             .await;
-        if !listed {
+        if gone {
             return Ok(());
         }
     }

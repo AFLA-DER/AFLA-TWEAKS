@@ -512,6 +512,33 @@ pub fn amd_earlier(page: &str) -> String {
     page.replacen("/drivers.html/", "/previous-drivers.html/", 1)
 }
 
+/// Who made a device that has no driver yet, and so no name, from its hardware
+/// ID: only the makers whose sites have the driver to look for.
+pub fn maker_of(id: &str) -> Option<&'static str> {
+    let id = id.to_uppercase();
+    let (bus, rest) = id.split_once('\\')?;
+    match bus {
+        "PCI" => match rest.strip_prefix("VEN_")?.get(..4)? {
+            "1002" | "1022" => Some("AMD"),
+            "8086" => Some("Intel"),
+            "10DE" => Some("NVIDIA"),
+            "10EC" => Some("Realtek"),
+            "14C3" => Some("MediaTek"),
+            "168C" | "17CB" => Some("Qualcomm"),
+            "1B21" => Some("ASMedia"),
+            _ => None,
+        },
+        "ACPI" => {
+            let name = rest.strip_prefix("VEN_").unwrap_or(rest);
+            [("AMD", "AMD"), ("INT", "Intel")]
+                .into_iter()
+                .find(|(start, _)| name.starts_with(start))
+                .map(|(_, maker)| maker)
+        }
+        _ => None,
+    }
+}
+
 /// The IDs a maker's driver can name a device by. AMD's files go by maker, model
 /// and revision, which Windows lists as a compatible ID and not as a hardware one.
 /// Those that don't say the model would fit other devices too, so they stay out.
@@ -561,6 +588,21 @@ pub fn nvidia_address(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_without_a_name_has_a_maker() {
+        for (id, maker) in [
+            (r"ACPI\VEN_AMDI&DEV_0030", Some("AMD")),
+            (r"ACPI\INT34C5", Some("Intel")),
+            (r"pci\ven_10ec&dev_8168&subsys_7c37", Some("Realtek")),
+            (r"PCI\VEN_ABCD&DEV_0001", None),
+            (r"USB\VID_8086&PID_0001", None),
+            (r"PCI\VEN_8", None),
+            ("", None),
+        ] {
+            assert_eq!(maker_of(id), maker, "{id}");
+        }
+    }
 
     #[test]
     fn an_amd_card_is_found_by_its_revision() {

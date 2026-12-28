@@ -2,7 +2,7 @@
 //! (the uninstall entries in the registry): name and the file its icon comes
 //! from. Read-only.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// An installed program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -140,6 +140,7 @@ pub fn install_days() -> Vec<(String, i64)> {
 
 pub fn every_entry() -> Vec<InstalledApp> {
     let mut apps = imp::read();
+    apps.retain(|app| !steam_gone(app));
     for app in &mut apps {
         if let Some((folder, size)) = steam_game(app) {
             app.location = Some(folder);
@@ -152,16 +153,71 @@ pub fn every_entry() -> Vec<InstalledApp> {
 }
 
 /// The number of a Steam game, from its entry in Windows' list.
-fn steam_id(arp_id: &str) -> Option<&str> {
+pub(crate) fn steam_id(arp_id: &str) -> Option<&str> {
     let id = arp_id.rsplit('\\').next()?.strip_prefix("Steam App ")?;
     (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
 }
 
-/// The address that asks Steam to remove a game or a tool of its own. Its
-/// entry in Windows starts Steam itself, which then stays open: waiting for
-/// that program to end is waiting forever.
-pub fn steam_uninstall(arp_id: &str) -> Option<String> {
-    steam_id(arp_id).map(|id| format!("steam://uninstall/{id}"))
+/// How to have Steam remove a game or a tool of its own. Its entry in Windows
+/// starts Steam itself, which then stays open: waiting for that program to end
+/// is waiting forever.
+#[derive(Debug, PartialEq)]
+pub struct SteamRemoval {
+    /// Asks Steam, which asks the user.
+    pub address: String,
+    /// The file Steam keeps for the game, when it was found.
+    file: Option<PathBuf>,
+}
+
+impl SteamRemoval {
+    pub fn of(app: &InstalledApp) -> Option<Self> {
+        let id = steam_id(&app.arp_id)?;
+        Some(Self {
+            address: format!("steam://uninstall/{id}"),
+            file: steam_folders(app)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|apps| steam_file(&apps, id))
+                .find(|file| file.is_file()),
+        })
+    }
+
+    /// Whether Steam removed the game: its file goes at once, Windows' entry
+    /// often only when Steam closes. Waits a moment.
+    pub fn done(&self) -> bool {
+        // Not when the whole drive went.
+        let gone = |file: &PathBuf| !file.exists() && file.parent().is_some_and(Path::is_dir);
+        self.file.as_ref().is_some_and(|file| {
+            // Steam also rewrites it: gone twice is gone.
+            gone(file) && {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                gone(file)
+            }
+        })
+    }
+}
+
+/// Where Steam keeps its games: the "steamapps" of each folder ("library") the
+/// user chose. `None` when Steam doesn't say.
+fn steam_folders(app: &InstalledApp) -> Option<Vec<PathBuf>> {
+    let own = app.uninstaller.as_ref()?.parent()?.join("steamapps");
+    let list = std::fs::read_to_string(own.join("libraryfolders.vdf")).ok()?;
+    let others = vdf_values(&list, "path").map(|path| Path::new(&path).join("steamapps"));
+    Some(std::iter::once(own).chain(others).collect())
+}
+
+fn steam_file(apps: &Path, id: &str) -> PathBuf {
+    apps.join(format!("appmanifest_{id}.acf"))
+}
+
+/// A game Steam no longer has: Windows can go on listing it until Steam
+/// closes. Not when a drive with games is missing: it may be there.
+fn steam_gone(app: &InstalledApp) -> bool {
+    steam_id(&app.arp_id).is_some_and(|id| {
+        steam_folders(app).is_some_and(|folders| {
+            (folders.iter()).all(|apps| apps.is_dir() && !steam_file(apps, id).exists())
+        })
+    })
 }
 
 /// The folder of a Steam game and the space it takes. Windows' entry has
@@ -169,14 +225,8 @@ pub fn steam_uninstall(arp_id: &str) -> Option<String> {
 /// in each folder ("library") the user keeps games in.
 fn steam_game(app: &InstalledApp) -> Option<(PathBuf, u64)> {
     let id = steam_id(&app.arp_id)?;
-    let steam = app.uninstaller.as_ref()?.parent()?;
-    let libraries =
-        std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
-    let mut folders = vec![steam.to_path_buf()];
-    folders.extend(vdf_values(&libraries, "path").map(PathBuf::from));
-    folders.into_iter().find_map(|library| {
-        let apps = library.join("steamapps");
-        let game = std::fs::read_to_string(apps.join(format!("appmanifest_{id}.acf"))).ok()?;
+    steam_folders(app)?.into_iter().find_map(|apps| {
+        let game = std::fs::read_to_string(steam_file(&apps, id)).ok()?;
         let name = vdf_values(&game, "installdir").next()?;
         let size = vdf_values(&game, "SizeOnDisk").next()?.parse().ok()?;
         // A name, never a way out of the library.
@@ -832,18 +882,33 @@ fn steam_files_give_folder_and_size() {
     };
     write("appmanifest_7.acf", "A Game");
     write("appmanifest_8.acf", r"..\\..\\Windows");
+    std::fs::write(apps.join("libraryfolders.vdf"), "").unwrap();
     let app = |id: &str| InstalledApp {
         arp_id: format!(r"ARP\Machine\X64\Steam App {id}"),
         uninstaller: Some(library.join("steam.exe")),
         ..Default::default()
     };
-    let address = steam_uninstall(&app("7").arp_id);
-    assert_eq!(address.as_deref(), Some("steam://uninstall/7"));
-    assert_eq!(steam_uninstall(r"ARP\Machine\X64\Steam App 7&x"), None);
-    assert_eq!(steam_uninstall(r"ARP\Machine\X86\Steam"), None);
+    let removal = SteamRemoval::of(&app("7")).unwrap();
+    assert_eq!(removal.address, "steam://uninstall/7");
+    assert_eq!(SteamRemoval::of(&app("7&x")), None);
+    let steam = InstalledApp {
+        arp_id: r"ARP\Machine\X86\Steam".into(),
+        ..app("7")
+    };
+    assert_eq!(SteamRemoval::of(&steam), None);
     let game = steam_game(&app("7"));
     let (outside, unknown) = (steam_game(&app("8")), steam_game(&app("9")));
+    // Removed: known from Steam's own file, with Steam still open.
+    assert!(!removal.done() && !steam_gone(&app("7")) && !steam_gone(&steam));
+    std::fs::remove_file(apps.join("appmanifest_7.acf")).unwrap();
+    assert!(removal.done() && steam_gone(&app("7")) && !steam_gone(&app("8")));
+    // Another library on a drive that isn't there: the game may be in it.
+    let other = "\"path\"\t\t\"Q:\\\\no such folder\"";
+    std::fs::write(apps.join("libraryfolders.vdf"), other).unwrap();
+    assert!(removal.done() && !steam_gone(&app("7")));
+    // The game's own drive went: not removed.
     let _ = std::fs::remove_dir_all(&library);
+    assert!(!removal.done() && !steam_gone(&app("7")));
     assert_eq!(
         game,
         Some((apps.join("common").join("A Game"), 154_315_670_232))

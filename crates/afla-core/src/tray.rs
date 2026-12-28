@@ -17,6 +17,8 @@ pub const RESIDENT_TASK_ARG: &str = "--resident-task";
 pub const RESIDENT_EXIT_ARG: &str = "--resident-exit";
 /// The menu in a process of its own: `--menu <x> <y> [<at_us>]`.
 pub const MENU_ARG: &str = "--menu";
+/// The mouse's small window in a process of its own, with the same values.
+pub const MOUSE_ARG: &str = "--mouse";
 /// The spare process: GPUI started, no window, until a click wakes it.
 pub const SPARE_ARG: &str = "--spare";
 /// The background update check: no window, never as administrator.
@@ -65,13 +67,14 @@ pub const SPARE_FAILURES_MAX: u32 = 3;
 /// The Run value's argument before the icon existed: the launcher too.
 const LEGACY_STARTUP_ARG: &str = "--startup";
 /// Every argument that names a role; a command line may carry one.
-const ROLE_ARGS: [&str; 9] = [
+const ROLE_ARGS: [&str; 10] = [
     RESIDENT_ARG,
     LEGACY_STARTUP_ARG,
     RESIDENT_SERVE_ARG,
     RESIDENT_TASK_ARG,
     RESIDENT_EXIT_ARG,
     MENU_ARG,
+    MOUSE_ARG,
     SPARE_ARG,
     DEV_TRAY_CLICK_ARG,
     DEV_RESIDENT_STATS_ARG,
@@ -101,6 +104,12 @@ pub enum Role {
     /// The menu at a point in physical pixels; `at_us`: when the click
     /// happened, in microseconds since the Unix epoch.
     Menu {
+        x: i32,
+        y: i32,
+        at_us: Option<u64>,
+    },
+    /// The mouse's small window, as `Menu`.
+    Mouse {
         x: i32,
         y: i32,
         at_us: Option<u64>,
@@ -171,13 +180,16 @@ fn parse_role(words: &[&str], at: usize) -> Option<Role> {
         }
         RESIDENT_TASK_ARG => Some(Role::ResidentTask),
         RESIDENT_EXIT_ARG => Some(Role::ResidentExit),
-        MENU_ARG => {
+        which @ (MENU_ARG | MOUSE_ARG) => {
             let (x, y) = (coordinate(after(1)?)?, coordinate(after(2)?)?);
             let at_us = match after(3) {
                 Some(word) if !word.starts_with("--") => Some(word.parse().ok()?),
                 _ => None,
             };
-            Some(Role::Menu { x, y, at_us })
+            Some(match which {
+                MENU_ARG => Role::Menu { x, y, at_us },
+                _ => Role::Mouse { x, y, at_us },
+            })
         }
         SPARE_ARG => Some(Role::Spare),
         DEV_TRAY_CLICK_ARG => {
@@ -278,6 +290,11 @@ pub enum TrayInput {
         x: i32,
         y: i32,
     },
+    /// A click on the mouse's battery: its small window.
+    Mouse {
+        x: i32,
+        y: i32,
+    },
     Hover {
         x: i32,
         y: i32,
@@ -292,7 +309,7 @@ impl TrayInput {
             Self::Click => single_click.then_some(Self::Open),
             Self::DoubleClick => Some(Self::Open),
             Self::Hover { .. } => None,
-            Self::Open | Self::Menu { .. } => Some(self),
+            Self::Open | Self::Menu { .. } | Self::Mouse { .. } => Some(self),
         }
     }
 }
@@ -324,6 +341,23 @@ pub fn decode_tray_msg(wparam: usize, lparam: isize) -> Option<TrayInput> {
         WM_CONTEXTMENU => Some(TrayInput::Menu { x, y }),
         WM_MOUSEMOVE => Some(TrayInput::Hover { x, y }),
         _ => None,
+    }
+}
+
+/// The same message from an icon of the mouse's battery: one click shows the
+/// mouse, two open the app.
+pub fn decode_battery_msg(wparam: usize, lparam: isize) -> Option<TrayInput> {
+    // Read like the app's own icon, whose number it is not.
+    let event = lparam & 0xFFFF;
+    match decode_tray_msg(wparam, event | (ICON_ID as isize) << 16)? {
+        TrayInput::Click | TrayInput::Open => {
+            let at = decode_tray_msg(wparam, (WM_CONTEXTMENU | ICON_ID << 16) as isize)?;
+            let TrayInput::Menu { x, y } = at else {
+                return None;
+            };
+            Some(TrayInput::Mouse { x, y })
+        }
+        other => Some(other),
     }
 }
 
@@ -653,6 +687,7 @@ pub fn is_control_kind(kind: &str) -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum OpenPage {
     Settings,
+    Mouse,
 }
 
 /// What the resident tells a subscribed window.
@@ -661,6 +696,12 @@ pub enum OpenPage {
 pub enum Push {
     /// Physical pixels; `at_us`: the click, in microseconds since the Unix epoch.
     ShowMenu {
+        x: i32,
+        y: i32,
+        at_us: u64,
+    },
+    /// The mouse's small window, as `ShowMenu`.
+    ShowMouse {
         x: i32,
         y: i32,
         at_us: u64,
@@ -690,7 +731,7 @@ pub fn decode_push(line: &str) -> Option<Push> {
         return None;
     }
     match serde_json::from_value(value).ok()? {
-        Push::ShowMenu { x, y, .. }
+        Push::ShowMenu { x, y, .. } | Push::ShowMouse { x, y, .. }
             if !(-COORD_MAX..=COORD_MAX).contains(&x) || !(-COORD_MAX..=COORD_MAX).contains(&y) =>
         {
             None
@@ -734,7 +775,8 @@ pub enum TrayAction {
         pid: u32,
     },
     LaunchWindow,
-    /// Push show_menu to the window of `pid`.
+    /// Push show_menu (or show_mouse, for a click on the mouse's battery) to
+    /// the window of `pid`.
     ShowMenu {
         pid: u32,
         x: i32,
@@ -742,6 +784,11 @@ pub enum TrayAction {
     },
     /// Start the menu's own process.
     LaunchMenu {
+        x: i32,
+        y: i32,
+    },
+    /// Start the process of the mouse's small window.
+    LaunchMouse {
         x: i32,
         y: i32,
     },
@@ -951,13 +998,20 @@ impl Clients {
                 self.opened_at = Some(now_ms);
                 action
             }
-            TrayInput::Menu { x, y } => match self.window_pid() {
+            // The second half of a double click, which opened the app.
+            TrayInput::Mouse { .. } if within(self.opened_at, now_ms, OPEN_DEBOUNCE_MS) => {
+                TrayAction::Nothing
+            }
+            TrayInput::Menu { x, y } | TrayInput::Mouse { x, y } => match self.window_pid() {
                 Some(pid) => TrayAction::ShowMenu { pid, x, y },
                 None if within(self.menu_launched_at, now_ms, MENU_GRACE_MS) => TrayAction::Nothing,
                 None => {
                     self.menu_launched_at = Some(now_ms);
                     match self.wake_spare(now_ms) {
                         Some((conn, pid)) => TrayAction::SpareMenu { conn, pid, x, y },
+                        None if matches!(input, TrayInput::Mouse { .. }) => {
+                            TrayAction::LaunchMouse { x, y }
+                        }
                         None => TrayAction::LaunchMenu { x, y },
                     }
                 }
@@ -1044,6 +1098,53 @@ mod tests {
         assert_eq!(decode_tray_msg(at, lparam(0xBEEF, 1)), None);
         assert_eq!(decode_tray_msg(at, lparam(0x400, 2)), None);
         assert_eq!(decode_tray_msg(at, lparam(0x7B, 0)), None);
+    }
+
+    #[test]
+    fn a_click_on_the_battery_asks_for_the_mouse() {
+        let at = wparam(-1800, 1060);
+        let mouse = TrayInput::Mouse { x: -1800, y: 1060 };
+        for icon in [2, 3] {
+            // A click, and Enter or space.
+            for event in [0x400, 0x401] {
+                assert_eq!(decode_battery_msg(at, lparam(event, icon)), Some(mouse));
+            }
+            assert_eq!(
+                decode_battery_msg(at, lparam(0x203, icon)),
+                Some(TrayInput::DoubleClick)
+            );
+            assert_eq!(
+                decode_battery_msg(at, lparam(0x7B, icon)),
+                Some(TrayInput::Menu { x: -1800, y: 1060 })
+            );
+            assert_eq!(decode_battery_msg(at, lparam(0x202, icon)), None);
+        }
+        // Whatever one click does on the app's own icon.
+        for single_click in [false, true] {
+            assert_eq!(mouse.asked(single_click), Some(mouse));
+        }
+    }
+
+    #[test]
+    fn the_mouse_window_opens_like_the_menu_but_not_after_a_double_click() {
+        let mouse = TrayInput::Mouse { x: 1, y: 2 };
+        let mut clients = Clients::new();
+        assert_eq!(
+            clients.on_input(mouse, 0),
+            TrayAction::LaunchMouse { x: 1, y: 2 }
+        );
+        assert_eq!(clients.on_input(mouse, 100), TrayAction::Nothing);
+        let conn = clients.try_connect().unwrap();
+        clients.subscribed(conn, 300);
+        let shown = TrayAction::ShowMenu {
+            pid: 300,
+            x: 1,
+            y: 2,
+        };
+        assert_eq!(clients.on_input(mouse, 5_000), shown);
+        clients.on_input(TrayInput::Open, 5_200);
+        assert_eq!(clients.on_input(mouse, 5_300), TrayAction::Nothing);
+        assert_eq!(clients.on_input(mouse, 5_200 + OPEN_DEBOUNCE_MS), shown);
     }
 
     #[test]
@@ -1140,6 +1241,15 @@ mod tests {
         assert_eq!(role_of("--menu 200000 0"), Some(Role::Invalid));
         assert_eq!(role_of("--menu 0 -100001"), Some(Role::Invalid));
         assert_eq!(role_of("--menu 10 20 soon"), Some(Role::Invalid));
+        assert_eq!(
+            role_of("--mouse -5 20 7"),
+            Some(Role::Mouse {
+                x: -5,
+                y: 20,
+                at_us: Some(7)
+            })
+        );
+        assert_eq!(role_of("--mouse 200000 0"), Some(Role::Invalid));
         assert_eq!(role_of("--spare"), Some(Role::Spare));
         assert_eq!(role_of("--spare --dev-env AFLA_DEV_X=1"), Some(Role::Spare));
         assert_eq!(role_of("--spare --menu 1 2"), Some(Role::Invalid));
@@ -1591,7 +1701,15 @@ mod tests {
                 y: 1060,
                 at_us: 1_734_000_000_000_000,
             },
+            Push::ShowMouse {
+                x: 5,
+                y: 1060,
+                at_us: 7,
+            },
             Push::ShowWindow { page: None },
+            Push::ShowWindow {
+                page: Some(OpenPage::Mouse),
+            },
             Push::ShowWindow {
                 page: Some(OpenPage::Settings),
             },
@@ -1619,6 +1737,7 @@ mod tests {
         );
         for bad in [
             padded.as_str(),
+            r#"{"v":1,"id":0,"kind":"show_mouse","x":200000,"y":0,"at_us":0}"#,
             r#"{"v":2,"id":0,"kind":"exit"}"#,
             r#"{"id":0,"kind":"exit"}"#,
             r#"{"v":1,"id":3,"kind":"exit"}"#,

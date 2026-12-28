@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use afla_core::log::LogTag;
 use afla_core::screen_rules::{MOST_RULES, Rule, Rules};
 use afla_core::screens::suggested;
-use afla_system::display::{self, Monitor, layout};
+use afla_system::display::layout::{self, Filling};
+use afla_system::display::{self, Monitor};
 use afla_system::graphics;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -341,11 +342,29 @@ pub fn row(
             .child(div().text_sm().text_color(p.muted).child(text::ADDED[at]))
             .children(rows.collect::<Vec<_>>())
     });
+    // What Windows says of the size in use, when it has another shape.
+    let other = !display::same_shape((monitor.width, monitor.height), native);
+    let filling = (app.hardware.spots.iter())
+        .find(|spot| other && spot.device == monitor.device)
+        .and_then(|spot| spot.filling);
+    let filling = filling.map(|filling| {
+        let (said, color) = match filling {
+            Filling::Whole => (text::FILLS_WHOLE, p.muted),
+            Filling::Unsure => (text::FILLS_UNSURE, p.text),
+            Filling::Bars => (text::FILLS_BARS, p.text),
+        };
+        v_flex()
+            .gap_1()
+            .text_sm()
+            .child(div().text_color(color).child(said[at]))
+            .child(div().text_color(p.muted).child(text::FILLS_HOW[at]))
+    });
     let control = v_flex()
         .gap_3()
         .child(v_flex().gap_2().children(choices))
         .child(typing)
         .child(told)
+        .children(filling)
         .children(mine);
     setting(text::OWN[at], text::OWN_NOTE[at], control, &p)
 }

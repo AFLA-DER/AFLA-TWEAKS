@@ -830,7 +830,7 @@ impl Default for Settings {
             menu_shortcut_enabled: true,
             title_bar: TitleBarLayout::default(),
             home: HomeOptions::default(),
-            updates: UpdateMode::Daily,
+            updates: UpdateMode::default(),
             internet: InternetPermissions::default(),
             glow: GLOW_DEFAULT,
             title_line: TitleLine::None,
@@ -1016,6 +1016,15 @@ fn nearest(choices: &[f32], value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_switch_accepts_every_use_of_the_internet() {
+        let mut allowed = InternetPermissions::default();
+        for on in [true, false] {
+            allowed.set_all(on);
+            assert_eq!(allowed.all_allowed(), on);
+        }
+    }
 
     #[test]
     fn smooth_scrolling_starts_on_and_the_old_saved_default_is_ignored() {
@@ -1542,7 +1551,29 @@ pub enum InternetUse {
     Drivers,
 }
 
+impl InternetUse {
+    pub const ALL: [Self; 4] = [Self::Programs, Self::Icons, Self::Network, Self::Drivers];
+}
+
 impl InternetPermissions {
+    /// Every one allowed, or every one left for later.
+    pub fn set_all(&mut self, allowed: bool) {
+        let consent = if allowed {
+            Consent::Allowed
+        } else {
+            Consent::NotNow
+        };
+        for what in InternetUse::ALL {
+            self.set(what, consent);
+        }
+    }
+
+    pub fn all_allowed(self) -> bool {
+        InternetUse::ALL
+            .iter()
+            .all(|what| self.get(*what).allowed())
+    }
+
     pub fn get(self, what: InternetUse) -> Consent {
         match what {
             InternetUse::Programs => self.programs,

@@ -7,6 +7,18 @@ use afla_core::screens::Placed;
 /// The diagonals that make sense, in tenths of an inch.
 pub const INCHES: std::ops::RangeInclusive<u16> = 50..=1500;
 
+/// What Windows says of a size of another shape than the screen's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filling {
+    /// Widened to the whole screen.
+    Whole,
+    /// The driver doesn't say: it answers so also when it scales the picture
+    /// itself (seen on NVIDIA, 28/12/2026).
+    Unsure,
+    /// In the middle, with black bars.
+    Bars,
+}
+
 /// A screen as it is now, and what it can be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -21,6 +33,8 @@ pub struct Spot {
     /// Its diagonal in tenths of an inch, as the monitor says it. Some say it
     /// wrong, and projectors say none.
     pub inches: Option<u16>,
+    /// `None`: Windows doesn't say.
+    pub filling: Option<Filling>,
 }
 
 #[cfg(not(windows))]
@@ -34,7 +48,7 @@ pub fn names() -> Vec<(String, String)> {
 }
 
 #[cfg(not(windows))]
-pub fn stretched(_name: &str) -> Option<bool> {
+pub fn filling(_name: &str) -> Option<Filling> {
     None
 }
 
@@ -56,7 +70,7 @@ pub fn put_back() -> Result<(), i32> {
 #[cfg(windows)]
 pub(super) use imp::{Target, targets};
 #[cfg(windows)]
-pub use imp::{keep, names, place, put_back, spots, stretched};
+pub use imp::{filling, keep, names, place, put_back, spots};
 
 #[cfg(windows)]
 mod imp {
@@ -71,7 +85,7 @@ mod imp {
     };
     use windows::core::{HSTRING, PCWSTR};
 
-    use super::{INCHES, Spot};
+    use super::{Filling, INCHES, Spot};
     use crate::display::{CLOSING, SWITCHING};
 
     /// Windows' whole arrangement: which screen shows what, and the modes.
@@ -268,12 +282,27 @@ mod imp {
         pub source: u32,
     }
 
-    /// Whether the picture fills the whole screen, whatever its shape; `None`:
-    /// Windows doesn't say.
-    pub fn stretched(name: &str) -> Option<bool> {
+    fn filling_of(path: &DISPLAYCONFIG_PATH_INFO) -> Option<Filling> {
+        match path.targetInfo.scaling {
+            DISPLAYCONFIG_SCALING_STRETCHED => Some(Filling::Whole),
+            DISPLAYCONFIG_SCALING_IDENTITY => Some(Filling::Unsure),
+            DISPLAYCONFIG_SCALING_CENTERED | DISPLAYCONFIG_SCALING_ASPECTRATIOCENTEREDMAX => {
+                Some(Filling::Bars)
+            }
+            _ => None,
+        }
+    }
+
+    impl Config {
+        fn path(&self, name: &str) -> Option<usize> {
+            (self.paths.iter()).position(|path| device(path).as_deref() == Some(name))
+        }
+    }
+
+    /// How the picture sits on the screen `name`, whatever its shape.
+    pub fn filling(name: &str) -> Option<Filling> {
         let config = Config::now().ok()?;
-        let path = (config.paths.iter()).find(|path| device(path).as_deref() == Some(name))?;
-        Some(path.targetInfo.scaling == DISPLAYCONFIG_SCALING_STRETCHED)
+        filling_of(&config.paths[config.path(name)?])
     }
 
     pub fn targets() -> Vec<Target> {
@@ -349,6 +378,8 @@ mod imp {
                 }
                 Spot {
                     inches: inches(&device),
+                    filling: (config.path(&device))
+                        .and_then(|index| filling_of(&config.paths[index])),
                     device,
                     name: monitor.map_or(name, |monitor| monitor.name.clone()),
                     main: (now.x, now.y) == (0, 0),
@@ -422,6 +453,27 @@ mod imp {
             // The same arrangement asks for no change.
             let same: Vec<Placed> = spots.into_iter().map(|spot| spot.now).collect();
             assert!(!Config::now().unwrap().with(&same));
+        }
+
+        /// AFLA_TEST_SCREEN: a piece of the screen's name. A size of another
+        /// shape fills it, then all is as it was.
+        #[test]
+        #[ignore = "changes a real screen for some seconds"]
+        fn a_size_of_another_shape_fills_the_screen() {
+            let piece = std::env::var("AFLA_TEST_SCREEN").unwrap();
+            let spots = spots().unwrap();
+            let spot = spots.iter().find(|one| one.name.contains(&piece)).unwrap();
+            let name = spot.device.as_str();
+            let before = (crate::display::size(name), filling(name));
+            println!("lend {:?}", crate::display::lend(name, 1024, 768));
+            let filled = filling(name);
+            let during = crate::display::size(name);
+            println!("back {:?}", crate::display::put_back(name));
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let after = (crate::display::size(name), filling(name));
+            println!("{before:?} -> {during:?} {filled:?} -> {after:?}");
+            assert_eq!((after, during), (before, Some((1024, 768))));
+            assert_eq!(filled, Some(Filling::Whole));
         }
 
         /// By hand; SDC_VALIDATE only asks, nothing on the screens changes.

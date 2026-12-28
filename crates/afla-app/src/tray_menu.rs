@@ -1,6 +1,7 @@
 //! The menu of the icon by the clock: a small window of its own, with three
 //! rows (open the app, Settings, exit) in a floating panel, opened beside the
-//! click on that click's monitor.
+//! click on that click's monitor. The mouse's battery opens the same window
+//! with the mouse in it (`mouse_card`).
 //!
 //! It closes when it stops being the active window (a click elsewhere), on Esc,
 //! on a click around the panel, and after a row's action. A menu that never
@@ -22,7 +23,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
 use gpui_kit::*;
 
+use crate::i18n::input as text;
 use crate::motion::Motion;
+use crate::mouse_card::{self, Facts};
 use crate::theme::{Palette, REM_PX, TEXT_PX};
 use crate::widgets::{Hover, HoverHost, Ui, floating_panel, size_px, text_px};
 
@@ -73,8 +76,27 @@ impl Global for OpenMenu {}
 pub struct SpareProcess;
 impl Global for SpareProcess {}
 
-struct TrayMenu {
-    actions: Rc<MenuActions>,
+/// What the panel holds.
+enum Content {
+    Menu(MenuActions),
+    Mouse(Facts, Rc<dyn Fn(&mut App)>),
+}
+
+impl Content {
+    /// The panel's size at 100% text size, without its border.
+    fn size(&self) -> (f32, f32) {
+        match self {
+            Content::Menu(_) => (PANEL_WIDTH, rows_height(MENU_ROWS)),
+            Content::Mouse(facts, _) => {
+                let facts = facts.height() + ROW_GAP + ROW_HEIGHT + 2. * PANEL_PADDING;
+                (mouse_card::WIDTH, facts)
+            }
+        }
+    }
+}
+
+pub struct TrayMenu {
+    content: Rc<Content>,
     /// When the click happened, in microseconds since the Unix epoch.
     at_us: u64,
     /// For the timing line: "cold" when this process started for the menu,
@@ -102,6 +124,19 @@ impl HoverHost for TrayMenu {
 /// closes. `at_us` is when the click happened (now when not given).
 pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuActions) {
     let at_us = at_us.unwrap_or_else(now_us);
+    open_with(cx, anchor, at_us, Content::Menu(actions));
+}
+
+/// The same window with the mouse in it. `page` opens its page, at once when
+/// nothing is known about the mouse.
+pub fn open_mouse(cx: &mut App, anchor: (i32, i32), at_us: u64, page: Rc<dyn Fn(&mut App)>) {
+    match Facts::saved() {
+        Some(facts) => open_with(cx, anchor, at_us, Content::Mouse(facts, page)),
+        None => page(cx),
+    }
+}
+
+fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
     let old = cx.try_global::<OpenMenu>().and_then(|menu| menu.0);
     // Cold: no window but an old menu, so this process started for the menu.
     let cold = cx.windows().iter().all(|window| Some(*window) == old);
@@ -111,6 +146,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         (true, false) => "cold",
     };
     let text_factor = crate::settings_store::settings(cx).text_factor();
+    let panel = panel_size(content.size(), text_factor);
     let placed = afla_system::tray::monitor_at(anchor.0, anchor.1).and_then(|monitor| {
         // GPUI names each display by its HMONITOR, as monitor_at names the
         // monitor (gpui-pre-windows display.rs: display_id_for_monitor).
@@ -123,7 +159,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
             anchor,
             &monitor,
             f32::from(display.bounds().size.width),
-            text_factor,
+            panel,
         );
         Some((id, bounds))
     });
@@ -132,10 +168,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         // corner of a screen's work area, where the clock usually is.
         eprintln!("tray-menu: no monitor for {anchor:?}, opening in a corner");
         let display = fallback_display(cx)?;
-        Some((
-            display.id(),
-            corner_bounds(display.visible_bounds(), panel_size(text_factor)),
-        ))
+        Some((display.id(), corner_bounds(display.visible_bounds(), panel)))
     });
     let Some((display_id, bounds)) = placed else {
         eprintln!("tray-menu: no screen to open on");
@@ -158,7 +191,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let actions = Rc::new(actions);
+    let content = Rc::new(content);
     let opened = cx.open_window(options, |window, cx| {
         // Covered until its first frame is on it (`render`): neither the
         // frame Windows draws nor an empty window ever shows.
@@ -179,7 +212,7 @@ pub fn open(cx: &mut App, anchor: (i32, i32), at_us: Option<u64>, actions: MenuA
                 }
             });
             TrayMenu {
-                actions,
+                content,
                 at_us,
                 kind,
                 drawn: false,
@@ -274,10 +307,10 @@ fn rows_height(rows: usize) -> f32 {
 
 /// The panel's logical size at `text_factor` (the text size setting, 1 at
 /// 100%): the rows, padding and gaps grow with the text, the border does not.
-fn panel_size(text_factor: f32) -> (f32, f32) {
+fn panel_size((width, height): (f32, f32), text_factor: f32) -> (f32, f32) {
     (
-        PANEL_WIDTH * text_factor,
-        rows_height(MENU_ROWS) * text_factor + 2. * PANEL_BORDER,
+        width * text_factor,
+        height * text_factor + 2. * PANEL_BORDER,
     )
 }
 
@@ -294,22 +327,16 @@ fn display_scale(physical_width: i32, logical_width: f32) -> f32 {
 }
 
 /// The menu's window, in GPUI's logical pixels, for a click at `anchor` on
-/// `monitor`, which GPUI shows `logical_width` wide: the panel beside the click
-/// inside the work area, SHADOW_MARGIN around it.
+/// `monitor`, which GPUI shows `logical_width` wide: the panel (`panel_size`)
+/// beside the click inside the work area, SHADOW_MARGIN around it.
 fn menu_bounds(
     anchor: (i32, i32),
     monitor: &Monitor,
     logical_width: f32,
-    text_factor: f32,
+    panel: (f32, f32),
 ) -> Bounds<Pixels> {
     let scale = display_scale(monitor.rect.right - monitor.rect.left, logical_width);
-    let ((x, y), (width, height)) = popup_bounds(
-        anchor,
-        monitor,
-        panel_size(text_factor),
-        SHADOW_MARGIN,
-        scale,
-    );
+    let ((x, y), (width, height)) = popup_bounds(anchor, monitor, panel, SHADOW_MARGIN, scale);
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
@@ -503,24 +530,35 @@ impl Render for TrayMenu {
             hover: self.hover.clone(),
             scroll: self.scroll.clone(),
         };
-        let actions = self.actions.clone();
-        // Exactly MENU_ROWS rows, the number the window is sized for.
-        let rows: [_; MENU_ROWS] = [
-            (
-                "tray-open",
-                IconName::AppWindow,
-                tr.tray_open,
-                &actions.open,
-            ),
-            (
-                "tray-settings",
-                IconName::Settings,
-                tr.settings_tooltip,
-                &actions.settings,
-            ),
-            ("tray-exit", IconName::Power, tr.tray_exit, &actions.exit),
-        ];
-        let rows = rows.map(|(key, icon, label, action)| row(key, icon, label, action, &ui, cx));
+        let content = self.content.clone();
+        let rows = match &*content {
+            Content::Menu(actions) => {
+                // Exactly MENU_ROWS rows, the number the window is sized for.
+                let rows: [_; MENU_ROWS] = [
+                    (
+                        "tray-open",
+                        IconName::AppWindow,
+                        tr.tray_open,
+                        &actions.open,
+                    ),
+                    (
+                        "tray-settings",
+                        IconName::Settings,
+                        tr.settings_tooltip,
+                        &actions.settings,
+                    ),
+                    ("tray-exit", IconName::Power, tr.tray_exit, &actions.exit),
+                ];
+                rows.map(|(key, icon, label, action)| row(key, icon, label, action, &ui, cx))
+                    .into()
+            }
+            Content::Mouse(facts, page) => {
+                let at = crate::i18n::at(cx);
+                let name = text::CARD_PAGE[at];
+                let page = row("tray-mouse", IconName::Mouse, name, page, &ui, cx);
+                vec![facts.render(&p, settings.language), page]
+            }
+        };
         // The window is the panel plus SHADOW_MARGIN on every side.
         div()
             .size_full()
@@ -549,8 +587,8 @@ impl Render for TrayMenu {
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ROWS, SHADOW_MARGIN, closes_unused, corner_bounds, display_scale, elapsed_ms,
-        lit_color, menu_bounds, menu_shadow, panel_size, rows_height,
+        MENU_ROWS, PANEL_WIDTH, SHADOW_MARGIN, closes_unused, corner_bounds, display_scale,
+        elapsed_ms, lit_color, menu_bounds, menu_shadow, panel_size, rows_height,
     };
     use crate::theme::Palette;
     use afla_core::settings::{GLOW_MAX, ThemeChoice};
@@ -617,9 +655,13 @@ mod tests {
 
     #[test]
     fn the_window_fits_the_panel_at_every_text_size() {
-        assert_eq!(panel_size(1.), (260., 122.));
-        assert_eq!(panel_size(2.), (520., 242.));
-        assert_eq!(panel_size(0.5), (130., 62.));
+        assert_eq!(menu_size(1.), (260., 122.));
+        assert_eq!(menu_size(2.), (520., 242.));
+        assert_eq!(menu_size(0.5), (130., 62.));
+    }
+
+    fn menu_size(text_factor: f32) -> (f32, f32) {
+        panel_size((PANEL_WIDTH, rows_height(MENU_ROWS)), text_factor)
     }
 
     #[test]
@@ -634,7 +676,7 @@ mod tests {
             rect: rect(0, 0, 1920, 1080),
             work: rect(0, 0, 1920, 1032),
         };
-        let bounds = menu_bounds((1800, 1060), &monitor, 1920., 1.);
+        let bounds = menu_bounds((1800, 1060), &monitor, 1920., menu_size(1.));
         let height = rows_height(3) + 2. + 2. * SHADOW_MARGIN;
         assert_eq!(f32::from(bounds.size.height), height);
         assert_eq!(f32::from(bounds.size.width), 260. + 2. * SHADOW_MARGIN);
@@ -661,7 +703,7 @@ mod tests {
             rect: rect(0, 0, 2880, 1620),
             work: rect(0, 0, 2880, 1548),
         };
-        let bounds = menu_bounds((2700, 1590), &monitor, 1920., 1.);
+        let bounds = menu_bounds((2700, 1590), &monitor, 1920., menu_size(1.));
         let (panel_x, panel_y) = (
             f32::from(bounds.origin.x) + SHADOW_MARGIN,
             f32::from(bounds.origin.y) + SHADOW_MARGIN,

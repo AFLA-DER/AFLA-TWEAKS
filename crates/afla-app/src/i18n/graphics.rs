@@ -390,6 +390,26 @@ pub const TROUBLE_TEXT: Both = [
     "Windows marks them with a warning in Device Manager. Those you turned off are not listed.",
 ];
 pub const DEVICE_MANAGER: Both = ["Apri Gestione dispositivi", "Open Device Manager"];
+/// Without a driver Windows may not know its name.
+pub const UNKNOWN_DEVICE: Both = ["Dispositivo sconosciuto", "Unknown device"];
+pub const OTHER_DEVICES: Both = ["Altri dispositivi", "Other devices"];
+pub const COPY_ID: Both = ["Copia il codice", "Copy the code"];
+pub const ID_COPIED: Both = ["Codice copiato", "Code copied"];
+pub const NO_DRIVER: Both = [
+    "Per un driver che manca premi prima \"Controlla i driver\": se Microsoft ce l'ha, lo trovi lì. Altrimenti di solito è uno di quelli della scheda madre o del portatile, a partire dal chipset: scaricali dal sito di chi ha fatto il PC. Il codice dice quale pezzo è.",
+    "For a missing driver, press \"Check the drivers\" first: if Microsoft has it, you find it there. Otherwise it is usually one of the motherboard's or laptop's, starting with the chipset: get them from the site of the PC's maker. The code says which part it is.",
+];
+
+/// What a device without a type is, from how it is connected.
+pub fn bus(id: &str) -> Option<Both> {
+    let (bus, _) = id.split_once('\\')?;
+    Some(match bus.to_uppercase().as_str() {
+        "ACPI" => ["Parte della scheda madre", "Part of the motherboard"],
+        "PCI" => ["Scheda o chip interno", "Internal card or chip"],
+        "USB" => ["Dispositivo USB", "USB device"],
+        _ => return None,
+    })
+}
 
 /// What Device Manager's number means, in short.
 pub fn trouble(code: u32) -> Both {

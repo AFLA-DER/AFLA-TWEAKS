@@ -663,6 +663,7 @@ impl Row {
 fn rows(app: &AflaApp, journal: &TweakJournal, mode: UiMode) -> Vec<Row> {
     app.tweak_states()
         .into_iter()
+        .filter(|(id, _)| id.on_page())
         // The medium and high ones are for Pro mode only.
         .filter(|(id, _)| mode == UiMode::Pro || !id.pro_only())
         .map(|(id, state)| Row {
@@ -1161,10 +1162,9 @@ fn open_detail(id: TweakId) -> Toggle {
 // ---------------------------------------------------------------- Apply in one go
 
 /// Never applied in one go: they take something away and only suit some PCs.
-const ONE_BY_ONE: [TweakId; 13] = [
+const ONE_BY_ONE: [TweakId; 15] = [
     TweakId::OverlayPlanes,
     TweakId::Hibernation,
-    TweakId::ShortcutArrow,
     TweakId::GpuTimeout,
     TweakId::BluetoothVolume,
     TweakId::TimerRequests,
@@ -1175,6 +1175,9 @@ const ONE_BY_ONE: [TweakId; 13] = [
     TweakId::NativeSsd,
     TweakId::OtherDevices,
     TweakId::Location,
+    TweakId::ProxySearch,
+    TweakId::DnsEverywhere,
+    TweakId::SettingsSync,
 ];
 
 /// Windows' protections: the confirmation names them one by one.

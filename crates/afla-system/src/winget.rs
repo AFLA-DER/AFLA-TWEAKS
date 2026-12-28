@@ -107,6 +107,11 @@ pub fn installed() -> Result<Vec<InstalledPackage>, WingetError> {
         .map(|text| parse_installed(&text))?;
     // Who makes what WinGet doesn't recognize, to tell it is installed.
     let entries = crate::installed::every_entry();
+    // WinGet too lists a Steam game until Steam closes.
+    list.retain(|package| {
+        crate::installed::steam_id(&package.id).is_none()
+            || (entries.iter()).any(|entry| entry.arp_id.eq_ignore_ascii_case(&package.id))
+    });
     for package in list.iter_mut().filter(|p| p.id.starts_with("ARP\\")) {
         package.publisher = entries
             .iter()

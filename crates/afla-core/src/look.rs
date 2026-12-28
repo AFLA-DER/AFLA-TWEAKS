@@ -73,8 +73,8 @@ pub enum Place {
         absent: Option<u32>,
     },
     Param(Param),
-    /// An optimization of the Tweak page, with its own undo: the switch is on
-    /// while the optimization is `applied`.
+    /// An optimization with its own undo, only here and not in the Tweak page
+    /// (`TweakId::on_page`): the switch is on while it is `applied`.
     Tweak {
         id: TweakId,
         applied: bool,

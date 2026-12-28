@@ -9,12 +9,12 @@ use std::time::Duration;
 use afla_core::advice::{DRIVER_OLD_DAYS, Seen};
 use afla_core::driver_choices::{DriverChoice, Picked, Wish};
 use afla_core::drivers::{
-    AMD_PAGE, Device, InstallReport, Latest, Offer, UpdateRef, Vendor, newer, nvidia_version,
-    offers, size_in_bytes,
+    AMD_PAGE, Device, InstallReport, Latest, Offer, UpdateRef, Vendor, maker_of, newer,
+    nvidia_version, offers, size_in_bytes,
 };
 use afla_core::log::LogTag;
 use afla_core::settings::{InternetUse, Settings, UiMode};
-use afla_system::devices::{Trouble, troubles};
+use afla_system::devices::Trouble;
 use afla_system::drivers::Kept;
 use afla_system::maker_apps::{self, MakerApp, Opens};
 use afla_system::resident::serde_json;
@@ -225,6 +225,37 @@ fn kept() -> Vec<(Vendor, Kept, u64)> {
         .into_iter()
         .filter_map(|vendor| Some((vendor, drivers::kept(vendor)?, drivers::arrived(vendor))))
         .collect()
+}
+
+/// Device Manager's number for a device without a driver.
+const NO_DRIVER: u32 = 28;
+
+fn troubles() -> Vec<Trouble> {
+    // Development builds only: AFLA_DEV_TROUBLE=1 makes some up.
+    if crate::app::dev_env("AFLA_DEV_TROUBLE").is_some() {
+        let one = |name: Option<&str>, class: Option<&str>, id: &str, code| Trouble {
+            name: name.map(String::from),
+            class: class.map(String::from),
+            id: id.into(),
+            code,
+        };
+        return vec![
+            one(None, None, r"ACPI\VEN_AMDI&DEV_0030", NO_DRIVER),
+            one(
+                Some("SM Bus Controller"),
+                None,
+                r"PCI\VEN_8086&DEV_A0A3&SUBSYS_0A2C1028&REV_20",
+                NO_DRIVER,
+            ),
+            one(
+                Some("USB Camera"),
+                Some("Fotocamere"),
+                r"USB\VID_1234&PID_5678&REV_0100",
+                43,
+            ),
+        ];
+    }
+    afla_system::devices::troubles()
 }
 
 /// Reads the devices again: no Internet.
@@ -1442,11 +1473,45 @@ fn trouble_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
     if troubles.is_empty() {
         return None;
     }
+    let missing = troubles.iter().any(|one| one.code == NO_DRIVER);
     let rows: Vec<Div> = troubles
         .iter()
-        .map(|one| {
+        .enumerate()
+        .map(|(row, one)| {
+            let name = one.name.clone();
+            let kind = one.class.clone();
+            let known = [
+                kind.or_else(|| text::bus(&one.id).map(|kind| kind[at].into())),
+                maker_of(&one.id).map(String::from),
+                Some(one.id.clone()),
+            ];
+            let known: Vec<String> = known
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect();
+            let id = one.id.clone();
+            let copy = (!id.is_empty()).then(|| {
+                small_button(
+                    format!("drivers-trouble-{row}"),
+                    text::COPY_ID[at],
+                    Some(IconName::Copy),
+                    ButtonKind::Secondary,
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+                        settings_store::set_notice(cx, text::ID_COPIED[at], true);
+                    },
+                    ui,
+                    cx,
+                )
+            });
             list_row(&p)
-                .child(row_text(one.name.clone(), one.class.clone(), &p))
+                .child(row_text(
+                    name.unwrap_or_else(|| text::UNKNOWN_DEVICE[at].into()),
+                    known.join(" · "),
+                    &p,
+                ))
+                .children(copy)
                 .child(
                     div()
                         .max_w(relative(0.5))
@@ -1485,7 +1550,8 @@ fn trouble_card(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                 )
                 .child(open),
             )
-            .child(v_flex().children(rows)),
+            .child(v_flex().children(rows))
+            .children(missing.then(|| body_text(text::NO_DRIVER[at], &p))),
     )
 }
 

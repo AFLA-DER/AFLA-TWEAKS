@@ -855,54 +855,67 @@ fn animations_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Af
         .child(row(tr.smooth_scroll, tr.smooth_scroll_desc, smooth, &p))
 }
 
-/// What the app may do on this PC, plainly: each line with its state.
-fn permissions_section(
-    app: &AflaApp,
+/// One permission with its state; a line above it, unless it is the first.
+pub(crate) fn permission_line(
+    icon: IconName,
+    title: &'static str,
+    description: &'static str,
+    state: AnyElement,
+    first: bool,
+    p: &Palette,
+) -> Div {
+    h_flex()
+        .flex_wrap()
+        .gap_4()
+        .items_center()
+        .when(!first, |line| {
+            line.pt_4().border_t_1().border_color(p.border)
+        })
+        .child(icon_badge(icon, p.accent, 40., p))
+        .child(label(title, description, p).flex_1().min_w(size_px(240.)))
+        .child(state)
+}
+
+/// The Internet permissions: On allows it, Off is "Not now" (PRD §6.8).
+/// `first`: nothing comes before them. Also in the first-run setup.
+pub(crate) fn internet_lines(
     ui: &Ui,
     tr: &'static Tr,
     s: Settings,
+    first: bool,
     cx: &mut Context<AflaApp>,
-) -> Div {
-    let p = ui.p;
-    let automatic = s.updates.automatic();
-    let line = |icon: IconName,
-                title: &'static str,
-                description: &'static str,
-                state: AnyElement,
-                first: bool| {
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .items_center()
-            .when(!first, |line| {
-                line.pt_4().border_t_1().border_color(p.border)
-            })
-            .child(icon_badge(icon, p.accent, 40., &p))
-            .child(label(title, description, &p).flex_1().min_w(size_px(240.)))
-            .child(state)
-    };
-    // Only where it can work (afla_system::protected::possible).
-    let this = cx.entity().downgrade();
-    let protected = app.protected.map(|on| {
-        if app.protected_busy {
-            badge(tr.perm_protected_busy, Tone::Neutral, &p).into_any_element()
-        } else {
-            segmented(
-                "perm-protected",
-                vec![(true, tr.on.into()), (false, tr.off.into())],
-                on,
-                ui,
-                cx,
-                move |on, cx| {
-                    let _ = this.update(cx, |app, cx| app.set_protected(on, cx));
-                },
-            )
-            .into_any_element()
-        }
-    });
-    // One Internet permission: On allows it, Off is "Not now" (PRD §6.8).
-    let mut consent = |what: InternetUse, id: &'static str| {
-        segmented(
+) -> [Div; 4] {
+    let crate::i18n::tools::Tools {
+        network, drivers, ..
+    } = crate::i18n::tools::tools(cx);
+    InternetUse::ALL.map(|what| {
+        let (id, icon, title, text) = match what {
+            InternetUse::Programs => (
+                "perm-net-programs",
+                IconName::Package,
+                tr.net_programs_title,
+                tr.net_programs_base,
+            ),
+            InternetUse::Icons => (
+                "perm-net-icons",
+                IconName::Globe,
+                tr.net_icons_title,
+                tr.net_icons_base,
+            ),
+            InternetUse::Network => (
+                "perm-net-test",
+                IconName::Wifi,
+                network.consent_title,
+                network.consent,
+            ),
+            InternetUse::Drivers => (
+                "perm-net-drivers",
+                IconName::Cpu,
+                drivers.consent_title,
+                drivers.consent,
+            ),
+        };
+        let control = segmented(
             id,
             vec![(true, tr.on.into()), (false, tr.off.into())],
             s.internet.get(what).allowed(),
@@ -916,16 +929,71 @@ fn permissions_section(
                 };
                 settings_store::update(cx, |s| s.internet.set(what, consent));
             },
+        );
+        let first = first && what == InternetUse::Programs;
+        permission_line(icon, title, text, control.into_any_element(), first, &ui.p)
+    })
+}
+
+/// Pro mode without Windows' request, only where it can work
+/// (afla_system::protected::possible). Also in the first-run setup.
+pub(crate) fn protected_line(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    first: bool,
+    cx: &mut Context<AflaApp>,
+) -> Option<Div> {
+    let p = ui.p;
+    let on = app.protected?;
+    let this = cx.entity().downgrade();
+    let state = if app.protected_busy {
+        badge(tr.perm_protected_busy, Tone::Neutral, &p).into_any_element()
+    } else {
+        segmented(
+            "perm-protected",
+            vec![(true, tr.on.into()), (false, tr.off.into())],
+            on,
+            ui,
+            cx,
+            move |on, cx| {
+                let _ = this.update(cx, |app, cx| app.set_protected(on, cx));
+            },
         )
         .into_any_element()
     };
-    let net_programs = consent(InternetUse::Programs, "perm-net-programs");
-    let net_icons = consent(InternetUse::Icons, "perm-net-icons");
-    let net_test = consent(InternetUse::Network, "perm-net-test");
-    let net_drivers = consent(InternetUse::Drivers, "perm-net-drivers");
-    let crate::i18n::tools::Tools {
-        network, drivers, ..
-    } = crate::i18n::tools::tools(cx);
+    let line = permission_line(
+        IconName::ShieldCheck,
+        tr.perm_protected,
+        tr.perm_protected_desc,
+        state,
+        first,
+        &p,
+    );
+    // How turning it on or off went ("No" to Windows included).
+    Some(
+        v_flex()
+            .gap_4()
+            .child(line)
+            .children(notice_banner(notice(cx), &p)),
+    )
+}
+
+/// What the app may do on this PC, plainly: each line with its state.
+fn permissions_section(
+    app: &AflaApp,
+    ui: &Ui,
+    tr: &'static Tr,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let automatic = s.updates.automatic();
+    let line = |icon, title, description, state, first| {
+        permission_line(icon, title, description, state, first, &p)
+    };
+    let protected = protected_line(app, ui, tr, false, cx);
+    let internet = internet_lines(ui, tr, s, false, cx);
     let folder = button(
         "permissions-open-folder",
         tr.open_folder,
@@ -949,17 +1017,7 @@ fn permissions_section(
             badge(tr.perm_not_used, Tone::Success, &p).into_any_element(),
             true,
         ))
-        .when_some(protected, |card, state| {
-            card.child(line(
-                IconName::ShieldCheck,
-                tr.perm_protected,
-                tr.perm_protected_desc,
-                state,
-                false,
-            ))
-            // How turning it on or off went ("No" to Windows included).
-            .children(notice_banner(notice(cx), &p))
-        })
+        .children(protected)
         .child(line(
             IconName::SlidersHorizontal,
             tr.perm_changes,
@@ -984,34 +1042,7 @@ fn permissions_section(
             .into_any_element(),
             false,
         ))
-        .child(line(
-            IconName::Package,
-            tr.net_programs_title,
-            tr.net_programs_base,
-            net_programs,
-            false,
-        ))
-        .child(line(
-            IconName::Globe,
-            tr.net_icons_title,
-            tr.net_icons_base,
-            net_icons,
-            false,
-        ))
-        .child(line(
-            IconName::Wifi,
-            network.consent_title,
-            network.consent,
-            net_test,
-            false,
-        ))
-        .child(line(
-            IconName::Cpu,
-            drivers.consent_title,
-            drivers.consent,
-            net_drivers,
-            false,
-        ))
+        .children(internet)
         .child(line(
             IconName::HardDrive,
             tr.perm_files,
@@ -1327,13 +1358,15 @@ fn about_section(ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Div {
                     h_flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(link_button(
+                        .child(button(
                             "about-donate",
                             tr.donate,
-                            Mark::Lucide(IconName::Heart),
-                            links::DONATE,
-                            true,
-                            tr.link_soon,
+                            Some(IconName::Heart),
+                            ButtonKind::Primary,
+                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                let heart = crate::home::CornerButton::Heart;
+                                crate::thanks::open(this, heart, std::time::Duration::ZERO, cx)
+                            }),
                             ui,
                             cx,
                         ))

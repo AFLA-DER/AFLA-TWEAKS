@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use afla_core::format;
 use afla_core::log::LogTag;
-use afla_system::installed::InstalledApp;
+use afla_system::installed::{InstalledApp, SteamRemoval};
 use afla_system::leftovers::{Kind, Leftover, Outcome, Search};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
@@ -188,11 +188,11 @@ pub fn windows_entry<'a>(
         .or_else(|| entry_for(name, installed))
 }
 
-/// The address that asks Steam to remove `id` (WinGet's id) called `name`,
-/// when it is one of its games.
-pub fn steam_of(id: &str, name: &str) -> Option<String> {
+/// How to ask Steam to remove `id` (WinGet's id) called `name`, when it is one
+/// of its games.
+pub fn steam_of(id: &str, name: &str) -> Option<SteamRemoval> {
     let installed = afla_system::installed::every_entry();
-    afla_system::installed::steam_uninstall(&windows_entry(id, name, &installed)?.arp_id)
+    SteamRemoval::of(windows_entry(id, name, &installed)?)
 }
 
 /// The code of the program `id` (WinGet's id) called `name`, when Windows

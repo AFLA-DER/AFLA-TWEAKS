@@ -425,7 +425,7 @@ fn page_keywords(page: Page) -> &'static str {
             "tastiera keyboard test prova tasti keys tasto rotto broken key ghosting rollover ripetizione repeat velocita speed riassegna rimappa remap reassign cambia tasto change key disattiva disable tasto windows win key blocco maiuscole caps lock multimediali media volume scorciatoia shortcut luci lights led rgb switch meccanici mechanical magnetici magnetic hall effect attivazione actuation rilascio rapido rapid trigger dks socd snap tap levetta stick gamepad controller fn keychron lemokey logitech razer corsair steelseries asus colore color layout qwerty lingua language"
         }
         Page::Mouse => {
-            "mouse puntatore pointer cursore cursor test prova doppio clic double click rotella wheel scroll righe lines frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione precision pulsanti buttons laterali side riassegna rimappa remap reassign mancino left handed scambia swap logitech razer corsair steelseries asus attack shark batteria battery icona icon numero number percentuale percentage immagine image personalizzata custom orologio clock carica charge ricarica avviso reminder profili profiles gioco game ritardo delay latenza latency sensore sensor distacco lift off debounce colore color"
+            "mouse puntatore pointer cursore cursor test prova doppio clic double click rotella wheel scroll righe lines frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione precision pulsanti buttons laterali side riassegna rimappa remap reassign mancino left handed scambia swap logitech razer corsair steelseries asus attack shark batteria battery icona icon disegno drawing stile style numero number percentuale percentage simbolo sign immagine image personalizzata custom orologio clock carica charge ricarica avviso reminder profili profiles gioco game ritardo delay latenza latency sensore sensor distacco lift off debounce colore color"
         }
         Page::Macros => {
             "macro macros autoclicker clicker clic automatici auto click trascinamento drag ripeti repeat registra record tasti keys mouse automatico automation scorciatoia shortcut"
@@ -553,7 +553,6 @@ pub fn tweak_keywords(id: TweakId) -> &'static str {
 pub fn entries(s: Settings) -> Vec<Entry> {
     let tr = for_level(s.language, s.explain);
     let settings_title = Page::Settings.info(s.language, s.mode).title;
-    let optimize_title = Page::Optimize.info(s.language, s.mode).title;
     let mut entries = Vec::new();
 
     for page in Page::ALL {
@@ -610,11 +609,22 @@ pub fn entries(s: Settings) -> Vec<Entry> {
             continue;
         }
         let (title, description) = tweak_text(id, s.language);
+        let page = match id {
+            _ if id.on_page() => Page::Optimize,
+            TweakId::PointerPrecision => Page::Mouse,
+            TweakId::UsbSuspend | TweakId::PciePower | TweakId::DiskSleep | TweakId::WifiPower => {
+                Page::Power
+            }
+            _ => Page::Personalize,
+        };
         entries.push(Entry {
             title,
-            path: optimize_title.to_string(),
+            path: page.info(s.language, s.mode).title.to_string(),
             icon: tweak_icon(id),
-            target: Target::Tweak(id),
+            target: match page {
+                Page::Optimize => Target::Tweak(id),
+                page => Target::Page(page),
+            },
             keywords: format!("{description} {}", tweak_keywords(id)),
         });
     }

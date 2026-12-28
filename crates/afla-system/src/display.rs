@@ -466,7 +466,9 @@ mod imp {
     }
 
     /// Asked first without changing anything, so a refused mode never touches
-    /// the screen. A driver that can't fill the screen still gives the size.
+    /// the screen. A driver that can't fill the screen still gives the size
+    /// (`layout::filling` then says so; asking with SetDisplayConfig is of no
+    /// use, NVIDIA's driver ignores the scaling there).
     fn try_mode(name: &[u16], mut mode: DEVMODEW) -> Result<Switched, RateError> {
         let mut asked = change(name, Some(&mode), CDS_TEST);
         if asked.is_err() && mode.dmFields.contains(DM_DISPLAYFIXEDOUTPUT) {
@@ -682,8 +684,8 @@ mod imp {
             println!("lend {:?}", lend(device, size.0, size.1));
             std::thread::sleep(std::time::Duration::from_secs(3));
             let during = self::size(device);
-            let fills = crate::display::layout::stretched(device);
-            println!("{before:?} -> {during:?}, stretched {fills:?}");
+            let fills = crate::display::layout::filling(device);
+            println!("{before:?} -> {during:?}, {fills:?}");
             println!("back {:?}", put_back(device));
             println!("remove {:?}", crate::graphics::own_remove(device, size));
             println!("left {:?}", crate::graphics::own_sizes(device));

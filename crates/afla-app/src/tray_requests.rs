@@ -40,15 +40,19 @@ pub fn take(cx: &App) -> Option<Ask> {
         .and_then(|waiting| waiting.0.take())
 }
 
-/// The page as the resident names it: only Settings has a name there.
+/// The page as the resident names it: only two have a name there.
 pub fn open_page(page: Option<Page>) -> Option<OpenPage> {
     match page {
         Some(Page::Settings) => Some(OpenPage::Settings),
+        Some(Page::Mouse) => Some(OpenPage::Mouse),
         _ => None,
     }
 }
 
 /// The app's page for the one the resident names.
 pub fn page_of(page: Option<OpenPage>) -> Option<Page> {
-    page.map(|OpenPage::Settings| Page::Settings)
+    page.map(|page| match page {
+        OpenPage::Settings => Page::Settings,
+        OpenPage::Mouse => Page::Mouse,
+    })
 }

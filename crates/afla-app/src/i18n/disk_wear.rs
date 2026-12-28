@@ -2,17 +2,12 @@
 
 use super::Both;
 
-pub const TITLE: Both = ["Usura dei dischi", "Disk wear"];
-pub const TEXT: Both = [
-    "Quello che ogni disco dice di sé. Clicca su un disco per tutti i dettagli.",
-    "What each drive says about itself. Click a drive for all the details.",
+pub const TITLE: Both = ["Usura del disco", "Disk wear"];
+pub const OTHERS: Both = ["Usura degli altri dischi", "Wear of the other drives"];
+pub const OTHERS_TEXT: Both = [
+    "Quello che dicono di sé i dischi senza una scheda qui sopra.",
+    "What the drives without a card above say about themselves.",
 ];
-pub const READING: Both = ["Leggo i dischi…", "Reading the drives…"];
-pub const NONE: Both = [
-    "Windows non elenca nessun disco.",
-    "Windows lists no drives.",
-];
-pub const REFRESH: Both = ["Aggiorna", "Refresh"];
 /// In the order of `Verdict`.
 pub const VERDICTS: [Both; 4] = [
     ["Si sta guastando", "Failing"],

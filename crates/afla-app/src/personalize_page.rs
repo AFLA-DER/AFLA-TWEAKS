@@ -218,7 +218,7 @@ pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
                 previews.insert(path.clone(), image);
             }
         }
-        Read {
+        let read = Read {
             wallpaper,
             spots: afla_system::display::layout::spots().unwrap_or_default(),
             previews,
@@ -232,12 +232,14 @@ pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
                 .map(|switch| (switch.key, afla_system::look::read(switch)))
                 .collect(),
             originals: settings_store::originals(),
-        }
+        };
+        (read, settings_store::screen_sizes())
     });
     cx.spawn(async move |this, cx| {
-        let read = task.await;
+        let (read, sizes) = task.await;
         let _ = this.update(cx, |this, cx| {
             this.look.busy = false;
+            this.hardware.know_sizes(sizes);
             let first = this.look.read.replace(read).is_none();
             if first {
                 screens::dev_draft(this);

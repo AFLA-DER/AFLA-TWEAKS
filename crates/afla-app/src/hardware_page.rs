@@ -198,6 +198,11 @@ impl HardwareState {
         }
     }
 
+    /// The diagonals corrected by hand, also for the drawing of Personalize.
+    pub fn know_sizes(&mut self, sizes: std::collections::BTreeMap<String, u16>) {
+        self.sizes = sizes;
+    }
+
     /// How big a screen is, in tenths of an inch: as corrected, or as it says.
     pub fn inches(&self, spot: &Spot) -> Option<u16> {
         let corrected = self.sizes.get(&spot.now.id).copied();
@@ -672,15 +677,7 @@ fn map(app: &AflaApp, ui: &Ui, tr: &'static Tr, cx: &mut Context<AflaApp>) -> Di
             .into_any_element();
         light.into_iter().chain([said]).collect()
     };
-    let drawing = screens::board(
-        app,
-        Spotted::Display,
-        (MAP_HEIGHT, false),
-        inside,
-        ui,
-        at,
-        cx,
-    );
+    let drawing = screens::board(app, Spotted::Display, MAP_HEIGHT, inside, ui, at, cx);
     // Those that show the same as another have no place of their own.
     let hidden = state.monitors.len() != state.spots.len();
     let picker = hidden.then(|| {

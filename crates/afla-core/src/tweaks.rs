@@ -205,10 +205,39 @@ pub enum TweakId {
     OtherDevices,
     /// Location off for the whole PC.
     Location,
+    // The second round of 28/12/2026, up to a hundred on the page.
+    /// The controller's logo button no longer opens Xbox Game Bar.
+    GameBarButton,
+    /// Windows' plain error beep off.
+    SystemBeep,
+    /// Windows no longer looks for a proxy on the network (WPAD).
+    ProxySearch,
+    /// A site's name is asked to one network, not to all of them at once.
+    DnsEverywhere,
+    /// No layouts over the maximize button nor at the top of the screen.
+    SnapLayouts,
+    /// No Home in File Explorer's side list.
+    ExplorerHome,
+    /// No online files in File Explorer's Home.
+    CloudFiles,
+    /// New shortcuts without "- Shortcut" in their name.
+    ShortcutNames,
+    /// Each folder window in a process of its own.
+    SeparateFolders,
+    /// Windows no longer writes when each file was last read.
+    LastAccess,
+    /// After an update's restart Windows doesn't sign in by itself.
+    RestartSignIn,
+    /// The settings are not copied to the Microsoft account.
+    SettingsSync,
+    /// No list of the installed programs for Microsoft.
+    AppInventory,
+    /// Edge without its sidebar, shopping offers and suggestions.
+    EdgeSuggestions,
 }
 
 impl TweakId {
-    pub const ALL: [TweakId; 96] = [
+    pub const ALL: [TweakId; 110] = [
         TweakId::GameMode,
         TweakId::GameDvr,
         TweakId::StartupDelay,
@@ -305,6 +334,20 @@ impl TweakId {
         TweakId::CloudClipboard,
         TweakId::OtherDevices,
         TweakId::Location,
+        TweakId::GameBarButton,
+        TweakId::SystemBeep,
+        TweakId::ProxySearch,
+        TweakId::DnsEverywhere,
+        TweakId::SnapLayouts,
+        TweakId::ExplorerHome,
+        TweakId::CloudFiles,
+        TweakId::ShortcutNames,
+        TweakId::SeparateFolders,
+        TweakId::LastAccess,
+        TweakId::RestartSignIn,
+        TweakId::SettingsSync,
+        TweakId::AppInventory,
+        TweakId::EdgeSuggestions,
     ];
 
     pub fn key(self) -> &'static str {
@@ -405,6 +448,20 @@ impl TweakId {
             TweakId::CloudClipboard => "cloud_clipboard",
             TweakId::OtherDevices => "other_devices",
             TweakId::Location => "location",
+            TweakId::GameBarButton => "game_bar_button",
+            TweakId::SystemBeep => "system_beep",
+            TweakId::ProxySearch => "proxy_search",
+            TweakId::DnsEverywhere => "dns_everywhere",
+            TweakId::SnapLayouts => "snap_layouts",
+            TweakId::ExplorerHome => "explorer_home",
+            TweakId::CloudFiles => "cloud_files",
+            TweakId::ShortcutNames => "shortcut_names",
+            TweakId::SeparateFolders => "separate_folders",
+            TweakId::LastAccess => "last_access",
+            TweakId::RestartSignIn => "restart_sign_in",
+            TweakId::SettingsSync => "settings_sync",
+            TweakId::AppInventory => "app_inventory",
+            TweakId::EdgeSuggestions => "edge_suggestions",
         }
     }
 
@@ -423,7 +480,8 @@ impl TweakId {
             | TweakId::GpuTimeout
             | TweakId::MemoryIntegrity
             | TweakId::VirtualizationSecurity
-            | TweakId::CpuMitigations => TweakCategory::Graphics,
+            | TweakId::CpuMitigations
+            | TweakId::GameBarButton => TweakCategory::Graphics,
             TweakId::PointerPrecision
             | TweakId::AccessibilityHotkeys
             | TweakId::CallDucking
@@ -431,7 +489,8 @@ impl TweakId {
             | TweakId::AutoPlay
             | TweakId::BluetoothVolume
             | TweakId::PrintScreenKey
-            | TweakId::LanguageHotkeys => TweakCategory::Hardware,
+            | TweakId::LanguageHotkeys
+            | TweakId::SystemBeep => TweakCategory::Hardware,
             TweakId::PciePower
             | TweakId::DiskSleep
             | TweakId::PowerThrottling
@@ -449,7 +508,9 @@ impl TweakId {
             | TweakId::RemoteAssistance
             | TweakId::NetbiosNames
             | TweakId::IpOrder
-            | TweakId::OpenHotspots => TweakCategory::Network,
+            | TweakId::OpenHotspots
+            | TweakId::ProxySearch
+            | TweakId::DnsEverywhere => TweakCategory::Network,
             TweakId::MenuDelay
             | TweakId::AeroShake
             | TweakId::ClassicContextMenu
@@ -462,7 +523,12 @@ impl TweakId {
             | TweakId::WideScrollbars
             | TweakId::WallpaperQuality
             | TweakId::Widgets
-            | TweakId::WebSearch => TweakCategory::Explorer,
+            | TweakId::WebSearch
+            | TweakId::SnapLayouts
+            | TweakId::ExplorerHome
+            | TweakId::CloudFiles
+            | TweakId::ShortcutNames
+            | TweakId::SeparateFolders => TweakCategory::Explorer,
             TweakId::StartupDelay
             | TweakId::LongPaths
             | TweakId::StorageSense
@@ -485,7 +551,9 @@ impl TweakId {
             | TweakId::SuggestedApps
             | TweakId::SetupReminders
             | TweakId::AccountNotices
-            | TweakId::NativeSsd => TweakCategory::Windows,
+            | TweakId::NativeSsd
+            | TweakId::LastAccess
+            | TweakId::RestartSignIn => TweakCategory::Windows,
             TweakId::AdsSuggestions
             | TweakId::SearchHighlights
             | TweakId::ActivityHistory
@@ -506,8 +574,29 @@ impl TweakId {
             | TweakId::ClickToDo
             | TweakId::CloudClipboard
             | TweakId::OtherDevices
-            | TweakId::Location => TweakCategory::Privacy,
+            | TweakId::Location
+            | TweakId::SettingsSync
+            | TweakId::AppInventory
+            | TweakId::EdgeSuggestions => TweakCategory::Privacy,
         }
+    }
+
+    /// Whether the Tweaks page has it. The others have their switch on another
+    /// page (Personalize, Power, Mouse): the user's request of 28/12/2026.
+    pub fn on_page(self) -> bool {
+        !matches!(
+            self,
+            TweakId::FileExtensions
+                | TweakId::HiddenFiles
+                | TweakId::Transparency
+                | TweakId::WindowAnimations
+                | TweakId::ShortcutArrow
+                | TweakId::UsbSuspend
+                | TweakId::PciePower
+                | TweakId::DiskSleep
+                | TweakId::WifiPower
+                | TweakId::PointerPrecision
+        )
     }
 
     /// When the change is visible.
@@ -725,6 +814,7 @@ const SEARCH_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\Windows Search
 const UPDATE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
 const SYSTEM_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\System";
 const AI_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
+const SYNC_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\SettingSync";
 const EDGE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Edge";
 const DNS_CLIENT: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
 /// "Allow network connectivity during connected-standby".
@@ -738,6 +828,7 @@ const MEMORY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory M
 const CRASH: &str = r"SYSTEM\CurrentControlSet\Control\CrashControl";
 const LANGUAGE_KEYS: &str = r"Keyboard Layout\Toggle";
 const FEEDBACK: &str = r"Software\Microsoft\Siuf\Rules";
+const HOME: &str = r"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
 const GALLERY: &str = r"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
 /// Windows features turned on before Microsoft does (native NVMe).
 const FEATURES: &str = r"SYSTEM\CurrentControlSet\Policies\Microsoft\FeatureManagement\Overrides";
@@ -751,7 +842,7 @@ const TCP_CARD: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Inte
 /// checked against Microsoft Learn (Policy CSP, ADMX or the Win32 docs); see
 /// `ottimizzazioni-da-importare.md` in the private docs vault. Policies switch
 /// off by deleting the value: an absent policy is Windows' own choice.
-pub const CATALOG: [CatalogTweak; 96] = [
+pub const CATALOG: [CatalogTweak; 110] = [
     CatalogTweak {
         id: TweakId::ActivityHistory,
         risk: Risk::Medium,
@@ -1906,6 +1997,136 @@ pub const CATALOG: [CatalogTweak; 96] = [
             None,
         )],
     ),
+    registry(
+        TweakId::GameBarButton,
+        Risk::Safe,
+        Effect::Now,
+        &[dword(
+            r"Software\Microsoft\GameBar",
+            "UseNexusForGameBarEnabled",
+            0,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::SystemBeep,
+        Risk::Safe,
+        Effect::NextSignIn,
+        &[text(r"Control Panel\Sound", "Beep", "no", "yes")],
+    ),
+    registry(
+        TweakId::ProxySearch,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\WinHttp",
+            "DisableWpad",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::DnsEverywhere,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(DNS_CLIENT, "DisableSmartNameResolution", 1, None)],
+    ),
+    registry(
+        TweakId::SnapLayouts,
+        Risk::Low,
+        Effect::ExplorerRestart,
+        &[
+            dword(EXPLORER_ADVANCED, "EnableSnapAssistFlyout", 0, None),
+            dword(EXPLORER_ADVANCED, "EnableSnapBar", 0, None),
+        ],
+    ),
+    registry(
+        TweakId::ExplorerHome,
+        Risk::Low,
+        Effect::ExplorerRestart,
+        &[dword(HOME, "System.IsPinnedToNameSpaceTree", 0, None)],
+    ),
+    registry(
+        TweakId::CloudFiles,
+        Risk::Low,
+        Effect::ExplorerRestart,
+        &[dword(
+            cv!(r"\Explorer"),
+            "ShowCloudFilesInQuickAccess",
+            0,
+            None,
+        )],
+    ),
+    // Windows wants the quotes too.
+    registry(
+        TweakId::ShortcutNames,
+        Risk::Safe,
+        Effect::ExplorerRestart,
+        &[no_default(
+            cv!(r"\Explorer\NamingTemplates"),
+            "ShortcutNameTemplate",
+            "\"%s.lnk\"",
+        )],
+    ),
+    registry(
+        TweakId::SeparateFolders,
+        Risk::Low,
+        Effect::ExplorerRestart,
+        &[dword(EXPLORER_ADVANCED, "SeparateProcess", 1, Some(0))],
+    ),
+    // 1: chosen by the user and off; 2: chosen by Windows and on.
+    registry(
+        TweakId::LastAccess,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+            "NtfsDisableLastAccessUpdate",
+            0x8000_0001,
+            Some(0x8000_0002),
+        )],
+    ),
+    registry(
+        TweakId::RestartSignIn,
+        Risk::Medium,
+        Effect::Now,
+        &[machine(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+            "DisableAutomaticRestartSignOn",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::SettingsSync,
+        Risk::Medium,
+        Effect::Now,
+        &[
+            machine(SYNC_POLICY, "DisableSettingSync", 2, None),
+            machine(SYNC_POLICY, "DisableSettingSyncUserOverride", 1, None),
+        ],
+    ),
+    registry(
+        TweakId::AppInventory,
+        Risk::Medium,
+        Effect::NextRestart,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\AppCompat",
+            "DisableInventory",
+            1,
+            None,
+        )],
+    ),
+    registry(
+        TweakId::EdgeSuggestions,
+        Risk::Medium,
+        Effect::Now,
+        &[
+            machine(EDGE_POLICY, "HubsSidebarEnabled", 0, None),
+            machine(EDGE_POLICY, "EdgeShoppingAssistantEnabled", 0, None),
+            machine(EDGE_POLICY, "ShowRecommendationsEnabled", 0, None),
+        ],
+    ),
 ];
 
 /// A tweak made only of registry values; above Low it is shown in Pro mode.
@@ -2664,7 +2885,7 @@ mod tests {
     #[test]
     fn administrator_tweaks_are_pro_only_and_at_least_medium() {
         let admin: Vec<_> = CATALOG.iter().filter(|t| t.needs_admin()).collect();
-        assert_eq!(admin.len(), 54);
+        assert_eq!(admin.len(), 61);
         for tweak in admin {
             assert!(tweak.pro_only, "{:?}", tweak.id);
             assert!(tweak.risk >= Risk::Medium, "{:?}", tweak.id);
@@ -2786,6 +3007,26 @@ mod category_tests {
                 .filter(|id| id.category() == category)
                 .count();
             assert!(count >= 4, "{category:?}: {count}");
+        }
+    }
+
+    #[test]
+    fn the_page_has_a_hundred_and_none_that_personalize_has() {
+        let page = TweakId::ALL.into_iter().filter(|id| id.on_page());
+        assert_eq!(page.count(), 100);
+        use crate::look::Place;
+        let written: Vec<_> = (CATALOG.iter().filter(|tweak| tweak.id.on_page()))
+            .flat_map(|tweak| tweak.ops)
+            .map(|op| (op.path.to_lowercase(), op.name))
+            .collect();
+        for switch in crate::look::all() {
+            match switch.place {
+                Place::Tweak { id, .. } => assert!(!id.on_page(), "{id:?}"),
+                Place::Registry { path, name, .. } | Place::Number { path, name, .. } => {
+                    assert!(!written.contains(&(path.to_lowercase(), name)), "{name}");
+                }
+                Place::Param(_) => {}
+            }
         }
     }
 

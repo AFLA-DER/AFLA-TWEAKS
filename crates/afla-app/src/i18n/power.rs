@@ -189,6 +189,321 @@ pub fn section(id: &str) -> [Both; 2] {
         ],
     }
 }
+/// What a setting does, in easy words and in full: Windows' own words are hard
+/// to read, or missing. `None` for those only the whole list shows.
+pub fn about(id: &str) -> Option<[Both; 2]> {
+    Some(match id {
+        power::PROCESSOR_MAX => [
+            [
+                "Quanto può correre il processore quando serve.",
+                "How fast the processor may run when needed.",
+            ],
+            [
+                "Il tetto di velocità del processore. Al 99% di solito il turbo boost non parte: meno calore, un po' meno velocità.",
+                "The processor's speed ceiling. At 99% turbo boost usually doesn't start: less heat, a little less speed.",
+            ],
+        ],
+        power::PROCESSOR_MIN => [
+            [
+                "Quanto resta veloce il processore quando non fai niente.",
+                "How fast the processor stays when you do nothing.",
+            ],
+            [
+                "Sotto questo livello il processore non scende. Un valore basso consuma e scalda meno quando il PC è fermo.",
+                "The processor doesn't go below this level. A low value uses less power and runs cooler while the PC is idle.",
+            ],
+        ],
+        power::PROCESSOR_BOOST => [
+            [
+                "La spinta extra del processore nei momenti pesanti.",
+                "The processor's extra push in heavy moments.",
+            ],
+            [
+                "Come il processore supera la sua velocità di base. Più è aggressivo, più è rapido e più scalda; spento, resta alla velocità di base.",
+                "How the processor goes past its base speed. The more aggressive, the faster and hotter; off, it stays at base speed.",
+            ],
+        ],
+        power::PROCESSOR_COOLING => [
+            [
+                "Contro il calore: prima la ventola o prima il processore più lento.",
+                "Against heat: the fan first, or a slower processor first.",
+            ],
+            [
+                "Attivo: la ventola accelera prima che il processore rallenti. Passivo: il processore rallenta prima, e il PC resta più silenzioso.",
+                "Active: the fan speeds up before the processor slows down. Passive: the processor slows down first, and the PC stays quieter.",
+            ],
+        ],
+        "0cc5b647-c1df-4637-891a-dec35c318583" => [
+            [
+                "Quanti core restano sempre svegli.",
+                "How many cores always stay awake.",
+            ],
+            [
+                "La parte di core che Windows non mette mai a riposo. Al 100% rispondono tutti subito; più in basso si consuma meno.",
+                "The share of cores Windows never puts to rest. At 100% they all answer at once; lower uses less power.",
+            ],
+        ],
+        power::SCREEN_OFF => [
+            [
+                "Dopo quanto si spegne lo schermo se non tocchi niente.",
+                "How long until the screen turns off when you touch nothing.",
+            ],
+            [
+                "Il tempo senza mouse né tastiera prima che lo schermo si spenga. Il PC resta acceso e continua a lavorare.",
+                "The time without mouse or keyboard before the screen turns off. The PC stays on and keeps working.",
+            ],
+        ],
+        "aded5e82-b909-4619-9949-f5d71dac0bcb" => [
+            ["Quanto è luminoso lo schermo.", "How bright the screen is."],
+            [
+                "La luminosità dello schermo del portatile con questo piano. Più è bassa, più dura la batteria.",
+                "The laptop screen's brightness with this plan. The lower it is, the longer the battery lasts.",
+            ],
+        ],
+        "f1fbfde2-a960-4165-9f88-50667911ce96" => [
+            [
+                "Quanto si abbassa la luce poco prima che lo schermo si spenga.",
+                "How much the light drops just before the screen turns off.",
+            ],
+            [
+                "La luminosità dello schermo attenuato, l'avviso che sta per spegnersi. Basta muovere il mouse per farla tornare.",
+                "The brightness of the dimmed screen, the sign that it is about to turn off. Move the mouse to bring it back.",
+            ],
+        ],
+        "fbd9aa66-9553-4097-ba44-ed6e9d65eab8" => [
+            [
+                "Lo schermo si regola da solo con la luce della stanza.",
+                "The screen adjusts by itself to the light in the room.",
+            ],
+            [
+                "Windows cambia la luminosità con il sensore di luce. Funziona solo se il PC ne ha uno.",
+                "Windows changes the brightness with the light sensor. It works only if the PC has one.",
+            ],
+        ],
+        power::DISK_OFF => [
+            [
+                "Dopo quanto un disco che non usi si ferma.",
+                "How long until a drive you don't use stops.",
+            ],
+            [
+                "Il tempo prima che un disco fermo vada a riposo. Un disco rigido impiega qualche secondo a ripartire; con un SSD cambia poco.",
+                "The time before an unused drive rests. A hard disk takes a few seconds to start again; with an SSD little changes.",
+            ],
+        ],
+        power::SLEEP_AFTER => [
+            [
+                "Dopo quanto il PC si addormenta se non lo usi.",
+                "How long until the PC goes to sleep when you don't use it.",
+            ],
+            [
+                "Il tempo senza attività prima della sospensione. Programmi e file restano aperti in memoria e il PC riparte in pochi secondi.",
+                "The idle time before sleep. Programs and files stay open in memory and the PC is back in a few seconds.",
+            ],
+        ],
+        "94ac6d29-73ce-41a6-809f-6363ba21b47e" => [
+            [
+                "Una copia di sicurezza sul disco mentre il PC dorme.",
+                "A safety copy on the drive while the PC sleeps.",
+            ],
+            [
+                "In sospensione Windows salva anche la memoria sul disco: se manca la corrente ritrovi tutto aperto. Serve soprattutto ai PC fissi.",
+                "In sleep Windows also saves the memory to the drive: if the power goes, everything is still open. Mostly for desktops.",
+            ],
+        ],
+        power::HIBERNATE_AFTER => [
+            [
+                "Dopo quanto il PC salva tutto sul disco e si spegne.",
+                "How long until the PC saves everything to the drive and turns off.",
+            ],
+            [
+                "Dopo questo tempo il PC passa all'ibernazione: salva sul disco ciò che è aperto e si spegne. Non consuma, ma riparte più lentamente.",
+                "After this time the PC hibernates: it saves what is open to the drive and turns off. It uses no power, but starts more slowly.",
+            ],
+        ],
+        "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d" => [
+            [
+                "Se Windows può svegliare il PC da solo.",
+                "Whether Windows may wake the PC by itself.",
+            ],
+            [
+                "Attività pianificate e aggiornamenti possono risvegliare il PC sospeso. Disattivalo se si accende da solo di notte.",
+                "Scheduled tasks and updates can wake the sleeping PC. Turn it off if it wakes by itself at night.",
+            ],
+        ],
+        power::PCIE_SAVING => [
+            [
+                "Risparmia corrente sul collegamento di scheda video e SSD.",
+                "Saves power on the link of the graphics card and SSD.",
+            ],
+            [
+                "A riposo il collegamento PCI Express dorme e si risveglia quando serve. Spento risponde prima; al massimo risparmia di più.",
+                "At rest the PCI Express link sleeps and wakes when needed. Off, it answers sooner; at its highest it saves more.",
+            ],
+        ],
+        "48e6b7a6-50f5-4782-a5d4-53bb8f07e226" => [
+            [
+                "Spegne le periferiche USB che non stai usando.",
+                "Turns off the USB devices you are not using.",
+            ],
+            [
+                "Windows sospende da sola la singola porta USB ferma. Disattivala se mouse, cuffie o dischi si staccano o ripartono tardi.",
+                "Windows suspends just the idle USB port. Turn it off if a mouse, headset or drive disconnects or wakes late.",
+            ],
+        ],
+        "12bbebe6-58d6-4636-95bb-3217ef867c1a" => [
+            [
+                "Quanto il Wi-Fi risparmia corrente.",
+                "How much power the Wi-Fi saves.",
+            ],
+            [
+                "Più risparmio fa durare la batteria ma può aumentare il ritardo della rete. Con le prestazioni massime la scheda resta sempre pronta.",
+                "More saving makes the battery last but can add network delay. At maximum performance the card is always ready.",
+            ],
+        ],
+        power::LID => [
+            [
+                "Che cosa succede quando chiudi il portatile.",
+                "What happens when you close the laptop.",
+            ],
+            [
+                "L'azione alla chiusura del coperchio. Con \"Nessuna\" il PC resta acceso, utile con uno schermo esterno.",
+                "The action when the lid closes. With \"Do nothing\" the PC stays on, useful with an external screen.",
+            ],
+        ],
+        power::POWER_BUTTON => [
+            [
+                "Che cosa succede quando premi l'accensione.",
+                "What happens when you press the power button.",
+            ],
+            [
+                "L'azione di una pressione breve sul pulsante. Tenendolo premuto a lungo il PC si spegne di colpo comunque.",
+                "The action of a short press. Holding it down turns the PC off at once in any case.",
+            ],
+        ],
+        "96996bc0-ad50-47ec-923b-6f41874dd9eb" => [
+            [
+                "Che cosa succede quando premi il tasto della sospensione.",
+                "What happens when you press the sleep key.",
+            ],
+            [
+                "L'azione del tasto di sospensione, quello con la luna su molte tastiere.",
+                "The action of the sleep key, the one with a moon on many keyboards.",
+            ],
+        ],
+        "a7066653-8d6c-40a8-910e-a1f54b84c7e5" => [
+            [
+                "Che cosa fa il pulsante di spegnimento nel menu Start.",
+                "What the power button in the Start menu does.",
+            ],
+            [
+                "L'azione proposta dal pulsante del menu Start. Windows 11 mostra comunque l'elenco con tutte le scelte.",
+                "The action offered by the Start menu's button. Windows 11 shows the list with all the choices anyway.",
+            ],
+        ],
+        "5dbb7c9f-38e9-40d2-9749-4f8a0e9f640f" => [
+            [
+                "Un avviso quando la batteria è quasi finita.",
+                "A warning when the battery is almost empty.",
+            ],
+            [
+                "Windows mostra una notifica al livello \"quasi scarica\", l'ultimo prima dello spegnimento.",
+                "Windows shows a notification at the critical level, the last one before the PC turns off.",
+            ],
+        ],
+        "637ea02f-bbcb-4015-8e2c-a1c7b9c0b546" => [
+            [
+                "Che cosa fa il PC quando la batteria sta per finire.",
+                "What the PC does when the battery is about to run out.",
+            ],
+            [
+                "L'azione al livello \"quasi scarica\". L'ibernazione salva sul disco ciò che è aperto, lo spegnimento no.",
+                "The action at the critical level. Hibernation saves what is open to the drive, turning off doesn't.",
+            ],
+        ],
+        "8183ba9a-e910-48da-8769-14ae6dc1170a" => [
+            [
+                "A quale carica la batteria è considerata bassa.",
+                "At which charge the battery counts as low.",
+            ],
+            [
+                "La percentuale del primo avviso di batteria in esaurimento.",
+                "The percentage of the first low battery warning.",
+            ],
+        ],
+        "9a66d8d7-4ff7-4ef9-b5a2-5a326ca2a469" => [
+            [
+                "A quale carica la batteria è quasi finita.",
+                "At which charge the battery is almost empty.",
+            ],
+            [
+                "La percentuale a cui Windows fa l'operazione per batteria quasi scarica. Troppo bassa, il PC può spegnersi prima.",
+                "The percentage at which Windows takes the critical battery action. Too low, the PC may turn off before it.",
+            ],
+        ],
+        "bcded951-187b-4d05-bccc-f7e51960c258" => [
+            [
+                "Un avviso quando la batteria comincia a scarseggiare.",
+                "A warning when the battery starts to run low.",
+            ],
+            [
+                "Windows mostra una notifica al livello di batteria in esaurimento.",
+                "Windows shows a notification at the low battery level.",
+            ],
+        ],
+        "d8742dcb-3e6a-4b3c-b3fe-374623cdcf06" => [
+            [
+                "Che cosa fa il PC quando la batteria è bassa.",
+                "What the PC does when the battery is low.",
+            ],
+            [
+                "L'azione al primo livello, quello della batteria in esaurimento. Di solito nessuna: c'è ancora tempo per collegare il caricatore.",
+                "The action at the first level, the low battery one. Usually none: there is still time to plug in the charger.",
+            ],
+        ],
+        "f3c5027d-cd16-4930-aa6b-90db844a8f00" => [
+            [
+                "La scorta di carica da non toccare.",
+                "The charge kept in reserve.",
+            ],
+            [
+                "Sotto questa percentuale Windows avvisa che si sta usando la riserva: salva il lavoro.",
+                "Below this percentage Windows warns that the reserve is in use: save your work.",
+            ],
+        ],
+        "13d09884-f74e-474a-a852-b6bde8ad03a8" => [
+            [
+                "Quanto si abbassa la luce quando il PC risparmia.",
+                "How much the light drops when the PC is saving.",
+            ],
+            [
+                "La luminosità dello schermo mentre il risparmio energia è attivo, rispetto a quella che hai scelto.",
+                "The screen's brightness while energy saver is on, compared to the one you chose.",
+            ],
+        ],
+        "5c5bb349-ad29-4ee2-9d0b-2b25270f7a81" => [
+            [
+                "Se il risparmio parte in ogni caso o solo quando serve.",
+                "Whether saving starts in any case or only when needed.",
+            ],
+            [
+                "Decide quanto è severo il risparmio energia di Windows quando è attivo con questo piano.",
+                "Decides how strict Windows' energy saver is when it is on with this plan.",
+            ],
+        ],
+        "e69653ca-cf7f-4f05-aa73-cb833fa90ad4" => [
+            [
+                "Sotto quale carica il PC comincia a risparmiare da solo.",
+                "Below which charge the PC starts saving by itself.",
+            ],
+            [
+                "La percentuale di batteria a cui il risparmio energia si accende da solo. A 0 non parte mai da solo.",
+                "The battery percentage at which energy saver turns on by itself. At 0 it never starts by itself.",
+            ],
+        ],
+        _ => return None,
+    })
+}
+
 pub const MAXIMUM: Both = ["Massimo", "Maximum"];
 pub const MINIMUM: Both = ["Minimo", "Minimum"];
 /// Plugged in, then on battery.
@@ -218,8 +533,8 @@ pub const NO_DESCRIPTION: Both = [
     "Windows has no description for this setting.",
 ];
 pub const TWEAKS: Both = [
-    "Ibernazione, avvio rapido, USB e Wi-Fi si cambiano anche da Tweak, categoria Energia.",
-    "Hibernation, fast startup, USB and Wi-Fi can also be changed from Tweaks, Power category.",
+    "L'ibernazione e l'avvio rapido si accendono e si spengono da Tweak, categoria Energia.",
+    "Hibernation and fast startup are turned on and off in Tweaks, Power category.",
 ];
 pub const OPEN_TWEAKS: Both = ["Apri Tweak", "Open Tweaks"];
 pub const DONE_USE: Both = ["Piano in uso", "Plan in use"];

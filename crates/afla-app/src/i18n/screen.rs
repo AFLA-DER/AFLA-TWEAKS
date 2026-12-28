@@ -5,8 +5,25 @@ use super::Both;
 
 pub const OWN: Both = ["Risoluzione su misura", "Custom resolution"];
 pub const OWN_NOTE: Both = [
-    "Per i giochi in 4:3, 5:4 o 1:1. L'immagine viene allargata fino a riempire lo schermo, senza bande nere.",
-    "For games in 4:3, 5:4 or 1:1. The picture is stretched to fill the screen, without black bars.",
+    "Per i giochi in 4:3, 5:4 o 1:1. L'app chiede al driver di allargare l'immagine a tutto lo schermo, e dopo il cambio ti dice se è successo. Nel gioco scegli la stessa risoluzione.",
+    "For games in 4:3, 5:4 or 1:1. The app asks the driver to stretch the picture over the whole screen, and after the change tells you whether it did. Pick the same resolution in the game.",
+];
+/// What Windows says of a size in use that has not the screen's shape.
+pub const FILLS_WHOLE: Both = [
+    "Secondo Windows l'immagine riempie tutto lo schermo.",
+    "Windows says the picture fills the whole screen.",
+];
+pub const FILLS_UNSURE: Both = [
+    "Il driver non dice se l'immagine riempie lo schermo: guarda se restano bande nere.",
+    "The driver doesn't say whether the picture fills the screen: look for black bars.",
+];
+pub const FILLS_BARS: Both = [
+    "Il driver non allarga l'immagine: restano le bande nere.",
+    "The driver doesn't stretch the picture: the black bars stay.",
+];
+pub const FILLS_HOW: Both = [
+    "Se vedi bande nere. NVIDIA: nel pannello di controllo, \"Regola dimensioni e posizione del desktop\", scegli \"Schermo intero\" e fai eseguire il ridimensionamento alla GPU. AMD: in AMD Software, scheda Schermo, attiva \"Ridimensionamento GPU\" e scegli \"Pannello intero\". Altrimenti cerca il formato dell'immagine nel menu del monitor.",
+    "If you see black bars. NVIDIA: in the control panel, \"Adjust desktop size and position\", pick \"Full-screen\" and perform scaling on the GPU. AMD: in AMD Software, Display tab, turn on \"GPU Scaling\" and pick \"Full panel\". Otherwise look for the picture format in the monitor's own menu.",
 ];
 pub const WIDTH: Both = ["Larghezza", "Width"];
 pub const HEIGHT: Both = ["Altezza", "Height"];

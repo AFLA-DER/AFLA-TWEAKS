@@ -1,6 +1,7 @@
-//! The mouse's battery by the clock: a drawing and a number, each an icon of
-//! its own beside the app's, in the resident, and the notices to unplug and to
-//! charge it. What they show is what `mouse_watch` wrote down last; this never
+//! The mouse's battery by the clock: an icon of its own beside the app's, in
+//! the resident, and the notices to unplug and to charge it. It puts itself
+//! where it is always in view, unless the user hid it. What it shows is what
+//! `mouse_watch` wrote down last; this never
 //! speaks to the mouse. The drawings are in [`afla_core::battery_icon`].
 
 use std::path::{Path, PathBuf};
@@ -9,19 +10,19 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use afla_core::battery_icon::{
-    Look, Notice, PICTURE_BYTES, Words, draw, draw_number, notice, picture_file, tip,
+    Look, Notice, PICTURE_BYTES, Words, draw, notice, picture_file, tip,
 };
 use afla_core::mouse::{Battery, Charges};
-use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_tray_msg, now_us, tooltip_units};
+use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_battery_msg, now_us, tooltip_units};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
-use crate::installed::registry::dword;
+use crate::installed::registry::{dword, string, subkeys};
 
 const WM_ICON: u32 = WM_APP + 1;
 /// From [`Control`]: the look changed.
@@ -29,7 +30,6 @@ const WM_LOOK: u32 = WM_APP + 2;
 /// Not the app's own icon's: Windows remembers by number which ones stay in
 /// view.
 const ICON_ID: u32 = 2;
-const NUMBER_ID: u32 = 3;
 const EVERY_MS: u32 = 5_000;
 /// Older than this, it says nothing about now.
 const OLDEST: u64 = 24 * 60 * 60;
@@ -89,32 +89,44 @@ struct Icon<'a, W> {
     told_at: u64,
     words: W,
     notify: fn(&str, &str),
-    spots: [Spot; 2],
+    spot: Spot,
 }
 
-/// One place on the taskbar.
+/// Its place on the taskbar.
+#[derive(Default)]
 struct Spot {
-    id: u32,
     icon: HICON,
     drawn: Option<Drawn>,
     /// It is on the taskbar.
     shown: bool,
+    /// How many more times to look for its line among Windows' icons, which
+    /// Explorer writes a moment after the icon comes.
+    looks: u8,
 }
 
 impl Spot {
-    fn new(id: u32) -> Self {
-        Self {
-            id,
-            icon: HICON::default(),
-            drawn: None,
-            shown: false,
+    /// Out of the hidden ones, the first time it is seen.
+    fn come_out(&mut self, window: HWND) {
+        if !self.shown || self.looks == 0 {
+            return;
+        }
+        self.looks -= 1;
+        match in_view() {
+            None => {}
+            Some(moved) => {
+                self.looks = 0;
+                if moved {
+                    // Added again, Explorer reads where it goes.
+                    self.hide(window);
+                }
+            }
         }
     }
 
     fn hide(&mut self, window: HWND) {
         if std::mem::take(&mut self.shown) {
             // SAFETY: the data is whole.
-            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window, self.id)) };
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window)) };
         }
     }
 
@@ -136,7 +148,7 @@ impl Spot {
             uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
             uCallbackMessage: WM_ICON,
             hIcon: icon,
-            ..data(window, self.id)
+            ..data(window)
         };
         for (slot, unit) in
             (shell.szTip.iter_mut()).zip(tooltip_units(tip).iter().take(TIP_MAX_UNITS))
@@ -151,6 +163,7 @@ impl Spot {
                 || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
             {
                 self.shown = true;
+                self.looks = self.looks.max(1);
                 shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
             }
@@ -198,7 +211,10 @@ pub fn run(
         told_at: now_us() / 1_000_000,
         words,
         notify,
-        spots: [ICON_ID, NUMBER_ID].map(Spot::new),
+        spot: Spot {
+            looks: 12,
+            ..Spot::default()
+        },
     };
     control.window.store(window.0 as isize, Ordering::SeqCst);
     if control.closed.load(Ordering::SeqCst) {
@@ -213,16 +229,13 @@ pub fn run(
             match message.message {
                 WM_LOOK | WM_TIMER => icon.refresh(window),
                 WM_ICON => {
-                    // Read like the app's own icon, whose number it is not.
-                    let event = (message.lParam.0 & 0xFFFF) | 1 << 16;
-                    if let Some(input) = decode_tray_msg(message.wParam.0, event) {
+                    let input = decode_battery_msg(message.wParam.0, message.lParam.0);
+                    if let Some(input) = input {
                         on_input(input, now_us());
                     }
                 }
                 other if other == taskbar_created => {
-                    for spot in &mut icon.spots {
-                        spot.shown = false;
-                    }
+                    icon.spot.shown = false;
                     icon.refresh(window);
                 }
                 _ => {
@@ -232,9 +245,7 @@ pub fn run(
         }
     }
     control.window.store(0, Ordering::SeqCst);
-    for mut spot in icon.spots {
-        spot.replace(HICON::default());
-    }
+    icon.spot.replace(HICON::default());
 }
 
 /// A hidden window, top-level so that Explorer's "TaskbarCreated" reaches it.
@@ -288,9 +299,7 @@ unsafe extern "system" fn window_proc(
                 LRESULT(0)
             }
             WM_CLOSE | WM_ENDSESSION if message == WM_CLOSE || wparam.0 != 0 => {
-                for id in [ICON_ID, NUMBER_ID] {
-                    let _ = Shell_NotifyIconW(NIM_DELETE, &data(window, id));
-                }
+                let _ = Shell_NotifyIconW(NIM_DELETE, &data(window));
                 let _ = DestroyWindow(window);
                 LRESULT(0)
             }
@@ -303,12 +312,58 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-fn data(window: HWND, id: u32) -> NOTIFYICONDATAW {
+fn data(window: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
-        uID: id,
+        uID: ICON_ID,
         ..Default::default()
+    }
+}
+
+/// Where Windows 11 keeps which icons stay in view: a line for each program
+/// and number, with the choice of the user once there is one.
+const ICONS: &str = r"Control Panel\NotifyIconSettings";
+const CHOICE: &str = "IsPromoted";
+
+/// Puts this program's icon among those in view if nobody chose yet: one that
+/// the user hid stays hidden. Whether it moved; `None`: Windows has no line
+/// for it yet.
+fn in_view() -> Option<bool> {
+    let program = std::env::current_exe().ok()?;
+    let program = program.to_string_lossy();
+    let line = (subkeys(HKEY_CURRENT_USER, ICONS).into_iter())
+        .map(|line| format!(r"{ICONS}\{line}"))
+        .find(|line| {
+            dword(HKEY_CURRENT_USER, line, "UID") == Some(ICON_ID)
+                && string(HKEY_CURRENT_USER, line, "ExecutablePath")
+                    .is_some_and(|path| is_program(&path, &program))
+        })?;
+    if dword(HKEY_CURRENT_USER, &line, CHOICE).is_some() {
+        return Some(false);
+    }
+    let yes = 1u32;
+    // SAFETY: the number lives through the call, and its size is said.
+    let status = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(line),
+            &HSTRING::from(CHOICE),
+            REG_DWORD.0,
+            Some((&raw const yes).cast()),
+            size_of::<u32>() as u32,
+        )
+    };
+    Some(status.is_ok())
+}
+
+/// Whether a path as Windows writes it there is this program: a known folder
+/// is its GUID, `{6D809377-...}\AFLA TWEAKS\afla-tweaks.exe`.
+fn is_program(path: &str, program: &str) -> bool {
+    let (path, program) = (path.to_lowercase(), program.to_lowercase());
+    match path.strip_prefix('{').and_then(|rest| rest.split_once('}')) {
+        Some((_, tail)) => tail.starts_with('\\') && program.ends_with(tail),
+        None => path == program,
     }
 }
 
@@ -318,11 +373,9 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         let battery = self.battery();
         self.tell(look);
         let Some(battery) = battery else {
-            for spot in &mut self.spots {
-                spot.hide(window);
-            }
-            return;
+            return self.spot.hide(window);
         };
+        self.spot.come_out(window);
         // Windows' own colors, not the programs'.
         const COLORS: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         let light = dword(HKEY_CURRENT_USER, COLORS, "SystemUsesLightTheme") == Some(1);
@@ -331,16 +384,13 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         let now = (look, battery, light, px, tip);
         let picture = || self.picture(look.picture(battery)?);
         // Read only when it is drawn again.
-        let picture = match self.spots[0].drawn.as_ref() == Some(&now) && self.spots[0].shown {
+        let picture = match self.spot.drawn.as_ref() == Some(&now) && self.spot.shown {
             true => None,
             false => picture(),
         };
-        let [drawing, number] = &mut self.spots;
-        let size = px as u32;
-        drawing.show(window, &now, || {
-            draw(look, battery, light, size, picture.as_deref())
+        self.spot.show(window, &now, || {
+            draw(look, battery, light, px as u32, picture.as_deref())
         });
-        number.show(window, &now, || draw_number(look, battery, light, size));
     }
 
     /// The reminder for the readings written since the last look.
@@ -418,7 +468,23 @@ fn made(pixels: &[u8], px: i32) -> Option<HICON> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use afla_core::battery_icon::{Number, Theme};
+    use afla_core::battery_icon::{Show, Theme};
+
+    #[test]
+    fn windows_names_a_program_with_or_without_a_known_folder() {
+        let program = r"C:\Program Files\AFLA TWEAKS\afla-tweaks.exe";
+        let folder = r"{6D809377-6AF0-444B-8957-A3773F02200E}\AFLA TWEAKS\afla-tweaks.exe";
+        assert!(is_program(folder, program));
+        assert!(is_program(&program.to_uppercase(), program));
+        for other in [
+            r"{6D809377-6AF0-444B-8957-A3773F02200E}\Other\afla-tweaks.exe",
+            r"D:\AFLA TWEAKS\afla-tweaks.exe",
+            r"{6D809377}",
+            "",
+        ] {
+            assert!(!is_program(other, program), "{other}");
+        }
+    }
 
     #[test]
     fn windows_makes_an_icon_of_every_theme() {
@@ -427,19 +493,21 @@ mod tests {
             charging: true,
         };
         let picture = vec![255; PICTURE_BYTES];
-        for (theme, number) in Theme::ALL.into_iter().zip(Number::ALL).skip(1) {
+        for (theme, show) in Theme::ALL
+            .into_iter()
+            .flat_map(|theme| [Show::Drawing, Show::Percent, Show::Both].map(|show| (theme, show)))
+        {
             for px in [16, 20, 24, 32] {
-                let look = Look {
+                let mut look = Look {
                     theme,
-                    number,
                     ..Look::default()
                 };
-                let drawing = draw(look, battery, false, px as u32, Some(&picture));
-                for pixels in [drawing, draw_number(look, battery, false, px as u32)] {
-                    let icon = made(&pixels, px).unwrap();
-                    // SAFETY: made just above.
-                    unsafe { DestroyIcon(icon) }.unwrap();
-                }
+                look.choose(show);
+                look.pictures = [1; 3];
+                let pixels = draw(look, battery, false, px as u32, Some(&picture));
+                let icon = made(&pixels, px).unwrap();
+                // SAFETY: made just above.
+                unsafe { DestroyIcon(icon) }.unwrap();
             }
         }
     }

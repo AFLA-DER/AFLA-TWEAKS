@@ -1,5 +1,5 @@
 //! Update check: reading the latest release that GitHub reports and comparing
-//! it with the running trim_start_matches(['v', 'V'])ersion. No network code here: the app fetches the text
+//! it with the running version. No network code here: the app fetches the text
 //! (only when the user chose automatic updates) and hands it over.
 
 use serde::{Deserialize, Serialize};
@@ -12,12 +12,12 @@ use crate::settings::Language;
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMode {
     /// About once a day, also while only the icon is left, the app asks GitHub
-    /// for the latest version (the default, shown and changeable in the
-    /// first-run setup). "automatic" until 0.2.1.
-    #[default]
+    /// for the latest version. "automatic" until 0.2.1.
     #[serde(alias = "automatic")]
     Daily,
-    /// Each time the window opens, never in the background.
+    /// Each time the window opens, never in the background (the default since
+    /// 0.5.0, shown and changeable in the first-run setup).
+    #[default]
     AtLaunch,
     /// The app never connects on its own.
     Manual,
@@ -471,6 +471,6 @@ mod tests {
 
     #[test]
     fn automatic_is_the_default() {
-        assert_eq!(UpdateMode::default(), UpdateMode::Daily);
+        assert_eq!(UpdateMode::default(), UpdateMode::AtLaunch);
     }
 }

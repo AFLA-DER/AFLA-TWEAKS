@@ -292,7 +292,7 @@ fn look_at(app: &AflaApp, s: Settings, cx: &App) -> Review {
     let undone = app
         .tweaks
         .iter()
-        .filter(|(id, _)| s.mode == UiMode::Pro || !id.pro_only())
+        .filter(|(id, _)| id.on_page() && (s.mode == UiMode::Pro || !id.pro_only()))
         .filter(|(id, state)| TweakFilter::Reverted.shows(state, journal.contains(*id)))
         .count();
     let facts = Facts {

@@ -876,6 +876,224 @@ pub fn words(id: TweakId) -> Option<&'static Words> {
             ],
             search: "posizione location gps mappa map trova dispositivo find my device fuso orario time zone privacy",
         },
+        TweakId::GameBarButton => &Words {
+            icon: IconName::Gamepad,
+            name: [
+                "Tasto Xbox del controller senza Game Bar",
+                "Controller's Xbox button without Game Bar",
+            ],
+            text: [
+                "Il tasto con il logo sul controller non apre più Xbox Game Bar mentre giochi. La apri ancora con Win+G.",
+                "The logo button on the controller no longer opens Xbox Game Bar while you play. Win+G still opens it.",
+            ],
+            simple: [
+                "Se tocchi il tasto Xbox per sbaglio, il gioco non viene coperto.",
+                "If you touch the Xbox button by mistake, nothing covers the game.",
+            ],
+            search: "game bar xbox controller joypad gamepad tasto button nexus giochi games",
+        },
+        TweakId::SystemBeep => &Words {
+            icon: IconName::VolumeX,
+            name: ["Niente bip di Windows", "No Windows beep"],
+            text: [
+                "Windows non suona più il bip semplice degli errori, quello usato da programmi vecchi e finestre dei comandi. Gli altri suoni restano.",
+                "Windows no longer plays the plain error beep, the one old programs and command windows use. The other sounds stay.",
+            ],
+            simple: [
+                "Via il bip che senti quando un programma dice di no.",
+                "No more beep when a program says no.",
+            ],
+            search: "bip beep suono sound errore error audio",
+        },
+        TweakId::ProxySearch => &Words {
+            icon: IconName::SearchX,
+            name: [
+                "Niente ricerca automatica del proxy",
+                "No automatic proxy search",
+            ],
+            text: [
+                "Windows smette di cercare sulla rete un proxy da usare (WPAD), una ricerca che su reti pubbliche può essere sfruttata per spiarti. Lascialo spento sulle reti di lavoro o scuola che usano un proxy. Serve un riavvio.",
+                "Windows stops looking for a proxy on the network (WPAD), a search that can be abused on public networks to spy on you. Leave it off on work or school networks that use a proxy. Needs a restart.",
+            ],
+            simple: [
+                "Una rete sconosciuta non può più mettersi in mezzo. In ufficio o a scuola lascialo spento.",
+                "An unknown network can no longer get in between. At work or school leave it off.",
+            ],
+            search: "proxy wpad winhttp automatico automatic rete network sicurezza security",
+        },
+        TweakId::DnsEverywhere => &Words {
+            icon: IconName::Network,
+            name: [
+                "Nomi dei siti chiesti a una sola rete",
+                "Site names asked to one network only",
+            ],
+            text: [
+                "Con più reti attive, per esempio Wi-Fi e VPN, Windows non chiede più i nomi dei siti a tutte insieme: li chiede in ordine. Con una VPN i nomi non escono anche dalla rete di casa. Se la prima rete non risponde, i siti si aprono più lentamente.",
+                "With several networks on, such as Wi-Fi and a VPN, Windows no longer asks all of them for site names at once: it asks in order. With a VPN the names don't also go out through the home network. If the first network doesn't answer, sites open more slowly.",
+            ],
+            simple: [
+                "Utile se usi una VPN: i siti che visiti restano dentro la VPN.",
+                "Useful with a VPN: the sites you visit stay inside it.",
+            ],
+            search: "dns vpn nomi names smart multi homed resolution leak rete network privacy",
+        },
+        TweakId::SnapLayouts => &Words {
+            icon: IconName::LayoutGrid,
+            name: [
+                "Niente riquadri per affiancare le finestre",
+                "No boxes for snapping windows",
+            ],
+            text: [
+                "I riquadri non compaiono più quando passi sul pulsante Ingrandisci o porti una finestra in alto. Affianchi ancora le finestre ai bordi o con Win+Freccia.",
+                "The boxes no longer appear when you point at the maximize button or bring a window to the top. Windows still snap at the edges or with Win+Arrow.",
+            ],
+            simple: [
+                "Spariscono i riquadri che si aprono sul pulsante Ingrandisci.",
+                "The boxes that open on the maximize button go away.",
+            ],
+            search: "snap layout affiancare riquadri finestre windows ingrandisci maximize multitasking",
+        },
+        TweakId::ExplorerHome => &Words {
+            icon: IconName::House,
+            name: ["Esplora file senza Home", "File Explorer without Home"],
+            text: [
+                "Toglie Home dall'elenco a sinistra di Esplora file. Le cartelle restano dove sono; per aprirlo su Questo PC usa Personalizzazione.",
+                "Takes Home out of the list on the left of File Explorer. The folders stay where they are; to open it on This PC use Personalize.",
+            ],
+            simple: [
+                "Una voce in meno nell'elenco delle cartelle.",
+                "One entry less in the list of folders.",
+            ],
+            search: "home esplora file explorer elenco laterale navigation pane cartelle folders",
+        },
+        TweakId::CloudFiles => &Words {
+            icon: IconName::CloudOff,
+            name: [
+                "Niente file online in Esplora file",
+                "No online files in File Explorer",
+            ],
+            text: [
+                "La Home di Esplora file non mostra più i file di OneDrive e Office.com aperti di recente. I file restano al loro posto.",
+                "File Explorer's Home no longer shows recent files from OneDrive and Office.com. The files stay where they are.",
+            ],
+            simple: [
+                "Esplora file mostra solo i file di questo PC tra i recenti.",
+                "File Explorer shows only this PC's files among the recent ones.",
+            ],
+            search: "cloud onedrive office recenti recent esplora file explorer home accesso rapido quick access",
+        },
+        TweakId::ShortcutNames => &Words {
+            icon: IconName::Tag,
+            name: [
+                "Collegamenti senza \"- Collegamento\" nel nome",
+                "Shortcuts without \"- Shortcut\" in the name",
+            ],
+            text: [
+                "I collegamenti nuovi prendono solo il nome del programma o del file. Quelli che hai già non cambiano.",
+                "New shortcuts take just the name of the program or file. The ones you already have don't change.",
+            ],
+            simple: [
+                "I collegamenti nuovi hanno un nome più corto.",
+                "New shortcuts get a shorter name.",
+            ],
+            search: "collegamento collegamenti shortcut nome name suffisso suffix desktop",
+        },
+        TweakId::SeparateFolders => &Words {
+            icon: IconName::Folders,
+            name: [
+                "Ogni finestra di cartelle per conto suo",
+                "Each folder window on its own",
+            ],
+            text: [
+                "Le finestre di Esplora file girano in un processo separato dal desktop: se una si blocca, la barra delle applicazioni resta. Usa un po' di memoria in più.",
+                "File Explorer windows run in a process separate from the desktop: if one hangs, the taskbar stays. It uses a little more memory.",
+            ],
+            simple: [
+                "Se una cartella si blocca, il resto continua a funzionare.",
+                "If a folder hangs, the rest keeps working.",
+            ],
+            search: "processo separato separate process cartelle folders esplora file explorer blocco crash",
+        },
+        TweakId::LastAccess => &Words {
+            icon: IconName::FileClock,
+            name: [
+                "Niente data dell'ultima lettura dei file",
+                "No last-read date on files",
+            ],
+            text: [
+                "Windows non annota più quando ogni file è stato letto: qualche scrittura in meno sul disco. Alcuni programmi di backup o di pulizia usano quella data. Su molti PC è già così. Serve un riavvio.",
+                "Windows no longer notes when each file was read: a few less writes to the drive. Some backup or cleanup programs use that date. Many PCs are already set this way. Needs a restart.",
+            ],
+            simple: [
+                "Il disco scrive un po' meno.",
+                "The drive writes a little less.",
+            ],
+            search: "ntfs last access ultimo accesso data date file disco disk ssd scritture writes",
+        },
+        TweakId::RestartSignIn => &Words {
+            icon: IconName::LogIn,
+            name: [
+                "Nessun accesso da solo dopo gli aggiornamenti",
+                "No sign-in by itself after updates",
+            ],
+            text: [
+                "Quando un aggiornamento riavvia il PC, Windows non entra più da solo nel tuo account per preparare le app: aspetta che lo faccia tu.",
+                "When an update restarts the PC, Windows no longer signs in to your account by itself to get the apps ready: it waits for you.",
+            ],
+            simple: [
+                "Dopo un riavvio per aggiornamenti entri sempre tu.",
+                "After a restart for updates it is always you who signs in.",
+            ],
+            search: "accesso sign in arso riavvio restart aggiornamenti updates account blocco lock",
+        },
+        TweakId::SettingsSync => &Words {
+            icon: IconName::RefreshCwOff,
+            name: [
+                "Impostazioni non copiate nell'account",
+                "Settings not copied to the account",
+            ],
+            text: [
+                "Windows non copia più tema, password del Wi-Fi e preferenze nell'account Microsoft, e non le riprende dagli altri tuoi PC. Lascialo spento se cambi spesso PC.",
+                "Windows no longer copies theme, Wi-Fi passwords and preferences to the Microsoft account, nor takes them from your other PCs. Leave it off if you often change PC.",
+            ],
+            simple: [
+                "Le tue impostazioni restano su questo PC.",
+                "Your settings stay on this PC.",
+            ],
+            search: "sincronizzazione sync impostazioni settings account microsoft cloud backup privacy",
+        },
+        TweakId::AppInventory => &Words {
+            icon: IconName::ListX,
+            name: [
+                "Nessun elenco dei programmi per Microsoft",
+                "No list of programs for Microsoft",
+            ],
+            text: [
+                "Windows non raccoglie più l'elenco dei programmi e dei driver installati per mandarlo a Microsoft. Gli avvisi di compatibilità prima di una nuova versione di Windows possono essere meno precisi. Serve un riavvio.",
+                "Windows no longer gathers the list of installed programs and drivers to send to Microsoft. The compatibility warnings before a new Windows version can be less precise. Needs a restart.",
+            ],
+            simple: [
+                "Microsoft non riceve l'elenco dei tuoi programmi.",
+                "Microsoft doesn't get the list of your programs.",
+            ],
+            search: "inventario inventory programmi programs telemetria telemetry compatibilita compatibility appcompat privacy",
+        },
+        TweakId::EdgeSuggestions => &Words {
+            icon: IconName::PanelRightClose,
+            name: [
+                "Edge senza barra laterale e offerte",
+                "Edge without sidebar and offers",
+            ],
+            text: [
+                "Toglie da Microsoft Edge la barra laterale, i coupon mentre compri e i suggerimenti sulle sue funzioni. Edge scriverà che è gestito dall'organizzazione: è solo questa scelta.",
+                "Takes the sidebar, the coupons while you shop and the tips about its features out of Microsoft Edge. Edge will say it is managed by your organization: it is just this choice.",
+            ],
+            simple: [
+                "Edge più pulito, senza offerte né consigli.",
+                "A cleaner Edge, with no offers or tips.",
+            ],
+            search: "edge browser barra laterale sidebar copilot coupon shopping offerte suggerimenti suggestions pubblicita ads privacy",
+        },
         _ => return None,
     })
 }

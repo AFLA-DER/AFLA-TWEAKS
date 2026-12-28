@@ -301,8 +301,8 @@ pub struct AflaApp {
     /// Development builds only, AFLA_DEV_ZOOM_TOAST=1: the sign stays, for a
     /// screenshot.
     zoom_toast_held: bool,
-    /// The rocket and the thanks of "Star it on GitHub".
-    pub star: crate::star::Star,
+    /// The thanks after the heart or the star.
+    pub thanks: crate::thanks::Thanks,
     /// The button just pressed at the bottom of the home page, and when.
     pub(crate) corner_press: Option<(home::CornerButton, std::time::Instant)>,
     /// The menu of a right click on a part of the home page, where it was opened.
@@ -407,6 +407,7 @@ pub struct AflaApp {
     pub(crate) input: crate::input_page::InputState,
     pub(crate) network: crate::network_page::NetworkState,
     pub(crate) wear: crate::disk_wear::WearState,
+    pub(crate) monitor_rows: crate::monitor_page::RowPlaces,
     pub(crate) linux: crate::linux_page::LinuxState,
     pub(crate) service_query: Entity<InputState>,
     /// "Automatic updates" while it is open (schedule.rs).
@@ -1151,7 +1152,7 @@ impl AflaApp {
             zoom_toast: dev_env("AFLA_DEV_ZOOM_TOAST").map(|_| (std::time::Instant::now(), 1)),
             seen_text_scale: settings(cx).text_scale,
             zoom_toast_held: dev_env("AFLA_DEV_ZOOM_TOAST").is_some(),
-            star: Default::default(),
+            thanks: Default::default(),
             process_menu: None,
             columns_menu: None,
             admin_needed: false,
@@ -1226,6 +1227,7 @@ impl AflaApp {
             input: Default::default(),
             network: Default::default(),
             wear: Default::default(),
+            monitor_rows: Default::default(),
             linux: Default::default(),
             drivers: Default::default(),
             service_query,
@@ -1789,7 +1791,7 @@ impl AflaApp {
         cx.set_global(crate::switch::Switches::default());
         self.help_hint = false;
         self.support_hint = false;
-        self.star.close();
+        self.thanks.close();
         self.autoscroll = None;
         // Live monitor counts from the moment it opens, unless a measurement
         // is going on or its results wait there.
@@ -2087,7 +2089,7 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        if keys.key == "escape" && self.star.close() {
+        if keys.key == "escape" && self.thanks.close() {
             cx.notify();
             cx.stop_propagation();
             return;
@@ -2999,29 +3001,46 @@ fn key_hint(keys: impl Into<SharedString>, p: &Palette) -> Div {
 }
 
 /// Development builds only (AFLA_DEV_FPS=1): prints how many times per second
-/// the window was drawn, to catch pages that keep redrawing for no reason.
-fn count_render(page: Page) {
+/// the window was drawn, to catch pages that keep redrawing for no reason, and
+/// how long the app takes for one drawing. With "always" it draws without a
+/// pause, as under an animation. Returns what goes last in the window, where
+/// the drawing ends.
+fn count_render(page: Page) -> AnyElement {
     thread_local! {
         static COUNT: Cell<(Option<std::time::Instant>, u32)> = const { Cell::new((None, 0)) };
+        static SPENT: Cell<std::time::Duration> = const { Cell::new(std::time::Duration::ZERO) };
     }
+    let drawing = std::time::Instant::now();
     COUNT.with(|count| {
         let (start, frames) = count.get();
         let now = std::time::Instant::now();
         let start = start.unwrap_or(now);
         if now.duration_since(start).as_secs_f32() >= 1.0 {
-            eprintln!("renders/s on {}: {}", page.id(), frames + 1);
+            let each = SPENT.take().as_secs_f32() * 1000. / frames.max(1) as f32;
+            let page = page.id();
+            eprintln!("renders/s on {page}: {}, {each:.1} ms each", frames + 1);
             count.set((Some(now), 0));
         } else {
             count.set((Some(start), frames + 1));
         }
     });
+    canvas(
+        |_, _, _| {},
+        move |_, _, _, _| SPENT.set(SPENT.get() + drawing.elapsed()),
+    )
+    .absolute()
+    .size(px(0.))
+    .into_any_element()
 }
 
 impl Render for AflaApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if dev_env("AFLA_DEV_FPS").is_some() {
-            count_render(self.page);
-        }
+        let counted = dev_env("AFLA_DEV_FPS").map(|how| {
+            if how == "always" {
+                window.request_animation_frame();
+            }
+            count_render(self.page)
+        });
         self.monitor.read(cx).watch(match self.page {
             Page::Processes => crate::monitor::PROCESSES,
             Page::Monitor => crate::monitor::SENSORS,
@@ -3187,7 +3206,7 @@ impl Render for AflaApp {
                             .flatten(),
                         help_hint: self.help_hint,
                         support_hint: self.support_hint,
-                        thanks: self.star.thanking(),
+                        thanks: self.thanks.shown(),
                         pressed,
                         notifications_lit: self.highlight.as_deref()
                             == Some(home::NOTIFICATIONS_KEY),
@@ -3347,7 +3366,7 @@ impl Render for AflaApp {
             self.zoom_toast = Some((std::time::Instant::now(), way));
         }
         let zoom_toast = self.zoom_toast(&p, tr, s, m, window);
-        let star = crate::star::overlay(self, self.home_measures.pad(), &ui, window);
+        let thanks = crate::thanks::overlay(self, &ui, tr, cx);
         let welcome = self
             .welcome
             .map(|step| self.welcome_panel(step, &ui, tr, s, cx));
@@ -3473,9 +3492,10 @@ impl Render for AflaApp {
             .when_some(protection, |root, notice| root.child(notice))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
-            .children(star)
+            .children(thanks)
             .child(switch_tracker)
             .when_some(picture_drop, |root, layer| root.child(layer))
+            .children(counted)
             .into_any_element()
     }
 }
@@ -3620,11 +3640,6 @@ impl AflaApp {
             && s.sidebar != SidebarMode::Floating
             && self.welcome.is_none();
         TITLE_BAR_HEIGHT + if top_bar { menu::TOP_BAR_HEIGHT } else { 0. }
-    }
-
-    pub fn launch_star(&mut self, cx: &mut Context<Self>) {
-        let pad = self.home_measures.pad();
-        crate::star::launch(self, pad, cx);
     }
 }
 
