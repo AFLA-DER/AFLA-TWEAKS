@@ -316,15 +316,19 @@ fn make_point(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     wait(app, job, None, point_said, cx);
 }
 
+/// A change that waits for the backup before it.
+pub(crate) type Waits = Box<dyn FnOnce(&mut AflaApp, &mut Context<AflaApp>)>;
+
 /// What is left of a backup made by hand once its `file` is written: the
 /// restore point and the copy of the drivers, one after the other, when they
-/// are wanted; then `then`, unless the restore point failed. The first backup
-/// (`first`) wants both, and is called complete once it has them.
+/// are wanted; then `then`, the change that waited for it, unless the restore
+/// point failed. The first backup (`first`) wants both, and is called complete
+/// once it has them.
 pub(crate) fn finish(
     app: &mut AflaApp,
     file: PathBuf,
     first: bool,
-    then: impl FnOnce(&mut AflaApp, &mut Context<AflaApp>) + 'static,
+    then: Option<Waits>,
     cx: &mut Context<AflaApp>,
 ) {
     let s = settings_store::settings(cx);
@@ -342,7 +346,10 @@ pub(crate) fn finish(
             said.push(text::WITHOUT_PRO[at].to_string());
         }
         settings_store::set_notice_in(cx, LogTag::Backup, said.join(" · "), true);
-        return then(app, cx);
+        if let Some(then) = then {
+            then(app, cx);
+        }
+        return;
     }
     app.system_backup.busy = true;
     cx.spawn(async move |this, cx| {
@@ -389,10 +396,16 @@ pub(crate) fn finish(
                     Err(error) => said.push(error),
                 }
             }
+            if first && !all_well {
+                said.push(text::NOT_COMPLETE[at].to_string());
+            }
+            if !go_on && then.is_some() {
+                said.push(text::NOT_APPLIED[at].to_string());
+            }
             settings_store::set_notice_in(cx, LogTag::Backup, said.join(" · "), all_well);
             this.refresh_backups();
             reload(this, None, cx);
-            if go_on {
+            if let Some(then) = then.filter(|_| go_on) {
                 then(this, cx);
             }
         });

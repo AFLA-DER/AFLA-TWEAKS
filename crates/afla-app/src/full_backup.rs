@@ -6,10 +6,10 @@
 //! its way back in the Backup page. Neither is the size of the screens, which
 //! nobody should change without a question.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use afla_core::backup::{BackupBundle, BackupOptions, Kept};
+use afla_core::backup::{BackupOptions, Kept};
 use afla_core::battery_icon::{PICTURE_BYTES, PICTURES, picture_file};
 use afla_core::input::Setting;
 use afla_core::macros::Macros;
@@ -123,7 +123,8 @@ pub fn give_back_app(kept: &Kept, cx: &mut App) -> Vec<String> {
     if !rules.list.is_empty() {
         saved(settings_store::save_screen_rules(&rules));
     }
-    if let Ok(ignored) = serde_json::from_str(text(ADVICE)) {
+    let ignored: BTreeSet<String> = serde_json::from_str(text(ADVICE)).unwrap_or_default();
+    if !ignored.is_empty() {
         saved(settings_store::save_ignored_advice(&ignored));
     }
     for name in (0..PICTURES).map(picture_file) {
@@ -142,6 +143,7 @@ pub fn give_back_app(kept: &Kept, cx: &mut App) -> Vec<String> {
 pub fn reread(app: &mut AflaApp) {
     input_page::reread(app);
     app.hardware.custom.reread();
+    app.advice.ignored = settings_store::ignored_advice();
 }
 
 /// How the values of Windows went.
@@ -208,18 +210,6 @@ fn title(key: &str, at: usize) -> String {
             None => key.to_string(),
         }
     }
-}
-
-/// For the installer, which ends right after: all of it, now.
-pub fn give_back_now(bundle: &BackupBundle, cx: &mut App) -> Back {
-    // The installer has no use for these two until now.
-    crate::profile::init(cx);
-    crate::schedule::init(cx, false, false);
-    let errors = give_back_app(&bundle.kept, cx);
-    let at = crate::i18n::at(cx);
-    let mut back = on_its_own(|| give_back_windows(&bundle.kept, at)).unwrap_or_default();
-    back.errors.splice(0..0, errors);
-    back
 }
 
 #[cfg(test)]

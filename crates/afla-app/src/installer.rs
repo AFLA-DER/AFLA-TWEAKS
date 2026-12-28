@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 
 use crate::app::{MENU_MARGIN, TITLE_BAR_HEIGHT, window_buttons};
 use crate::theme::Palette;
+use afla_core::backup::Kept;
 use afla_core::home::LOGO_RATIO;
+use afla_core::log::LogTag;
 use afla_system::install;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
@@ -350,6 +352,8 @@ pub struct Installer {
     point: PointState,
     /// The backup restored before removing (`None`: Windows stays as it is).
     restore: Option<PathBuf>,
+    /// The values of Windows of the backup just restored, still to give back.
+    windows_left: Option<Kept>,
     backups: Vec<BackupFile>,
     /// Clean install: the file to import in the new app, by name and text, or
     /// why the one chosen can't be used. Read at once: it may be in the folder
@@ -463,6 +467,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                 delete_kit: false,
                 point: PointState::Checking,
                 restore: None,
+                windows_left: None,
                 backups,
                 import: None,
                 refused: false,
@@ -779,7 +784,12 @@ impl Installer {
     /// Restores the chosen backup and nothing else: the app is not installed.
     fn restore_only(&mut self, cx: &mut Context<Self>) {
         match self.restore_chosen(cx) {
-            Ok(()) => self.step = Step::Restored,
+            Ok(()) => {
+                if self.gives_windows_back(Self::restore_only, cx) {
+                    return;
+                }
+                self.step = Step::Restored;
+            }
             Err(error) => {
                 self.step = Step::Failed(error);
                 self.restore = None;
@@ -797,10 +807,40 @@ impl Installer {
             let restored = settings_store::restore_backup_checked(cx, &path);
             // The backup's own accent stays in the app.
             paint_red(cx);
-            restored?;
+            self.windows_left = Some(restored?);
             self.restore = None;
         }
         Ok(())
+    }
+
+    /// Puts back the values of Windows of the backup just restored, then goes
+    /// on with `then`; false when there are none. Never on the window's
+    /// thread: Windows tells every window about the change and waits for this
+    /// one's answer too. A value Windows refuses goes in the log and stops
+    /// nothing.
+    fn gives_windows_back(
+        &mut self,
+        then: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(kept) = self.windows_left.take() else {
+            return false;
+        };
+        self.step = Step::Waiting;
+        cx.notify();
+        let at = crate::i18n::at(cx);
+        cx.spawn(async move |this, cx| {
+            let job = async move { crate::full_backup::give_back_windows(&kept, at) };
+            let back = cx.background_executor().spawn(job).await;
+            let _ = this.update(cx, |this, cx| {
+                for error in back.errors {
+                    crate::logs::error(cx, LogTag::Backup, error);
+                }
+                then(this, cx);
+            });
+        })
+        .detach();
+        true
     }
 
     /// Does the job: the process ends at the end of it (nothing may write in
@@ -817,6 +857,9 @@ impl Installer {
             // installed with its kit.
             if with_kit && let Err(error) = self.restore_chosen(cx) {
                 self.fail(error, cx);
+                return;
+            }
+            if self.gives_windows_back(Self::work, cx) {
                 return;
             }
             self.step = Step::Waiting;
@@ -850,6 +893,9 @@ impl Installer {
             && let Err(error) = self.restore_chosen(cx)
         {
             self.fail(error, cx);
+            return;
+        }
+        if self.gives_windows_back(Self::work, cx) {
             return;
         }
         self.show = Show::new();

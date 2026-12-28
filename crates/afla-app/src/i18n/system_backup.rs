@@ -72,6 +72,14 @@ pub const WITHOUT_PRO: Both = [
     "senza punto di ripristino e driver: serve la modalità Pro",
     "without restore point and drivers: they need Pro mode",
 ];
+pub const NOT_COMPLETE: Both = [
+    "non è un backup completo: manca quello che non è riuscito",
+    "not a complete backup: what failed is missing",
+];
+pub const NOT_APPLIED: Both = [
+    "la modifica non è stata applicata: riprova",
+    "the change was not applied: try again",
+];
 pub const HOLDS: Both = ["Cosa salvare", "What to save"];
 pub const HOLDS_TEXT: Both = [
     "Impostazioni e preset ci sono sempre. Il primo backup è completo: salva tutto, qualunque sia la scelta qui.",

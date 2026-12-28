@@ -39,7 +39,7 @@ pub fn render(
                 return;
             }
             if let Some(file) = settings_store::create_backup(cx) {
-                crate::system_backup::finish(this, file, false, |_, _| {}, cx);
+                crate::system_backup::finish(this, file, false, None, cx);
             }
             this.refresh_backups();
             cx.notify();
@@ -477,7 +477,8 @@ fn answer_offer(app: &mut AflaApp, backup: bool, cx: &mut Context<AflaApp>) {
         settings_store::answer_original_offer();
         change(app, cx);
     } else if let Some(file) = settings_store::create_original_backup(cx) {
-        crate::system_backup::finish(app, file, true, change, cx);
+        let change = Box::new(change);
+        crate::system_backup::finish(app, file, true, Some(change), cx);
     }
     cx.notify();
 }

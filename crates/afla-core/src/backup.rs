@@ -380,6 +380,22 @@ mod auto_tests {
     const DAY: u64 = 24 * 3600;
 
     #[test]
+    fn the_first_backup_holds_everything_and_the_limits_stay() {
+        let chosen = BackupOptions {
+            app_data: false,
+            tweaks: false,
+            windows: false,
+            with_point: false,
+            max_count: 5,
+            ..Default::default()
+        };
+        let all = chosen.complete();
+        assert!(all.app_data && all.tweaks && all.windows);
+        assert!(all.with_point && all.with_drivers);
+        assert_eq!((all.max_count, all.auto), (5, chosen.auto));
+    }
+
+    #[test]
     fn automatic_backups_come_when_due() {
         let weekly = BackupOptions::default();
         assert!(weekly.auto_due(None, 10));

@@ -878,7 +878,7 @@ fn backup_step(
                 }
                 if let Some(file) = settings_store::create_original_backup(cx) {
                     this.welcome_backup_done = true;
-                    crate::system_backup::finish(this, file, true, |_, _| {}, cx);
+                    crate::system_backup::finish(this, file, true, None, cx);
                 }
                 this.refresh_backups();
                 cx.notify();

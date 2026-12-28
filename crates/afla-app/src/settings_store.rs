@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use afla_core::backup::{BackupBundle, BackupError, BackupOptions, Preset, PresetList, TweakState};
+use afla_core::backup::{
+    BackupBundle, BackupError, BackupOptions, Kept, Preset, PresetList, TweakState,
+};
 use afla_core::graphics::SavedColors;
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
@@ -1855,7 +1857,10 @@ pub fn check_restore(cx: &App, path: &Path) -> Result<(), String> {
 /// `inst_restore_failed` with what did not go back, an optimization whose
 /// state can't be read included (`{error}`: "name: error" parts joined by
 /// " · ").
-pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
+///
+/// Gives the values of Windows still to put back, off the window's thread
+/// (`full_backup::give_back_windows`).
+pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<Kept, String> {
     let mut bundle = checked_bundle(cx, path)?;
     let added = add_presets(cx, std::mem::take(&mut bundle.presets));
     // A restore never gives back an Internet permission the user took away (PRD §6.8).
@@ -1906,8 +1911,13 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
             }
         }
     }
-    let back = crate::full_backup::give_back_now(&bundle, cx);
-    errors.extend(back.errors);
+    // The installer has no use for these two until now. What the app can't
+    // save of its own stops nothing.
+    crate::profile::init(cx);
+    crate::schedule::init(cx, false, false);
+    for error in crate::full_backup::give_back_app(&bundle.kept, cx) {
+        crate::logs::error(cx, LogTag::Backup, error);
+    }
     // In the restored language, as the installer's window now shows it.
     let tr = tr(cx);
     if !errors.is_empty() {
@@ -1925,11 +1935,8 @@ pub fn restore_backup_checked(cx: &mut App, path: &Path) -> Result<(), String> {
     if startup > 0 {
         message.push_str(&format!(" · {startup} {}", tr.startup_put_back));
     }
-    if back.changed > 0 {
-        message.push_str(&format!(" · {} {}", back.changed, tr.windows_put_back));
-    }
     set_notice_in(cx, LogTag::Backup, message, true);
-    Ok(())
+    Ok(bundle.kept)
 }
 
 /// Reads the backup the installer restores and checks it can be restored

@@ -35,7 +35,7 @@ const HEAT_EVERY: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub struct AdviceState {
     facts: Facts,
-    ignored: BTreeSet<String>,
+    pub ignored: BTreeSet<String>,
     started: bool,
     processor: Heat,
     card: Heat,
