@@ -3,33 +3,46 @@
 </p>
 
 <p align="center">
-  <img src="../../raw/stats/banner.png" width="100%" alt="AFLA TWEAKS: monitor, clean and optimize Windows 11. Free, open source, works offline. Project stats: total downloads and GitHub stars, updated daily.">
+  <img src="../../raw/stats/banner.png" width="100%" alt="AFLA TWEAKS: monitor, clean and optimize Windows 11. Free, open source, no account. A chart shows the project's total downloads and GitHub stars day by day.">
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
+  <a href="../../releases/latest/download/AFLA-TWEAKS-setup.exe"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
+  <br>
+  The button downloads the latest version. <a href="../../releases">All versions and their notes</a>
 </p>
 
 <p align="center">
-  <a href="#base-or-pro">Base or Pro</a> ·
+  <a href="#what-it-does">What it does</a> ·
   <a href="#install">Install</a> ·
-  <a href="#help-and-support">Help and support</a>
+  <a href="#security">Security</a> ·
+  <a href="#questions">Questions</a> ·
+  <a href="#support-the-project">Support the project</a>
 </p>
 
-AFLA TWEAKS is a desktop app for Windows 11 that shows what your PC is doing, frees space and applies tweaks you can undo with one click. It works offline and needs no account; it sends no usage data, and it goes online only after you say yes.
+<img src="assets/readme/name.svg" height="12" alt="AFLA TWEAKS"> is a free app for Windows 11: it shows what your PC is doing, frees space and applies tweaks you can undo with the same switch. There's no account to create and it collects no usage data. It goes online only for what you chose or allowed, and the full list is in Settings › Permissions.
 
 > [!NOTE]
-> **Alpha.** In Base mode AFLA TWEAKS changes only what Windows lets your account change without an administrator: your own settings, and the power plans, which are the same for the whole PC. Since 0.2.0, Pro mode can also change system settings with administrator rights: a separate process makes those changes, never the window. Before each one the app saves the original values in an emergency kit, and with the first one of the day it creates a restore point if System Protection is on. Since 0.3.0 Pro can also change services, scheduled tasks and the DNS, clear event logs, run repairs and install drivers. Since 0.4.0 it can copy the drivers and put them back, and read the temperature of each core with PawnIO, a separate driver installed only after a yes. Since 0.5.0 it can set many services at once from what you say you use, install Linux distributions with Microsoft's commands, change the settings kept inside some mice and keyboards and play keyboard macros. In both modes it can change what keys and buttons do: for that it sees the keys pressed in every program, and it neither saves nor sends them. The [0.5.0 release notes](docs/release-notes/0.5.0.md) list what's new and what has not been tested yet.
+> **It's an alpha.** Some parts of 0.5.0 were tried on one PC only, and others not yet on a real one. The [release notes](docs/release-notes/0.5.0.md) say which, under "Good to know".
 
 <p align="center">
-  <img src="assets/readme/en-home.png" width="100%" alt="The Home page in Pro mode: active tweaks (34 of 39), downloads, a notification about low disk space, the greeting, the search box and three pieces of advice with a button each.">
+  <img src="assets/readme/en-home.png" width="100%" alt="The Home page: active tweaks, downloads, a notification about low disk space, the search box and three pieces of advice with a button each.">
 </p>
 
-## Base or Pro
+## What it does
 
-You pick a mode the first time you open the app, and you can switch whenever you like in Settings › Appearance.
+- **Shows what is worth fixing.** Home gives you at most three pieces of advice, and Live monitor measures processor, graphics card, memory, drives and network, even while you play.
+- **Makes Windows lighter** with 100 tweaks, three power plans and control over the programs that start with the PC.
+- **Frees space**: it cleans up, finds what fills the drives and uninstalls programs along with the traces they leave.
+- **Takes care of programs and drivers.** It installs and updates apps from a catalog, and in Pro it installs the NVIDIA or AMD driver version you choose, older ones included.
+- **Sets up screen, keyboard and mouse**: custom resolutions, night light, colors, what each key does, and the DPI and battery of supported mice.
+- **Helps when something goes wrong**, with a disk test, a diary of what changed on the PC, repairs and backups.
 
-**Base** is made for new users: simple pages, every option explained in plain words. **Pro** is for experts and shows every technical detail, such as the registry key and value under each tweak, plus five extra pages: Services, Scheduled tasks, Linux, Macros and Logs.
+### Base or Pro
+
+You choose the first time you open the app, and you can switch later in Settings › Appearance. Both are free.
+
+**Base** has simple pages and explains every option in plain words. **Pro** shows the technical details, such as the registry value under each tweak, and adds five pages: Services, Scheduled tasks, Linux, Macros and Logs.
 
 <p align="center">
   <img src="assets/readme/en-base-vs-pro.svg" width="100%" alt="The Tweaks page in Base mode and in Pro mode, with a divider that moves between them. Pro shows more tweaks and the registry value under each one.">
@@ -40,8 +53,8 @@ You pick a mode the first time you open the app, and you can switch whenever you
 <br>
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme/en-base.png" alt="Base mode, for new users: the Tweaks page with a short explanation under each tweak."><br><b>Base</b>, for new users</td>
-    <td width="50%"><img src="assets/readme/en-pro.png" alt="Pro mode, for experts: the same page with the registry key and value under each tweak."><br><b>Pro</b>, for experts</td>
+    <td width="50%"><img src="assets/readme/en-base.png" alt="Base mode: the Tweaks page with a short explanation under each tweak."><br><b>Base</b></td>
+    <td width="50%"><img src="assets/readme/en-pro.png" alt="Pro mode: the same page with the registry key and value under each tweak."><br><b>Pro</b></td>
   </tr>
 </table>
 </details>
@@ -50,44 +63,125 @@ You pick a mode the first time you open the app, and you can switch whenever you
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. Download `AFLA-TWEAKS-0.5.0-setup.exe` from [Releases](../../releases/latest).
-2. Check that its SHA-256 hash matches the one written in the release:
+1. **[Download AFLA-TWEAKS-setup.exe](../../releases/latest/download/AFLA-TWEAKS-setup.exe)**, always the latest version. Older ones are on the [releases page](../../releases).
+2. [Check the file](#check-the-file-you-downloaded): it takes one command.
+3. Open it. The file isn't signed, so Windows may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the check went well.
+4. Read the legal notice, pick a folder and press Install.
 
-   ```powershell
-   Get-FileHash .\AFLA-TWEAKS-0.5.0-setup.exe -Algorithm SHA256
-   ```
+## Security
 
-3. Open the file. It isn't signed yet, so Windows SmartScreen may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the hash matched.
-4. Read the legal notice, pick a folder (the default is `%LOCALAPPDATA%\Programs\AFLA TWEAKS`) and press Install.
+- **Base works with your account's rights:** it changes your own settings and the PC's power plans, and when something needs more, such as removing some programs, Windows asks you. Pro can also change system settings, and there a separate process does the work with administrator rights, never the window.
+- **The original values are saved first.** Before each system change the app writes them in an emergency kit, and with the first change of the day it creates a restore point if System Protection is on.
+- **If you change a key or a button, the app has to see the keys you press in every program** to replace them. It doesn't save them or send them anywhere. The keys you record in a macro stay on the PC in plain text, so don't record passwords.
+- **PawnIO is a separate driver.** It reads the temperature of each core and the RAM's chip, only in Pro and only after your yes.
+- **GitHub builds the published file** from this public code, with [these steps](.github/workflows/release.yml).
 
-From 0.4.0 on the app updates itself: it downloads the new version, checks it and shows **Restart to update**. Older versions update by hand: open the newer file and press Update. Settings, profile and backups stay. To uninstall, go to Windows Settings › Apps › Installed apps › AFLA TWEAKS.
+### VirusTotal scan
 
-## If Windows doesn't start
+<!-- BEFORE PUBLISHING 0.5.0: scan AFLA-TWEAKS-setup.exe taken from the draft release, then replace picture, version, date, result, SHA-256 and links here and in README.it.md, and remove the warning. -->
 
-In Base the optimizations change only settings of your account. The ones with administrator rights, in Pro, change system settings, and their original values stay in `C:\AFLA TWEAKS Ripristino`. If Windows doesn't start for any reason, try these in order:
+> [!WARNING]
+> **Placeholder.** This is the scan of a trial build, not of the file you download here. The scan of the published file will take its place.
 
-1. After two failed starts Windows opens the Windows Recovery Environment on its own. You can also get there by holding Shift while you choose Restart.
-2. If you used Pro optimizations, choose Troubleshoot › Advanced options › Command Prompt and run `ripristina.cmd` from the `AFLA TWEAKS Ripristino` folder (the drive letter there may not be C:):
-   1. If the disk is protected by BitLocker, Windows asks for the recovery key (see step 4).
-   2. Look for the folder with `dir "C:\AFLA TWEAKS Ripristino"`. If it is not there, try D:, E: and so on.
+<p align="center">
+  <a href="https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of trial build 17 of version 0.5.0: 0 detections out of 66."></a>
+</p>
+
+| Version | 0.5.0, trial build 17 |
+|---|---|
+| **Scanned on** | 28 December 2026 |
+| **Result** | 0 detections out of 66 |
+| **SHA-256** | `8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86` |
+| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86) |
+
+A scan says what those antivirus engines found that day. It doesn't prove that a file is safe, and a later one can give a different result.
+
+### Check the file you downloaded
+
+Open PowerShell and run this, changing the folder if you saved the file elsewhere:
+
+```powershell
+Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-setup.exe" -Algorithm SHA256
+```
+
+The long code under "Hash" must be the same as the SHA-256 at the bottom of the [latest release](../../releases/latest); capital letters make no difference. If it isn't, delete the file and don't open it.
+
+## Questions
+
+<details>
+<summary><b>Can I undo what I changed?</b></summary>
+<br>
+
+A tweak goes back with the same switch. Services, DNS and scheduled tasks are undone one by one from the Backup page, where you also find the app's backups.
+
+</details>
+
+<details>
+<summary><b>How do I update it?</b></summary>
+<br>
+
+From 0.4.0 on the app updates itself: when you see **Restart to update**, one click is enough. With an older version, download the new file and install it over the one you have. Settings, profile and backups stay.
+
+</details>
+
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+<br>
+
+From Windows Settings › Apps › Installed apps › AFLA TWEAKS.
+
+</details>
+
+<details>
+<summary><b>Does it work with my mouse and keyboard?</b></summary>
+<br>
+
+Changing what a key or a button does works with all of them. The settings kept inside the device need a supported model: four Attack Shark mice, many Logitech and Razer ones, keyboards that VIA supports and those of ASUS laptops. Only the Attack Shark R5 Ultra was tried for real among the mice. If yours is missing, tell us make and model on Discord.
+
+</details>
+
+<details>
+<summary><b>Can I use changed keys and macros in online games?</b></summary>
+<br>
+
+Some games don't allow changed keys, and many forbid macros and can ban the account. Turn them off there.
+
+</details>
+
+<details>
+<summary><b>What if Windows doesn't start?</b></summary>
+<br>
+
+Whatever the reason, try these in order:
+
+1. After two failed starts Windows opens its recovery environment on its own. You can also get there by holding Shift while you choose Restart.
+2. If you used Pro, choose Troubleshoot › Advanced options › Command Prompt and put the original values back with the emergency kit:
+   1. If BitLocker protects the disk, Windows asks for the recovery key (see step 4).
+   2. Look for the folder with `dir "C:\AFLA TWEAKS Ripristino"`. The drive letter may be different there: if it's missing, try D:, E: and so on.
    3. Run the script with the letter you found, for example `"D:\AFLA TWEAKS Ripristino\ripristina.cmd"`.
-   4. The script says what it did and writes it to `ripristina.log`. Close the Command Prompt and choose Continue to start Windows.
+   4. The script says what it did and writes it to `ripristina.log`. Close the Command Prompt and choose Continue.
 
    The same instructions are in the folder's LEGGIMI.txt.
-3. Otherwise, or if that wasn't enough, choose Troubleshoot › Advanced options › System Restore and pick a restore point from before the problem; the ones AFLA TWEAKS creates are called "AFLA TWEAKS - before …".
-4. If the PC asks for the BitLocker recovery key, look it up from another device at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) with your Microsoft account.
+3. If that wasn't enough, choose Troubleshoot › Advanced options › System Restore and a point from before the problem. The app's own are called "AFLA TWEAKS - before …".
+4. If the PC asks for the BitLocker key, look it up from another device at [aka.ms/myrecoverykey](https://aka.ms/myrecoverykey) with your Microsoft account.
 5. As a last resort: Troubleshoot › Reset this PC › Keep my files. You'll have to reinstall your programs.
 
-## Help and support
+</details>
 
-Questions, problems and ideas go to the Discord server. AFLA TWEAKS is free, and if it helps you, Ko-fi is how you keep it going.
+## Support the project
+
+Bring questions, problems and ideas to the Discord server. If the app is useful to you, Ko-fi helps it go on, and so does a star on this page.
 
 <p align="center">
   <a href="https://discord.gg/q7MpSYSnTU"><img src="assets/readme/en-discord.png" width="410" alt="Need a hand? Ask anything on the AFLA TWEAKS Discord server."></a>
   <a href="https://ko-fi.com/aflatweaks"><img src="assets/readme/en-kofi.png" width="410" alt="Support AFLA TWEAKS on Ko-fi."></a>
 </p>
 
-## Build from source
+## Code and license
+
+<details>
+<summary><b>Build from source</b></summary>
+<br>
 
 You need [Rust](https://rustup.rs/) and Visual Studio Build Tools with the "Desktop development with C++" workload and the Windows 11 SDK.
 
@@ -95,20 +189,12 @@ You need [Rust](https://rustup.rs/) and Visual Studio Build Tools with the "Desk
 cargo run -p afla-app
 ```
 
-That starts the development build, which runs straight away without installing. A release build (`cargo run -p afla-app --release`) started from outside its install folder opens the installer instead.
+This starts the development build without installing it. A release build (`cargo run -p afla-app --release`) opened from outside its install folder starts as the installer.
 
-Built with [Rust](https://www.rust-lang.org/) and [GPUI](https://www.gpui.rs/), the UI framework of the Zed editor, with components from [gpui-kit](https://github.com/longbridge/gpui-component).
+The interface uses [GPUI](https://www.gpui.rs/), the UI framework of the Zed editor, with components from [gpui-kit](https://github.com/longbridge/gpui-component).
 
-## AI-assisted development
+</details>
 
-**AFLA DER** develops AFLA TWEAKS with the help of **Claude (Anthropic)**, an AI coding assistant. The AI helped design the architecture and write part of the code; the author tests and approves every change and is responsible for it.
+**AFLA DER** develops the app with the help of **Claude (Anthropic)**, an AI assistant that helped design the architecture and write part of the code. The author tests and approves every change and is responsible for it.
 
-## License
-
-Copyright (C) 2026 AFLA DER
-
-AFLA TWEAKS is free software under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`); the full text is in [LICENSE](LICENSE).
-
-The Rust libraries, the fonts (Archivo, JetBrains Mono and OpenDyslexic, SIL Open Font License, in `assets/fonts`) and the icons (Lucide, ISC; Simple Icons, CC0) keep their own licenses. They're listed in [crates/afla-app/licenses.txt](crates/afla-app/licenses.txt) and in the app under Settings › About › Licenses.
-
-The name **"AFLA TWEAKS"** and its logo aren't covered by the code license: derived versions must use a different name and logo.
+Copyright (C) 2026 AFLA DER. The code is free software under the **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)). Libraries, fonts and icons keep [their own licenses](crates/afla-app/licenses.txt). The name "AFLA TWEAKS" and its logo aren't covered by the code license: derived versions must use a different name and logo.

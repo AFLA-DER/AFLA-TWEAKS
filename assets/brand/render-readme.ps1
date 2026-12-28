@@ -5,6 +5,7 @@
 #                 -> assets/readme/<lang>-base-vs-pro.svg (the animated Base / Pro slider, both screenshots inside)
 #   card.xaml     -> assets/readme/<lang>-discord.png, <lang>-kofi.png (820x224, shown 410 wide)
 #   download.xaml -> assets/readme/<lang>-download.png (600x112, shown 300 wide)
+#   (no XAML)     -> assets/readme/name.svg (the name in #FF0033, as shapes: GitHub drops the color of README text)
 #   social.xaml   -> assets/brand/social-preview.png (1280x640, upload by hand in the repository settings)
 # <lang> is en (README.md) or it (README.it.md).
 # The screenshots come from the debug build with test data (profile "Alex"), so they hold no personal data.
@@ -180,6 +181,19 @@ foreach ($lang in "en", "it") {
 
     Save-Visual (New-Visual "download.xaml" @{ TEXT = $t.download }) 2 (Join-Path $outDir "$lang-download.png")
 }
+
+# The name for the README's sentences, in the banner's typeface; the picture ends where the letters end.
+$typeface = New-Object Windows.Media.Typeface (New-Object Windows.Media.FontFamily "$fontsUri#Archivo Expanded"), "Normal", "Black", "Normal"
+$name = New-Object Windows.Media.FormattedText "AFLA TWEAKS", ([Globalization.CultureInfo]::InvariantCulture), "LeftToRight", $typeface, 100, $red, 1
+$shape = $name.BuildGeometry((New-Object Windows.Point 0, 0)).GetOutlinedPathGeometry()
+$box = $shape.Bounds
+$shape.Transform = New-Object Windows.Media.TranslateTransform (-$box.X), (-$box.Y)
+$data = [Windows.Media.PathGeometry]::CreateFromGeometry($shape.GetFlattenedPathGeometry(0.1, "Absolute")).ToString([Globalization.CultureInfo]::InvariantCulture)
+$data = [regex]::Replace($data, "\d+\.\d+", { param($m) [math]::Round([double]::Parse($m.Value, [Globalization.CultureInfo]::InvariantCulture), 1).ToString([Globalization.CultureInfo]::InvariantCulture) })
+$rule = if ($data.StartsWith("F1")) { "nonzero" } else { "evenodd" }
+$size = "{0} {1}" -f [math]::Ceiling($box.Width), [math]::Ceiling($box.Height)
+$svg = "<svg xmlns=`"http://www.w3.org/2000/svg`" viewBox=`"0 0 $size`" role=`"img`" aria-label=`"AFLA TWEAKS`"><path fill=`"#FF0033`" fill-rule=`"$rule`" d=`"$($data -replace '^F1\s*')`"/></svg>`n"
+[IO.File]::WriteAllText((Join-Path $outDir "name.svg"), $svg, (New-Object Text.UTF8Encoding $false))
 
 $social = New-Visual "social.xaml" @{}
 $social.FindName("Logo").Source = Get-Bitmap (Join-Path $assetsDir "icon-256.png")
