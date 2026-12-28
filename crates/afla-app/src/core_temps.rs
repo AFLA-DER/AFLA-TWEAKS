@@ -9,7 +9,7 @@ use afla_core::core_temps::CoreTemps;
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::winget::InstallKind;
-use afla_system::core_temps::{Missing, PAWNIO, missing};
+use afla_system::core_temps::{For, Missing, PAWNIO, missing};
 use afla_system::resident::serde_json;
 use afla_system::winget;
 use gpui_kit::*;
@@ -61,7 +61,7 @@ fn toggle(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         settings_store::set_failure_in(cx, LogTag::App, error);
         return;
     }
-    match missing() {
+    match missing(For::Cores) {
         Missing::Nothing => start(app, cx),
         lacking => app.settings_state.ask_core_temps(lacking),
     }
@@ -83,7 +83,9 @@ pub fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             });
         };
         let done: Result<CoreTemps, String> = async {
-            cx.background_executor().spawn(async { pawnio() }).await?;
+            cx.background_executor()
+                .spawn(async { pawnio(For::Cores) })
+                .await?;
             at_work(Work::Modules, cx);
             answer(resident_link::core_temps_prepare, cx).await?;
             at_work(Work::Trying, cx);
@@ -116,21 +118,21 @@ pub fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 
 /// PawnIO by WinGet, which checks the file; Windows asks for the
 /// administrator by itself.
-fn pawnio() -> Result<(), String> {
-    if missing() != Missing::PawnIo {
+pub(crate) fn pawnio(what: For) -> Result<(), String> {
+    if missing(what) != Missing::PawnIo {
         return Ok(());
     }
     let stop = Arc::new(AtomicBool::new(false));
     winget::install(InstallKind::Install, PAWNIO, true, None, stop, |_| {})
         .map_err(|error| error.to_string())?;
-    if missing() == Missing::PawnIo {
+    if missing(what) == Missing::PawnIo {
         return Err("PawnIO".into());
     }
     Ok(())
 }
 
-/// The resident's answer to one of the two requests.
-async fn answer(
+/// The resident's answer to a request without anything in it.
+pub(crate) async fn answer(
     ask: fn(&App) -> resident_link::Long,
     cx: &mut AsyncApp,
 ) -> Result<serde_json::Value, String> {

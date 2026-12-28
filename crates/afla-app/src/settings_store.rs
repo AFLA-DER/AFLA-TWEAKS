@@ -251,7 +251,7 @@ pub fn delete_data() -> Vec<String> {
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 32] = [
+    const FILES: [&str; 33] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -265,6 +265,7 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "picture-window.json",
         "screen-sizes.json",
         "ignored-advice.json",
+        "ram-chips.json",
         "latest-drivers.json",
         "service-plan.json",
         "disk-tests.json",
@@ -1028,6 +1029,23 @@ pub fn ignored_advice() -> std::collections::BTreeSet<String> {
 
 pub fn save_ignored_advice(all: &std::collections::BTreeSet<String>) -> Result<(), String> {
     let path = ignored_advice_path().ok_or("no data folder")?;
+    let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
+    write(&path, &text).map_err(|error| error.to_string())
+}
+
+fn ram_chips_path() -> Option<PathBuf> {
+    data_dir().map(|dir| dir.join("ram-chips.json"))
+}
+
+/// What the memory's chips said the last time they were read.
+pub fn ram_chips() -> afla_core::ram_chip::Saved {
+    read(ram_chips_path())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_ram_chips(all: &afla_core::ram_chip::Saved) -> Result<(), String> {
+    let path = ram_chips_path().ok_or("no data folder")?;
     let text = serde_json::to_string(all).map_err(|error| error.to_string())?;
     write(&path, &text).map_err(|error| error.to_string())
 }

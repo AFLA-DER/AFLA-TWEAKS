@@ -53,6 +53,7 @@ pub mod originals;
 pub mod power;
 pub mod processes;
 pub mod profile;
+pub mod ram_chip;
 pub mod razer;
 pub mod remap;
 pub mod repairs;

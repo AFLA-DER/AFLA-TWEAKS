@@ -464,6 +464,16 @@ pub fn core_temps_prepare(cx: &App) -> Long {
     send_long(cx, "core_temps_prepare", serde_json::json!({}))
 }
 
+/// The same, for the memory's chips.
+pub fn ram_chip_prepare(cx: &App) -> Long {
+    send_long(cx, "ram_chip_prepare", serde_json::json!({}))
+}
+
+/// The speeds the memory's chips declare.
+pub fn ram_chip(cx: &App) -> Long {
+    send_long(cx, "ram_chip", serde_json::json!({}))
+}
+
 /// Windows' restore points: the newest one ("last"), one made now ("make"),
 /// or the day's, made only if there is none yet ("first").
 pub fn restore_point(cx: &App, what: &'static str, name: &str) -> Long {
@@ -840,7 +850,9 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         "driver_package_remove" => {
             crate::i18n::graphics::KEPT_ELSEWHERE[language as usize].to_string()
         }
-        "core_temps_prepare" => crate::i18n::monitor::CORE_ELSEWHERE[language as usize].to_string(),
+        "core_temps_prepare" | "ram_chip_prepare" => {
+            crate::i18n::monitor::CORE_ELSEWHERE[language as usize].to_string()
+        }
         "restore_point" => {
             crate::i18n::system_backup::ELSEWHERE_POINT[language as usize].to_string()
         }

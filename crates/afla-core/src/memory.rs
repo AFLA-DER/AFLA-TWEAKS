@@ -1,6 +1,8 @@
-//! The memory modules as the PC's firmware lists them (SMBIOS), and a guess on
-//! their overclocking profile (XMP on Intel, EXPO on AMD). The profile itself
-//! is not listed anywhere Windows can read: only the speeds are.
+//! The memory modules as the PC's firmware lists them (SMBIOS), and what can be
+//! said of their overclocking profile (XMP on Intel, EXPO on AMD). The firmware
+//! lists only the speeds; the profiles are in the modules' chips (`ram_chip`).
+
+use crate::ram_chip::{Chip, alike};
 
 /// A module of the PC, or an empty slot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,22 +31,88 @@ pub struct Module {
     pub model: String,
 }
 
-/// What the speeds say of the profile.
+/// What can be said of the profile. Speeds are in MT/s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
-    /// Faster than declared.
+    /// From the speeds alone: faster than declared.
     ProbablyOn,
-    /// As fast as declared: on, if these modules have one.
+    /// As fast as declared, at a speed no module has without a profile.
     AtMost,
+    /// As fast as declared, at a speed modules without a profile have too.
+    Standard,
     /// Slower than declared.
     MaybeOff,
     /// A speed is missing.
     Unknown,
+    /// From the chips: these modules have no profile.
+    Absent,
+    /// At the speed of this profile, faster than without one.
+    On(u32),
+    /// `best` is there; the memory works at `now`, as fast as without it or
+    /// slower.
+    Off { best: u32, now: u32 },
+    /// The best profile is as fast as no profile.
+    Same(u32),
+    /// Faster than without a profile, and not at the speed of any.
+    Other { best: u32, now: u32 },
+    /// The modules don't have a profile in common.
+    Mixed,
+    /// The motherboard didn't let the app read the profiles.
+    Locked,
 }
 
-/// The guess for the whole PC; `None` with soldered memory, that has no
-/// profiles.
-pub fn profile(slots: &[Slot]) -> Option<Profile> {
+/// Whether modules of this kind come at this speed without a profile.
+fn standard(kind: &str, speed: u32) -> bool {
+    let speeds: &[u32] = match kind {
+        "DDR5" => &[4000, 4400, 4800, 5200, 5600],
+        "DDR4" => &[1600, 1866, 2133, 2400, 2666, 2933, 3200],
+        "DDR3" => &[800, 1066, 1333, 1600, 1866, 2133],
+        // Unknown: nothing can be ruled out.
+        _ => return true,
+    };
+    speeds.iter().any(|known| alike(*known, speed))
+}
+
+/// What the chips say, one for each module, with the memory at `now`.
+fn from_chips(chips: &[Chip], now: u32) -> Profile {
+    let base = chips.iter().map(|chip| chip.base).min().unwrap_or(now);
+    let faster = |speed: u32| speed > base && !alike(speed, base);
+    let lists: Option<Vec<&Vec<u32>>> = chips.iter().map(|chip| chip.profiles.as_ref()).collect();
+    let Some(lists) = lists else {
+        return if faster(now) {
+            Profile::ProbablyOn
+        } else {
+            Profile::Locked
+        };
+    };
+    if lists.iter().all(|list| list.is_empty()) {
+        return Profile::Absent;
+    }
+    let has = |list: &Vec<u32>, speed: u32| list.iter().any(|one| alike(*one, speed));
+    let common = || {
+        lists[0]
+            .iter()
+            .copied()
+            .filter(|speed| lists.iter().all(|list| has(list, *speed)))
+    };
+    let Some(best) = common().max() else {
+        return Profile::Mixed;
+    };
+    if !faster(best) {
+        Profile::Same(best)
+    } else if !faster(now) {
+        Profile::Off { best, now }
+    } else if let Some(speed) = common().find(|speed| alike(*speed, now)) {
+        Profile::On(speed)
+    } else {
+        Profile::Other { best, now }
+    }
+}
+
+/// The answer for the whole PC; `None` with soldered memory, that has no
+/// profiles. `chips`: what the modules' chips said, if they were read; without
+/// one for each module it is only a guess from the speeds.
+pub fn profile(slots: &[Slot], chips: &[Chip]) -> Option<Profile> {
     let modules: Vec<&Module> = slots
         .iter()
         .filter_map(|slot| slot.module.as_ref())
@@ -56,13 +124,26 @@ pub fn profile(slots: &[Slot]) -> Option<Profile> {
         .iter()
         .map(|module| Some((module.speed?, module.rated?)))
         .collect();
+    let read = chips.len() == modules.len();
+    if read && from_chips(chips, 0) == Profile::Absent {
+        return Some(Profile::Absent);
+    }
     let Some(speeds) = speeds else {
         return Some(Profile::Unknown);
     };
+    if read {
+        let now = speeds.iter().map(|(now, _)| *now).min().unwrap_or(0);
+        return Some(from_chips(chips, now));
+    }
     Some(if speeds.iter().any(|(now, rated)| now < rated) {
         Profile::MaybeOff
     } else if speeds.iter().any(|(now, rated)| now > rated) {
         Profile::ProbablyOn
+    } else if modules
+        .iter()
+        .any(|module| standard(module.kind, module.speed.unwrap_or(0)))
+    {
+        Profile::Standard
     } else {
         Profile::AtMost
     })
@@ -323,26 +404,81 @@ mod tests {
             device(1, 0, 0x0D, 0x02, 0, 0),
         ]));
         assert!(soldered[0].module.as_ref().unwrap().soldered);
-        assert_eq!(profile(&soldered), None);
+        assert_eq!(profile(&soldered, &[]), None);
         assert!(!alone_with_a_free_slot(&soldered));
-        assert_eq!(profile(&[]), None);
+        assert_eq!(profile(&[], &[]), None);
+    }
+
+    fn slot(kind: &'static str, rated: Option<u32>, speed: Option<u32>) -> Slot {
+        Slot {
+            module: Some(Module {
+                kind,
+                rated,
+                speed,
+                ..Module::default()
+            }),
+            ..Slot::default()
+        }
     }
 
     #[test]
     fn the_speeds_say_what_can_be_said_of_the_profile() {
-        let of = |rated: Option<u32>, speed: Option<u32>| {
-            profile(&[Slot {
-                module: Some(Module {
-                    rated,
-                    speed,
-                    ..Module::default()
-                }),
-                ..Slot::default()
-            }])
+        let of = |kind, rated, speed| profile(&[slot(kind, rated, speed)], &[]);
+        let ddr5 = |rated, now| of("DDR5", Some(rated), Some(now));
+        assert_eq!(ddr5(4800, 6000), Some(Profile::ProbablyOn));
+        assert_eq!(ddr5(6000, 4800), Some(Profile::MaybeOff));
+        assert_eq!(ddr5(6000, 6000), Some(Profile::AtMost));
+        // Modules without a profile work at these too.
+        assert_eq!(ddr5(4800, 4800), Some(Profile::Standard));
+        assert_eq!(ddr5(5600, 5600), Some(Profile::Standard));
+        let ddr4 = |speed| of("DDR4", Some(speed), Some(speed));
+        assert_eq!(ddr4(3600), Some(Profile::AtMost));
+        assert_eq!(ddr4(3200), Some(Profile::Standard));
+        assert_eq!(ddr4(2667), Some(Profile::Standard));
+        assert_eq!(of("", Some(3600), Some(3600)), Some(Profile::Standard));
+        assert_eq!(of("DDR5", None, Some(4800)), Some(Profile::Unknown));
+    }
+
+    #[test]
+    fn the_chips_say_what_the_speeds_can_not() {
+        let chip = |profiles: Option<&[u32]>| Chip {
+            base: 4800,
+            profiles: profiles.map(<[u32]>::to_vec),
         };
-        assert_eq!(of(Some(4800), Some(6000)), Some(Profile::ProbablyOn));
-        assert_eq!(of(Some(3600), Some(2133)), Some(Profile::MaybeOff));
-        assert_eq!(of(Some(4800), Some(4800)), Some(Profile::AtMost));
-        assert_eq!(of(None, Some(4800)), Some(Profile::Unknown));
+        let of = |now, chips: &[Chip]| {
+            let slots = vec![slot("DDR5", Some(4800), Some(now)); chips.len()];
+            profile(&slots, chips).unwrap()
+        };
+        let kit = [chip(Some(&[5600, 6000])), chip(Some(&[5600, 6000]))];
+        assert_eq!(
+            of(4800, &[chip(Some(&[])), chip(Some(&[]))]),
+            Profile::Absent
+        );
+        assert_eq!(of(6000, &kit), Profile::On(6000));
+        assert_eq!(of(5600, &kit), Profile::On(5600));
+        let off = |now| Profile::Off { best: 6000, now };
+        assert_eq!((of(4800, &kit), of(4000, &kit)), (off(4800), off(4000)));
+        let other = |now| Profile::Other { best: 6000, now };
+        assert_eq!((of(5200, &kit), of(6400, &kit)), (other(5200), other(6400)));
+        assert_eq!(of(4800, &[chip(Some(&[4800]))]), Profile::Same(4800));
+        // Two kits: only what they share counts.
+        let mixed = [chip(Some(&[5600, 6000])), chip(Some(&[5600, 6400]))];
+        assert_eq!(of(5600, &mixed), Profile::On(5600));
+        assert_eq!(
+            of(4800, &[chip(Some(&[6000])), chip(Some(&[]))]),
+            Profile::Mixed
+        );
+        assert_eq!(of(4800, &[chip(None)]), Profile::Locked);
+        assert_eq!(of(6000, &[chip(None)]), Profile::ProbablyOn);
+        // One chip for two modules says nothing of the other.
+        let two = vec![slot("DDR5", Some(4800), Some(4800)); 2];
+        assert_eq!(profile(&two, &[chip(Some(&[]))]), Some(Profile::Standard));
+        // No profile is no profile, whatever the speed.
+        let quiet = [slot("DDR5", None, None)];
+        assert_eq!(profile(&quiet, &[chip(Some(&[]))]), Some(Profile::Absent));
+        assert_eq!(
+            profile(&quiet, &[chip(Some(&[6000]))]),
+            Some(Profile::Unknown)
+        );
     }
 }

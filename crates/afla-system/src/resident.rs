@@ -496,10 +496,25 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
-        // PawnIO's modules, always the same file: nothing comes from the message.
-        Some("core_temps_prepare") => {
+        // The memory's speeds, from its chips: nothing comes from the message.
+        Some("ram_chip") => {
+            let body = match crate::ram_chip::read() {
+                Ok(chips) => serde_json::json!({ "ok": true, "chips": chips }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
+        // PawnIO's modules, always the same file: the message only says whether
+        // they are for the cores or for the memory.
+        Some(kind @ ("core_temps_prepare" | "ram_chip_prepare")) => {
+            let what = match kind {
+                "ram_chip_prepare" => crate::core_temps::For::Memory,
+                _ => crate::core_temps::For::Cores,
+            };
             working_on(Some("core_temps"));
-            let result = crate::core_temps::prepare();
+            let result = crate::core_temps::prepare(what);
             working_on(None);
             let body = match result {
                 Ok(()) => serde_json::json!({ "ok": true }),
@@ -728,7 +743,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "card_turn_on" => "graphics card".into(),
         "driver_package_remove" => "driver file".into(),
         "program_uninstall" => "program".into(),
-        "core_temps_prepare" => "PawnIO".into(),
+        "core_temps_prepare" | "ram_chip_prepare" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
             (reply["made"].as_bool() == Some(true)).then(|| "restore point".into())?

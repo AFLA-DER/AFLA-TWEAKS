@@ -176,8 +176,47 @@ pub const SLOT: Both = ["Slot {number}", "Slot {number}"];
 pub const RATED: Both = ["dichiarato per {speed}", "declared for {speed}"];
 pub const PROFILE: Both = ["Profilo XMP o EXPO", "XMP or EXPO profile"];
 
-/// The guess on the profile, and why.
-pub fn profile(profile: Profile) -> [Both; 2] {
+pub const RAM_READ: Both = ["Leggi dal chip", "Read from the chip"];
+pub const RAM_READ_TEXT: Both = [
+    "I profili sono scritti nel chip dei moduli. L'app li legge con PawnIO: gira la pagina del chip e poi la rimette, senza toccare i dati salvati. Provato finora solo su DDR5 con processore AMD.",
+    "The profiles are written in the modules' chip. The app reads them with PawnIO: it turns the chip's page and then puts it back, without touching the saved data. Tried so far only on DDR5 with an AMD processor.",
+];
+pub const RAM_ASK_TEXT: [Both; 2] = [
+    [
+        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i componenti del PC. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nCon PawnIO l'app legge il chip dei moduli di RAM. Per arrivare ai profili deve girare la pagina del chip: è l'unica cosa che scrive, e alla fine la rimette com'era. Per tornare indietro disinstalla PawnIO dalla pagina Programmi.",
+        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the PC's parts. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nWith PawnIO the app reads the chip of the RAM modules. To reach the profiles it has to turn the chip's page: it is the only thing it writes, and at the end it puts it back. To go back, uninstall PawnIO from the Programs page.",
+    ],
+    [
+        "PawnIO è già su questo PC. L'app scarica da GitHub i suoi moduli firmati (84 KB), ne controlla l'impronta e li tiene in una cartella protetta. GitHub riceve l'indirizzo IP del PC.\n\nPoi legge il chip dei moduli di RAM. Per arrivare ai profili deve girare la pagina del chip: è l'unica cosa che scrive, e alla fine la rimette com'era.",
+        "PawnIO is already on this PC. The app downloads its signed modules from GitHub (84 KB), checks their fingerprint and keeps them in a protected folder. GitHub receives the PC's IP address.\n\nThen it reads the chip of the RAM modules. To reach the profiles it has to turn the chip's page: it is the only thing it writes, and at the end it puts it back.",
+    ],
+];
+pub const RAM_YES: [Both; 2] = [
+    ["Installa e leggi", "Install and read"],
+    ["Scarica e leggi", "Download and read"],
+];
+pub const RAM_DONE: Both = [
+    "Chip della RAM letto: il profilo è nella scheda della memoria.",
+    "RAM chip read: the profile is in the memory card.",
+];
+pub const RAM_FAILED: Both = ["Chip della RAM non letto", "RAM chip not read"];
+
+/// What can be said of the profile, and why.
+pub fn profile(profile: Profile, at: usize) -> (&'static str, String) {
+    let [state, why] = profile_words(profile);
+    let (best, now) = match profile {
+        Profile::On(speed) | Profile::Same(speed) => (speed, speed),
+        Profile::Off { best, now } | Profile::Other { best, now } => (best, now),
+        _ => (0, 0),
+    };
+    let why = why[at]
+        .replace("{best}", &format!("{best} MT/s"))
+        .replace("{now}", &format!("{now} MT/s"));
+    (state[at], why)
+}
+
+/// "{best}": the speed of the profile; "{now}": the one in use.
+fn profile_words(profile: Profile) -> [Both; 2] {
     match profile {
         Profile::ProbablyOn => [
             ["Probabilmente attivo", "Probably on"],
@@ -189,8 +228,64 @@ pub fn profile(profile: Profile) -> [Both; 2] {
         Profile::AtMost => [
             ["Probabilmente attivo", "Probably on"],
             [
-                "La memoria va già alla velocità massima che dichiara: se ha un profilo, è quasi certamente attivo. Molte memorie, come quelle dei portatili, non ne hanno uno e a questa velocità non ne hanno bisogno.",
-                "The memory already runs at the highest speed it declares: if it has a profile, it is almost certainly on. Many modules, like those of laptops, have none and at this speed they don't need one.",
+                "La memoria va alla velocità massima che dichiara, e di solito a questa velocità si arriva solo con un profilo.",
+                "The memory runs at the highest speed it declares, and that speed is usually reached only with a profile.",
+            ],
+        ],
+        Profile::Standard => [
+            ["Non si può sapere", "There is no way to know"],
+            [
+                "La memoria va già alla velocità massima che dichiara, ma a questa velocità vanno anche i moduli senza profilo, come quelli di molti portatili.",
+                "The memory already runs at the highest speed it declares, but modules without a profile, like those of many laptops, run at this speed too.",
+            ],
+        ],
+        Profile::Absent => [
+            ["Nessun profilo", "No profile"],
+            [
+                "Letto dal chip: questi moduli non hanno un profilo XMP o EXPO. Nel BIOS non c'è niente da accendere.",
+                "Read from the chip: these modules have no XMP or EXPO profile. There is nothing to turn on in the BIOS.",
+            ],
+        ],
+        Profile::On(_) => [
+            ["Quasi certamente attivo", "Almost certainly on"],
+            [
+                "Letto dal chip: la memoria va a {now}, la velocità di un suo profilo, più alta di quella di base. Quale profilo è scelto si vede solo nel BIOS.",
+                "Read from the chip: the memory runs at {now}, the speed of one of its profiles, higher than the base one. Only the BIOS shows which profile is chosen.",
+            ],
+        ],
+        Profile::Off { .. } => [
+            ["Quasi certamente spento", "Almost certainly off"],
+            [
+                "Letto dal chip: c'è un profilo da {best}, ma la memoria va a {now}. Si accende nel BIOS, non da qui. A volte il limite è del processore o della scheda madre.",
+                "Read from the chip: there is a profile for {best}, but the memory runs at {now}. It is turned on in the BIOS, not here. Sometimes the limit is the processor's or the motherboard's.",
+            ],
+        ],
+        Profile::Same(_) => [
+            ["Non si può sapere", "There is no way to know"],
+            [
+                "Letto dal chip: il profilo va a {best}, come senza profilo. Dalla velocità non si capisce se è attivo: si vede nel BIOS.",
+                "Read from the chip: the profile runs at {best}, the same as without it. The speed doesn't tell whether it is on: the BIOS shows it.",
+            ],
+        ],
+        Profile::Other { .. } => [
+            ["Velocità impostata a mano", "Speed set by hand"],
+            [
+                "Letto dal chip: la memoria va a {now}, che non è la velocità di nessun suo profilo. Il più veloce è da {best}.",
+                "Read from the chip: the memory runs at {now}, which is not the speed of any of its profiles. The fastest is for {best}.",
+            ],
+        ],
+        Profile::Mixed => [
+            ["Moduli diversi", "Different modules"],
+            [
+                "Letto dal chip: i moduli non hanno un profilo in comune, quindi di solito il BIOS non può usarne uno per tutti.",
+                "Read from the chip: the modules have no profile in common, so the BIOS usually can't use one for all of them.",
+            ],
+        ],
+        Profile::Locked => [
+            ["Non si può sapere", "There is no way to know"],
+            [
+                "La scheda madre protegge il chip dei moduli e l'app non può arrivare ai profili. Lo stato si vede nel BIOS.",
+                "The motherboard protects the modules' chip and the app can't reach the profiles. The BIOS shows the state.",
             ],
         ],
         Profile::MaybeOff => [

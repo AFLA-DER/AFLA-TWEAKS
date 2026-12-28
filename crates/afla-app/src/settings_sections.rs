@@ -31,6 +31,8 @@ enum Ask {
     DeleteData,
     /// PawnIO, or only its modules (`core_temps`).
     CoreTemps(Missing),
+    /// The same, for the memory's chips (`ram_chip`).
+    RamChip(Missing),
 }
 
 /// Settings' own state while the app runs.
@@ -46,13 +48,14 @@ pub struct SettingsState {
 
 impl SettingsState {
     pub fn new() -> Self {
-        // Development builds only: AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio a question.
+        // Development builds only: AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio|ram a question.
         Self {
             ask: match crate::app::dev_env("AFLA_DEV_SETTINGS_ASK").as_deref() {
                 Some("close") => Some(Ask::Close),
                 Some("restart") => Some(Ask::Restart),
                 Some("delete") => Some(Ask::DeleteData),
                 Some("pawnio") => Some(Ask::CoreTemps(Missing::PawnIo)),
+                Some("ram") => Some(Ask::RamChip(Missing::PawnIo)),
                 _ => None,
             },
             nav: ScrollHandle::new(),
@@ -63,6 +66,10 @@ impl SettingsState {
 
     pub fn ask_core_temps(&mut self, missing: Missing) {
         self.ask = Some(Ask::CoreTemps(missing));
+    }
+
+    pub fn ask_ram_chip(&mut self, missing: Missing) {
+        self.ask = Some(Ask::RamChip(missing));
     }
 
     pub fn ask_restart(&mut self) {
@@ -82,6 +89,7 @@ pub fn working(app: &AflaApp, cx: &App) -> bool {
         || app.repairs.busy()
         || app.drivers.busy()
         || app.settings_state.core_work.is_some()
+        || app.ram.work.is_some()
         || app.monitor.read(cx).measuring()
 }
 
@@ -134,9 +142,18 @@ pub fn dialog(
                 monitor::CORE_YES[only_modules],
             )
         }
+        Ask::RamChip(missing) => {
+            let only_modules = usize::from(missing != Missing::PawnIo);
+            (
+                IconName::MemoryStick,
+                monitor::CORE_ASK[only_modules],
+                monitor::RAM_ASK_TEXT[only_modules],
+                monitor::RAM_YES[only_modules],
+            )
+        }
     };
     let kind = match ask {
-        Ask::CoreTemps(_) => ButtonKind::Primary,
+        Ask::CoreTemps(_) | Ask::RamChip(_) => ButtonKind::Primary,
         _ => ButtonKind::Danger,
     };
     Some(crate::app::ask(
@@ -156,6 +173,7 @@ pub fn dialog(
                 Ask::Restart => crate::updates::restart_now(app, cx),
                 Ask::DeleteData => delete_data(at, cx),
                 Ask::CoreTemps(_) => crate::core_temps::start(app, cx),
+                Ask::RamChip(_) => crate::ram_chip::start(app, cx),
             }
             cx.notify();
         },

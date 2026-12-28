@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use afla_core::app_measure::LONGEST;
-use afla_core::memory::{self, Slot};
+use afla_core::memory::Slot;
 use afla_core::monitor::{
     GRAPH_SECONDS, LENGTHS, MAX_MINUTES, Measurement, MonitorView, Part, Parts, Quantity, Sensor,
     Stat,
@@ -268,18 +268,24 @@ pub fn render(
     }
     disk_wear::follow(app, cx);
     let shown = parts_of(&measured);
-    let wear = |part| {
+    // Drawn once, under the memory.
+    let slots = afla_system::memory::slots();
+    let profile = RefCell::new(crate::ram_chip::line(app, slots, ui, s, cx));
+    let more = |part| {
+        if part == Part::Memory {
+            return profile.borrow_mut().take();
+        }
         let degrees = !measured.stats.contains_key(&(part, Quantity::Temperature));
         disk_wear::line(app, part, degrees, s, &p)
     };
     if s.monitor.complete {
         let places = &app.monitor_rows;
-        blocks.push(table(&measured, &parts, s.monitor, ui, at, places, wear).into_any_element());
+        blocks.push(table(&measured, &parts, s.monitor, ui, at, places, more).into_any_element());
     } else {
         let mut grid = fitting_grid("monitor-cards", 2, CARD_MIN_WIDTH, cx).gap_4();
         for part in shown.iter().copied() {
             let card = part_card(part, monitor.read(cx), s.monitor.bits, &p, at);
-            grid = grid.child(card.children(wear(part)));
+            grid = grid.child(card.children(more(part)));
         }
         blocks.push(grid.into_any_element());
     }
@@ -625,7 +631,7 @@ fn section(name: &'static str, said: Option<String>, p: &Palette) -> Div {
         )
 }
 
-/// The memory's slots, what is in each and the guess on its profile.
+/// The memory's slots and what is in each.
 fn modules(slots: &[Slot], p: &Palette, at: usize) -> Div {
     let modules = || slots.iter().filter_map(|slot| slot.module.as_ref());
     if slots.is_empty() {
@@ -691,21 +697,7 @@ fn modules(slots: &[Slot], p: &Palette, at: usize) -> Div {
                 .items_end()
             }))
     });
-    let profile = memory::profile(slots).map(|profile| {
-        let [state, why] = text::profile(profile);
-        v_flex()
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(div().flex_1().text_sm().child(text::PROFILE[at]))
-                    .child(badge(state[at], Tone::Neutral, p)),
-            )
-            .child(div().text_color(p.dim).child(why[at]))
-    });
-    section(text::MODULES[at], Some(said), p)
-        .children(rows)
-        .children(profile)
+    section(text::MODULES[at], Some(said), p).children(rows)
 }
 
 /// One small bar per thread.
@@ -796,8 +788,8 @@ fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) 
         )
 }
 
-/// Every sensor with its value now and its lowest, average and highest; `wear`:
-/// what a drive says about itself, under its own.
+/// Every sensor with its value now and its lowest, average and highest; `more`:
+/// what a drive or the memory says about itself, under its own.
 fn table(
     measured: &Measurement,
     parts: &Parts,
@@ -805,7 +797,7 @@ fn table(
     ui: &Ui,
     at: usize,
     places: &RowPlaces,
-    wear: impl Fn(Part) -> Option<AnyElement>,
+    more: impl Fn(Part) -> Option<AnyElement>,
 ) -> Div {
     let p = ui.p;
     let cell = |text: SharedString| {
@@ -912,7 +904,7 @@ fn table(
         if part == Part::Memory {
             panel = panel.child(modules(afla_system::memory::slots(), &p, at));
         }
-        panel = panel.children(wear(part));
+        panel = panel.children(more(part));
     }
     panel
 }

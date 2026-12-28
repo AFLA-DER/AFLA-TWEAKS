@@ -58,6 +58,7 @@ pub mod processes;
 pub mod profile_inspector;
 pub mod program_window;
 pub mod protected;
+pub mod ram_chip;
 pub mod recovery;
 pub mod remap;
 pub mod repairs;

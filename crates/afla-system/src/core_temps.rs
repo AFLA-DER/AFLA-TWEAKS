@@ -23,8 +23,34 @@ pub const PAWNIO: &str = "namazso.PawnIO";
 const MODULES: &str =
     "https://github.com/namazso/PawnIO.Modules/releases/download/0.2.12/release_0_2_12.zip";
 const MODULES_SHA256: &str = "09698897ce19b92f1043a2e322cfcf0b1fe823e0b576971b178a65244fb0af9d";
-/// The ones the app uses, and their license.
-const FILES: [&str; 4] = ["RyzenSMU.bin", "AMDFamily17.bin", "IntelMSR.bin", "COPYING"];
+/// The ones the app uses, with their license: for the cores and for the
+/// memory's chips (`ram_chip`). They come together.
+const FILES: [&str; 6] = [
+    "COPYING",
+    "RyzenSMU.bin",
+    "AMDFamily17.bin",
+    "IntelMSR.bin",
+    "SmbusPIIX4.bin",
+    "SmbusI801.bin",
+];
+
+/// What the modules are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum For {
+    Cores,
+    Memory,
+}
+
+impl For {
+    /// Those it needs: who turned the cores on with an older version of the
+    /// app has only theirs.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Self::Cores => &FILES[..4],
+            Self::Memory => &FILES[4..],
+        }
+    }
+}
 
 /// Without questions for this long the driver is let go.
 const IDLE: Duration = Duration::from_secs(10);
@@ -38,10 +64,10 @@ pub enum Missing {
     Nothing,
 }
 
-pub fn missing() -> Missing {
+pub fn missing(what: For) -> Missing {
     if !imp::library().is_some_and(|library| library.is_file()) {
         Missing::PawnIo
-    } else if !has_modules(&folder()) {
+    } else if !has_modules(&folder(), what.files()) {
         Missing::Modules
     } else {
         Missing::Nothing
@@ -53,17 +79,21 @@ fn folder() -> PathBuf {
     kit_dir().join("PawnIO")
 }
 
-fn has_modules(folder: &Path) -> bool {
-    FILES.iter().all(|name| folder.join(name).is_file())
+fn has_modules(folder: &Path, names: &[&str]) -> bool {
+    names.iter().all(|name| folder.join(name).is_file())
 }
 
-/// Downloads PawnIO's modules and keeps those the app uses. Nothing stays
-/// when it fails.
-pub(crate) fn prepare() -> Result<(), String> {
+/// Downloads PawnIO's modules and keeps those the app uses. When it fails only
+/// those that were already there stay.
+pub(crate) fn prepare(what: For) -> Result<(), String> {
     let folder = folder();
-    if has_modules(&folder) {
+    if has_modules(&folder, what.files()) {
         return Ok(());
     }
+    let new: Vec<&str> = FILES
+        .into_iter()
+        .filter(|name| !folder.join(name).is_file())
+        .collect();
     secure_folder(&kit_dir())?;
     secure_folder(&folder)?;
     let zip = folder.join("moduli.zip");
@@ -71,7 +101,7 @@ pub(crate) fn prepare() -> Result<(), String> {
     let done = download(MODULES, &zip, &more).and_then(|()| unpack(&zip, &folder));
     let _ = std::fs::remove_file(&zip);
     if done.is_err() {
-        remove();
+        remove_from(&folder, &new);
     }
     done
 }
@@ -85,7 +115,7 @@ fn unpack(zip: &Path, folder: &Path) -> Result<(), String> {
     args.extend(FILES);
     let tar = system32("tar.exe");
     let (code, _, error) = run_quietly(&tar, None, &args, Duration::from_secs(30))?;
-    if code == 0 && has_modules(folder) {
+    if code == 0 && has_modules(folder, &FILES) {
         Ok(())
     } else {
         Err(format!("tar {code}: {}", error.trim()))
@@ -94,11 +124,15 @@ fn unpack(zip: &Path, folder: &Path) -> Result<(), String> {
 
 /// Deletes the modules; PawnIO is a program of its own and stays.
 pub(crate) fn remove() {
-    let folder = folder();
-    for name in FILES {
+    remove_from(&folder(), &FILES);
+}
+
+fn remove_from(folder: &Path, names: &[&str]) {
+    for name in names {
         let _ = std::fs::remove_file(folder.join(name));
     }
-    let _ = std::fs::remove_dir(&folder);
+    // Only when nothing is left in it.
+    let _ = std::fs::remove_dir(folder);
 }
 
 type Answer = Sender<Result<CoreTemps, String>>;
@@ -169,6 +203,12 @@ mod imp {
     }
 }
 
+/// PawnIO itself, for the other readings too (`ram_chip`).
+#[cfg(windows)]
+pub(crate) mod driver {
+    pub(crate) use super::imp::{Library, Lock, Module, failed, processor};
+}
+
 #[cfg(windows)]
 mod imp {
     use std::path::PathBuf;
@@ -194,7 +234,7 @@ mod imp {
         SetThreadAffinityMask, WaitForSingleObject,
     };
     use windows::Win32::UI::Shell::FOLDERID_ProgramFiles;
-    use windows::core::{HRESULT, HSTRING, PCSTR, s, w};
+    use windows::core::{HRESULT, HSTRING, PCSTR, PCWSTR, s, w};
 
     /// What Windows gives for any function of a library.
     type Function = unsafe extern "system" fn() -> isize;
@@ -227,12 +267,17 @@ mod imp {
         Some(folder.join(r"PawnIO\PawnIOLib.dll"))
     }
 
-    fn failed(what: &str, code: HRESULT) -> String {
+    pub(crate) fn failed(what: &str, code: HRESULT) -> String {
         format!("PawnIO, {what}: 0x{:08X}", code.0)
     }
 
+    /// What Windows says of the processor.
+    pub(crate) fn processor(name: &str) -> String {
+        crate::installed::machine_text(PROCESSOR, name).unwrap_or_default()
+    }
+
     /// PawnIO's library, as its header (`PawnIOLib.h`) declares it.
-    struct Library {
+    pub(crate) struct Library {
         module: HMODULE,
         open: Open,
         load: Load,
@@ -241,7 +286,7 @@ mod imp {
     }
 
     impl Library {
-        fn load() -> Result<Rc<Self>, String> {
+        pub(crate) fn load() -> Result<Rc<Self>, String> {
             let path = library()
                 .filter(|path| path.is_file())
                 .ok_or("PawnIO is not installed")?;
@@ -292,13 +337,13 @@ mod imp {
     }
 
     /// A module at work in the driver.
-    struct Module {
+    pub(crate) struct Module {
         library: Rc<Library>,
         handle: HANDLE,
     }
 
     impl Module {
-        fn load(library: &Rc<Library>, name: &str) -> Result<Self, String> {
+        pub(crate) fn load(library: &Rc<Library>, name: &str) -> Result<Self, String> {
             let file = super::folder().join(name);
             let blob =
                 std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
@@ -321,7 +366,20 @@ mod imp {
         }
 
         /// Calls `name`, which gives back at most `N` numbers.
-        fn call<const N: usize>(&self, name: PCSTR, input: &[u64]) -> Result<[u64; N], String> {
+        pub(crate) fn call<const N: usize>(
+            &self,
+            name: PCSTR,
+            input: &[u64],
+        ) -> Result<[u64; N], String> {
+            self.send(name, input).map_err(|code| failed("read", code))
+        }
+
+        /// The same, for who needs to know how it failed.
+        pub(crate) fn send<const N: usize>(
+            &self,
+            name: PCSTR,
+            input: &[u64],
+        ) -> Result<[u64; N], HRESULT> {
             let mut output = [0; N];
             let mut returned = 0;
             // SAFETY: both buffers come with their own sizes.
@@ -336,11 +394,7 @@ mod imp {
                     &mut returned,
                 )
             };
-            if code.is_ok() {
-                Ok(output)
-            } else {
-                Err(failed("read", code))
-            }
+            if code.is_ok() { Ok(output) } else { Err(code) }
         }
     }
 
@@ -351,13 +405,12 @@ mod imp {
         }
     }
 
-    /// The lock every monitoring program takes to talk to the processor's
-    /// bus, so two of them never mix their questions.
-    struct Bus(HANDLE);
+    /// The lock every monitoring program takes to talk to one of the PC's
+    /// buses, so two of them never mix their questions.
+    pub(crate) struct Lock(HANDLE);
 
-    impl Bus {
-        fn open() -> Result<Self, String> {
-            let name = w!(r"Global\Access_PCI");
+    impl Lock {
+        pub(crate) fn open(name: PCWSTR) -> Result<Self, String> {
             // SAFETY: a constant name; the handle is closed in `drop`.
             unsafe {
                 OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name)
@@ -367,11 +420,14 @@ mod imp {
             .map_err(|error| error.message())
         }
 
-        fn hold<T>(&self, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        pub(crate) fn hold<T>(
+            &self,
+            work: impl FnOnce() -> Result<T, String>,
+        ) -> Result<T, String> {
             // SAFETY: a handle of ours; released below by this same thread.
             let got = unsafe { WaitForSingleObject(self.0, 500) };
             if got != WAIT_OBJECT_0 && got != WAIT_ABANDONED {
-                return Err("another monitoring program holds the processor".into());
+                return Err("another monitoring program is reading the PC's sensors".into());
             }
             let done = work();
             // SAFETY: taken above.
@@ -380,7 +436,7 @@ mod imp {
         }
     }
 
-    impl Drop for Bus {
+    impl Drop for Lock {
         fn drop(&mut self) {
             // SAFETY: opened in `open`.
             let _ = unsafe { CloseHandle(self.0) };
@@ -411,7 +467,7 @@ mod imp {
             /// Its power manager, its table's version and which cores are off,
             /// when it answers.
             manager: Option<(Module, u32, u32)>,
-            bus: Bus,
+            bus: Lock,
         },
         Intel(Module),
     }
@@ -424,11 +480,10 @@ mod imp {
 
     impl Reader {
         pub fn open() -> Result<Self, String> {
-            let text = |name| crate::installed::machine_text(PROCESSOR, name).unwrap_or_default();
             let library = Library::load()?;
-            let kind = match text("VendorIdentifier").as_str() {
+            let kind = match processor("VendorIdentifier").as_str() {
                 "AuthenticAMD" => {
-                    let bus = Bus::open()?;
+                    let bus = Lock::open(w!(r"Global\Access_PCI"))?;
                     // A Ryzen the module or the app doesn't know still has the
                     // whole processor's temperature.
                     let registers = Module::load(&library, "AMDFamily17.bin")?;
@@ -457,7 +512,7 @@ mod imp {
             };
             Ok(Self {
                 kind,
-                model: text("ProcessorNameString"),
+                model: processor("ProcessorNameString"),
                 cores: cores(),
             })
         }
@@ -569,8 +624,17 @@ mod tests {
         let zip = dir.join("moduli.zip");
         std::fs::write(&zip, b"something else").unwrap();
         assert!(unpack(&zip, &dir).unwrap_err().contains("expected"));
-        assert!(!has_modules(&dir));
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!has_modules(&dir, &FILES));
+        // What was there before a download that failed stays.
+        std::fs::remove_file(&zip).unwrap();
+        for name in FILES {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        remove_from(&dir, For::Memory.files());
+        assert!(has_modules(&dir, For::Cores.files()));
+        assert!(!has_modules(&dir, For::Memory.files()));
+        remove_from(&dir, &FILES);
+        assert!(!dir.exists());
     }
 
     /// Asks GitHub, writes in a folder of its own.
@@ -583,7 +647,7 @@ mod tests {
         let more = ["--location", "--proto-redir", "=https", "--max-time", "120"];
         download(MODULES, &zip, &more).unwrap();
         unpack(&zip, &dir).unwrap();
-        assert!(has_modules(&dir));
+        assert!(has_modules(&dir, &FILES));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
