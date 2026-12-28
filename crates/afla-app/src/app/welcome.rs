@@ -146,6 +146,10 @@ impl AflaApp {
             self.profile_error = None;
             window.focus(&self.focus, cx);
         }
+        // Development builds only: a permission shown whole.
+        if super::dev_env("AFLA_DEV_PERMISSION").is_some() {
+            self.welcome_permission = Some("perm-protected");
+        }
         self.welcome = Some(step);
         self.welcome_forward = forward;
         self.welcome_scroll = ScrollHandle::new();

@@ -138,8 +138,8 @@ fn puts_back(mode: Mode, installed: bool) -> bool {
 }
 
 /// Whether Windows' prompt is needed first, and if so whether the emergency
-/// kit goes in the same elevated step: `Some(with_kit)`. `fresh`: this install
-/// starts from nothing, so what is left of Pro without the prompt goes too.
+/// kit goes in the same elevated step: `Some(with_kit)`. `fresh`: what is left
+/// of Pro without the prompt goes with this install too.
 fn elevated_step(
     mode: Mode,
     fresh: bool,
@@ -318,9 +318,12 @@ pub struct Installer {
     folder: PathBuf,
     /// The installed copy's folder, if there is one.
     existing: Option<PathBuf>,
-    /// Uninstall only: the Pro mode's protected copy and its task are there,
-    /// so removing them needs the administrator.
+    /// The Pro mode's protected copy or its task are there, so removing them
+    /// needs the administrator.
     protected: bool,
+    /// Of that copy only files are left, or what still runs it: no task starts
+    /// it, so nobody keeps it up to date.
+    orphan: bool,
     /// The uninstall was opened from the installer's button: it can go back.
     can_go_back: bool,
     accepted: bool,
@@ -412,6 +415,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
     // uninstall without opening the window again.
     let protected =
         afla_system::resident::current_sid().is_ok_and(|sid| afla_system::protected::is_left(&sid));
+    let orphan = protected && !afla_system::protected::task_exists();
     let download = install::recorded_download().filter(|download| download.path.exists());
     let kit = afla_system::recovery::kit_state();
     let read_point = kit.is_some();
@@ -442,6 +446,7 @@ pub fn open(mode: Mode, display: Option<DisplayId>, cx: &mut App) {
                     .unwrap_or_default(),
                 existing,
                 protected,
+                orphan,
                 can_go_back: false,
                 accepted: false,
                 docs: Docs::default(),
@@ -594,6 +599,17 @@ impl Installer {
             Mode::Install => self.clean,
             Mode::Uninstall => self.delete_data,
         }
+    }
+
+    /// What goes with the administrator before anything else.
+    fn elevated_step(&self) -> Option<bool> {
+        elevated_step(
+            self.mode,
+            self.clean || self.existing.is_none() || self.orphan,
+            self.protected,
+            self.delete_kit,
+            self.kit.is_some(),
+        )
     }
 
     /// Whether this run removes the installed app.
@@ -792,15 +808,10 @@ impl Installer {
     fn work(&mut self, cx: &mut Context<Self>) {
         // The protected copy in Program Files, its task and what runs it, and
         // the kit if ticked, go first, with the administrator (Windows asks):
-        // a "No" there leaves everything as it was. Off the window's thread:
-        // waiting there for Windows' answer pumps messages and GPUI breaks.
-        if let Some(with_kit) = elevated_step(
-            self.mode,
-            self.clean || self.existing.is_none(),
-            self.protected,
-            self.delete_kit,
-            self.kit.is_some(),
-        ) {
+        // a "No" there leaves everything as it was, but an install that
+        // removes nothing goes on without. Off the window's thread: waiting
+        // there for Windows' answer pumps messages and GPUI breaks.
+        if let Some(with_kit) = self.elevated_step() {
             // The kit keeps the originals the app restores from: the chosen
             // backup goes back before it, so a failed restore leaves the app
             // installed with its kit.
@@ -822,6 +833,10 @@ impl Installer {
                             this.kit = None;
                             this.delete_kit = false;
                         }
+                        this.work(cx);
+                    }
+                    _ if this.mode == Mode::Install && !this.clean => {
+                        this.protected = false;
                         this.work(cx);
                     }
                     Ok(false) => this.fail(crate::i18n::tr(cx).perm_protected_cancelled, cx),
@@ -1240,6 +1255,10 @@ impl Installer {
 
     fn heading(&self, tr: &'static Tr) -> (&'static str, &'static str) {
         let at = tr.at();
+        let subtitle = match self.protected && self.elevated_step().is_some() {
+            true => tr.inst_subtitle_protected,
+            false => tr.inst_subtitle,
+        };
         match self.step {
             Step::Docs => (texts::DOCS_TITLE[at], docs_hint(&self.docs, tr)),
             Step::Restore => (tr.inst_restore_title, tr.inst_restore_desc),
@@ -1252,12 +1271,9 @@ impl Installer {
             Step::StillOpen => (tr.inst_still_open, ""),
             Step::Failed(_) => (tr.inst_failed, ""),
             Step::Form | Step::Working => match self.mode {
-                Mode::Install if self.updates() => (words::UPDATE_TITLE[at], tr.inst_subtitle),
-                Mode::Install => (tr.inst_title_install, tr.inst_subtitle),
-                Mode::Uninstall if self.protected => {
-                    (tr.inst_title_uninstall, tr.inst_subtitle_protected)
-                }
-                Mode::Uninstall => (tr.inst_title_uninstall, tr.inst_subtitle),
+                Mode::Install if self.updates() => (words::UPDATE_TITLE[at], subtitle),
+                Mode::Install => (tr.inst_title_install, subtitle),
+                Mode::Uninstall => (tr.inst_title_uninstall, subtitle),
             },
         }
     }
