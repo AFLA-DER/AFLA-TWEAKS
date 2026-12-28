@@ -3291,16 +3291,11 @@ impl Render for AflaApp {
             .backup_offer
             .map(|_| crate::backup_page::offer_dialog(&ui, tr, cx));
         let autoscroll_layer = self.autoscroll_layer(&p, cx);
-        // Switches move by the clock: keep drawing until they rest; while one is
-        // held down, the mouse is followed over the whole window.
-        let (animating, held) = {
-            let switches = cx.global::<crate::switch::Switches>();
-            (switches.animating(m), switches.is_held())
-        };
-        if animating {
+        // Switches move by the clock: keep drawing until they rest.
+        if cx.global::<crate::switch::Switches>().animating(m) {
             window.request_animation_frame();
         }
-        let switch_tracker = held.then(|| crate::switch::tracker(cx));
+        let switch_tracker = crate::switch::tracker(cx);
         // "Start with Windows" follows the settings, whoever changed them.
         let startup = (s.start_with_windows, s.start_in_background);
         if self.synced_startup != Some(startup) {
@@ -3440,7 +3435,7 @@ impl Render for AflaApp {
             .when_some(protection, |root, notice| root.child(notice))
             .when_some(autoscroll_layer, |root, layer| root.child(layer))
             .when_some(zoom_toast, |root, toast| root.child(toast))
-            .when_some(switch_tracker, |root, tracker| root.child(tracker))
+            .child(switch_tracker)
             .when_some(picture_drop, |root, layer| root.child(layer))
             .into_any_element()
     }

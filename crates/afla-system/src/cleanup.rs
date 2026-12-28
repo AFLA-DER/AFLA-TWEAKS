@@ -709,6 +709,7 @@ pub fn holders(path: &Path) -> Vec<String> {
 mod imp {
     use std::path::Path;
 
+    use crate::com::Com;
     use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, WAIT_EVENT};
     use windows::Win32::System::RestartManager::{
         CCH_RM_SESSION_KEY, RM_PROCESS_INFO, RmEndSession, RmGetList, RmRegisterResources,
@@ -732,12 +733,12 @@ mod imp {
     pub fn holders(path: &Path) -> Vec<String> {
         let mut session = 0u32;
         let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        // Restart Manager names the programs through the shell: without COM
+        // held here, another thread ending its own unloads the shell's DLLs
+        // while they are at work, and the program crashes.
+        let _com = Com::start();
         // SAFETY: the buffers live until the calls return; the session ends here.
         unsafe {
-            // Restart Manager names the programs through the shell: without COM
-            // held here, another thread ending its own unloads the shell's DLLs
-            // while they are at work, and the program crashes.
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())).is_err() {
                 return Vec::new();
             }
@@ -791,9 +792,7 @@ mod imp {
         GETFINALPATHNAMEBYHANDLE_FLAGS, GetDriveTypeW, GetFinalPathNameByHandleW,
         GetLogicalDriveStringsW, SetFileInformationByHandle, VOLUME_NAME_DOS,
     };
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, RegCloseKey, RegDeleteTreeW, RegOpenKeyExW,
     };
@@ -983,10 +982,9 @@ mod imp {
 
     /// Windows Update says it is installing or removing an update now.
     pub fn update_installing() -> bool {
-        // SAFETY: COM is started on this thread (again is harmless), and the
-        // object is released when it goes out of scope.
+        let _com = Com::start();
+        // SAFETY: COM is on, and the object is released when it goes out of scope.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             CoCreateInstance::<_, IUpdateInstaller>(&UpdateInstaller, None, CLSCTX_ALL)
                 .and_then(|installer| installer.IsBusy())
                 .is_ok_and(|busy| busy.as_bool())

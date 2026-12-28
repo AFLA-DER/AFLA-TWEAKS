@@ -106,9 +106,26 @@ pub fn drag_position(started_on: bool, dx_px: f32, travel_px: f32) -> f32 {
     (start + dx_px / travel_px).clamp(0.0, 1.0)
 }
 
-/// Where a drag ends up: on when let go past the middle.
+/// The side a dragged knob is nearer to.
 pub fn lands_on(position: f32) -> bool {
     position > 0.5
+}
+
+/// How much of the travel is enough to flip it: a short push counts.
+const ENOUGH: f32 = 0.25;
+
+/// Whether letting go flips the switch, with the pointer `dx_px` from where it
+/// went down. `far`: it had gone farther than a quarter of the travel, so
+/// bringing the knob back leaves the switch as it was; a press that never did
+/// is a click with an unsteady hand.
+pub fn drag_flips(started_on: bool, dx_px: f32, travel_px: f32, far: bool) -> bool {
+    let start = if started_on { 1.0 } else { 0.0 };
+    !far || (drag_position(started_on, dx_px, travel_px) - start).abs() > ENOUGH
+}
+
+/// Whether the pointer has gone far enough for `drag_flips`, either way.
+pub fn went_far(dx_px: f32, travel_px: f32) -> bool {
+    dx_px.abs() > ENOUGH * travel_px
 }
 
 /// 1 - (1 - t)^4: fast start, gentle landing.
@@ -171,11 +188,18 @@ mod tests {
     }
 
     #[test]
-    fn drags_follow_the_pointer_and_land_past_the_middle() {
+    fn drags_follow_the_pointer_and_a_short_push_flips() {
         assert!(close(drag_position(false, 18.0, 36.0), 0.5));
         assert_eq!(drag_position(false, -10.0, 36.0), 0.0);
         assert_eq!(drag_position(true, 50.0, 36.0), 1.0);
         assert_eq!(drag_position(true, 5.0, 0.0), 1.0);
+        let flips = |on, dx| drag_flips(on, dx, 36.0, went_far(dx, 36.0));
+        // A short push is enough, and so is an unsteady click.
+        assert!(flips(false, 10.0) && flips(true, -10.0));
+        assert!(flips(false, 5.0) && flips(false, 90.0));
+        // The wrong way, or brought back: nothing.
+        assert!(!flips(true, 30.0) && !flips(false, -30.0));
+        assert!(!drag_flips(false, 2.0, 36.0, true));
         assert!(lands_on(0.51));
         assert!(!lands_on(0.5));
     }

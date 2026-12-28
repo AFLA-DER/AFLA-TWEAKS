@@ -92,6 +92,7 @@ mod imp {
     use std::collections::HashMap;
     use std::path::Path;
 
+    use crate::com::Com;
     use afla_core::advice::DriveHealth;
     use afla_core::events::{
         Event, EventDetail, Kind, LogInfo, Record, Reliability, SECURITY, Source, event_data,
@@ -100,9 +101,8 @@ mod imp {
     use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
     use windows::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
     use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-        CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
-        SAFEARRAY,
+        CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
     };
     use windows::Win32::System::EventLog::*;
     use windows::Win32::System::Ole::SafeArrayGetElement;
@@ -574,9 +574,9 @@ mod imp {
         question: &str,
         mut row: impl FnMut(&IWbemClassObject),
     ) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: plain COM calls; every object is released when dropped.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let locator: IWbemLocator =
                 CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).map_err(text_of)?;
             let empty = BSTR::new();

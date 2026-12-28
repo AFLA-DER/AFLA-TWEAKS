@@ -7,7 +7,8 @@
 //! drawn just before the area notes where the area was (capture phase); once
 //! the area moved (bubble phase, which reaches the layer last, after the
 //! area and anything scrolling inside it) it takes the step back and keeps it
-//! as a target, and each frame glides a little closer to it. Anything else
+//! as a target, and each frame glides a little closer to it. An area that moved
+//! keeps the wheel for itself: the page around it stays still. Anything else
 //! that moves the area (scrollbar, wheel button, a search landing) stops the
 //! glide.
 
@@ -84,8 +85,13 @@ pub fn layer_along(key: &'static str, handle: &ScrollHandle, axis: Axis) -> impl
                         let Some(before) = glide(cx, key).before.take() else {
                             return;
                         };
-                        if handle.offset().along(axis) != before {
+                        let lowest = -f32::from(handle.max_offset().along(axis)).max(0.);
+                        let end = f32::from(handle.offset().along(axis)).clamp(lowest, 0.);
+                        if end != f32::from(before) {
                             cx.set_global(Moved(Instant::now()));
+                            // The page under a list moves only once the list
+                            // is at its end.
+                            cx.stop_propagation();
                         }
                         let wheel = matches!(event.delta, ScrollDelta::Lines(_));
                         if !wheel || !settings(cx).smooth_scroll {
@@ -96,7 +102,6 @@ pub fn layer_along(key: &'static str, handle: &ScrollHandle, axis: Axis) -> impl
                         if moved == 0. {
                             return;
                         }
-                        let lowest = -f32::from(handle.max_offset().along(axis)).max(0.);
                         let glide = glide(cx, key);
                         let from = glide.target.unwrap_or(f32::from(before));
                         glide.target = Some((from + moved).clamp(lowest, 0.));

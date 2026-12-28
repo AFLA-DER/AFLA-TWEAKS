@@ -3,8 +3,8 @@
 //! on the free side.
 //!
 //! Pressing sinks the knob; a click (on the switch, or on the card it belongs
-//! to) flips it, through GPUI's own click, so even the quickest click counts. The knob can also be dragged: let go past the middle
-//! and it lands on the other side. The motion is driven by the clock
+//! to) flips it, through GPUI's own click, so even the quickest click counts. The
+//! knob can also be dragged: a short push is enough to land on the other side. The motion is driven by the clock
 //! (`afla_core::slider`), not by GPUI animations, so a hover or a new frame never
 //! restarts it; it starts whenever the drawn state changes, also when the change
 //! came from elsewhere (a shortcut, Ctrl+Z, Windows).
@@ -54,6 +54,8 @@ struct Held {
     travel_px: f32,
     /// Knob position (0-1) once the mouse moved far enough to drag.
     drag: Option<f32>,
+    /// It went far enough to flip, even if it came back (`slider::drag_flips`).
+    far: bool,
     toggle: Toggle,
     /// Shown for a screenshot (AFLA_DEV_SLIDER): never moves, never flips anything.
     preview: bool,
@@ -118,6 +120,7 @@ impl Switches {
                 draggable: true,
                 travel_px: TRAVEL,
                 drag: drag.map(|position| position.clamp(0., 1.)),
+                far: false,
                 toggle: Rc::new(|_, _, _| {}),
                 preview: true,
             }),
@@ -205,10 +208,6 @@ impl Switches {
             self.let_go = None;
         }
     }
-
-    pub fn is_held(&self) -> bool {
-        self.held.is_some()
-    }
 }
 
 impl AflaApp {
@@ -238,6 +237,7 @@ impl AflaApp {
             draggable,
             travel_px: TRAVEL * rem / REM_PX,
             drag: None,
+            far: false,
             toggle,
             preview: false,
         });
@@ -290,6 +290,7 @@ impl AflaApp {
             if held.drag.is_none() && dx.abs() <= slider::DRAG_THRESHOLD_PX {
                 return;
             }
+            held.far |= slider::went_far(dx, held.travel_px);
             let position = slider::drag_position(held.was_on, dx, held.travel_px);
             let changed = held.drag != Some(position);
             held.drag = Some(position);
@@ -300,8 +301,10 @@ impl AflaApp {
         }
     }
 
-    /// The mouse button came up after a press on a switch or its card.
-    fn release_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The mouse button came up at `x` after a press on a switch or its card.
+    fn release_switch(&mut self, x: f32, window: &mut Window, cx: &mut Context<Self>) {
+        // A quick push can end before any of its moves was seen.
+        self.drag_switch(x, cx);
         if cx
             .global::<Switches>()
             .held
@@ -310,10 +313,10 @@ impl AflaApp {
         {
             return;
         }
-        cx.global_mut::<Switches>().hover.release();
         let Some(held) = cx.global_mut::<Switches>().held.take() else {
             return;
         };
+        cx.global_mut::<Switches>().hover.release();
         let now = Instant::now();
         cx.global_mut::<Switches>().let_go = Some((held.key.clone(), now));
         // A plain click is handled by `click_switch`; here only a drag ends.
@@ -321,7 +324,7 @@ impl AflaApp {
             cx.notify();
             return;
         };
-        let wanted = slider::lands_on(position);
+        let flips = slider::drag_flips(held.was_on, x - held.x0, held.travel_px, held.far);
         cx.global_mut::<Switches>().just_dragged = Some(held.key.clone());
         {
             let from = Frame::dragged(position, TRAVEL);
@@ -342,15 +345,17 @@ impl AflaApp {
                 .borrow_mut()
                 .insert(held.key.clone(), from);
         }
-        if wanted != held.was_on {
+        if flips {
             (held.toggle)(self, window, cx);
         }
         cx.notify();
     }
 }
 
-/// While a switch is held down, follows the mouse over the whole window until
-/// the button comes up, wherever the mouse is.
+/// Follows the mouse over the whole window while a switch is held down, until
+/// the button comes up, wherever the mouse is. Always there: added only once a
+/// switch is down, it would miss a push quicker than the next frame. It hears
+/// the mouse first (capture phase), before what the button came up on.
 pub fn tracker(cx: &mut Context<AflaApp>) -> AnyElement {
     let this = cx.entity().downgrade();
     canvas(
@@ -358,7 +363,7 @@ pub fn tracker(cx: &mut Context<AflaApp>) -> AnyElement {
         move |_, _, window, _| {
             let on_move = this.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase != DispatchPhase::Bubble {
+                if phase != DispatchPhase::Capture {
                     return;
                 }
                 let _ = on_move.update(cx, |app, cx| {
@@ -367,10 +372,11 @@ pub fn tracker(cx: &mut Context<AflaApp>) -> AnyElement {
             });
             let on_up = this.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                     return;
                 }
-                let _ = on_up.update(cx, |app, cx| app.release_switch(window, cx));
+                let x = f32::from(event.position.x);
+                let _ = on_up.update(cx, |app, cx| app.release_switch(x, window, cx));
             });
         },
     )

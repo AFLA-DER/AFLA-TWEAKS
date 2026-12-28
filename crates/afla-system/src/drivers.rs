@@ -536,11 +536,10 @@ pub fn maker_install(
 #[cfg(windows)]
 mod imp {
     use super::{InstallReport, Update, UpdateRef};
+    use crate::com::Com;
     use afla_core::drivers::UpdateKind;
     use windows::Win32::Foundation::DECIMAL;
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::System::UpdateAgent::{
         IUpdate, IUpdateCollection, IUpdateSession, IWindowsDriverUpdate, UpdateCollection,
         UpdateSession, orcSucceeded, orcSucceededWithErrors,
@@ -551,9 +550,8 @@ mod imp {
     const OLE_EPOCH: i64 = 25_569;
 
     fn session() -> Result<IUpdateSession> {
-        // SAFETY: plain COM calls; a thread already in another mode is fine.
+        // SAFETY: plain COM calls, with COM held by the caller.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let session: IUpdateSession = CoCreateInstance(&UpdateSession, None, CLSCTX_ALL)?;
             session.SetClientApplicationID(&BSTR::from("AFLA TWEAKS"))?;
             Ok(session)
@@ -606,11 +604,13 @@ mod imp {
     }
 
     pub fn search() -> Result<Vec<Update>> {
+        let _com = Com::start();
         let updates = found(&session()?, "IsInstalled=0 and Type='Driver'")?;
         Ok(each(&updates)?.iter().filter_map(read).collect())
     }
 
     pub fn install(wanted: &[UpdateRef]) -> Result<InstallReport> {
+        let _com = Com::start();
         let session = session()?;
         let mut report = InstallReport::default();
         // SAFETY: plain COM calls.

@@ -48,9 +48,9 @@ fn toast_xml(title: &str, text: &str, sound: bool) -> String {
 mod imp {
     use std::path::Path;
 
+    use crate::com::Com;
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
-    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::core::HSTRING;
 
@@ -82,11 +82,7 @@ mod imp {
         if let Some(icon) = icon {
             set_value("IconUri", &icon.display().to_string())?;
         }
-        // SAFETY: Windows' runtime is started on this thread; a thread where it
-        // already runs (in either way) is fine too.
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
+        let _com = Com::start();
         let document = XmlDocument::new().map_err(|error| error.message())?;
         document
             .LoadXml(&HSTRING::from(toast_xml(title, text, sound)))

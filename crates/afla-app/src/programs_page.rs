@@ -573,6 +573,32 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             } else {
                 false
             };
+            // An uninstaller can go on for a while after Windows stops listing
+            // the program: from then on the traces window says it is looking.
+            let gone = (search.is_some() && listed).then(|| {
+                let (this, id, name) = (this.clone(), job.id.clone(), job.name.clone());
+                cx.spawn(async move |cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        let (own_id, own_name) = (id.clone(), name.clone());
+                        let listed =
+                            cx.background_executor()
+                                .spawn(async move {
+                                    crate::leftovers::still_installed(&own_id, &own_name)
+                                })
+                                .await;
+                        if !listed {
+                            break;
+                        }
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        this.programs
+                            .leftovers
+                            .set(&id, crate::leftovers::Progress::Searching);
+                        cx.notify();
+                    });
+                })
+            });
             // With its windows, Windows Installer asks for the administrator.
             let product = if kind == InstallKind::Uninstall && silent {
                 let (id, name) = (job.id.clone(), job.name.clone());
@@ -672,6 +698,7 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 // Installed again: it belongs in the list.
                 _ => drop(this.programs.removed.remove(&job.id)),
             });
+            drop(gone);
             if let Some(search) = search {
                 let id = job.id.clone();
                 if ok {

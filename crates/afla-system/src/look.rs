@@ -9,12 +9,11 @@ pub use imp::{
 
 #[cfg(windows)]
 mod imp {
+    use crate::com::Com;
     use afla_core::look::{Fit, Param, Part, Place, Rgb, Screen, Switch, Wallpaper};
     use windows::Win32::Foundation::{COLORREF, LPARAM, WPARAM};
     use windows::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, COLOR_HOTLIGHT, SetSysColors};
-    use windows::Win32::System::Com::{
-        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    };
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::{
         DESKTOP_WALLPAPER_POSITION, DSS_SLIDESHOW, DesktopWallpaper, IDesktopWallpaper,
         SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
@@ -142,11 +141,8 @@ mod imp {
 
     fn desktop() -> Result<IDesktopWallpaper, String> {
         // SAFETY: plain COM creation; the object is released when dropped.
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)
-        }
-        .map_err(|error| error.message())
+        unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
+            .map_err(|error| error.message())
     }
 
     /// A text Windows gave, freed after the copy.
@@ -160,6 +156,7 @@ mod imp {
     }
 
     pub fn wallpaper() -> Result<Wallpaper, String> {
+        let _com = Com::start();
         let desktop = desktop()?;
         let mut screens = Vec::new();
         // SAFETY: calls on a live object; texts live through each call.
@@ -211,18 +208,21 @@ mod imp {
             return Err(format!("not found: {picture}"));
         }
         let (screen, picture) = (HSTRING::from(screen), HSTRING::from(picture));
+        let _com = Com::start();
         // SAFETY: both texts live through the call.
         unsafe { desktop()?.SetWallpaper(PCWSTR(screen.as_ptr()), PCWSTR(picture.as_ptr())) }
             .map_err(|error| error.message())
     }
 
     pub fn set_fit(fit: Fit) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: a plain call on a live object.
         unsafe { desktop()?.SetPosition(DESKTOP_WALLPAPER_POSITION(fit as i32)) }
             .map_err(|error| error.message())
     }
 
     pub fn set_background(color: Rgb) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: a plain call on a live object.
         unsafe { desktop()?.SetBackgroundColor(COLORREF(color.colorref())) }
             .map_err(|error| error.message())

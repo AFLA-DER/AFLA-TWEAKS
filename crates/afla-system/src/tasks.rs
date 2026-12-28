@@ -55,11 +55,10 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
+    use crate::com::Com;
     use afla_core::tasks::{Task, Trigger, TriggerKind, interval};
     use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_TRUE};
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-    };
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::System::TaskScheduler::{
         IExecAction, IRegisteredTask, ITaskDefinition, ITaskFolder, ITaskService, TASK_ENUM_HIDDEN,
         TASK_RUNLEVEL_HIGHEST, TASK_STATE_RUNNING, TaskScheduler,
@@ -76,10 +75,9 @@ mod imp {
     }
 
     fn root() -> WinResult<ITaskFolder> {
-        // SAFETY: COM calls on this thread; every interface is released on drop.
+        // SAFETY: plain COM calls, with COM held by the caller; every interface
+        // is released on drop.
         unsafe {
-            // Already set up another way: Task Scheduler works in both.
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let service: ITaskService =
                 CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
             let none = VARIANT::default();
@@ -98,6 +96,7 @@ mod imp {
     }
 
     pub fn enabled(path: &str) -> Result<bool, String> {
+        let _com = Com::start();
         // SAFETY: as in `root`.
         unsafe { find(path)?.Enabled() }
             .map(VARIANT_BOOL::as_bool)
@@ -105,11 +104,13 @@ mod imp {
     }
 
     pub fn set_enabled(path: &str, on: bool) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: as in `root`.
         unsafe { find(path)?.SetEnabled(on.into()) }.map_err(message)
     }
 
     pub fn run(path: &str) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: as in `root`.
         unsafe { find(path)?.Run(&VARIANT::default()) }
             .map(|_| ())
@@ -117,12 +118,14 @@ mod imp {
     }
 
     pub fn stop(path: &str) -> Result<(), String> {
+        let _com = Com::start();
         // SAFETY: as in `root`.
         unsafe { find(path)?.Stop(0) }.map_err(message)
     }
 
     /// The task's whole definition, as Task Scheduler exports it.
     pub fn xml(path: &str) -> Result<String, String> {
+        let _com = Com::start();
         // SAFETY: as in `root`.
         unsafe { find(path)?.Xml() }
             .map(|text| text.to_string())
@@ -131,6 +134,7 @@ mod imp {
 
     /// Every task this account can see, hidden ones included.
     pub fn list() -> Result<Vec<Task>, String> {
+        let _com = Com::start();
         let mut tasks = Vec::new();
         let mut folders = vec![root().map_err(message)?];
         while let Some(folder) = folders.pop() {
