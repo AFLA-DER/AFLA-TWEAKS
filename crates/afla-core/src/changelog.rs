@@ -85,6 +85,10 @@ pub const RELEASES: &[Release] = &[
                 "Keyboard, Mouse, Macros and USB pages: keys and buttons to change, tests, lights, magnetic switches and profiles for each game.",
             ),
             text(
+                "Batteria del mouse accanto all'orologio: icona, numero o immagini tue, quanto dura ancora e avvisi all'80% e al 20%.",
+                "The mouse's battery by the clock: icon, number or your own pictures, how long it still lasts and reminders at 80% and 20%.",
+            ),
+            text(
                 "Modalità daltonico nella pagina Schermo: filtro, intensità e rinforzo dei colori. E il carattere OpenDyslexic.",
                 "Color blind mode in the Display page: filter, intensity and color boost. And the OpenDyslexic font.",
             ),
