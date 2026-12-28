@@ -14,7 +14,7 @@ use afla_core::battery_icon::{
 };
 use afla_core::mouse::{Battery, Charges};
 use afla_core::tray::{TIP_MAX_UNITS, TrayInput, decode_battery_msg, now_us, tooltip_units};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RegSetKeyValueW};
@@ -31,10 +31,8 @@ const WM_LOOK: u32 = WM_APP + 2;
 /// view.
 const ICON_ID: u32 = 2;
 const EVERY_MS: u32 = 5_000;
-/// How many refreshes try to bring a new icon in view.
-const TRIES: u8 = 5;
 /// Explorer reads each change of a choice a moment later.
-const HEARD: Duration = Duration::from_millis(300);
+const HEARD: Duration = Duration::from_secs(1);
 /// Older than this, it says nothing about now.
 const OLDEST: u64 = 24 * 60 * 60;
 /// Far more than a month of charges takes.
@@ -103,38 +101,35 @@ struct Spot {
     drawn: Option<Drawn>,
     /// It is on the taskbar.
     shown: bool,
-    /// How many more times to look whether it is in view; 0: it is, or the
-    /// user hid it.
-    tries: u8,
+    /// Windows was asked to keep it in view, or the user hid it.
+    asked: bool,
 }
 
 impl Spot {
     /// Out of the hidden icons, unless the user put it there. The icon stays
     /// where it is meanwhile: taken away right after the choice, it came back
     /// hidden.
-    fn come_out(&mut self, window: HWND) {
-        if !self.shown || self.tries == 0 {
+    fn come_out(&mut self) {
+        if !self.shown || self.asked {
             return;
         }
-        let just_added = self.tries == TRIES;
-        self.tries -= 1;
         // Explorer writes it a moment after the icon comes.
         let Some(line) = own_line() else {
             return;
         };
+        self.asked = true;
         match dword(HKEY_CURRENT_USER, &line, CHOICE) {
-            Some(0) => self.tries = 0,
-            None => choose(&line, 1),
-            // It takes a moment to go where it was the last time.
-            Some(_) if just_added => {}
-            Some(_) if in_view(window) => self.tries = 0,
-            // Explorer missed the choice: it only reads one that changes.
+            Some(0) => return,
+            // Explorer may have missed it, and only reads a choice that
+            // changes. Where it says the icon is doesn't tell: a hidden one
+            // can have the place of one in view.
             Some(_) => {
                 choose(&line, 0);
                 std::thread::sleep(HEARD);
-                choose(&line, 1);
             }
+            None => {}
         }
+        choose(&line, 1);
     }
 
     fn hide(&mut self, window: HWND) {
@@ -177,7 +172,7 @@ impl Spot {
                 || Shell_NotifyIconW(NIM_MODIFY, &shell).as_bool()
             {
                 self.shown = true;
-                self.tries = TRIES;
+
                 shell.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &shell);
             }
@@ -367,30 +362,6 @@ fn choose(line: &str, choice: u32) {
     }
 }
 
-/// Whether the icon is on the taskbar itself.
-fn in_view(window: HWND) -> bool {
-    let icon = NOTIFYICONIDENTIFIER {
-        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
-        hWnd: window,
-        uID: ICON_ID,
-        ..Default::default()
-    };
-    let mut bar = RECT::default();
-    // SAFETY: plain calls; the data is whole and lives through them.
-    unsafe {
-        FindWindowW(w!("Shell_TrayWnd"), None)
-            .and_then(|taskbar| GetWindowRect(taskbar, &mut bar))
-            .and_then(|()| Shell_NotifyIconGetRect(&icon))
-            .is_ok_and(|icon| holds(bar, icon))
-    }
-}
-
-/// The hidden icons are in a window of their own, off the taskbar.
-fn holds(bar: RECT, icon: RECT) -> bool {
-    let middle = [(icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2];
-    (bar.left..bar.right).contains(&middle[0]) && (bar.top..bar.bottom).contains(&middle[1])
-}
-
 /// Whether a path as Windows writes it there is this program: a known folder
 /// is its GUID, `{6D809377-...}\AFLA TWEAKS\afla-tweaks.exe`.
 fn is_program(path: &str, program: &str) -> bool {
@@ -430,7 +401,7 @@ impl<W: Fn() -> Words> Icon<'_, W> {
         self.spot.show(window, &now, || {
             draw(look, battery, light, px as u32, picture.as_deref())
         });
-        self.spot.come_out(window);
+        self.spot.come_out();
     }
 
     /// The reminder for the readings written since the last look.
@@ -509,18 +480,6 @@ fn made(pixels: &[u8], px: i32) -> Option<HICON> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_hidden_icon_is_not_on_the_taskbar() {
-        let rect = |left, top, wide, high| RECT {
-            left,
-            top,
-            right: left + wide,
-            bottom: top + high,
-        };
-        let bar = rect(0, 1020, 1920, 60);
-        assert!(holds(bar, rect(1580, 1020, 40, 60)));
-        assert!(!holds(bar, rect(1474, 897, 50, 50)));
-    }
     use afla_core::battery_icon::Theme;
 
     #[test]

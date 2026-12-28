@@ -78,7 +78,10 @@ fn options(
     };
     let this = cx.entity();
     let tabs = segmented_with_icons("mouse-groups", groups, shown, ui, cx, move |group, cx| {
-        this.update(cx, |this, _| keys::choose_none(this));
+        this.update(cx, |this, cx| {
+            keys::choose_none(this);
+            cx.notify();
+        });
         settings_store::save_view(cx, |s| s.mouse_group = group);
     });
     let content = match (shown, inside) {
