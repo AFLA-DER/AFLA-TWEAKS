@@ -247,14 +247,20 @@ pub fn keep_linux_limits(name: &str, limits: afla_core::linux::Limits) {
 /// Settings › Data › "Delete the app's data": what the app keeps about the
 /// user and itself. Never here: the backups, the original values of Windows
 /// (`originali.json`, `tweaks.json`, `first-change.json`, `attivita.json`,
-/// `piani.json`) and the jobs with a task in Windows (`schedule.json`).
+/// `piani.json`), what the mouse and the screens had before a game
+/// (`mouse-before.json`, `screen-before.json`) and the jobs with a task in
+/// Windows (`schedule.json`). The administrator's copy of the changed keys
+/// stays in its folder: without the list deleted here it counts for nothing.
 /// Gives the names it could not delete.
 pub fn delete_data() -> Vec<String> {
-    data_dir().map_or_else(Vec::new, |dir| delete_data_in(&dir))
+    let kept = data_dir().map_or_else(Vec::new, |dir| delete_data_in(&dir));
+    // The changed keys rest at once, also if the app has to stay open.
+    afla_system::remap::look_again();
+    kept
 }
 
 fn delete_data_in(dir: &Path) -> Vec<String> {
-    const FILES: [&str; 33] = [
+    const FILES: [&str; 35] = [
         "settings.json",
         "presets.json",
         "profile.json",
@@ -273,13 +279,15 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "service-plan.json",
         "disk-tests.json",
         "macros.json",
+        "remaps.json",
         "app-measure.json",
         "mouse-profiles.json",
         "mouse-battery.json",
-        "mouse-before.json",
+        "screen-rules.json",
         "welcome.json",
         "viste-eventi.json",
         "cleanup-report.json",
+        "cleanup-auto.json",
         "update-check.json",
         "program-sizes.txt",
         "boot.json",
@@ -289,13 +297,14 @@ fn delete_data_in(dir: &Path) -> Vec<String> {
         "missing.json",
         "notification-icon.png",
     ];
-    // The profile's pictures have a number in their name.
+    // The pictures of the profile and of the battery icon have a number in
+    // their name.
     let pictures = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.starts_with("avatar-"));
+        .filter(|name| name.starts_with("avatar-") || name.starts_with("battery-picture-"));
     let mut kept = Vec::new();
     for name in FILES.into_iter().map(str::to_string).chain(pictures) {
         let path = dir.join(&name);
@@ -2033,7 +2042,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("afla-delete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("backups")).unwrap();
-        for name in ["profile.json", "avatar-17.png", "originali.json"] {
+        for name in [
+            "profile.json",
+            "avatar-17.png",
+            "remaps.json",
+            "screen-rules.json",
+            "cleanup-auto.json",
+            "battery-picture-1.rgba",
+            "battery-picture-3.rgba",
+            "originali.json",
+            "mouse-before.json",
+            "screen-before.json",
+        ] {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         assert!(super::delete_data_in(&dir).is_empty());
@@ -2043,7 +2063,13 @@ mod tests {
             .map(|entry| entry.file_name())
             .collect();
         left.sort();
-        assert_eq!(left, ["backups", "originali.json"]);
+        let way_back = [
+            "backups",
+            "mouse-before.json",
+            "originali.json",
+            "screen-before.json",
+        ];
+        assert_eq!(left, way_back);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -162,13 +162,13 @@ pub const RESET_TEXT: Both = [
 pub const RESET_BUTTON: Both = ["Ripristina", "Reset"];
 pub const DELETE: Both = ["Cancella i dati dell'app", "Delete the app's data"];
 pub const DELETE_TEXT: Both = [
-    "Impostazioni, preset, profilo, notifiche e registro. I backup e i valori originali di Windows restano, per poter sempre tornare indietro.",
-    "Settings, presets, profile, notifications and log. Backups and Windows' original values stay, so you can always go back.",
+    "Impostazioni, preset, profilo, notifiche, registro, macro, tasti cambiati e scelte per gioco. I backup e i valori originali di Windows restano, per poter sempre tornare indietro.",
+    "Settings, presets, profile, notifications, log, macros, changed keys and choices for each game. Backups and Windows' original values stay, so you can always go back.",
 ];
 pub const DELETE_BUTTON: Both = ["Cancella", "Delete"];
 pub const DELETE_ASK: Both = [
-    "Non si può annullare: impostazioni, preset, profilo, notifiche e registro spariscono per sempre. L'app si chiude, e alla prossima apertura riparte come nuova. I tweak attivi su Windows restano attivi.",
-    "This can't be undone: settings, presets, profile, notifications and log are gone for good. The app closes, and starts like new the next time. The tweaks that are on in Windows stay on.",
+    "Non si può annullare: impostazioni, preset, profilo, notifiche, registro, macro, tasti cambiati e scelte per gioco spariscono per sempre. L'app si chiude, e alla prossima apertura riparte come nuova. I tweak attivi su Windows restano attivi. Se hai usato la modalità Pro, nella cartella \"AFLA TWEAKS Ripristino\" resta una copia dei tasti cambiati, che da sola non fa niente.",
+    "This can't be undone: settings, presets, profile, notifications, log, macros, changed keys and choices for each game are gone for good. The app closes, and starts like new the next time. The tweaks that are on in Windows stay on. If you used Pro mode, a copy of the changed keys stays in the folder \"AFLA TWEAKS Ripristino\", and does nothing by itself.",
 ];
 pub const DELETE_YES: Both = ["Cancella e chiudi", "Delete and close"];
 /// "{files}" are the names.

@@ -18,6 +18,8 @@ pub struct Pairs<'a, K> {
     /// Who can win.
     pub ways: &'static [Wins],
     pub name: &'a dyn Fn(&K) -> String,
+    /// What the app has to see for it, if it isn't the keyboard's work.
+    pub sees: Option<&'static str>,
     pub put: fn(&mut AflaApp, Vec<Pair<K>>, &mut Context<AflaApp>),
     /// Chooses these keys on the drawing.
     pub pick: fn(&mut AflaApp, [Key; 2], &mut Context<AflaApp>),
@@ -35,6 +37,7 @@ pub fn card_of<K: Copy + Debug + PartialEq + 'static>(
         chosen,
         ways,
         name,
+        sees,
         put,
         pick,
     } = pairs;
@@ -131,6 +134,7 @@ pub fn card_of<K: Copy + Debug + PartialEq + 'static>(
             &p,
         ))
         .child(attention(text::OPPOSITES_CHEAT[at], &p))
+        .children(sees.map(|sees| body_text(sees, &p)))
         .child(chooser)
         .when(!rows.is_empty(), |card| {
             card.child(h_flex().flex_wrap().gap_2().children(rows))

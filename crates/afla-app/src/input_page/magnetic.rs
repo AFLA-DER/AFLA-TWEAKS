@@ -1169,6 +1169,7 @@ fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div
             chosen: state.chosen.iter().copied().collect(),
             ways: &Wins::ALL,
             name: &|place| wired::place_name(letters, state.seats.get(place).copied(), *place, at),
+            sees: None,
             put: |this, pairs, cx| {
                 let what = text::OPPOSITES[crate::i18n::at(cx)];
                 put(this, what, Vec::new(), Some(pairs), None, cx);

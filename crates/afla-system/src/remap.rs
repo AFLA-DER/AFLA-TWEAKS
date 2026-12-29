@@ -825,6 +825,9 @@ mod tests {
         let text = serde_json::to_string(&all).unwrap();
         std::fs::write(dir.join(APPROVED), text).unwrap();
         assert!(is_kept_in(&dir, &all));
+        // The user deleted the app's data: the copy left counts for nothing.
+        let deleted = read(&dir.join(FILE));
+        assert!(deleted.is_empty() && !is_kept_in(&dir, &deleted));
         // Another program wrote the user's file.
         all.set_key(When::Pressed, 0x1e, Some(Does::Nothing));
         assert!(!is_kept_in(&dir, &all));

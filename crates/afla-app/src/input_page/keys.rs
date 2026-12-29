@@ -283,6 +283,7 @@ pub fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
             chosen: chosen.collect(),
             ways: &WINS,
             name: &|key| state.letters.name(*key, at),
+            sees: Some(text::OPPOSITES_SEES[at]),
             put: |this, pairs: Vec<Pair<Key>>, cx| {
                 let turn = |all: &mut Remaps| {
                     all.opposites.clear();
@@ -484,13 +485,21 @@ pub fn panel(
             }
         });
     });
+    // Before the first change: from then on the list below says it.
+    let all = &state.keys_of.all;
+    let sees = match of {
+        Of::Key(_) => (!all.changes_keys()).then_some(text::REMAPS_SEES[0][at]),
+        Of::Button(_) => (all.buttons.is_empty()).then_some(text::REMAPS_SEES[1][at]),
+        Of::Wired(..) | Of::Step(_) => None,
+    };
     let head = h_flex().flex_wrap().gap_4().items_center().child(
         v_flex()
             .flex_1()
             .min_w(size_px(180.))
             .gap_1()
             .child(section_title(title))
-            .child(body_text(words, &p)),
+            .child(body_text(words, &p))
+            .children(sees.map(|sees| body_text(sees, &p))),
     );
     // The moment comes before what is done then.
     let whole = v_flex().gap_4();
@@ -820,20 +829,19 @@ pub fn changed(
         .when(!on, |rows| rows.opacity(0.5))
         .children(rows);
     let which = what as usize;
+    let mut words = text::REMAPS_TEXT[which][at].to_string();
+    if let Some(sees) = text::REMAPS_SEES.get(which) {
+        words = format!("{words} {}", sees[at]);
+    }
     let card = inside_of
         .child(
             h_flex()
                 .gap_4()
                 .items_center()
                 .child(
-                    headline(
-                        IconName::ArrowLeftRight,
-                        text::REMAPS[which][at],
-                        text::REMAPS_TEXT[which][at],
-                        &p,
-                    )
-                    .flex_1()
-                    .min_w_0(),
+                    headline(IconName::ArrowLeftRight, text::REMAPS[which][at], words, &p)
+                        .flex_1()
+                        .min_w_0(),
                 )
                 .children(toggle),
         )

@@ -275,6 +275,17 @@ pub const REMAPS_TEXT: [Both; 3] = [
         "They stay in the keyboard: they also work without the app and on another PC.",
     ],
 ];
+/// What Windows shows the app for that: the keys, and the buttons.
+pub const REMAPS_SEES: [Both; 2] = [
+    [
+        "Per cambiare un tasto l'app deve vedere quelli che premi in ogni programma: non li salva e non li invia.",
+        "To change a key the app has to see the ones you press in every program: it doesn't save them or send them.",
+    ],
+    [
+        "Per cambiare un pulsante l'app deve vedere quelli che premi in ogni programma: non li salva e non li invia.",
+        "To change a button the app has to see the ones you press in every program: it doesn't save them or send them.",
+    ],
+];
 /// In programs run as administrator: in Base, in Pro, in Pro before the yes.
 pub const REMAPS_ADMIN: [Both; 3] = [
     [
@@ -565,8 +576,8 @@ pub const STOP: Both = ["Ferma", "Stop"];
 pub const RESET: Both = ["Azzera", "Clear"];
 
 pub const KEYS_TEXT: Both = [
-    "Premi i tasti uno alla volta: si colorano quelli che funzionano. L'app ascolta solo durante la prova e solo con la sua finestra davanti. Non salva niente.",
-    "Press the keys one at a time: the ones that work light up. The app listens only during the test and only while its window is in front. Nothing is saved.",
+    "Premi i tasti uno alla volta: si colorano quelli che funzionano. La prova ascolta solo mentre è in corso e solo con la finestra dell'app davanti. Non salva niente.",
+    "Press the keys one at a time: the ones that work light up. The test listens only while it runs and only while the app's window is in front. Nothing is saved.",
 ];
 pub const KEYS_ON: Both = [
     "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova. Qui i tasti cambiati e quelli opposti fanno il loro lavoro di sempre.",
@@ -1707,6 +1718,11 @@ pub const OPPOSITES: Both = ["Tasti opposti", "Opposite keys"];
 pub const OPPOSITES_TEXT: Both = [
     "Cosa succede quando ne premi due insieme, come A e D.",
     "What happens when you press two together, such as A and D.",
+];
+/// Only when Windows does it, not the keyboard.
+pub const OPPOSITES_SEES: Both = [
+    "Per riconoscere due tasti insieme l'app deve vedere quelli che premi in ogni programma: non li salva e non li invia.",
+    "To notice two keys together the app has to see the ones you press in every program: it doesn't save them or send them.",
 ];
 pub const OPPOSITES_CHEAT: Both = [
     "Può essere considerato cheating. Counter-Strike 2, per esempio, ti espelle dalla partita sui server ufficiali. Prima di giocare online controlla le regole del gioco e, se lo vieta, disattiva l'opzione.",
