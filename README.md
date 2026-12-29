@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest/download/AFLA-TWEAKS-setup.exe"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
+  <a href="../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
   <br>
   The button downloads the latest version. <a href="../../releases">All versions and their notes</a>
 </p>
@@ -76,7 +76,7 @@ You choose the first time you open the app, and you can switch later in Settings
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. **[Download AFLA-TWEAKS-setup.exe](../../releases/latest/download/AFLA-TWEAKS-setup.exe)**, always the latest version. Older ones are on the [releases page](../../releases).
+1. **[Download AFLA-TWEAKS-0.5.0-setup.exe](../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe)**, always the latest version. Older ones are on the [releases page](../../releases).
 2. [Check the file](#check-the-file-you-downloaded): it takes one command.
 3. Open it. The file isn't signed, so Windows may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the check went well.
 4. Read the legal notice, pick a folder and press Install.
@@ -91,21 +91,21 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
 ### VirusTotal scan
 
-<!-- BEFORE PUBLISHING 0.5.0: scan AFLA-TWEAKS-setup.exe taken from the draft release, then replace picture, version, date, result, SHA-256 and links here and in README.it.md, and remove the warning. -->
+<!-- BEFORE PUBLISHING 0.5.0: scan AFLA-TWEAKS-0.5.0-setup.exe taken from the draft release, then replace picture, version, date, result, SHA-256 and links here and in README.it.md, and remove the warning. -->
 
 > [!WARNING]
-> **Placeholder.** This is the scan of a trial build, not of the file you download here. The scan of the published file will take its place.
+> **Placeholder.** This is the scan of the last trial build, made on the developer's PC. GitHub builds the file you download here, and that one has another SHA-256: its scan will take this place.
 
 <p align="center">
-  <a href="https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of trial build 17 of version 0.5.0: 0 detections out of 66."></a>
+  <a href="https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of the last trial build of version 0.5.0: 0 detections out of 67."></a>
 </p>
 
-| Version | 0.5.0, trial build 17 |
+| Version | 0.5.0, last trial build |
 |---|---|
-| **Scanned on** | 28 December 2026 |
-| **Result** | 0 detections out of 66 |
-| **SHA-256** | `8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86` |
-| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86) |
+| **Scanned on** | 29 December 2026 |
+| **Result** | 0 detections out of 67 |
+| **SHA-256** | `d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5` |
+| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5) |
 
 A scan says what those antivirus engines found that day. It doesn't prove that a file is safe, and a later one can give a different result.
 
@@ -114,7 +114,7 @@ A scan says what those antivirus engines found that day. It doesn't prove that a
 Open PowerShell and run this, changing the folder if you saved the file elsewhere:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-setup.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.0-setup.exe" -Algorithm SHA256
 ```
 
 The long code under "Hash" must be the same as the SHA-256 at the bottom of the [latest release](../../releases/latest); capital letters make no difference. If it isn't, delete the file and don't open it.

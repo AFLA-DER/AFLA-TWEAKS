@@ -81,6 +81,24 @@ mod tests {
     }
 
     #[test]
+    fn the_readmes_download_this_version() {
+        // The file's name carries the version, so the button has to follow it.
+        let version = env!("CARGO_PKG_VERSION");
+        let name = format!("AFLA-TWEAKS-{version}-setup.exe");
+        let button = format!("../../releases/download/v{version}/{name}\"><img");
+        for readme in [
+            include_str!("../../../README.it.md"),
+            include_str!("../../../README.md"),
+        ] {
+            assert!(readme.contains(&button), "{button}");
+            assert_eq!(
+                readme.matches("-setup.exe").count(),
+                readme.matches(&name).count()
+            );
+        }
+    }
+
+    #[test]
     fn links_are_secure_addresses() {
         for link in [DONATE, DISCORD, WEBSITE, GITHUB, RELEASES_API, ACCOUNT_TYPE]
             .into_iter()

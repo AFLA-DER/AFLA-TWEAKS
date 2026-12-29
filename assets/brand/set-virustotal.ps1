@@ -20,8 +20,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$name = "AFLA-TWEAKS-setup.exe"
-$sum = "AFLA-TWEAKS-$Version-setup.exe.sha256"
+$name = "AFLA-TWEAKS-$Version-setup.exe"
+$sum = "$name.sha256"
 $file = Join-Path $Folder $name
 # Downloaded every time: a tag built again has another file under the same name.
 if (-not $PSBoundParameters.ContainsKey("Folder")) {

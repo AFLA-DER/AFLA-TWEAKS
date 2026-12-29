@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest/download/AFLA-TWEAKS-setup.exe"><img src="assets/readme/it-download.png" width="300" alt="Scarica AFLA TWEAKS per Windows 11"></a>
+  <a href="../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe"><img src="assets/readme/it-download.png" width="300" alt="Scarica AFLA TWEAKS per Windows 11"></a>
   <br>
   Il pulsante scarica l'ultima versione. <a href="../../releases">Tutte le versioni e le loro note</a>
 </p>
@@ -76,7 +76,7 @@ Scegli la prima volta che apri l'app, e puoi cambiare dopo in Impostazioni › A
 
 Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
-1. **[Scarica AFLA-TWEAKS-setup.exe](../../releases/latest/download/AFLA-TWEAKS-setup.exe)**, sempre l'ultima versione. Quelle precedenti sono nella [pagina delle release](../../releases).
+1. **[Scarica AFLA-TWEAKS-0.5.0-setup.exe](../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe)**, sempre l'ultima versione. Quelle precedenti sono nella [pagina delle release](../../releases).
 2. [Controlla il file](#controlla-il-file-scaricato): basta un comando.
 3. Aprilo. Il file non è firmato, quindi Windows può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se il controllo è andato bene.
 4. Leggi l'avviso legale, scegli la cartella e premi Installa.
@@ -91,21 +91,21 @@ Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
 ### Scansione di VirusTotal
 
-<!-- PRIMA DI PUBBLICARE LA 0.5.0: scansionare AFLA-TWEAKS-setup.exe preso dalla bozza della release, poi sostituire immagine, versione, data, risultato, SHA-256 e link qui e in README.md, e togliere l'avviso. -->
+<!-- PRIMA DI PUBBLICARE LA 0.5.0: scansionare AFLA-TWEAKS-0.5.0-setup.exe preso dalla bozza della release, poi sostituire immagine, versione, data, risultato, SHA-256 e link qui e in README.md, e togliere l'avviso. -->
 
 > [!WARNING]
-> **Segnaposto.** Questa è la scansione di una build di prova, non del file che scarichi qui. Al suo posto andrà la scansione del file pubblicato.
+> **Segnaposto.** Questa è la scansione dell'ultima build di prova, fatta sul PC dello sviluppatore. Il file che scarichi qui lo costruisce GitHub e ha un altro SHA-256: al suo posto andrà la sua scansione.
 
 <p align="center">
-  <a href="https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86"><img src="assets/readme/virustotal.png" width="700" alt="Rapporto di VirusTotal sulla build di prova 17 della versione 0.5.0: 0 segnalazioni su 66."></a>
+  <a href="https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5"><img src="assets/readme/virustotal.png" width="700" alt="Rapporto di VirusTotal sull'ultima build di prova della versione 0.5.0: 0 segnalazioni su 67."></a>
 </p>
 
-| Versione | 0.5.0, build di prova 17 |
+| Versione | 0.5.0, ultima build di prova |
 |---|---|
-| **Data della scansione** | 28 dicembre 2026 |
-| **Risultato** | 0 segnalazioni su 66 |
-| **SHA-256** | `8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86` |
-| **Rapporto** | [Aprilo su VirusTotal](https://www.virustotal.com/gui/file/8b691167d380705d0b9d8426dd403f90d97a8df1e1a97adff9b64e2c5de5bd86) |
+| **Data della scansione** | 29 dicembre 2026 |
+| **Risultato** | 0 segnalazioni su 67 |
+| **SHA-256** | `d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5` |
+| **Rapporto** | [Aprilo su VirusTotal](https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5) |
 
 Una scansione dice cosa hanno trovato quegli antivirus quel giorno. Non dimostra che un file sia sicuro, e una fatta più avanti può dare un risultato diverso.
 
@@ -114,7 +114,7 @@ Una scansione dice cosa hanno trovato quegli antivirus quel giorno. Non dimostra
 Apri PowerShell e lancia questo comando, cambiando la cartella se hai salvato il file altrove:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-setup.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.0-setup.exe" -Algorithm SHA256
 ```
 
 Il codice lungo sotto "Hash" deve essere uguale allo SHA-256 in fondo all'[ultima release](../../releases/latest); le maiuscole non contano. Se è diverso, elimina il file e non aprirlo.
