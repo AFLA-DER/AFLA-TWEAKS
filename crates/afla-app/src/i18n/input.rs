@@ -763,12 +763,39 @@ pub const READING: Both = ["Leggo il mouse…", "Reading the mouse…"];
 /// A mouse or a keyboard the app doesn't know, and how to have it added.
 pub const NOT_YET: Both = ["Non ancora supportato", "Not supported yet"];
 pub const MOUSE_NOT_YET: Both = [
-    "Questo mouse non è ancora supportato: l'app non ne cambia DPI e sensore e non ne legge la batteria. Il resto funziona. Se prima lo riconosceva, forse dorme: muovilo e rileggi.",
-    "This mouse isn't supported yet: the app can't change its DPI and sensor or read its battery. The rest works. If the app knew it before, it may be asleep: move it and read again.",
+    "Questo mouse non è ancora supportato: l'app non ne cambia DPI e sensore e non ne legge la batteria. Se vuoi, i pulsanti li cambia l'app da Windows. Se prima lo riconosceva, forse dorme: muovilo e rileggi.",
+    "This mouse isn't supported yet: the app can't change its DPI and sensor or read its battery. If you want, the app changes the buttons from Windows. If the app knew it before, it may be asleep: move it and read again.",
 ];
 pub const BOARD_NOT_YET: Both = [
-    "Questa tastiera non è ancora supportata: l'app non sa cambiarne le luci e la memoria interna. Cambiare i tasti da qui e la prova funzionano lo stesso.",
-    "This keyboard isn't supported yet: the app can't change its lights and its own memory. Changing the keys from here and the test work all the same.",
+    "Questa tastiera non è ancora supportata: l'app non sa cambiarne le luci e la memoria interna. Se vuoi, i tasti li cambia l'app da Windows. La prova funziona lo stesso.",
+    "This keyboard isn't supported yet: the app can't change its lights and its own memory. If you want, the app changes the keys from Windows. The test works all the same.",
+];
+/// Keys, then buttons: what the user accepts for a device not supported yet.
+pub const BY_APP: [Both; 2] = [
+    [
+        "Vuoi cambiare i tasti con l'app?",
+        "Do you want to change the keys with the app?",
+    ],
+    [
+        "Vuoi cambiare i pulsanti con l'app?",
+        "Do you want to change the buttons with the app?",
+    ],
+];
+pub const BY_APP_TEXT: [Both; 2] = [
+    [
+        "Le modifiche non restano nella tastiera: valgono finché l'app è aperta o accanto all'orologio. Per sostituire un tasto l'app deve vedere quelli che premi in ogni programma: non li salva e non li invia. Alcuni giochi online non ammettono i tasti cambiati.",
+        "The changes don't stay in the keyboard: they work while the app is open or by the clock. To replace a key the app has to see the ones you press in every program: it doesn't save them or send them. Some online games don't allow changed keys.",
+    ],
+    [
+        "Le modifiche non restano nel mouse: valgono finché l'app è aperta o accanto all'orologio. Per sostituire un pulsante l'app deve vedere quelli che premi in ogni programma: non li salva e non li invia. Alcuni giochi online non ammettono i pulsanti cambiati.",
+        "The changes don't stay in the mouse: they work while the app is open or by the clock. To replace a button the app has to see the ones you press in every program: it doesn't save them or send them. Some online games don't allow changed buttons.",
+    ],
+];
+pub const BY_APP_YES: Both = ["Fallo con l'app", "Do it with the app"];
+/// Below the drawn keyboard, for a key chosen before the yes.
+pub const BY_APP_FIRST: Both = [
+    "Per cambiare i tasti premi prima \"Fallo con l'app\", qui sopra.",
+    "To change the keys, press \"Do it with the app\" above first.",
 ];
 pub const TELL_US: Both = [
     "Vuoi che sia supportato? Entra nel server Discord e scrivici marca e modello.",

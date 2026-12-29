@@ -763,6 +763,10 @@ pub struct Settings {
     pub keyboard_view: crate::input::KeyboardView,
     /// Its keys change inside the keyboard and not in Windows (since 0.5.0).
     pub keys_inside: bool,
+    /// The user wants the app to change the keys of a keyboard, or the buttons
+    /// of a mouse, that it doesn't support yet (since 0.5.0).
+    pub keys_by_app: bool,
+    pub buttons_by_app: bool,
     /// The part of the Mouse page (since 0.5.0).
     pub mouse_view: crate::input::MouseView,
     /// The settings beside its drawing (since 0.5.0).
@@ -852,6 +856,8 @@ impl Default for Settings {
             disk_test: Default::default(),
             keyboard_view: Default::default(),
             keys_inside: false,
+            keys_by_app: false,
+            buttons_by_app: false,
             mouse_view: Default::default(),
             mouse_group: Default::default(),
             board: Default::default(),
@@ -1108,6 +1114,8 @@ mod tests {
             },
             keyboard_view: crate::input::KeyboardView::Lights,
             keys_inside: true,
+            keys_by_app: true,
+            buttons_by_app: true,
             mouse_view: crate::input::MouseView::Games,
             mouse_group: crate::input::MouseGroup::Pointer,
             battery_days: 7,

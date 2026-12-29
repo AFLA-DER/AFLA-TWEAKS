@@ -34,7 +34,7 @@ pub fn render(
             let mut blocks: Vec<_> = unknown(app, ui, at, cx).into_iter().collect();
             blocks.push(inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx)));
             blocks.extend(keys::changed(&app.input, what, card(&ui.p), ui, at, cx));
-            if what == keys::Changed::Keys {
+            if what == keys::Changed::Keys && !keys::needs_a_yes(app, cx) {
                 blocks.push(keys::opposite(app, ui, at, cx));
             }
             blocks.push(windows(app, true, ui, at, window, cx));
@@ -55,19 +55,23 @@ pub fn render(
 /// Says that nothing inside this keyboard can be set. Not of a laptop's: it
 /// has nothing to set but its lights, which have their own tab.
 fn unknown(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
-    let state = &app.input;
+    is_unknown(&app.input).then(|| {
+        let ask = keys::needs_a_yes(app, cx).then(|| keys::ask(app, ui, at, cx));
+        card(&ui.p)
+            .gap_5()
+            .child(attention(text::BOARD_NOT_YET[at], &ui.p))
+            .children(ask)
+            .child(tell_us("board-tell-us", ui, at, cx))
+            .into_any_element()
+    })
+}
+
+pub fn is_unknown(state: &InputState) -> bool {
     let (lights, wired, magnetic) = (&state.lights, &state.wired, &state.magnetic);
     let heard = lights.heard && wired.heard && magnetic.heard;
     let there = lights.is_there() || wired.is_there() || magnetic.is_there();
     let own = |name: &String| !afla_core::board::of_laptop(name);
-    let shown = heard && !there && state.names.keyboards.iter().any(own);
-    shown.then(|| {
-        card(&ui.p)
-            .gap_3()
-            .child(attention(text::BOARD_NOT_YET[at], &ui.p))
-            .child(tell_us("board-tell-us", ui, at, cx))
-            .into_any_element()
-    })
+    heard && !there && state.names.keyboards.iter().any(own)
 }
 
 /// The part to show: the depth of the keys is only for a keyboard that has it.
@@ -264,4 +268,25 @@ fn test(
         })
         .child(body_text(text::FN_TEXT[at], &p));
     vec![hero.into_any_element(), grid.into_any_element()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InputState, is_unknown, wired};
+
+    #[test]
+    fn a_keyboard_is_unknown_only_after_looking_and_never_a_laptop_s() {
+        let mut state = InputState::default();
+        state.names.keyboards = vec!["Keychron K8 Pro".into()];
+        assert!(!is_unknown(&state));
+        state.lights.heard = true;
+        state.wired.heard = true;
+        state.magnetic.heard = true;
+        assert!(is_unknown(&state));
+        state.names.keyboards = vec!["N-KEY Device".into()];
+        assert!(!is_unknown(&state));
+        wired::made_up(&mut state);
+        state.names.keyboards = vec!["Keychron K8 Pro".into()];
+        assert!(!is_unknown(&state));
+    }
 }

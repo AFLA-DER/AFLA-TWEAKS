@@ -189,6 +189,9 @@ pub fn right_click(of: Of, cx: &mut Context<AflaApp>) -> board::OnRight {
         if !this.input.keys_of.chosen.contains(&of) {
             choose_many(this, [of], false, cx);
         }
+        if needs_a_yes(this, cx) {
+            return;
+        }
         this.input.key_menu = Some(event.position);
         cx.notify();
     }))
@@ -346,6 +349,56 @@ pub fn note(letters: &board::Letters, does: Does, at: usize) -> String {
     }
 }
 
+/// The keyboard or the mouse of this page can't be set inside, and the user has
+/// not said yet that the app may do it from Windows. What was already changed
+/// is a yes.
+pub fn needs_a_yes(app: &AflaApp, cx: &App) -> bool {
+    let mouse = app.page == Page::Mouse;
+    let unknown = if mouse {
+        device::unknown(&app.input)
+    } else {
+        keyboard::is_unknown(&app.input)
+    };
+    unknown && !said_yes(&settings_store::settings(cx), &app.input.keys_of.all, mouse)
+}
+
+fn said_yes(s: &Settings, all: &Remaps, mouse: bool) -> bool {
+    if mouse {
+        s.buttons_by_app || !all.buttons.is_empty()
+    } else {
+        s.keys_by_app || all.changes_keys()
+    }
+}
+
+/// Asks for that yes, in place of all that can be changed.
+pub fn ask(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+    let mouse = app.page == Page::Mouse;
+    let yes = cx.listener(move |_, _: &ClickEvent, _, cx| {
+        settings_store::save_view(cx, |s| {
+            if mouse {
+                s.buttons_by_app = true;
+            } else {
+                s.keys_by_app = true;
+            }
+        });
+        cx.notify();
+    });
+    let which = usize::from(mouse);
+    v_flex()
+        .gap_4()
+        .child(section_title(text::BY_APP[which][at]))
+        .child(body_text(text::BY_APP_TEXT[which][at], &ui.p))
+        .child(h_flex().child(button(
+            "keys-by-app",
+            text::BY_APP_YES[at],
+            Some(IconName::Check),
+            ButtonKind::Primary,
+            yes,
+            ui,
+            cx,
+        )))
+}
+
 /// What the chosen keys or the chosen button do, and all that they can do
 /// instead. More than one says what the first does.
 pub fn panel(
@@ -355,6 +408,15 @@ pub fn panel(
     window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Option<Div> {
+    if needs_a_yes(app, cx) {
+        // The Keyboard page asks above the drawing, which is too tall to ask
+        // below it.
+        return match app.page {
+            Page::Mouse => Some(ask(app, ui, at, cx)),
+            _ if app.input.keys_of.chosen.is_empty() => None,
+            _ => Some(body_text(text::BY_APP_FIRST[at], &ui.p)),
+        };
+    }
     let p = ui.p;
     let state = &app.input;
     let letters = &state.letters;
@@ -839,4 +901,32 @@ pub fn made_up(state: &mut InputState, of: Of) {
     all.set_button(Button::Back, Some(Does::Keys(copy)));
     state.keys_of.chosen = [of].into();
     state.keys_of.when = When::Held;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Button, Does, Pair, Remaps, Settings, said_yes};
+
+    #[test]
+    fn a_device_not_supported_waits_for_its_own_yes() {
+        let (mut s, none) = (Settings::default(), Remaps::default());
+        assert!(!said_yes(&s, &none, false) && !said_yes(&s, &none, true));
+        s.keys_by_app = true;
+        assert!(said_yes(&s, &none, false) && !said_yes(&s, &none, true));
+        s.buttons_by_app = true;
+        assert!(said_yes(&s, &none, true));
+    }
+
+    #[test]
+    fn what_was_already_changed_is_a_yes() {
+        let s = Settings::default();
+        let mut all = Remaps::default();
+        all.set_button(Button::Back, Some(Does::Nothing));
+        assert!(said_yes(&s, &all, true) && !said_yes(&s, &all, false));
+        all.add_opposites(Pair {
+            keys: [0x1e, 0x20],
+            wins: afla_core::magnetic::Wins::Last,
+        });
+        assert!(said_yes(&s, &all, false));
+    }
 }
