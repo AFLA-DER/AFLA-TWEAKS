@@ -487,7 +487,7 @@ const fn web(
 
 /// How many apps the page recommends (their descriptions in the app's
 /// translations follow this order).
-pub const RECOMMENDED_COUNT: usize = 50;
+pub const RECOMMENDED_COUNT: usize = 51;
 
 /// Only for ASUS laptops: shown and suggested only there.
 pub const G_HELPER: &str = "seerge.g-helper";
@@ -496,7 +496,8 @@ pub const G_HELPER: &str = "seerge.g-helper";
 pub const LINUX: &str = "afla.linux";
 
 /// Well-known, free (or free to start) apps. Every id was checked on
-/// 26/12/2026 with `winget show --id <id> -e`, each maker's license too.
+/// 26/12/2026 with `winget show --id <id> -e`, each maker's license too
+/// (TranslucentTB on 29/12/2026).
 pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
     use AppCategory::*;
     [
@@ -691,6 +692,12 @@ pub const RECOMMENDED: [Recommended; RECOMMENDED_COUNT] = {
             "PowerToys",
             Utilities,
             "https://learn.microsoft.com/windows/powertoys/",
+        ),
+        open(
+            "CharlesMilette.TranslucentTB",
+            "TranslucentTB",
+            Utilities,
+            "https://translucenttb.github.io/",
         ),
         app(
             "voidtools.Everything",
