@@ -68,6 +68,8 @@ fn options(
         _ if !app.input.keys_of.chosen.is_empty() => MouseGroup::Buttons,
         // Without the settings inside the mouse, the first that there is.
         group if groups.iter().any(|(one, ..)| *one == group) => group,
+        // Where the app asks to change its buttons.
+        _ if device::unknown(&app.input) => MouseGroup::Buttons,
         _ => MouseGroup::Pointer,
     };
     let this = cx.entity();
