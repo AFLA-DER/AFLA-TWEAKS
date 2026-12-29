@@ -27,31 +27,111 @@
 
 https://github.com/user-attachments/assets/035252c3-75f3-49b0-b0fd-5467dd8091b0
 
+## Cosa fa
+
 <p align="center">
   <img src="assets/readme/it-home.webp" width="100%" alt="La Home: i download, una notifica di poco spazio libero, la casella di ricerca e i consigli, ognuno con il suo pulsante.">
 </p>
 
-## Cosa fa
+La Home ti dà al massimo tre consigli, dal più importante, e ognuno ha il pulsante che apre la pagina giusta. Da lì arrivi a tutti i menu dell'app, che trovi qui sotto nello stesso ordine. Quelli segnati **Pro** compaiono solo in [modalità Pro](#base-o-pro).
 
-- **Ti dice cosa conviene sistemare.** La Home ti dà al massimo tre consigli, e Monitor live misura processore, scheda video, memoria, dischi e rete, anche mentre giochi.
-- **Alleggerisce Windows** con 100 tweak, tre piani per l'energia e il controllo dei programmi che partono con il PC.
-- **Libera spazio**: fa pulizia, trova cosa riempie i dischi e disinstalla i programmi insieme alle tracce che lasciano.
-- **Si occupa di programmi e driver.** Installa e aggiorna le app da un catalogo, e in Pro installa la versione del driver NVIDIA o AMD che scegli tu, anche una più vecchia.
-- **Regola schermo, tastiera e mouse**: risoluzioni su misura, luce notturna, colori, cosa fa ogni tasto, DPI e batteria dei mouse supportati.
-- **Aiuta quando qualcosa non va**, con il test dei dischi, un diario di cosa è cambiato sul PC, le riparazioni e i backup.
+### Il tuo PC
+
+- **Monitor live**: uso, frequenze, temperature e consumi di processore, scheda video, memoria, dischi e rete. Può misurare il PC per tutta una partita e tenere minimi, medi e massimi.
+- **Processi**: cosa sta usando il PC in questo momento, con priorità e chiusura. In Base si chiama App in esecuzione.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme/it-monitor.webp" alt="Monitor live: uso, frequenza, temperatura e potenza del processore, e la memoria in uso."></td>
-    <td width="50%"><img src="assets/readme/it-space.webp" alt="Pulizia: lo spazio che puoi liberare e le voci da scegliere."></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/readme/it-devices.webp" alt="Mouse e Tastiera: cosa fa ogni pulsante del mouse, la sua batteria e i tasti disegnati sullo schermo."></td>
-    <td width="50%"><img src="assets/readme/it-programs.webp" alt="Programmi: il catalogo delle app consigliate, divise per categoria."></td>
+    <td width="50%"><img src="assets/readme/it-monitor.webp" alt="Monitor live: uso, frequenza, temperatura e potenza del processore, e la memoria in uso. Valori di esempio."></td>
+    <td width="50%"><img src="assets/readme/it-measure.webp" alt="Monitor live mentre misura il PC durante un gioco. Valori di esempio."></td>
   </tr>
 </table>
 
-### Base o Pro
+### Windows
+
+- **Tweak**: 100 ritocchi divisi per categoria e per rischio. Li annulli con lo stesso interruttore.
+- **Energia**: tre piani pronti (ECO, BALANCED e PERFORMANCE) e tutte le impostazioni di quelli che hai già.
+- **Personalizzazione**: sfondo, rettangolo di selezione, barra e Start, Esplora file, effetti.
+- **Servizi** (Pro): dici cosa usi su questo PC e l'app propone quali servizi non far partire.
+- **Attività pianificate** (Pro): cosa parte da solo, quando, e com'è andata l'ultima volta.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-tweak.webp" alt="La pagina Tweak: i ritocchi con la spiegazione e l'interruttore, e Applica in un colpo."></td>
+    <td width="50%"><img src="assets/readme/it-power.webp" alt="La pagina Energia con i tre piani AFLA-ECO, AFLA-BALANCED e AFLA-PERFORMANCE."></td>
+  </tr>
+</table>
+
+### Programmi
+
+- **Programmi**: un catalogo con 49 app consigliate e la ricerca in tutto WinGet. Li installi, li aggiorni e li togli insieme alle tracce che lasciano; la scheda Avvio decide quali partono con il PC.
+- **Linux** (Pro): Ubuntu, Debian e altre distribuzioni dentro Windows, dal terminale o con la loro scrivania.
+- **Download**: la coda di quello che l'app sta scaricando.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-programs.webp" alt="Programmi: il catalogo delle app consigliate, divise per categoria e con le loro icone."></td>
+    <td width="50%"><img src="assets/readme/it-linux.webp" alt="Linux: otto distribuzioni da installare, ognuna con il suo logo."></td>
+  </tr>
+</table>
+
+### Disco
+
+- **Pulizia**: vedi quanto libera ogni voce prima di scegliere.
+- **Spazio su disco**: quanto pesa ogni cartella, in elenco o su una mappa.
+- **Test dei dischi**: velocità di lettura e scrittura, con le stesse prove di CrystalDiskMark.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-space.webp" alt="Pulizia: lo spazio che puoi liberare e le voci da scegliere."></td>
+    <td width="50%"><img src="assets/readme/it-disktest.webp" alt="Il test dei dischi: velocità in lettura e in scrittura. Valori di esempio."></td>
+  </tr>
+</table>
+
+### Dispositivi
+
+- **Schermo**: risoluzioni su misura anche per un solo gioco, frequenza, colori, HDR e luce notturna.
+- **Tastiera** e **Mouse**: cosa fa ogni tasto e pulsante, una prova per trovare quelli rotti e, sui [modelli supportati](#dispositivi-supportati), luci, DPI e batteria.
+- **Macro** (Pro): tasti e clic registrati una volta e ripetuti quando vuoi.
+- **USB**: cosa c'è in ogni porta e cosa andrebbe più veloce altrove.
+- **Rete**: velocità, latenza, pacchetti persi e DNS in circa mezzo minuto.
+- **Driver**: versioni e aggiornamenti. In Pro installi il driver NVIDIA o AMD che preferisci, anche uno più vecchio.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-devices.webp" alt="Mouse e Tastiera: cosa fa ogni pulsante del mouse, la sua batteria e i tasti disegnati sullo schermo."></td>
+    <td width="50%"><img src="assets/readme/it-display.webp" alt="Schermo: luminosità, contrasto, gamma e gli altri colori, con un'immagine di prova."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-network.webp" alt="Rete: latenza, jitter, pacchetti persi, download, upload e bufferbloat. Valori di esempio."></td>
+    <td width="50%"><img src="assets/readme/it-usb.webp" alt="USB: due dispositivi che andrebbero meglio in un'altra porta."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-driver.webp" alt="Driver: le parti del driver NVIDIA da installare, a scelta."></td>
+    <td width="50%"><img src="assets/readme/it-macros.webp" alt="Macro: le macro attive, l'avviso sui giochi online e il pulsante per registrare i tasti."></td>
+  </tr>
+</table>
+
+### Problemi
+
+- **Diagnostica**: quanto è stabile il PC, gli errori di Windows e un diario di cosa è cambiato giorno per giorno.
+- **Riparazioni**: file di Windows, rete, ricerca, Store e altro, una riparazione alla volta. C'è anche il pulsante per riavviare nel BIOS.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-repairs.webp" alt="Riparazioni: File di Windows, Immagine di Windows, WMI, Microsoft Defender e altre, ognuna con il pulsante Ripara."></td>
+    <td width="50%"><img src="assets/readme/it-backup.webp" alt="Backup: i backup dell'app e le modifiche da annullare una alla volta."></td>
+  </tr>
+</table>
+
+### App
+
+- **Backup**: salva com'è il PC e annulla le modifiche una per una, per trovare quella che ha dato problemi.
+- **Log** (Pro): ogni cosa che l'app ha fatto, con l'ora.
+- **In arrivo**: cosa manca ancora.
+- **Impostazioni**: lingua, tema, modalità, notifiche e permessi.
+
+## Base o Pro
 
 Scegli la prima volta che apri l'app, e puoi cambiare dopo in Impostazioni › Aspetto. Sono gratuite tutte e due.
 
@@ -144,6 +224,8 @@ Dalla 0.4.0 in poi l'app si aggiorna da sola: quando vedi **Riavvia per aggiorna
 Da Impostazioni di Windows › App › App installate › AFLA TWEAKS.
 
 </details>
+
+<a name="dispositivi-supportati"></a>
 
 <details>
 <summary><b>Funziona con il mio mouse e la mia tastiera?</b></summary>

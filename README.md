@@ -27,31 +27,111 @@
 
 https://github.com/user-attachments/assets/34501e71-d8d4-4691-ab7d-361fb0866f06
 
+## What it does
+
 <p align="center">
   <img src="assets/readme/en-home.webp" width="100%" alt="The Home page: downloads, a notification about low disk space, the search box and the advice, each piece with its button.">
 </p>
 
-## What it does
+Home gives you at most three pieces of advice, most important first, and each has the button that opens the right page. Every menu of the app starts there; you'll find them below in the same order. The ones marked **Pro** show up only in [Pro mode](#base-or-pro).
 
-- **Shows what is worth fixing.** Home gives you at most three pieces of advice, and Live monitor measures processor, graphics card, memory, drives and network, even while you play.
-- **Makes Windows lighter** with 100 tweaks, three power plans and control over the programs that start with the PC.
-- **Frees space**: it cleans up, finds what fills the drives and uninstalls programs along with the traces they leave.
-- **Takes care of programs and drivers.** It installs and updates apps from a catalog, and in Pro it installs the NVIDIA or AMD driver version you choose, older ones included.
-- **Sets up screen, keyboard and mouse**: custom resolutions, night light, colors, what each key does, and the DPI and battery of supported mice.
-- **Helps when something goes wrong**, with a disk test, a diary of what changed on the PC, repairs and backups.
+### Your PC
+
+- **Live monitor**: usage, clocks, temperatures and power of processor, graphics card, memory, drives and network. It can measure the PC for a whole match and keep lowest, average and highest.
+- **Processes**: what's using the PC right now, with priority and closing. In Base it's called Running apps.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/readme/en-monitor.webp" alt="Live monitor: load, frequency, temperature and power of the processor, and the memory in use."></td>
-    <td width="50%"><img src="assets/readme/en-space.webp" alt="Cleanup: the space you can free and the items to choose from."></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/readme/en-devices.webp" alt="Mouse and Keyboard: what each button of the mouse does, its battery, and the keys drawn on screen."></td>
-    <td width="50%"><img src="assets/readme/en-programs.webp" alt="Programs: the catalog of recommended apps, by category."></td>
+    <td width="50%"><img src="assets/readme/en-monitor.webp" alt="Live monitor: load, frequency, temperature and power of the processor, and the memory in use. Sample values."></td>
+    <td width="50%"><img src="assets/readme/en-measure.webp" alt="Live monitor measuring the PC during a game. Sample values."></td>
   </tr>
 </table>
 
-### Base or Pro
+### Windows
+
+- **Tweaks**: 100 of them, sorted by category and by risk. The same switch undoes them.
+- **Power**: three ready plans (ECO, BALANCED and PERFORMANCE) and every setting of the ones you already have.
+- **Personalization**: wallpaper, selection rectangle, taskbar and Start, File Explorer, effects.
+- **Services** (Pro): you say what you use on this PC and the app suggests which services shouldn't start.
+- **Scheduled tasks** (Pro): what runs by itself, when, and how it went last time.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-tweak.webp" alt="The Tweaks page: each tweak with its explanation and switch, and Apply in one go."></td>
+    <td width="50%"><img src="assets/readme/en-power.webp" alt="The Power page with the three plans AFLA-ECO, AFLA-BALANCED and AFLA-PERFORMANCE."></td>
+  </tr>
+</table>
+
+### Programs
+
+- **Programs**: a catalog with 49 recommended apps and a search through all of WinGet. You install them, update them and remove them along with the traces they leave; the Startup tab decides which ones start with the PC.
+- **Linux** (Pro): Ubuntu, Debian and other distributions inside Windows, from the terminal or with their desktop.
+- **Downloads**: the queue of what the app is downloading.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-programs.webp" alt="Programs: the catalog of recommended apps, by category and with their icons."></td>
+    <td width="50%"><img src="assets/readme/en-linux.webp" alt="Linux: eight distributions to install, each with its logo."></td>
+  </tr>
+</table>
+
+### Disk
+
+- **Cleanup**: you see how much each item frees before you choose.
+- **Disk space**: how big every folder is, as a list or on a map.
+- **Disk test**: read and write speed, with the same tests as CrystalDiskMark.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-space.webp" alt="Cleanup: the space you can free and the items to choose from."></td>
+    <td width="50%"><img src="assets/readme/en-disktest.webp" alt="The disk test: read and write speed. Sample values."></td>
+  </tr>
+</table>
+
+### Devices
+
+- **Display**: custom resolutions, even for a single game, refresh rate, colors, HDR and night light.
+- **Keyboard** and **Mouse**: what each key and button does, a test that finds the broken ones and, on [supported models](#supported-devices), lights, DPI and battery.
+- **Macros** (Pro): keys and clicks you record once and repeat when you want.
+- **USB**: what's in each port and what would be faster elsewhere.
+- **Network**: speed, latency, lost packets and DNS in about half a minute.
+- **Drivers**: versions and updates. In Pro you install the NVIDIA or AMD driver you prefer, older ones included.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-devices.webp" alt="Mouse and Keyboard: what each button of the mouse does, its battery, and the keys drawn on screen."></td>
+    <td width="50%"><img src="assets/readme/en-display.webp" alt="Display: brightness, contrast, gamma and the other colors, with a test picture."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-network.webp" alt="Network: latency, jitter, lost packets, download, upload and bufferbloat. Sample values."></td>
+    <td width="50%"><img src="assets/readme/en-usb.webp" alt="USB: two devices that would do better in another port."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-driver.webp" alt="Drivers: the parts of the NVIDIA driver to install, by choice."></td>
+    <td width="50%"><img src="assets/readme/en-macros.webp" alt="Macros: macros switched on, the warning about online games and the button that records keys."></td>
+  </tr>
+</table>
+
+### Problems
+
+- **Diagnostics**: how stable the PC is, Windows' errors and a diary of what changed day by day.
+- **Repairs**: Windows files, network, search, Store and more, one repair at a time. There's also a button that restarts into the BIOS.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-repairs.webp" alt="Repairs: Windows files, Windows image, WMI, Microsoft Defender and others, each with its Repair button."></td>
+    <td width="50%"><img src="assets/readme/en-backup.webp" alt="Backup: the app's backups and the changes to undo one at a time."></td>
+  </tr>
+</table>
+
+### App
+
+- **Backup**: saves the PC as it is and undoes changes one by one, to find the one that caused trouble.
+- **Logs** (Pro): everything the app did, with the time.
+- **Coming next**: what's still missing.
+- **Settings**: language, theme, mode, notifications and permissions.
+
+## Base or Pro
 
 You choose the first time you open the app, and you can switch later in Settings › Appearance. Both are free.
 
@@ -144,6 +224,8 @@ From 0.4.0 on the app updates itself: when you see **Restart to update**, one cl
 From Windows Settings › Apps › Installed apps › AFLA TWEAKS.
 
 </details>
+
+<a name="supported-devices"></a>
 
 <details>
 <summary><b>Does it work with my mouse and keyboard?</b></summary>
