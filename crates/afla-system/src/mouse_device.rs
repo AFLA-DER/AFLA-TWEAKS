@@ -130,7 +130,17 @@ const FAMILIES: [Connect; 42] = [
 /// The mouse of this PC that the app knows, if there is one.
 pub fn connect() -> Option<Result<Link, Trouble>> {
     let parts = hid::parts();
-    FAMILIES.iter().find_map(|connect| connect(&parts))
+    first(FAMILIES.iter().filter_map(|connect| connect(&parts)))
+}
+
+/// The first that answers: one that is off doesn't hide the one in use. With
+/// none, what went wrong with the first.
+fn first<T>(mut found: impl Iterator<Item = Result<T, Trouble>>) -> Option<Result<T, Trouble>> {
+    let trouble = match found.next()? {
+        Ok(link) => return Some(Ok(link)),
+        Err(trouble) => trouble,
+    };
+    Some(found.find_map(Result::ok).ok_or(trouble))
 }
 
 impl Link {
@@ -168,6 +178,20 @@ fn maybe<T>(heard: Result<T, Trouble>) -> Result<Option<T>, Trouble> {
 
 #[cfg(test)]
 mod tests {
+    use super::{Trouble, first};
+
+    #[test]
+    fn a_mouse_that_is_off_does_not_hide_the_one_in_use() {
+        let off = || Err(Trouble::Asleep);
+        assert_eq!(first([off(), Ok(1), Ok(2)].into_iter()), Some(Ok(1)));
+        assert_eq!(first([Ok(1), off()].into_iter()), Some(Ok(1)));
+        assert_eq!(
+            first::<u8>([off(), Err(Trouble::Busy)].into_iter()),
+            Some(off())
+        );
+        assert_eq!(first::<u8>([].into_iter()), None);
+    }
+
     /// `cargo test -p afla-system mouse_device:: -- --ignored --nocapture`
     #[test]
     #[ignore = "reads this PC's mouse"]
