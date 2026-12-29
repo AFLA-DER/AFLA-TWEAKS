@@ -339,7 +339,7 @@ fn tell_mouse_profile(profile: &afla_core::mouse_profiles::Profile) {
 /// adds it to its bell.
 fn watch_heat() {
     use afla_core::advice::{HOT_CARD, HOT_PROCESSOR, Heat};
-    use afla_core::settings::{TemperatureUnit, UiMode};
+    use afla_core::settings::UiMode;
     let Some(folder) = settings_store::data_dir() else {
         return;
     };
@@ -355,8 +355,7 @@ fn watch_heat() {
                 if !(settings.notify.windows && settings.notify.heat) {
                     continue;
                 }
-                let fahrenheit = settings.temperature == TemperatureUnit::Fahrenheit;
-                afla_core::format::set_fahrenheit(fahrenheit);
+                settings_store::use_formats(&settings);
                 let degrees = afla_system::advice::card_degrees();
                 let card = card.warns(minute, degrees, HOT_CARD);
                 let cores = settings.core_temps
@@ -385,6 +384,8 @@ fn serve(
     battery: afla_core::battery_icon::Look,
     open_window: bool,
 ) -> i32 {
+    // `settings_changed` keeps it right when the user picks another language.
+    afla_core::format::set_english(language == Language::En);
     watch_devices();
     watch_heat();
     resident::serve_tray(ServeConfig {
@@ -1020,10 +1021,11 @@ fn main() {
         .iter()
         .any(|arg| arg == afla_system::clean_driver::ARG)
     {
-        let language = settings_store::data_dir()
-            .map(|dir| read_settings_capped(&dir.join("settings.json")).language)
+        let settings = settings_store::data_dir()
+            .map(|dir| read_settings_capped(&dir.join("settings.json")))
             .unwrap_or_default();
-        let texts = &i18n::tools::for_language(language).drivers.clean;
+        settings_store::use_formats(&settings);
+        let texts = &i18n::tools::for_language(settings.language).drivers.clean;
         std::process::exit(afla_system::clean_driver::run(texts));
     }
     if all_args

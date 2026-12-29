@@ -18,7 +18,7 @@ use afla_core::backup::{
 use afla_core::graphics::SavedColors;
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
-use afla_core::settings::{AnimationLevel, Settings, TemperatureUnit, UiMode};
+use afla_core::settings::{AnimationLevel, Language, Settings, TemperatureUnit, UiMode};
 use afla_core::startup::StartupState;
 use afla_core::transfer::Export;
 use afla_core::tweaks::{CatalogTweak, TweakId, TweakJournal, catalog};
@@ -147,8 +147,11 @@ pub fn format_time(unix: u64) -> String {
         .unwrap_or_default()
 }
 
-fn use_unit(settings: &Settings) {
+/// How the numbers of this process are written: every process that shows them
+/// without `init` calls it with the settings it read.
+pub(crate) fn use_formats(settings: &Settings) {
     afla_core::format::set_fahrenheit(settings.temperature == TemperatureUnit::Fahrenheit);
+    afla_core::format::set_english(settings.language == Language::En);
 }
 
 /// The page open last (Settings › General).
@@ -315,7 +318,7 @@ pub fn init(cx: &mut App) {
     let presets = read(presets_path())
         .map(|text| PresetList::from_json(&text))
         .unwrap_or_default();
-    use_unit(&settings);
+    use_formats(&settings);
     cx.set_global(AppSettings(settings));
     cx.set_global(AppPresets(presets));
     cx.set_global(AppNotice(None));
@@ -394,7 +397,7 @@ pub fn preview_glow(cx: &mut App, percent: u16) {
 
 fn put_settings(cx: &mut App, settings: Settings) {
     let before = self::settings(cx);
-    use_unit(&settings);
+    use_formats(&settings);
     cx.set_global(AppSettings(settings));
     crate::theme::apply(&settings, cx);
     if (before.theme, before.accent) != (settings.theme, settings.accent)

@@ -1,6 +1,13 @@
-//! Human-readable formatting with Italian conventions (decimal comma).
+//! Human-readable formatting: the decimal comma in Italian, the point in English.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether numbers are written the English way (Settings › Language).
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+pub fn set_english(on: bool) {
+    ENGLISH.store(on, Ordering::Relaxed);
+}
 
 /// Formats a byte count with binary units: "812 MB", "11,4 GB".
 pub fn bytes(value: u64) -> String {
@@ -18,13 +25,18 @@ pub fn bytes(value: u64) -> String {
     }
 }
 
-/// A whole number with a dot every three digits: "1.112.470".
+/// A whole number in groups of three digits: "1.112.470", in English
+/// "1,112,470".
 pub fn count(value: u64) -> String {
+    count_in(value, ENGLISH.load(Ordering::Relaxed))
+}
+
+fn count_in(value: u64, english: bool) -> String {
     let digits = value.to_string();
     let mut text = String::new();
     for (at, digit) in digits.chars().enumerate() {
         if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push('.');
+            text.push(if english { ',' } else { '.' });
         }
         text.push(digit);
     }
@@ -118,14 +130,33 @@ pub fn seconds(ms: u64) -> String {
     format!("{} s", decimal(seconds, decimals))
 }
 
-/// Formats a number with a fixed count of decimals and a decimal comma.
-fn decimal(value: f64, decimals: usize) -> String {
-    format!("{:.*}", decimals, value).replace('.', ",")
+/// Formats a number with a fixed count of decimals.
+pub fn decimal(value: f64, decimals: usize) -> String {
+    point(&format!("{value:.decimals$}"))
+}
+
+/// A number written with a point, as the language wants it: "0,5" or "0.5".
+pub fn point(number: &str) -> String {
+    point_in(number, ENGLISH.load(Ordering::Relaxed))
+}
+
+fn point_in(number: &str, english: bool) -> String {
+    if english {
+        number.to_string()
+    } else {
+        number.replace('.', ",")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decimals_follow_the_language() {
+        assert_eq!(point_in("6.9", false), "6,9");
+        assert_eq!(point_in("6.9", true), "6.9");
+    }
 
     #[test]
     fn bytes_uses_binary_units() {
@@ -179,14 +210,15 @@ mod tests {
 #[cfg(test)]
 mod count_tests {
     #[test]
-    fn a_dot_every_three_digits() {
-        for (value, text) in [
-            (0, "0"),
-            (999, "999"),
-            (1_000, "1.000"),
-            (1_112_470, "1.112.470"),
+    fn groups_of_three_digits_follow_the_language() {
+        for (value, italian, english) in [
+            (0, "0", "0"),
+            (999, "999", "999"),
+            (1_000, "1.000", "1,000"),
+            (1_112_470, "1.112.470", "1,112,470"),
         ] {
-            assert_eq!(super::count(value), text);
+            assert_eq!(super::count_in(value, false), italian);
+            assert_eq!(super::count_in(value, true), english);
         }
     }
 }

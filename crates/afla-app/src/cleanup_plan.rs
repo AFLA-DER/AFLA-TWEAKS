@@ -65,6 +65,7 @@ pub fn run() -> i32 {
         return 1;
     };
     let settings = crate::read_settings_capped(&dir.join("settings.json"));
+    settings_store::use_formats(&settings);
     let file = crate::schedule::read_file();
     if !file.cleanup.enabled {
         return 0;

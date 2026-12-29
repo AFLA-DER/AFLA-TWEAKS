@@ -127,8 +127,7 @@ impl Quantity {
 impl Unit {
     /// A value as the app writes it: "62%", "4,31 GHz", "71 °C".
     pub fn text(self, value: f64) -> String {
-        use crate::format;
-        let decimal = |value: f64, decimals| format!("{value:.decimals$}").replace('.', ",");
+        use crate::format::{self, decimal};
         let whole = value.max(0.).round() as u64;
         match self {
             Self::Percent => format::percent(value as f32),

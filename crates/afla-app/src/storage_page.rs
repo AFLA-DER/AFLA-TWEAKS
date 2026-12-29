@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use afla_core::format::{bytes, count};
+use afla_core::format::{bytes, count, decimal};
 use afla_core::log::LogTag;
 use afla_core::settings::Settings;
 use afla_core::storage::{
@@ -1794,7 +1794,7 @@ fn status_bar(app: &AflaApp, ui: &Ui, cx: &mut Context<AflaApp>) -> Div {
                 bytes(progress.bytes),
                 count(progress.files.into()),
                 texts.measured[0],
-                format!("{:.1}", took.as_secs_f32()).replace('.', ","),
+                decimal(took.as_secs_f64(), 1),
                 texts.measured[1]
             ),
         };

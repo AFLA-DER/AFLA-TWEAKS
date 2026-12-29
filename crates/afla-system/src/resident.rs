@@ -2625,6 +2625,7 @@ impl Core {
                             self.battery.set(battery);
                         }
                         *lock(&self.language) = language;
+                        afla_core::format::set_english(language == Language::En);
                         self.show_tooltip();
                         ok()
                     }

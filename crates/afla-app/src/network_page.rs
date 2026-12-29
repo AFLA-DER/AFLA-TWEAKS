@@ -416,7 +416,7 @@ fn connection(app: &AflaApp, allowed: bool, ui: &Ui, cx: &mut Context<AflaApp>) 
 
 fn decimal(value: f32) -> String {
     if value < 100. {
-        format!("{value:.1}").replace('.', ",")
+        afla_core::format::decimal(value.into(), 1)
     } else {
         format!("{value:.0}")
     }

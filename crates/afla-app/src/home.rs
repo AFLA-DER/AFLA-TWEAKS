@@ -139,6 +139,8 @@ pub struct HomeMeasures {
     notifications: Cell<Option<Bounds<Pixels>>>,
     /// The search box under the greeting.
     search: Cell<Option<Bounds<Pixels>>>,
+    /// The advice box: its scrollbar follows the size it was last drawn with.
+    advice: Cell<Option<Bounds<Pixels>>>,
 }
 
 /// Space kept between a corner widget and the greeting under it.
@@ -194,7 +196,8 @@ fn measure(
             let cell = slot(&measures);
             if cell.get() != Some(bounds) {
                 cell.set(Some(bounds));
-                window.refresh();
+                // `refresh` does nothing while the window is being drawn.
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, _, _, _| {},
@@ -329,6 +332,7 @@ pub fn render(
             .border_1()
             .border_color(p.border)
             .shadow(p.card_shadow())
+            .child(measure(&data.measures, |m| &m.advice))
     });
     // The logo goes in what is left of the space above the greeting (in the
     // flow, so it never ends up under the text), keeping clear of the corner

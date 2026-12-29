@@ -1432,12 +1432,12 @@ impl From<f32> for SpeedKey {
 }
 
 fn speed_label(speed: f32) -> String {
-    format!("{speed}x").replace('.', ",")
+    afla_core::format::point(&format!("{speed}x"))
 }
 
 pub fn refresh_label(ms: u32) -> String {
     if ms < 1000 {
-        "0,5 s".to_string()
+        afla_core::format::point("0.5 s")
     } else {
         format!("{} s", ms / 1000)
     }

@@ -462,7 +462,7 @@ fn measure_name(measure: Option<Measure>, at: usize) -> &'static str {
 
 fn speed(value: f32) -> String {
     if value < 100. {
-        format!("{value:.1} MB/s").replace('.', ",")
+        format!("{} MB/s", afla_core::format::decimal(value.into(), 1))
     } else {
         format!("{value:.0} MB/s")
     }
