@@ -29,11 +29,17 @@ strip = true
 # The three own crates in 16 parts: they use all the cores, for a file a little
 # bigger. Built in one part, the same code was taken by Microsoft's machine
 # learning for malware (VirusTotal, 29/12/2026); in 16 it was not.
+# Compiled for size ("s"): the file is 51 MB instead of 69, and drawing a page
+# takes 0.2-0.6 ms more. Compiled for speed, 0.5.0 was taken for malware by
+# Trapmine's machine learning too (VirusTotal, 29/12/2026); for size it was not.
 [profile.release.package.afla-app]
 codegen-units = 16
+opt-level = "s"
 
 [profile.release.package.afla-core]
 codegen-units = 16
+opt-level = "s"
 
 [profile.release.package.afla-system]
 codegen-units = 16
+opt-level = "s"
