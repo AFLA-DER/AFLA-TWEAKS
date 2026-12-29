@@ -1,9 +1,9 @@
 //! Measures the connection for the Network page (PRD §6.8): pings as
-//! Windows' own `ping` sends them, downloads and uploads of made-up bytes
-//! with Windows' curl to Cloudflare's speed test, questions to DNS servers.
+//! Windows' own `ping` sends them, downloads (with Windows' curl) and uploads
+//! of made-up bytes to Cloudflare's speed test, questions to DNS servers.
 //! Nothing here needs the administrator, and nothing runs until asked.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -17,7 +17,7 @@ use afla_core::network::{
 
 /// The address the pings go to: Cloudflare's, like the speed test's server.
 const TARGET: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
-const HOST: &str = "https://speed.cloudflare.com";
+const HOST: &str = "speed.cloudflare.com";
 /// One request for each connection, and as many connections as a browser opens.
 const PIECE: u64 = 50_000_000;
 const CONNECTIONS: usize = 6;
@@ -25,6 +25,11 @@ const CONNECTIONS: usize = 6;
 const TRANSFER: Duration = Duration::from_secs(8);
 const MOST_DOWN: u64 = 400_000_000;
 const MOST_UP: u64 = 200_000_000;
+/// How often the transfer is looked at.
+const LOOK: Duration = Duration::from_millis(200);
+/// The first looks, a second of them, say no speed: the connections open, and
+/// what is sent still fills the PC's own buffers.
+const OPENING: usize = 5;
 const PINGS: usize = 100;
 /// Names every DNS server is asked for.
 const NAMES: [&str; 4] = [
@@ -190,11 +195,13 @@ fn transfer(phase: Phase, stop: &AtomicBool, live: impl Fn(f32)) -> Option<f32> 
             && moved.load(Ordering::Relaxed) < most
             && !stop.load(Ordering::Relaxed)
         {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(LOOK);
             samples.push((since.elapsed().as_secs_f32(), moved.load(Ordering::Relaxed)));
-            // Over the last two seconds, as in the list of who uses the
-            // network: the two are read side by side.
-            live(speed(&samples[samples.len().saturating_sub(11)..]));
+            // Over the last two seconds, so the number doesn't jump.
+            let from = samples.len().saturating_sub(11).max(OPENING);
+            if samples.len() > from + 1 {
+                live(speed(&samples[from..]));
+            }
         }
         over.store(true, Ordering::Relaxed);
         let end = samples[samples.len() - 1];
@@ -221,13 +228,12 @@ fn connection(phase: Phase, moved: &AtomicU64, over: &AtomicBool) {
     let mut failures = 0;
     while !over.load(Ordering::Relaxed) && failures < 3 {
         let before = moved.load(Ordering::Relaxed);
-        if let Ok(mut child) = curl(phase) {
-            let reached_end = match phase {
-                Phase::Upload => send(&mut child, moved, over),
-                _ => receive(&mut child, moved, over),
-            };
+        if phase == Phase::Upload {
+            #[cfg(windows)]
+            crate::upload::send(HOST, "/__up", PIECE as u32, moved, over);
+        } else if let Ok(mut child) = curl() {
             // Cut short: nothing of it is needed any more.
-            if !reached_end {
+            if !receive(&mut child, moved, over) {
                 let _ = child.kill();
             }
             let _ = child.wait();
@@ -245,26 +251,15 @@ pub(crate) fn helpers() -> Vec<u32> {
     HELPERS.lock().map(|all| all.clone()).unwrap_or_default()
 }
 
-fn curl(phase: Phase) -> std::io::Result<Child> {
+fn curl() -> std::io::Result<Child> {
     let program = crate::processes::windows_dir().join(r"System32\curl.exe");
     let mut command: Command = crate::leftovers::quiet(&program.to_string_lossy());
     command
         .args(["--silent", "--fail", "--max-time", "20"])
+        .arg(format!("https://{HOST}/__down?bytes={PIECE}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    if phase == Phase::Upload {
-        command
-            .args(["--request", "POST", "--upload-file", "-"])
-            .args(["--header", "Expect:"])
-            .args(["--header", "Content-Type: application/octet-stream"])
-            .arg(format!("{HOST}/__up"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null());
-    } else {
-        command
-            .arg(format!("{HOST}/__down?bytes={PIECE}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-    }
     let child = command.spawn()?;
     if let Ok(mut all) = HELPERS.lock() {
         all.push(child.id());
@@ -285,22 +280,6 @@ fn receive(child: &mut Child, moved: &AtomicU64, over: &AtomicBool) -> bool {
         };
     }
     false
-}
-
-fn send(child: &mut Child, moved: &AtomicU64, over: &AtomicBool) -> bool {
-    let Some(mut pipe) = child.stdin.take() else {
-        return false;
-    };
-    let zeros = vec![0; 64 * 1024];
-    let mut sent = 0;
-    while !over.load(Ordering::Relaxed) && sent < PIECE {
-        if pipe.write_all(&zeros).is_err() {
-            return false;
-        }
-        sent += zeros.len() as u64;
-        moved.fetch_add(zeros.len() as u64, Ordering::Relaxed);
-    }
-    sent >= PIECE
 }
 
 /// `count` pings, one every 40 ms or as soon as the one before ends.
@@ -532,6 +511,70 @@ pub fn link() -> Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card counts every byte on the cable or in the air: with nothing
+    /// else at work, a few percent more than the test, for the addresses and
+    /// the answers around the data.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "runs the whole network test, up to some hundreds of MB"]
+    fn the_test_says_what_the_card_counts() {
+        let card = || {
+            let all = hardware_cards(|row| Some((row.InOctets, row.OutOctets))).unwrap();
+            all.iter()
+                .fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1))
+        };
+        let since = Instant::now();
+        let over = AtomicBool::new(false);
+        let steps = Mutex::new(Vec::new());
+        let (report, seen) = std::thread::scope(|scope| {
+            let seen = scope.spawn(|| {
+                let mut seen = Vec::new();
+                while !over.load(Ordering::Relaxed) {
+                    seen.push((since.elapsed().as_secs_f32(), card()));
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                seen
+            });
+            let report = test(&AtomicBool::new(false), |step| {
+                let at = since.elapsed().as_secs_f32();
+                steps.lock().unwrap().push((at, step));
+            });
+            over.store(true, Ordering::Relaxed);
+            (report.unwrap(), seen.join().unwrap())
+        });
+        let rate = |from: f32, to: f32, up: bool| {
+            let inside: Vec<_> = (seen.iter())
+                .filter(|sample| (from..=to).contains(&sample.0))
+                .map(|(at, (down, sent))| (*at, if up { *sent } else { *down }))
+                .collect();
+            speed(&inside)
+        };
+        for (phase, said) in [(Phase::Download, report.down), (Phase::Upload, report.up)] {
+            let up = phase == Phase::Upload;
+            let steps = steps.lock().unwrap();
+            let mine: Vec<_> = steps
+                .iter()
+                .filter(|(_, step)| step.phase == phase)
+                .collect();
+            let (start, end) = (mine[0].0, mine[mine.len() - 1].0);
+            let from = start + (end - start) / 4.;
+            println!(
+                "{phase:?}: test {said:?}, card {:.1} in the same seconds, {:.1} in all, before {:.2}",
+                rate(from, end, up),
+                rate(start, end, up),
+                rate(0., steps[1].0.min(start), up),
+            );
+            for (at, step) in mine.iter().skip(5).step_by(5) {
+                println!(
+                    "  {:4.1} s  test {:6.1}  card {:6.1}",
+                    at - start,
+                    step.speed.unwrap_or(0.),
+                    rate(at - 2., *at, up)
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_speed_is_between_two_samples() {

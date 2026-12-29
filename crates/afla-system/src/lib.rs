@@ -80,6 +80,8 @@ pub mod toast;
 pub mod tray;
 pub mod tweaks;
 pub mod updates;
+#[cfg(windows)]
+mod upload;
 pub mod usb;
 pub mod via;
 pub mod winget;
