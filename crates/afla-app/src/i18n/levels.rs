@@ -194,6 +194,7 @@ pub static EN_TECHNICAL: Tr = Tr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use afla_core::settings::{ExplainLevel, Language};
 
     /// (name, simple, normal, technical) of every text above.
     macro_rules! texts {
@@ -228,6 +229,16 @@ mod tests {
         }
         for (it, en) in languages[0].iter().zip(&languages[1]) {
             assert!(it.1 != en.1 && it.2 != en.2 && it.3 != en.3, "{}", it.0);
+        }
+    }
+
+    #[test]
+    fn the_language_is_the_same_at_every_level() {
+        use crate::i18n::for_level;
+        for language in [Language::It, Language::En] {
+            for level in ExplainLevel::ALL {
+                assert_eq!(for_level(language, level).at(), language as usize);
+            }
         }
     }
 

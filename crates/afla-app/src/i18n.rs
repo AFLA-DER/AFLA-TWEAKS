@@ -1270,9 +1270,10 @@ pub fn for_level(language: Language, level: ExplainLevel) -> &'static Tr {
 
 /// The texts for what has no window: the installer and the notifications.
 impl Tr {
-    /// The place of this language in a `Both`.
+    /// The place of this language in a `Both`, at any explanation level.
     pub fn at(&'static self) -> usize {
-        usize::from(std::ptr::eq(self, &EN))
+        let english = [&EN, &levels::EN_SIMPLE, &levels::EN_TECHNICAL];
+        usize::from(english.into_iter().any(|en| std::ptr::eq(self, en)))
     }
 }
 
