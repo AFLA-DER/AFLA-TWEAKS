@@ -24,37 +24,99 @@ pub struct Model {
     pub size: Size,
 }
 
-/// The maker's number, the models' and how their keys are wired.
-const MODELS: [(u16, &[u16], u8, u8, Size); 17] = [
-    (0x3434, &[0x0e20, 0x0e21, 0x0e22], 6, 16, Size::SeventyFive),
-    (0x3434, &[0x0e40, 0x0e41, 0x0e42], 6, 19, Size::Compact),
-    (0x3434, &[0x0e60], 5, 15, Size::SixtyFive),
-    (0x3434, &[0x0e80, 0x0e81, 0x0e82], 6, 16, Size::NoNumbers),
-    (0x3434, &[0x0ea0, 0x0ea1], 6, 21, Size::Full),
-    (0x3434, &[0x0b00], 6, 5, Size::Full),
-    (0x3434, &[0x0b10, 0x0b11, 0x0b12], 6, 15, Size::SeventyFive),
-    (0x3434, &[0x0b20], 5, 15, Size::SixtyFive),
-    (0x3434, &[0x0b30, 0x0b31, 0x0b32], 6, 16, Size::NoNumbers),
-    (0x3434, &[0x0b40], 5, 14, Size::Sixty),
-    (0x3434, &[0x0b50, 0x0b51, 0x0b52], 6, 19, Size::Compact),
-    (0x3434, &[0x0b60, 0x0b61, 0x0b62], 6, 21, Size::Full),
-    (0x3434, &[0x0bc0, 0x0bc1], 6, 19, Size::Compact),
-    (0x362d, &[0x0510], 6, 16, Size::SeventyFive),
-    (0x362d, &[0x0610, 0x0611, 0x0612], 6, 15, Size::SeventyFive),
-    (0x362d, &[0x0620], 5, 15, Size::SixtyFive),
-    (0x362d, &[0x0630], 6, 16, Size::NoNumbers),
+pub const KEYCHRON: u16 = 0x3434;
+pub const LEMOKEY: u16 = 0x362d;
+
+/// The maker's number, the models', their name before "HE" and how their keys
+/// are wired.
+type Listed = (u16, &'static [u16], &'static str, u8, u8, Size);
+
+const MODELS: [Listed; 17] = [
+    (
+        KEYCHRON,
+        &[0x0e20, 0x0e21, 0x0e22],
+        "K2",
+        6,
+        16,
+        Size::SeventyFive,
+    ),
+    (
+        KEYCHRON,
+        &[0x0e40, 0x0e41, 0x0e42],
+        "K4",
+        6,
+        19,
+        Size::Compact,
+    ),
+    (KEYCHRON, &[0x0e60], "K6", 5, 15, Size::SixtyFive),
+    (
+        KEYCHRON,
+        &[0x0e80, 0x0e81, 0x0e82],
+        "K8",
+        6,
+        16,
+        Size::NoNumbers,
+    ),
+    (KEYCHRON, &[0x0ea0, 0x0ea1], "K10", 6, 21, Size::Full),
+    (KEYCHRON, &[0x0b00], "Q0", 6, 5, Size::Full),
+    (
+        KEYCHRON,
+        &[0x0b10, 0x0b11, 0x0b12],
+        "Q1",
+        6,
+        15,
+        Size::SeventyFive,
+    ),
+    (KEYCHRON, &[0x0b20], "Q2", 5, 15, Size::SixtyFive),
+    (
+        KEYCHRON,
+        &[0x0b30, 0x0b31, 0x0b32],
+        "Q3",
+        6,
+        16,
+        Size::NoNumbers,
+    ),
+    (KEYCHRON, &[0x0b40], "Q4", 5, 14, Size::Sixty),
+    (
+        KEYCHRON,
+        &[0x0b50, 0x0b51, 0x0b52],
+        "Q5",
+        6,
+        19,
+        Size::Compact,
+    ),
+    (KEYCHRON, &[0x0b60, 0x0b61, 0x0b62], "Q6", 6, 21, Size::Full),
+    (KEYCHRON, &[0x0bc0, 0x0bc1], "Q12", 6, 19, Size::Compact),
+    (LEMOKEY, &[0x0510], "L1", 6, 16, Size::SeventyFive),
+    (
+        LEMOKEY,
+        &[0x0610, 0x0611, 0x0612],
+        "P1",
+        6,
+        15,
+        Size::SeventyFive,
+    ),
+    (LEMOKEY, &[0x0620], "P2", 5, 15, Size::SixtyFive),
+    (LEMOKEY, &[0x0630], "P3", 6, 16, Size::NoNumbers),
 ];
 
 pub fn model(vendor: u16, product: u16) -> Option<Model> {
     let found = MODELS
         .iter()
         .find(|(maker, models, ..)| *maker == vendor && models.contains(&product))?;
-    let (_, _, rows, columns, size) = *found;
+    let (.., rows, columns, size) = *found;
     Some(Model {
         rows,
         columns,
         size,
     })
+}
+
+/// The names of a maker's models.
+pub fn names(maker: u16) -> impl Iterator<Item = &'static str> {
+    (MODELS.into_iter())
+        .filter(move |(one, ..)| *one == maker)
+        .map(|(_, _, name, ..)| name)
 }
 
 impl Model {
@@ -754,6 +816,10 @@ mod tests {
         assert_eq!(model(0x362d, 0x0e60), None);
         // The same maker's keyboards with mechanical switches.
         assert_eq!(model(0x3434, 0x0280), None);
+        assert_eq!(
+            names(KEYCHRON).count() + names(LEMOKEY).count(),
+            MODELS.len()
+        );
         // A message holds three bytes for each row.
         for (.., rows, columns, _) in MODELS {
             assert!(9 + usize::from(rows) * 3 <= VIA_REPORT && columns <= 24);

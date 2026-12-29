@@ -50,6 +50,7 @@ pub mod picker;
 mod places;
 mod ports;
 pub mod reel;
+mod supported;
 mod switch_drawing;
 mod wired;
 
@@ -747,6 +748,7 @@ pub fn render(
         Page::Keyboard => text::KEYBOARD_SUBTITLE,
         Page::Mouse => text::MOUSE_SUBTITLE,
         Page::Macros => text::MACROS_SUBTITLE,
+        Page::Supported => text::SUPPORTED_SUBTITLE,
         _ => text::USB_SUBTITLE,
     };
     let this = cx.entity();
@@ -804,6 +806,7 @@ pub fn render(
             );
             Some(views.into_any_element())
         }
+        Page::Supported => Some(supported::filter(s.supported, ui, at, cx)),
         _ => None,
     };
     let back = reel::back_button(ui, at, cx);
@@ -837,6 +840,7 @@ pub fn render(
         Page::Keyboard => keyboard::render(app, &s, ui, at, window, cx),
         Page::Mouse => mouse::render(app, &s, ui, at, window, cx),
         Page::Macros => vec![macros::render(app, ui, at, window, cx)],
+        Page::Supported => supported::render(s.supported, ui, at, cx),
         _ => ports::render(app, ui, at, cx),
     });
     // Beside the drawing of the mouse each setting stays on one line.
@@ -847,18 +851,14 @@ pub fn render(
     crate::widgets::page(page.id(), Some(wide), blocks, &ui.scroll)
 }
 
-/// Where to ask for a device the app doesn't know.
-fn tell_us(key: &'static str, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
+/// Where to write about a device: `words` says why.
+fn tell_us(key: &'static str, words: Both, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let tr = crate::i18n::tr(cx);
     h_flex()
         .flex_wrap()
         .gap_3()
         .items_center()
-        .child(
-            body_text(text::TELL_US[at], &ui.p)
-                .flex_1()
-                .min_w(size_px(220.)),
-        )
+        .child(body_text(words[at], &ui.p).flex_1().min_w(size_px(220.)))
         .child(link_button(
             key,
             tr.join_discord,

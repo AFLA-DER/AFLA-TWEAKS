@@ -767,6 +767,8 @@ pub struct Settings {
     /// of a mouse, that it doesn't support yet (since 0.5.0).
     pub keys_by_app: bool,
     pub buttons_by_app: bool,
+    /// The filter of the supported devices (since 0.5.0).
+    pub supported: crate::input::Proof,
     /// The part of the Mouse page (since 0.5.0).
     pub mouse_view: crate::input::MouseView,
     /// The settings beside its drawing (since 0.5.0).
@@ -858,6 +860,7 @@ impl Default for Settings {
             keys_inside: false,
             keys_by_app: false,
             buttons_by_app: false,
+            supported: Default::default(),
             mouse_view: Default::default(),
             mouse_group: Default::default(),
             board: Default::default(),
@@ -1116,6 +1119,7 @@ mod tests {
             keys_inside: true,
             keys_by_app: true,
             buttons_by_app: true,
+            supported: crate::input::Proof::Verified,
             mouse_view: crate::input::MouseView::Games,
             mouse_group: crate::input::MouseGroup::Pointer,
             battery_days: 7,

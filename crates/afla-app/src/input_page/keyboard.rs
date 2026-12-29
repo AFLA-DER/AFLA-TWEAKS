@@ -61,7 +61,7 @@ fn unknown(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Opti
             .gap_5()
             .child(attention(text::BOARD_NOT_YET[at], &ui.p))
             .children(ask)
-            .child(tell_us("board-tell-us", ui, at, cx))
+            .child(tell_us("board-tell-us", text::TELL_US, ui, at, cx))
             .into_any_element()
     })
 }

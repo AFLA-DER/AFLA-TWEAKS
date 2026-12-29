@@ -3250,7 +3250,7 @@ impl Render for AflaApp {
                 Page::Repairs => crate::repairs_page::render(self, &ui, s, cx),
                 Page::Storage => crate::storage_page::render(self, window, &ui, s, cx),
                 Page::DiskTest => crate::disk_test_page::render(self, &ui, s, cx),
-                Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb => {
+                Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb | Page::Supported => {
                     crate::input_page::render(self, window, &ui, s, cx)
                 }
                 Page::Network => crate::network_page::render(self, &ui, tr, s, cx),

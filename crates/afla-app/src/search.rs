@@ -433,6 +433,9 @@ fn page_keywords(page: Page) -> &'static str {
         Page::Usb => {
             "usb porta porte port ports hub ricevitore receiver chiavetta stick dongle disco esterno external drive connettore connector chipset processore processor velocita speed lento slow dispositivi devices collegati connected"
         }
+        Page::Supported => {
+            "dispositivi supportati supported devices compatibili compatible compatibilita compatibility verificati verified teorici teoria theory modelli models elenco lista list mouse mice tastiera tastiere keyboard keyboards attack shark logitech razer keychron lemokey via qmk asus"
+        }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker scrivania desktop finestra window xfce utente user password ram memoria memory processori processors prestazioni performance limiti limits"
         }

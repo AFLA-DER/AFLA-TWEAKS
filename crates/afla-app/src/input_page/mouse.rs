@@ -100,7 +100,7 @@ fn options(
         .gap_5()
         .when(device::unknown(&app.input), |card| {
             card.child(attention(text::MOUSE_NOT_YET[at], &ui.p))
-                .child(tell_us("mouse-tell-us", ui, at, cx))
+                .child(tell_us("mouse-tell-us", text::TELL_US, ui, at, cx))
         })
         .child(h_flex().child(tabs))
         .child(content)

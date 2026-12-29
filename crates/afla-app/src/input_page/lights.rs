@@ -174,7 +174,7 @@ pub fn render(
         &p,
     ));
     if lights.heard && !lights.is_there() {
-        shown = shown.child(tell_us("lights-tell-us", ui, at, cx));
+        shown = shown.child(tell_us("lights-tell-us", text::TELL_US, ui, at, cx));
     }
     if let Some(first) = lights.list.first() {
         let color = color_of(first, s.asus_glow);

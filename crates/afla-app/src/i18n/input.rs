@@ -68,6 +68,85 @@ pub const USB_SUBTITLE: [Both; 3] = [
         "Ports read from Windows' hubs without waking the devices: controller, speed and bInterval.",
     ],
 ];
+pub const SUPPORTED_SUBTITLE: [Both; 3] = [
+    [
+        "Quali mouse e tastiere puoi regolare da qui.",
+        "Which mice and keyboards you can set from here.",
+    ],
+    [
+        "Quali mouse e tastiere si regolano da qui, e quali sono stati provati davvero.",
+        "Which mice and keyboards can be set from here, and which ones were really tried.",
+    ],
+    [
+        "Modelli e famiglie di cui l'app conosce i comandi, con quelli provati su un dispositivo vero.",
+        "Models and families whose commands the app knows, with those tried on a real device.",
+    ],
+];
+/// In the order of `Proof`.
+pub const PROOFS: [Both; 3] = [
+    ["Tutti", "All"],
+    ["Verificati", "Verified"],
+    ["Teorici", "In theory"],
+];
+pub const VERIFIED: Both = ["Verificati", "Verified"];
+pub const VERIFIED_TEXT: Both = [
+    "Provati davvero con l'app, su un dispositivo vero.",
+    "Really tried with the app, on a real device.",
+];
+pub const IN_THEORY: Both = ["Teoricamente supportati", "Supported in theory"];
+pub const IN_THEORY_TEXT: Both = [
+    "L'app usa i comandi pubblici della loro famiglia, ma nessuno li ha ancora provati: qualcosa potrebbe non funzionare.",
+    "The app uses the public commands of their family, but nobody has tried them yet: something may not work.",
+];
+/// "{what}": one of the `SETS`.
+pub const IT_SETS: Both = ["Si regolano: {what}.", "You can set: {what}."];
+pub const SHARK_TRIED: Both = [
+    "Provati: lettura di tutti i valori, batteria, DPI, frequenza e modalità del sensore. Gli altri valori non ancora.",
+    "Tried: reading every value, battery, DPI, polling rate and sensor mode. The other values not yet.",
+];
+pub const SETS_SHARK: Both = [
+    "DPI, livelli e luce, frequenza, sensore, attesa dei pulsanti e riposo",
+    "DPI, steps and light, polling rate, sensor, button debounce and sleep",
+];
+pub const SETS_MICE: Both = ["DPI e frequenza", "DPI and polling rate"];
+pub const SETS_MAGNETIC: Both = [
+    "tasti salvati nella tastiera, luci, colore di ogni tasto, punto di attivazione e rilascio rapido",
+    "keys saved in the keyboard, lights, color of each key, actuation point and rapid trigger",
+];
+pub const SETS_VIA: Both = [
+    "tasti salvati nella tastiera e luci",
+    "keys saved in the keyboard and lights",
+];
+pub const SETS_ASUS: Both = ["luci", "lights"];
+pub const MODELS_LOGITECH: Both = [
+    "Quasi tutti quelli dal 2012 in poi",
+    "Nearly all of those since 2012",
+];
+pub const MODELS_RAZER: Both = [
+    "Molti modelli: l'app chiede al mouse cosa sa fare",
+    "Many models: the app asks the mouse what it can do",
+];
+pub const FAMILY_VIA: Both = [
+    "Tastiere compatibili con VIA",
+    "Keyboards that VIA supports",
+];
+pub const MODELS_VIA: Both = [
+    "Di ogni marca, se rispondono ai comandi di VIA",
+    "Of every brand, if they answer VIA's commands",
+];
+pub const FAMILY_ASUS: Both = ["Portatili ASUS", "ASUS laptops"];
+pub const MODELS_ASUS: Both = [
+    "Quelli con la tastiera illuminata",
+    "Those with a lit keyboard",
+];
+pub const EVERY_OTHER: Both = [
+    "Con tutti gli altri mouse e tastiere puoi comunque cambiare tasti e pulsanti da Windows, regolare il puntatore, usare le macro e fare le prove.",
+    "With every other mouse and keyboard you can still change keys and buttons from Windows, set the pointer, use macros and run the tests.",
+];
+pub const TELL_IT_WORKS: Both = [
+    "Ne hai uno teoricamente supportato? Scrivici su Discord come va: se funziona, passa tra i verificati.",
+    "Do you have one supported in theory? Tell us on Discord how it goes: if it works, it joins the verified ones.",
+];
 /// In the order of `KeyboardView`.
 pub const KEYBOARD_VIEWS: [Both; 3] = [
     ["Tasti", "Keys"],

@@ -28,6 +28,8 @@ pub enum Page {
     Macros,
     /// Which port each USB device is in.
     Usb,
+    /// The mice and keyboards the app can set inside.
+    Supported,
     Network,
     Drivers,
     Diagnostics,
@@ -61,7 +63,7 @@ pub struct PageInfo {
 
 impl Page {
     /// In the order of the menu.
-    pub const ALL: [Page; 27] = [
+    pub const ALL: [Page; 28] = [
         Page::Dashboard,
         Page::Monitor,
         Page::Processes,
@@ -81,6 +83,7 @@ impl Page {
         Page::Mouse,
         Page::Macros,
         Page::Usb,
+        Page::Supported,
         Page::Network,
         Page::Drivers,
         Page::Diagnostics,
@@ -116,6 +119,7 @@ impl Page {
             Page::Mouse => "mouse",
             Page::Macros => "macros",
             Page::Usb => "usb",
+            Page::Supported => "supported",
             Page::Backup => "backup",
             Page::Logs => "logs",
             Page::Roadmap => "roadmap",
@@ -136,6 +140,7 @@ impl Page {
             | Page::Mouse
             | Page::Macros
             | Page::Usb
+            | Page::Supported
             | Page::Network
             | Page::Drivers => Section::Devices,
             Page::Diagnostics | Page::Repairs => Section::Problems,
@@ -168,6 +173,7 @@ impl Page {
             Page::Mouse => IconName::Mouse,
             Page::Macros => IconName::Repeat,
             Page::Usb => IconName::Usb,
+            Page::Supported => IconName::BadgeCheck,
             Page::Backup => IconName::DatabaseBackup,
             Page::Logs => IconName::Terminal,
             Page::Roadmap => IconName::Map,
@@ -184,12 +190,12 @@ impl Page {
         )
     }
 
-    /// The pages of the keyboard, the mouse, the macros and the USB ports,
-    /// which share what is read of the devices.
+    /// The pages of the keyboard, the mouse, the macros, the USB ports and the
+    /// supported devices, which share what is read of the devices.
     pub fn is_input(self) -> bool {
         matches!(
             self,
-            Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb
+            Page::Keyboard | Page::Mouse | Page::Macros | Page::Usb | Page::Supported
         )
     }
 
@@ -289,6 +295,16 @@ impl Page {
             Page::Usb => (
                 ("USB", "Dove sono collegati i dispositivi"),
                 ("USB", "Where your devices are plugged in"),
+            ),
+            Page::Supported => (
+                (
+                    "Dispositivi supportati",
+                    "Mouse e tastiere verificati e in teoria",
+                ),
+                (
+                    "Supported devices",
+                    "Mice and keyboards, verified and in theory",
+                ),
             ),
             Page::Network => (
                 ("Rete", "Test di velocità, stabilità e DNS"),

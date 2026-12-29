@@ -520,6 +520,18 @@ pub enum KeyboardView {
     Lights,
 }
 
+/// Which supported devices are listed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proof {
+    #[default]
+    All,
+    /// Someone has used the app with one.
+    Verified,
+    /// They only follow the public commands of their family.
+    Theory,
+}
+
 /// The part of the Mouse page on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
