@@ -171,21 +171,16 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
 ### VirusTotal scan
 
-<!-- BEFORE PUBLISHING 0.5.0: scan AFLA-TWEAKS-0.5.0-setup.exe taken from the draft release, then replace picture, version, date, result, SHA-256 and links here and in README.it.md, and remove the warning. -->
-
-> [!WARNING]
-> **Placeholder.** This is the scan of the last trial build, made on the developer's PC. GitHub builds the file you download here, and that one has another SHA-256: its scan will take this place.
-
 <p align="center">
-  <a href="https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of the last trial build of version 0.5.0: 0 detections out of 67."></a>
+  <a href="https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of AFLA TWEAKS 0.5.0: 0 detections out of 69."></a>
 </p>
 
-| Version | 0.5.0, last trial build |
+| Version | 0.5.0 |
 |---|---|
-| **Scanned on** | 29 December 2026 |
-| **Result** | 0 detections out of 67 |
-| **SHA-256** | `d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5` |
-| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/d286f33f46eb90d080cbeb06485f51f1bfdbaf3a649120eb30bfdf357fa80be5) |
+| **Scanned on** | 30 December 2026 |
+| **Result** | 0 detections out of 69 |
+| **SHA-256** | `50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848` |
+| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848) |
 
 A scan says what those antivirus engines found that day. It doesn't prove that a file is safe, and a later one can give a different result.
 
