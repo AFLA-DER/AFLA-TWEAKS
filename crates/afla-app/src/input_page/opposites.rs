@@ -130,6 +130,7 @@ pub fn card_of<K: Copy + Debug + PartialEq + 'static>(
             text::OPPOSITES_TEXT[at],
             &p,
         ))
+        .child(attention(text::OPPOSITES_CHEAT[at], &p))
         .child(chooser)
         .when(!rows.is_empty(), |card| {
             card.child(h_flex().flex_wrap().gap_2().children(rows))

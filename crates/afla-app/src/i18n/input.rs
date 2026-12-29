@@ -310,8 +310,8 @@ pub const KEYS_TEXT: Both = [
     "Press the keys one at a time: the ones that work light up. The app listens only during the test and only while its window is in front. Nothing is saved.",
 ];
 pub const KEYS_ON: Both = [
-    "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova.",
-    "Listening. The app's shortcuts are resting. To leave press Stop, or hold Esc for a second and a half. The Win key opens Start and stops the test.",
+    "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova. Qui i tasti cambiati e quelli opposti fanno il loro lavoro di sempre.",
+    "Listening. The app's shortcuts are resting. To leave press Stop, or hold Esc for a second and a half. The Win key opens Start and stops the test. Here changed keys and opposite keys do their usual work.",
 ];
 pub const FN_TEXT: Both = [
     "Fn si colora solo se la tastiera lo dice al PC, come fanno i portatili ASUS. Molte lo usano solo al loro interno: se resta spento, non è rotto.",
@@ -1408,8 +1408,12 @@ pub const PAD_MODES: [(Both, Both); 2] = [
 
 pub const OPPOSITES: Both = ["Tasti opposti", "Opposite keys"];
 pub const OPPOSITES_TEXT: Both = [
-    "Cosa succede quando ne premi due insieme, come A e D. Alcuni giochi, tra cui Counter-Strike 2, lo vietano: controlla le regole prima di giocare online.",
-    "What happens when you press two together, such as A and D. Some games, Counter-Strike 2 among them, forbid it: check the rules before playing online.",
+    "Cosa succede quando ne premi due insieme, come A e D.",
+    "What happens when you press two together, such as A and D.",
+];
+pub const OPPOSITES_CHEAT: Both = [
+    "Può essere considerato cheating. Counter-Strike 2, per esempio, ti espelle dalla partita sui server ufficiali. Prima di giocare online controlla le regole del gioco e, se lo vieta, togli la coppia.",
+    "It may be considered cheating. Counter-Strike 2, for example, kicks you from the match on official servers. Before playing online check the game's rules and, if it is forbidden, remove the pair.",
 ];
 pub const OPPOSITES_PICK: Both = [
     "Scegli due tasti sul disegno.",

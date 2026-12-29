@@ -13,7 +13,8 @@ use afla_core::macros::Button;
 use afla_core::magnetic::Wins;
 use afla_core::remap::{Does, Keys, Remaps, When};
 use windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HLOCAL, LPARAM, LRESULT, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
+    CloseHandle, HANDLE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0,
+    WPARAM,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -21,6 +22,7 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -293,14 +295,16 @@ fn run(file: &Path, above: bool) {
     let _ = unsafe { CloseHandle(news) };
 }
 
-/// The two procedures, only the ones there is something for.
-struct Hooks(Vec<HHOOK>);
+/// The two procedures, only the ones there is something for, and what tells
+/// when keys can go up without them.
+struct Hooks(Vec<HHOOK>, Vec<HWINEVENTHOOK>);
 
 impl Hooks {
     fn over(all: Remaps, approved: bool) -> Self {
         let (keys, buttons) = (all.changes_keys(), !all.buttons.is_empty());
         NOW.with_borrow_mut(|now| (now.all, now.approved) = (all, approved));
         let mut hooks = Vec::new();
+        let mut events = Vec::new();
         // SAFETY: the procedures live as long as the program, and the hooks
         // are taken away when this is dropped.
         unsafe {
@@ -311,8 +315,16 @@ impl Hooks {
             if buttons {
                 hooks.extend(SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), own, 0));
             }
+            if keys || buttons {
+                events.extend(
+                    [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH].map(|event| {
+                        let flags = WINEVENT_OUTOFCONTEXT;
+                        SetWinEventHook(event, event, None, Some(on_event), 0, 0, flags)
+                    }),
+                );
+            }
         }
-        Self(hooks)
+        Self(hooks, events)
     }
 }
 
@@ -322,14 +334,43 @@ impl Drop for Hooks {
             // SAFETY: set by this thread, and taken away only here.
             let _ = unsafe { UnhookWindowsHookEx(*hook) };
         }
-        // What is still down would stay so.
-        let held = NOW.with_borrow_mut(|now| {
-            now.waits.clear();
-            now.fingers.clear();
-            std::mem::take(&mut now.held)
-        });
-        held.into_values().for_each(|sent| give(&let_go(&sent)));
-        follow_time();
+        for event in &self.1 {
+            // SAFETY: the same.
+            let _ = unsafe { UnhookWinEvent(*event) };
+        }
+        let_go_of_all();
+        NOW.with_borrow_mut(|now| now.held.clear());
+    }
+}
+
+/// What is still down would stay so, and a key gone up unseen would count as
+/// under a finger for good. What Windows refuses to take waits for next time.
+fn let_go_of_all() {
+    let held = NOW.with_borrow_mut(Now::forget);
+    for (from, sent) in held {
+        if !give(&let_go(&sent)) {
+            NOW.with_borrow_mut(|now| {
+                now.held.entry(from).or_insert(sent);
+            });
+        }
+    }
+    follow_time();
+}
+
+/// The screen that asks for the password or the administrator tells nobody of
+/// the keys; a program run as administrator tells only those that are too.
+unsafe extern "system" fn on_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    let unseen = || !is_elevated() && front_elevation() != Some(false);
+    if event == EVENT_SYSTEM_DESKTOPSWITCH || unseen() {
+        let_go_of_all();
     }
 }
 
@@ -482,10 +523,16 @@ fn follow_time() {
 /// The icon by the clock can run as administrator, and the file is the
 /// user's: a program that isn't one must not type into those that are.
 fn front_is_elevated() -> bool {
+    // Some games let nobody look at them. A program without the administrator
+    // can't type into those that have it, whatever this says.
+    front_elevation().unwrap_or_else(is_elevated)
+}
+
+fn front_elevation() -> Option<bool> {
     let mut id = 0;
     // SAFETY: the output lives until the call returns.
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut id)) };
-    crate::processes::is_other_elevated(id).unwrap_or(true)
+    crate::processes::is_other_elevated(id)
 }
 
 fn is_down(key: Key) -> bool {
@@ -530,6 +577,13 @@ impl Now {
                 .or_else(|| self.is_mine(from).then(|| Does::Keys(Keys::alone(key)))),
             From::Button(button) => self.all.buttons.get(&button).copied(),
         }
+    }
+
+    /// As if no key was down; gives the ones to let go of.
+    fn forget(&mut self) -> BTreeMap<From, Vec<Sent>> {
+        self.waits.clear();
+        self.fingers.clear();
+        std::mem::take(&mut self.held)
     }
 
     fn hold(&self) -> Duration {
@@ -719,7 +773,9 @@ fn let_go(sent: &[Sent]) -> Vec<Sent> {
 /// Tells what this sends from the rest.
 const OWN: usize = 0x4146_4c41;
 
-fn give(sent: &[Sent]) {
+/// True when Windows took them all.
+fn give(sent: &[Sent]) -> bool {
+    let mut all = true;
     for one in sent {
         let mut input = match *one {
             Sent::Key(key, down) => typed(key, down),
@@ -734,8 +790,9 @@ fn give(sent: &[Sent]) {
         } else {
             input.Anonymous.mi.dwExtraInfo = OWN;
         }
-        let _ = send(input);
+        all &= send(input).is_ok();
     }
+    all
 }
 
 #[cfg(test)]
@@ -941,6 +998,28 @@ mod tests {
             (Wins::Neither, "+1e -1e +1e -1e"),
         ] {
             assert_eq!(story(&mut of(wins), &both), sent, "{wins:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_went_up_unseen_does_not_come_back() {
+        const A: Key = 0x1e;
+        const D: Key = 0x20;
+        let of = |wins| {
+            now(|all| {
+                all.add_opposites(Pair { keys: [A, D], wins });
+            })
+        };
+        let after = [(100, D, true), (200, D, false)];
+        for wins in [Wins::Last, Wins::First, Wins::Neither] {
+            let mut now = of(wins);
+            assert_eq!(story(&mut now, &[(0, A, true)]), "+1e");
+            // The PC is locked, and A goes up there.
+            let held: Vec<_> = now.forget().into_values().collect();
+            assert_eq!(held, [[Sent::Key(A, true)]]);
+            assert_eq!(story(&mut now, &after), "+20 -20", "{wins:?}");
+            // Still under the finger: it repeats, and counts again.
+            assert_eq!(story(&mut now, &[(300, A, true)]), "+1e");
         }
     }
 

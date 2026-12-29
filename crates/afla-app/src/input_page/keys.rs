@@ -98,6 +98,7 @@ fn edit(app: &mut AflaApp, change: impl FnOnce(&mut Remaps), cx: &mut Context<Af
     let before = app.input.keys_of.all.clone();
     let mut all = before.clone();
     change(&mut all);
+    let all = all.chosen_after(&before);
     if all != before {
         let mouse = usize::from(app.page == Page::Mouse);
         let what = text::REMAPS[mouse][crate::i18n::at(cx)];

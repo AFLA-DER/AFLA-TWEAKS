@@ -157,7 +157,20 @@ impl Remaps {
         }
         all.buttons
             .retain(|button, does| *button != Button::Left && does.is_real());
+        all.on |= all.is_empty();
         all
+    }
+
+    /// These, after a change made by hand to `before`. The switch only shows
+    /// with something in the list: it never stays off with nothing to rest,
+    /// and what is new works at once.
+    pub fn chosen_after(mut self, before: &Self) -> Self {
+        let is_new = (When::ALL.into_iter()).any(|when| {
+            (self.at(when).iter()).any(|(key, does)| before.at(when).get(key) != Some(does))
+        }) || (self.opposites.iter()).any(|pair| !before.opposites.contains(pair))
+            || (self.buttons.iter()).any(|(one, does)| before.buttons.get(one) != Some(does));
+        self.on |= is_new || self.is_empty();
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -267,6 +280,43 @@ mod tests {
         let text = serde_json::to_string(&all).unwrap();
         assert_eq!(Remaps::from_json(&text), all);
         assert_eq!(Remaps::from_json(r#"{"hold_ms":9}"#).hold_ms, 100);
+    }
+
+    #[test]
+    fn what_is_new_works_even_after_the_switch_was_turned_off() {
+        let pair = |keys| Pair {
+            keys,
+            wins: Wins::Last,
+        };
+        let mut off = Remaps::default();
+        off.add_opposites(pair([0x1e, 0x20]));
+        off.add_opposites(pair([0x11, 0x1f]));
+        off.on = false;
+        // Turned off by hand, and one of two taken away: it stays off.
+        assert!(!off.clone().chosen_after(&off).on);
+        let mut fewer = off.clone();
+        fewer.opposites.pop();
+        assert!(!fewer.clone().chosen_after(&off).on);
+        // The last one goes: there is no switch left to turn on.
+        let none = Remaps {
+            on: false,
+            ..Default::default()
+        };
+        assert!(none.clone().chosen_after(&fewer).on);
+        let text = serde_json::to_string(&none).unwrap();
+        assert!(Remaps::from_json(&text).on);
+        let text = serde_json::to_string(&off).unwrap();
+        assert!(!Remaps::from_json(&text).on);
+        // A new pair, another winner, a key.
+        let mut more = fewer.clone();
+        more.add_opposites(pair([0x11, 0x1f]));
+        assert!(more.chosen_after(&fewer).on);
+        let mut other = fewer.clone();
+        other.opposites[0].wins = Wins::Neither;
+        assert!(other.chosen_after(&fewer).on);
+        let mut key = fewer.clone();
+        key.set_key(When::Held, 0x3a, Some(Does::Nothing));
+        assert!(key.chosen_after(&fewer).on);
     }
 
     #[test]
