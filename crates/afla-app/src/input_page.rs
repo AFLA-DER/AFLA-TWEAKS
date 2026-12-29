@@ -46,6 +46,7 @@ mod macros;
 pub mod magnetic;
 mod mouse;
 mod opposites;
+mod own_keys;
 pub mod picker;
 mod places;
 mod ports;
@@ -60,10 +61,11 @@ pub use keyboard::options as keyboard_options;
 /// The settings of Windows among the originals.
 const PREFIX: &str = "input/";
 /// Everything these pages change that is among the originals.
-pub const PREFIXES: [&str; 7] = [
+pub const PREFIXES: [&str; 8] = [
     PREFIX,
     device::PREFIX,
     lights::PREFIX,
+    own_keys::PREFIX,
     key_colors::PREFIX,
     magnetic::PREFIX,
     wired::PREFIX,
@@ -142,6 +144,7 @@ pub struct InputState {
     each: key_colors::Each,
     magnetic: magnetic::Magnetic,
     wired: wired::Boards,
+    own: own_keys::Own,
 }
 
 impl InputState {
@@ -172,6 +175,7 @@ impl InputState {
         self.each.asked = false;
         self.magnetic.asked = false;
         self.wired.asked = false;
+        self.own.asked = false;
     }
 
     pub fn hears(&self, what: Hearing) -> bool {
@@ -314,6 +318,7 @@ pub fn undo(key: &str, at: usize) -> Option<Result<(), String>> {
     Some(match prefix {
         device::PREFIX => device::undo(key, at),
         lights::PREFIX => lights::undo(key, at),
+        own_keys::PREFIX => own_keys::undo(key, at),
         key_colors::PREFIX => key_colors::undo(key, at),
         magnetic::PREFIX => magnetic::undo(key, at),
         wired::PREFIX | wired::INSIDE => wired::undo(key, at),
@@ -327,6 +332,7 @@ pub fn change_title(prefix: &str, rest: &str, at: usize) -> (Page, String) {
     match prefix {
         device::PREFIX => (Page::Mouse, device::change_title(rest, at)),
         lights::PREFIX => (Page::Keyboard, lights::change_title(rest, at)),
+        own_keys::PREFIX => (Page::Keyboard, own_keys::change_title(rest, at)),
         key_colors::PREFIX => (Page::Keyboard, text::EACH_COLOR[at].into()),
         magnetic::PREFIX => (Page::Keyboard, magnetic::change_title(rest, at)),
         wired::PREFIX | wired::INSIDE => (Page::Keyboard, wired::change_title(prefix, rest, at)),
@@ -591,6 +597,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         }
         "switches" | "steps" | "pad" | "pair" => magnetic::made_up(state, what),
         "wired" => wired::made_up(state),
+        "own" => own_keys::made_up(state),
         "ports" => ports::made_up(state),
         "pick" => picker::toggle(app, picker::For::Profile, window, cx),
         "asleep" => device::made_up(state, true, false, battery),
@@ -605,7 +612,9 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
             state.lights.asked = true;
             state.wired.asked = true;
             state.magnetic.asked = true;
+            state.own.asked = true;
             state.lights.heard = true;
+            state.own.heard = true;
             state.wired.heard = true;
             state.magnetic.heard = true;
         }

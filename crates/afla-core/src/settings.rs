@@ -778,6 +778,8 @@ pub struct Settings {
     /// How the lights of an ASUS keyboard were set last: the keyboard never
     /// says it (since 0.5.0).
     pub asus_glow: Option<crate::key_lights::AsusGlow>,
+    /// The same for an ASUS keyboard sold by itself (since 0.5.0).
+    pub asus_board: Option<crate::key_lights::AsusGlow>,
     /// The colors kept in the color picker, the newest first (since 0.5.0).
     pub saved_colors: crate::hsv::Saved,
     /// Days of the chart of the mouse's battery: 1, 7 or 30 (since 0.5.0).
@@ -865,6 +867,7 @@ impl Default for Settings {
             mouse_group: Default::default(),
             board: Default::default(),
             asus_glow: None,
+            asus_board: None,
             saved_colors: Default::default(),
             battery_days: 1,
             battery_icon: Default::default(),
@@ -1130,6 +1133,11 @@ mod tests {
             },
             asus_glow: Some(crate::key_lights::AsusGlow {
                 color: 0x55ff,
+                ..Default::default()
+            }),
+            asus_board: Some(crate::key_lights::AsusGlow {
+                effect: crate::key_lights::AsusEffect::Rain,
+                level: 1,
                 ..Default::default()
             }),
             saved_colors: crate::hsv::Saved::default().keep(Rgb([0x12, 0x34, 0xAB])),

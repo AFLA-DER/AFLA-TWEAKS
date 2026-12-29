@@ -13,9 +13,7 @@ use afla_core::battery_icon::{
     PICTURES, Show, Theme, check_picture, draw, how_long, picture_file, time,
 };
 use afla_core::look::Rgb;
-use afla_core::mouse::{
-    Battery, Change, Charges, Color, DPI, Dial, MOST_STAGES, NEVER, State, dpi_steps,
-};
+use afla_core::mouse::{Battery, Change, Charges, Color, DPI, Dial, NEVER, State, dpi_steps};
 use afla_core::mouse_profiles::Applied;
 use afla_core::originals::Originals;
 use afla_system::hid::Trouble;
@@ -499,7 +497,7 @@ pub fn sensor(
             continue;
         }
         let cell = match state.dials.get(&dial) {
-            Some(now) => dial_cell(dial, *now, &state.rates, ui, at, window, cx),
+            Some(now) => dial_cell(dial, *now, state.choices(dial), ui, at, window, cx),
             None => continue,
         };
         rows = rows.child(cell);
@@ -543,7 +541,7 @@ pub fn dpi(
         Target::Dpi,
         Look {
             name: text::DPI_TITLE[at],
-            values: dpi_steps(state.dpi),
+            values: dpi_steps(state.dpi, state.dpi_step),
             now: now.into(),
             exact: true,
             show: &|dpi| dpi.to_string(),
@@ -586,7 +584,7 @@ pub fn set_light(app: &mut AflaApp, step: usize, color: Color, cx: &mut Context<
     let Some(Ok(state)) = &app.input.device.heard else {
         return Told::Done;
     };
-    let Some(mut colors) = state.colors else {
+    let Some(mut colors) = state.colors.clone().filter(|all| step < all.len()) else {
         return Told::Done;
     };
     colors[step] = color;
@@ -607,7 +605,8 @@ fn stages(
     let steps: Vec<_> = (state.stages.iter().enumerate())
         .map(|(step, [x, _])| {
             let key = format!("mouse-step-{step}");
-            let light = state.colors.map(|colors| dot(colors[step], 12., &p));
+            let light = (state.colors.as_ref()).and_then(|colors| colors.get(step));
+            let light = light.map(|color| dot(*color, 12., &p));
             let content = h_flex()
                 .id(SharedString::from(key.clone()))
                 .role(Role::Button)
@@ -642,7 +641,7 @@ fn stages(
         with("mouse-step-add", IconName::Plus, text::STEP_ADD, stages)
     });
     // The step in use can't be the one that goes.
-    let remove = (stage + 1 < state.stages.len()).then(|| {
+    let remove = (!state.same_stages && stage + 1 < state.stages.len()).then(|| {
         let mut stages = state.stages.clone();
         stages.pop();
         with("mouse-step-less", IconName::Minus, text::STEP_LESS, stages)
@@ -655,8 +654,11 @@ fn stages(
         .children(add)
         .children(remove);
     let mut rows = vec![under(text::STEPS[at], steps, &p)];
-    if let Some(colors) = state.colors {
+    if let Some(colors) = state.colors.clone().filter(|all| stage < all.len()) {
+        let now = colors[stage];
         let palette = COLORS.into_iter().enumerate().map(|(index, color)| {
+            let mut colors = colors.clone();
+            colors[stage] = color;
             // The ring stays apart from the color, or red would hide it.
             div()
                 .id(("mouse-palette", index))
@@ -665,7 +667,7 @@ fn stages(
                 .p(size_px(2.))
                 .rounded_full()
                 .border_2()
-                .border_color(if colors[stage] == color {
+                .border_color(if now == color {
                     p.accent
                 } else {
                     p.accent.opacity(0.)
@@ -673,9 +675,7 @@ fn stages(
                 .cursor_pointer()
                 .hover(|ring| ring.border_color(p.accent.opacity(0.6)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    let mut colors = colors;
-                    colors[stage] = color;
-                    click(this, Change::Colors(colors), cx);
+                    click(this, Change::Colors(colors.clone()), cx);
                 }))
                 .child(dot(color, 20., &p))
         });
@@ -684,7 +684,7 @@ fn stages(
             .gap_2()
             .items_center()
             .children(palette);
-        let other = color_picker::chip(For::Dpi(stage), Rgb(colors[stage]), ui, at, window, cx);
+        let other = color_picker::chip(For::Dpi(stage), Rgb(now), ui, at, window, cx);
         let palette = h_flex()
             .flex_wrap()
             .gap_3()
@@ -709,28 +709,16 @@ fn dot([r, g, b]: Color, wide: f32, p: &Palette) -> Div {
         .bg(rgb(u32::from_be_bytes([0, r, g, b])))
 }
 
-/// The values to choose from; empty for a switch.
-pub fn choices(dial: Dial, rates: &[u16]) -> &[u16] {
-    match dial {
-        Dial::Rate => rates,
-        Dial::LiftOff => &[7, 10, 20],
-        Dial::Debounce => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-        Dial::Sleep => &[10, 30, 60, 120, 300, 600, NEVER],
-        _ => &[],
-    }
-}
-
 fn dial_cell(
     dial: Dial,
     now: u16,
-    rates: &[u16],
+    values: &[u16],
     ui: &Ui,
     at: usize,
     window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Div {
     let p = ui.p;
-    let values = choices(dial, rates);
     let control = if values.is_empty() {
         let on = now != 0;
         Control::Beside(switch(
@@ -1371,13 +1359,10 @@ pub fn made_up(state: &mut InputState, asleep: bool, locked: bool, now: Battery)
                 ]
                 .into(),
                 stages: vec![[800, 800], [1600, 1600], [3200, 3200]],
-                colors: Some([
-                    COLORS[0], COLORS[3], COLORS[5], COLORS[7], COLORS[4], COLORS[2],
-                ]),
-                rates: afla_core::mouse::rates(false).to_vec(),
+                colors: Some([0, 3, 5, 7, 4, 2].map(|at| COLORS[at]).into()),
                 dpi: DPI,
-                most_stages: MOST_STAGES,
-                locked: false,
+                most_stages: 6,
+                ..Default::default()
             })
         }),
         charges: Charges {

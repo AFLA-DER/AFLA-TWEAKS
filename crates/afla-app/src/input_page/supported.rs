@@ -1,56 +1,92 @@
 //! The mice and keyboards the app can set inside, and which ones someone has
 //! really tried.
 
+use afla_core::compx;
 use afla_core::input::Proof;
 use afla_core::magnetic::{self, KEYCHRON, LEMOKEY};
-use afla_core::mouse::MODELS;
+use afla_core::xvi::{self, MODELS};
+use afla_core::{
+    ajazz, ajazz_aj200p, arbiter_keys, asus_boards, asus_mouse, atk_keys, attackshark_keys, aula,
+    aula_keys, bytech, corsair_bragi, dareu_keys, darmoshark, eightbitdo, endgame, gwolves,
+    holtek_keys, huawei, hyperx, hyperx2, incott, intellimouse, keychron, kone_xp, logitech_keys,
+    mchose, mchose_keys, mm712, motospeed, ninjutso, pulsar, rapoo, razer_keys, redragon,
+    redragon_compx, redragon_keys, redragon_m690, roccat, sinowealth, utechsmart, vaxee, wallhack,
+    wlmouse_4k, wooting_keys, wuque_keys, xiaomi,
+};
 
 use super::*;
 
 /// A family, or one model of it.
 struct Row {
     icon: IconName,
-    name: &'static str,
+    name: String,
     models: String,
     /// What the app can set.
     sets: &'static str,
 }
 
-const SHARK: &str = "Attack Shark";
-
 /// The models someone has used the app with, each with what was tried.
 fn verified(at: usize) -> Vec<Row> {
-    let tried = MODELS.into_iter().filter(|model| model.tried);
+    let tried = MODELS.iter().filter(|model| model.tried);
     tried
         .map(|model| Row {
             icon: IconName::Mouse,
-            name: model.name,
+            name: format!("{} {}", model.maker, model.name),
             models: text::SHARK_TRIED[at].into(),
             sets: text::SETS_SHARK[at],
         })
         .collect()
 }
 
-/// Those that only follow the public commands of their family.
+/// The makers in the order they come, each with its models written once.
+fn by_maker(
+    all: impl Iterator<Item = (&'static str, &'static str)>,
+) -> Vec<(&'static str, String)> {
+    let mut makers: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (maker, name) in all {
+        let place = makers.iter().position(|one| one.0 == maker);
+        let place = place.unwrap_or_else(|| {
+            makers.push((maker, Vec::new()));
+            makers.len() - 1
+        });
+        if !makers[place].1.contains(&name) {
+            makers[place].1.push(name);
+        }
+    }
+    let joined = makers.into_iter();
+    joined
+        .map(|(maker, names)| (maker, names.join(", ")))
+        .collect()
+}
+
+/// Those that only follow the commands of their family.
 fn in_theory(at: usize) -> Vec<Row> {
-    let sharks = MODELS.into_iter().filter(|model| !model.tried);
-    let sharks = sharks.map(|model| model.name.trim_start_matches(SHARK).trim());
     let magnetic = |maker| magnetic::names(maker).collect::<Vec<_>>().join(", ");
-    let row = |icon, name, models, sets: Both| Row {
+    let row = |icon, name: &str, models, sets: Both| Row {
         icon,
-        name,
+        name: name.into(),
         models,
         sets: sets[at],
     };
     let (mouse, keyboard) = (IconName::Mouse, IconName::Keyboard);
     let (mice, inside) = (text::SETS_MICE, text::SETS_MAGNETIC);
-    vec![
-        row(
-            mouse,
-            SHARK,
-            sharks.collect::<Vec<_>>().join(", "),
-            text::SETS_SHARK,
-        ),
+    let untried = MODELS.iter().filter(|model| !model.tried);
+    let untried = untried.map(|model| (model.maker, model.name));
+    let asus = asus_mouse::MODELS.iter().map(|model| ("ASUS", model.name));
+    let mut rows: Vec<Row> = by_maker(untried.chain(compx::names()).chain(asus).chain(own_mice()))
+        .into_iter()
+        .map(|(maker, models)| {
+            let sets = match maker {
+                "ASUS" => text::SETS_ASUS_MICE,
+                _ if xvi::has_colors(maker) => text::SETS_SHARK,
+                _ => text::SETS_SENSOR,
+            };
+            row(mouse, maker, models, sets)
+        })
+        .collect();
+    let boards = asus_boards::MODELS.iter().map(|model| model.name);
+    let boards = boards.collect::<Vec<_>>().join(", ");
+    rows.extend([
         row(mouse, "Logitech", text::MODELS_LOGITECH[at].into(), mice),
         row(mouse, "Razer", text::MODELS_RAZER[at].into(), mice),
         row(keyboard, "Keychron HE", magnetic(KEYCHRON), inside),
@@ -61,13 +97,76 @@ fn in_theory(at: usize) -> Vec<Row> {
             text::MODELS_VIA[at].into(),
             text::SETS_VIA,
         ),
-        row(
-            keyboard,
-            text::FAMILY_ASUS[at],
-            text::MODELS_ASUS[at].into(),
-            text::SETS_ASUS,
-        ),
-    ]
+        row(keyboard, "ASUS", boards, text::SETS_ASUS),
+    ]);
+    let own = by_maker(own_keyboards());
+    rows.extend(
+        (own.into_iter()).map(|(maker, models)| row(keyboard, maker, models, text::SETS_OWN)),
+    );
+    rows.extend([row(
+        keyboard,
+        text::FAMILY_ASUS[at],
+        text::MODELS_ASUS[at].into(),
+        text::SETS_ASUS,
+    )]);
+    rows
+}
+
+/// The mice of the makers with commands of their own.
+fn own_mice() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let all: [Vec<_>; 32] = [
+        ajazz::names().collect(),
+        ajazz_aj200p::names().collect(),
+        aula::names().collect(),
+        bytech::names().collect(),
+        corsair_bragi::names().collect(),
+        darmoshark::names().collect(),
+        eightbitdo::names().collect(),
+        endgame::names().collect(),
+        gwolves::names().collect(),
+        huawei::names().collect(),
+        hyperx::names().collect(),
+        hyperx2::names().collect(),
+        incott::names().collect(),
+        intellimouse::names().collect(),
+        keychron::names().collect(),
+        kone_xp::names().collect(),
+        mchose::names().collect(),
+        mm712::names().collect(),
+        ninjutso::names().collect(),
+        pulsar::names().collect(),
+        rapoo::names().collect(),
+        redragon::names().collect(),
+        redragon_compx::names().collect(),
+        redragon_m690::names().collect(),
+        roccat::names().collect(),
+        sinowealth::names().collect(),
+        utechsmart::names().collect(),
+        vaxee::names().collect(),
+        motospeed::names().collect(),
+        wallhack::names().collect(),
+        wlmouse_4k::names().collect(),
+        xiaomi::names().collect(),
+    ];
+    all.into_iter().flatten()
+}
+
+fn own_keyboards() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let all: [Vec<_>; 12] = [
+        arbiter_keys::names().collect(),
+        atk_keys::names().collect(),
+        attackshark_keys::names().collect(),
+        aula_keys::names().collect(),
+        dareu_keys::names().collect(),
+        holtek_keys::names().collect(),
+        logitech_keys::names().collect(),
+        mchose_keys::names().collect(),
+        razer_keys::names().collect(),
+        redragon_keys::names().collect(),
+        wooting_keys::names().collect(),
+        wuque_keys::names().collect(),
+    ];
+    all.into_iter().flatten()
 }
 
 pub fn filter(shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
@@ -138,10 +237,17 @@ mod tests {
     fn a_model_is_in_one_list_only() {
         for at in [0, 1] {
             let (verified, theory) = (verified(at), in_theory(at));
-            let names: Vec<_> = verified.iter().map(|row| row.name).collect();
+            let names: Vec<_> = verified.iter().map(|row| row.name.as_str()).collect();
             assert_eq!(names, ["Attack Shark R5 Ultra"]);
-            assert_eq!(theory[0].models, "M5 Ultra, R6, R8");
+            assert_eq!(theory[0].name, "Attack Shark");
+            assert_eq!(theory[0].models, "M5 Ultra, R6, R8, RS3 Ultra, V2 Air, V8");
             assert!(theory.iter().all(|row| !row.models.is_empty()));
+            let mut names: Vec<_> = theory
+                .iter()
+                .map(|row| (row.name.as_str(), row.sets))
+                .collect();
+            names.sort_unstable();
+            assert!(names.windows(2).all(|two| two[0] != two[1]));
         }
     }
 }

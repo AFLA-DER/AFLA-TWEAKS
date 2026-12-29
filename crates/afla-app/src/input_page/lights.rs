@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use afla_core::asus_boards;
 use afla_core::key_lights::{ASUS_LEVELS, AsusEffect, AsusGlow, AsusSpeed, Channel, Value};
 use afla_system::hid::Trouble;
 use afla_system::key_lights::{self, Kind, Light};
@@ -23,6 +24,22 @@ const COLORS: [u16; 8] = [
 const MOST: u32 = 255;
 /// The effects a keyboard can have; past its own last one it says no.
 const MOST_EFFECTS: u32 = 45;
+
+/// Which ASUS keyboard is lit: the one inside a laptop or one by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lit {
+    Laptop,
+    Board,
+}
+
+impl Lit {
+    fn last(self, s: &Settings) -> Option<AsusGlow> {
+        match self {
+            Lit::Laptop => s.asus_glow,
+            Lit::Board => s.asus_board,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Lights {
@@ -130,15 +147,20 @@ pub fn change_title(rest: &str, at: usize) -> String {
 }
 
 /// The color a keyboard shows; `None` when it is off or has many.
-fn color_of(light: &Light, glow: Option<AsusGlow>) -> Option<Hsla> {
+fn color_of(light: &Light, s: &Settings) -> Option<Hsla> {
     let (color, bright) = match &light.kind {
         Kind::Via(_, now) => {
             let part = now.get(&Value::Brightness).copied().unwrap_or(255);
             (*now.get(&Value::Color)?, f32::from(part) / 255.)
         }
         Kind::Asus { effects: true } => {
-            let glow = glow.filter(|glow| glow.effect.has_color())?;
+            let glow = s.asus_glow.filter(|glow| glow.effect.has_color())?;
             (glow.color, 1.)
+        }
+        Kind::Board(_) => {
+            let glow = s.asus_board.filter(|glow| glow.effect.has_color())?;
+            let most = f32::from(ASUS_LEVELS - 1);
+            (glow.color, f32::from(glow.level) / most)
         }
         _ => return None,
     };
@@ -177,7 +199,7 @@ pub fn render(
         shown = shown.child(tell_us("lights-tell-us", text::TELL_US, ui, at, cx));
     }
     if let Some(first) = lights.list.first() {
-        let color = color_of(first, s.asus_glow);
+        let color = color_of(first, s);
         let letters = &app.input.letters;
         let rows = letters.rows(s.board);
         shown = shown.child(board::draw(letters, &rows, window, at, &p, cx, |key, _| {
@@ -192,6 +214,7 @@ pub fn render(
         let one = match &light.kind {
             Kind::Via(channel, now) => via(light, *channel, now, ui, at, window, cx),
             Kind::Asus { effects } => asus(light, *effects, lights.asus, ui, at, window, cx),
+            Kind::Board(model) => board(light, model.effects(), ui, at, window, cx),
             Kind::Windows => {
                 let open = small_button(
                     format!("lights-windows-{}", light.id),
@@ -231,9 +254,9 @@ fn titled(light: &Light, words: &'static str, p: &Palette) -> Div {
 
 /// Changes how the ASUS keyboard is lit. What it had before the first time is
 /// its own secret.
-pub fn glow(glow: AsusGlow, target: Option<Target>, cx: &mut Context<AflaApp>) -> Told {
+pub fn glow(which: Lit, glow: AsusGlow, target: Option<Target>, cx: &mut Context<AflaApp>) -> Told {
     let at = crate::i18n::at(cx);
-    let was = settings_store::settings(cx).asus_glow;
+    let was = which.last(&settings_store::settings(cx));
     if was == Some(glow) {
         return Told::Done;
     }
@@ -242,23 +265,32 @@ pub fn glow(glow: AsusGlow, target: Option<Target>, cx: &mut Context<AflaApp>) -
         Value::Color
     } else if glow.speed != before.speed {
         Value::Speed
+    } else if glow.level != before.level {
+        Value::Brightness
     } else {
         Value::Effect
     };
     let name = text::light(value)[at];
     if let Some(was) = was {
-        reel::remember(name, target, Back::Glow(was), cx);
+        reel::remember(name, target, Back::Glow(which, was), cx);
     }
     let taken = Arc::new(AtomicBool::new(false));
     let done = taken.clone();
     let job = move || {
-        key_lights::asus_effect(glow).map_err(|error| trouble(error, at))?;
+        let told = match which {
+            Lit::Laptop => key_lights::asus_effect(glow),
+            Lit::Board => key_lights::asus_board(glow),
+        };
+        told.map_err(|error| trouble(error, at))?;
         done.store(true, Ordering::Relaxed);
         Ok(())
     };
     let after = move |_: &mut AflaApp, cx: &mut Context<AflaApp>| {
         if taken.load(Ordering::Relaxed) {
-            settings_store::save_view(cx, |s| s.asus_glow = Some(glow));
+            settings_store::save_view(cx, |s| match which {
+                Lit::Laptop => s.asus_glow = Some(glow),
+                Lit::Board => s.asus_board = Some(glow),
+            });
         }
         reel::settled(cx);
         cx.notify();
@@ -267,9 +299,15 @@ pub fn glow(glow: AsusGlow, target: Option<Target>, cx: &mut Context<AflaApp>) -
     Told::Sent
 }
 
-pub fn color(color: u16, cx: &mut Context<AflaApp>) -> Told {
-    let now = settings_store::settings(cx).asus_glow.unwrap_or_default();
-    glow(AsusGlow { color, ..now }, Some(Target::Glow), cx)
+pub fn color(which: Lit, color: u16, cx: &mut Context<AflaApp>) -> Told {
+    let last = which.last(&settings_store::settings(cx));
+    let now = last.unwrap_or_default();
+    glow(
+        which,
+        AsusGlow { color, ..now },
+        Some(Target::Glow(which)),
+        cx,
+    )
 }
 
 /// The colors to click, and the color picker for any other.
@@ -371,34 +409,95 @@ fn asus(
             in_background(job, None, log, after, cx);
         });
     });
-    let cell = |icon, value, side: AnyElement| {
-        let side = Control::Below(h_flex().child(side).into_any_element());
-        tuner(icon, text::light(value)[at], "", side, None, &p)
-    };
     let whole = titled(light, text::LIGHTS_ASUS[at], &p);
-    let grid = tuners("lights-asus", cx).child(cell(
-        IconName::Sun,
-        Value::Brightness,
-        levels.into_any_element(),
-    ));
+    let levels = levels.into_any_element();
+    let grid = tuners("lights-asus", cx).child(cell(Value::Brightness, levels, at, &p));
     if !effects {
         return whole.child(grid);
     }
-    let last = settings_store::settings(cx).asus_glow;
+    let effects = &AsusEffect::LAPTOP;
+    whole.child(grid.children(effect_cells(Lit::Laptop, effects, ui, at, window, cx)))
+}
+
+fn cell(value: Value, side: AnyElement, at: usize, p: &Palette) -> AnyElement {
+    let icon = match value {
+        Value::Brightness => IconName::Sun,
+        Value::Effect => IconName::Sparkles,
+        Value::Speed => IconName::Gauge,
+        Value::Color => IconName::Palette,
+    };
+    let side = Control::Below(h_flex().child(side).into_any_element());
+    tuner(icon, text::light(value)[at], "", side, None, p).into_any_element()
+}
+
+/// An ASUS keyboard sold by itself: every packet has the brightness too.
+fn board(
+    light: &Light,
+    effects: &[AsusEffect],
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = ui.p;
+    let last = settings_store::settings(cx).asus_board;
+    let effect = effect_cells(Lit::Board, effects, ui, at, window, cx);
+    let whole = titled(light, text::LIGHTS_BOARD[at], &p);
+    let grid = tuners("lights-board", cx);
+    // The brightness goes with the effect: until one is chosen, changing it
+    // would put out the one the keyboard has.
+    let Some(now) = last else {
+        return whole.child(grid.children(effect));
+    };
+    let levels = (0..ASUS_LEVELS)
+        .zip(text::ASUS_LEVELS)
+        .map(|(level, name)| (level, name[at].into()))
+        .collect();
+    let this = cx.entity();
+    let levels = segmented(
+        "lights-board",
+        levels,
+        now.level,
+        ui,
+        cx,
+        move |level, cx| {
+            this.update(cx, |_, cx| {
+                glow(Lit::Board, AsusGlow { level, ..now }, None, cx);
+            });
+        },
+    );
+    let bright = cell(Value::Brightness, levels.into_any_element(), at, &p);
+    whole.child(grid.child(bright).children(effect))
+}
+
+/// The effect, and its color and its speed when it has them.
+fn effect_cells(
+    which: Lit,
+    effects: &[AsusEffect],
+    ui: &Ui,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<AflaApp>,
+) -> Vec<AnyElement> {
+    let p = ui.p;
+    let (effect_id, speed_id) = match which {
+        Lit::Laptop => ("asus-effect", "asus-speed"),
+        Lit::Board => ("board-effect", "board-speed"),
+    };
+    let last = which.last(&settings_store::settings(cx));
     let now = last.unwrap_or_default();
     let this = cx.entity();
-    let names = AsusEffect::ALL
-        .into_iter()
-        .zip(text::ASUS_EFFECTS)
-        .map(|(effect, name)| (Some(effect), name[at].into()))
+    let names = effects
+        .iter()
+        .map(|effect| (Some(*effect), text::asus_effect(*effect)[at].into()))
         .collect();
     let chosen = last.map(|last| last.effect);
-    let effect = segmented("asus-effect", names, chosen, ui, cx, {
+    let effect = segmented(effect_id, names, chosen, ui, cx, {
         let this = this.clone();
         move |effect, cx| {
             let Some(effect) = effect else { return };
             this.update(cx, |_, cx| {
-                glow(AsusGlow { effect, ..now }, None, cx);
+                glow(which, AsusGlow { effect, ..now }, None, cx);
             });
         }
     });
@@ -408,28 +507,33 @@ fn asus(
             .zip(text::ASUS_SPEEDS)
             .map(|(speed, name)| (speed, name[at].into()))
             .collect();
-        segmented("asus-speed", names, now.speed, ui, cx, move |speed, cx| {
+        segmented(speed_id, names, now.speed, ui, cx, move |speed, cx| {
             this.update(cx, |_, cx| {
-                glow(AsusGlow { speed, ..now }, None, cx);
+                glow(which, AsusGlow { speed, ..now }, None, cx);
             });
         })
     });
     let shade = now.effect.has_color().then(|| {
-        let pick = |_: &mut AflaApp, to: u16, cx: &mut Context<AflaApp>| {
-            color(to, cx);
+        let pick = move |_: &mut AflaApp, to: u16, cx: &mut Context<AflaApp>| {
+            color(which, to, cx);
         };
         let color = last.map(|last| last.color);
-        colors("asus", Target::Glow, color, pick, ui, at, window, cx)
+        colors(
+            effect_id,
+            Target::Glow(which),
+            color,
+            pick,
+            ui,
+            at,
+            window,
+            cx,
+        )
     });
-    let grid = grid
-        .child(cell(
-            IconName::Sparkles,
-            Value::Effect,
-            effect.into_any_element(),
-        ))
-        .children(shade.map(|side| cell(IconName::Palette, Value::Color, side)))
-        .children(speed.map(|side| cell(IconName::Gauge, Value::Speed, side.into_any_element())));
-    whole.child(grid)
+    let effect = Some((Value::Effect, effect.into_any_element()));
+    let shade = shade.map(|side| (Value::Color, side));
+    let speed = speed.map(|side| (Value::Speed, side.into_any_element()));
+    let all = [effect, shade, speed].into_iter().flatten();
+    all.map(|(value, side)| cell(value, side, at, &p)).collect()
 }
 
 fn via(
@@ -518,6 +622,11 @@ pub fn made_up(state: &mut InputState) {
                 ),
             ),
             light("N-KEY Device", "0b05-19b6", Kind::Asus { effects: true }),
+            light(
+                "ROG Azoth",
+                "0b05-1a83",
+                Kind::Board(&asus_boards::MODELS[0]),
+            ),
         ],
         asus: Some(2),
     };

@@ -4,7 +4,7 @@
 use super::picker::{self, For, Found};
 use super::reel::{self, Back, Look, Target};
 use super::*;
-use afla_core::mouse::{DPI, Dial, State, dpi_steps, rates};
+use afla_core::mouse::{DPI, Dial, State, dpi_steps};
 use afla_core::mouse_profiles::{MOST_PROFILES, Profile, Profiles};
 
 /// What a profile can change besides the DPI: all the mouse has, and what the
@@ -287,6 +287,8 @@ fn profile(
     }
     let mouse = (app.input.device.heard.as_ref()).and_then(|heard| heard.as_ref().ok());
     let mut card = card.gap_5();
+    let choices = |dial: Dial| mouse.map_or(dial.choices(), |mouse| mouse.choices(dial));
+    let (dpi, dpi_step) = mouse.map_or((DPI, 1), |mouse| (mouse.dpi, mouse.dpi_step));
     let dials = dials(mouse, &one).into_iter().map(Some);
     for dial in std::iter::once(None).chain(dials) {
         let set_to = match dial {
@@ -301,11 +303,7 @@ fn profile(
             Some(dial) => mouse
                 .and_then(|state| state.dials.get(&dial).copied())
                 .or(dial.advised())
-                .unwrap_or_else(|| {
-                    device::choices(dial, rates(false))
-                        .first()
-                        .map_or(1, |one| *one)
-                }),
+                .unwrap_or_else(|| choices(dial).first().map_or(1, |one| *one)),
         };
         let name = dial.map_or(text::DPI_TITLE, text::dial)[at];
         let key = dial.map_or("dpi", Dial::key);
@@ -324,14 +322,14 @@ fn profile(
                 None => {
                     let look = Look {
                         name,
-                        values: dpi_steps(DPI),
+                        values: dpi_steps(dpi, dpi_step),
                         now: value.into(),
                         exact: true,
                         show: &|dpi| dpi.to_string(),
                     };
                     reel::render(target, look, ui, at, window, cx)
                 }
-                Some(dial) => match device::choices(dial, rates(false)) {
+                Some(dial) => match choices(dial) {
                     [] => {
                         let states = [0, 1]
                             .map(|on| (on, device::dial_value(dial, on, at).into()))

@@ -9,6 +9,7 @@ use std::time::Instant;
 use afla_core::key_colors::{Color, Kind};
 use afla_core::key_inside::Inside;
 use afla_core::key_lights::{AsusGlow, Value};
+use afla_core::keyboard::Knob as Own;
 use afla_core::keymap::Place;
 use afla_core::linux::Limit;
 use afla_core::magnetic::{Acts, Pair};
@@ -16,6 +17,7 @@ use afla_core::mouse::{Change, Dial};
 use afla_core::mouse_profiles::Profiles;
 use gpui_kit::component::input::{InputEvent, InputState as Field};
 
+use super::lights::Lit;
 use super::*;
 use crate::app_measure::{self, Number};
 use crate::hardware_page::colors::{self, Knob};
@@ -45,11 +47,13 @@ pub enum Target {
     /// A keyboard's light, by the keyboard's id.
     Light(String, Value),
     /// The color of an ASUS keyboard.
-    Glow,
+    Glow(Lit),
     /// A number of the chosen magnetic switches.
     Switch(magnetic::Part),
     /// What a keyboard keeps of itself.
     Inside(Inside),
+    /// The same, for one with commands of its own.
+    Own(Own),
     /// The color of the chosen keys.
     KeyColor,
     /// A profile's value, by its place; `None` is the DPI.
@@ -97,9 +101,10 @@ pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<Afl
         Target::Dial(dial) => device::change(app, Change::Dial(*dial, value as u16), cx),
         Target::Windows(setting) => set(app, *setting, value, cx),
         Target::Light(id, light) => lights::set(app, id, *light, value as u16, cx),
-        Target::Glow => lights::color(value as u16, cx),
+        Target::Glow(which) => lights::color(*which, value as u16, cx),
         Target::Switch(part) => magnetic::set(app, *part, value, cx),
         Target::Inside(which) => wired::set_inside(app, *which, value, cx),
+        Target::Own(knob) => own_keys::set(app, *knob, value, cx),
         Target::KeyColor => key_colors::color(app, value as u16, cx),
         Target::Profile(place, dial) => {
             games::set(app, *place, *dial, Some(value as u16), cx);
@@ -176,12 +181,13 @@ pub enum Back {
     Mouse(Change),
     Windows(Setting, u32),
     Light(String, Value, u16),
-    Glow(AsusGlow),
+    Glow(Lit, AsusGlow),
     /// What it is about, the keys and the pairs as they were.
     Switches(String, Vec<(Place, Acts)>, Option<Vec<Pair>>),
     /// Keys inside a keyboard and what they meant.
     Wired(Vec<wired::Coded>),
     Inside(Inside, u32),
+    Own(Own, u32),
     /// What the colors of the keys do, and the colors.
     Colors(Kind, Vec<Color>),
     Profile(usize, Option<Dial>, Option<u16>),
@@ -306,10 +312,11 @@ fn go_back(app: &mut AflaApp, target: Option<&Target>, cx: &mut Context<AflaApp>
         Back::Mouse(change) => device::change(app, change, cx),
         Back::Windows(setting, value) => set(app, setting, value, cx),
         Back::Light(id, light, value) => lights::set(app, &id, light, value, cx),
-        Back::Glow(glow) => lights::glow(glow, None, cx),
+        Back::Glow(which, glow) => lights::glow(which, glow, None, cx),
         Back::Switches(what, keys, pairs) => magnetic::put(app, &what, keys, pairs, None, cx),
         Back::Wired(keys) => wired::put(app, keys, cx),
         Back::Inside(which, value) => wired::set_inside(app, which, value, cx),
+        Back::Own(knob, value) => own_keys::set(app, knob, value, cx),
         Back::Colors(kind, colors) => key_colors::put(app, kind, colors, None, cx),
         Back::Profile(place, dial, value) => {
             games::set(app, place, dial, value, cx);

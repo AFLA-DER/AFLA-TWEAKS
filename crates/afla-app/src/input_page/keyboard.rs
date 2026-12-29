@@ -31,6 +31,7 @@ pub fn render(
                 keys::Changed::Keys
             };
             lights::follow(app, cx);
+            let own = own_keys::render(app, false, ui, at, window, cx);
             let mut blocks: Vec<_> = unknown(app, ui, at, cx).into_iter().collect();
             blocks.push(inside.unwrap_or_else(|| keys(app, s, ui, at, window, cx)));
             blocks.extend(keys::changed(&app.input, what, card(&ui.p), ui, at, cx));
@@ -38,13 +39,21 @@ pub fn render(
                 blocks.push(keys::opposite(app, ui, at, cx));
             }
             blocks.push(windows(app, true, ui, at, window, cx));
+            blocks.extend(own);
             blocks.extend(wired::inside(app, ui, at, window, cx));
 
             blocks
         }
         KeyboardView::Depth => magnetic::render(app, ui, at, window, cx),
         KeyboardView::Lights => {
-            let mut blocks = vec![lights::render(app, s, ui, at, window, cx).into_any_element()];
+            let own = own_keys::render(app, true, ui, at, window, cx);
+            let mut blocks = Vec::new();
+            // Nothing to say about the others when this one has its lights.
+            lights::follow(app, cx);
+            if own.is_none() || app.input.lights.is_there() {
+                blocks.push(lights::render(app, s, ui, at, window, cx).into_any_element());
+            }
+            blocks.extend(own);
             blocks.extend(key_colors::render(app, s, ui, at, window, cx));
 
             blocks
@@ -68,8 +77,9 @@ fn unknown(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Opti
 
 pub fn is_unknown(state: &InputState) -> bool {
     let (lights, wired, magnetic) = (&state.lights, &state.wired, &state.magnetic);
-    let heard = lights.heard && wired.heard && magnetic.heard;
-    let there = lights.is_there() || wired.is_there() || magnetic.is_there();
+    let heard = state.own.heard && lights.heard && wired.heard && magnetic.heard;
+    let there =
+        state.own.is_there() || lights.is_there() || wired.is_there() || magnetic.is_there();
     let own = |name: &String| !afla_core::board::of_laptop(name);
     heard && !there && state.names.keyboards.iter().any(own)
 }
@@ -280,6 +290,7 @@ mod tests {
         state.names.keyboards = vec!["Keychron K8 Pro".into()];
         assert!(!is_unknown(&state));
         state.lights.heard = true;
+        state.own.heard = true;
         state.wired.heard = true;
         state.magnetic.heard = true;
         assert!(is_unknown(&state));

@@ -1,6 +1,6 @@
 //! The lights of a keyboard, for the two families this app can talk to:
 //! keyboards that VIA can set up (their firmware is QMK), and those inside
-//! ASUS laptops. The packets change only the lights.
+//! ASUS laptops; `asus_boards` has ASUS's other ones. The packets change only the lights.
 
 use serde::{Deserialize, Serialize};
 
@@ -132,8 +132,7 @@ pub fn asus_brightness(level: u8) -> [u8; ASUS_REPORT] {
 /// The number of the report that holds the effects.
 pub const ASUS_EFFECTS_ID: u8 = 0x5d;
 
-/// The effects every ASUS keyboard with colors is expected to have, by the
-/// numbers it knows them with.
+/// The effects of the ASUS keyboards, by the numbers a laptop knows them with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AsusEffect {
@@ -142,21 +141,45 @@ pub enum AsusEffect {
     Breathe = 1,
     Cycle = 2,
     Wave = 3,
+    Stars = 4,
+    Rain = 5,
+    React = 6,
+    Ripple = 8,
     Pulse = 10,
+    /// These two only the keyboards sold by themselves have.
+    Quicksand = 100,
+    Current = 101,
 }
 
 impl AsusEffect {
-    pub const ALL: [AsusEffect; 5] = [
+    /// What every laptop with colors is expected to have.
+    pub const LAPTOP: [AsusEffect; 5] = [
         AsusEffect::Still,
         AsusEffect::Breathe,
         AsusEffect::Cycle,
         AsusEffect::Wave,
         AsusEffect::Pulse,
     ];
+    /// Those of the keyboards sold by themselves.
+    pub const BOARDS: [AsusEffect; 10] = [
+        AsusEffect::Still,
+        AsusEffect::Breathe,
+        AsusEffect::Cycle,
+        AsusEffect::Wave,
+        AsusEffect::React,
+        AsusEffect::Ripple,
+        AsusEffect::Stars,
+        AsusEffect::Quicksand,
+        AsusEffect::Current,
+        AsusEffect::Rain,
+    ];
 
     /// Whether it shows the chosen color; the others show them all.
     pub fn has_color(self) -> bool {
-        !matches!(self, AsusEffect::Cycle | AsusEffect::Wave)
+        !matches!(
+            self,
+            AsusEffect::Cycle | AsusEffect::Wave | AsusEffect::Ripple | AsusEffect::Quicksand
+        )
     }
 
     pub fn has_speed(self) -> bool {
@@ -185,6 +208,8 @@ pub struct AsusGlow {
     /// Hue and saturation, as in `Value::Color`.
     pub color: u16,
     pub speed: AsusSpeed,
+    /// One of `ASUS_LEVELS`. A laptop is told it by itself.
+    pub level: u8,
 }
 
 impl Default for AsusGlow {
@@ -193,6 +218,7 @@ impl Default for AsusGlow {
             effect: AsusEffect::Still,
             color: 0x00ff,
             speed: AsusSpeed::Medium,
+            level: ASUS_LEVELS - 1,
         }
     }
 }
@@ -219,8 +245,33 @@ pub fn asus_glow(glow: AsusGlow) -> [[u8; ASUS_REPORT]; 3] {
     [packet(&effect), packet(&[0xb5]), packet(&[0xb4])]
 }
 
+/// A full color given as hue and saturation, as 0xRRGGBB.
+pub fn full_rgb(color: u16) -> u32 {
+    let [red, green, blue] = rgb(color);
+    u32::from_be_bytes([0, red, green, blue])
+}
+
+/// The hue and the saturation of 0xRRGGBB: how bright it is gets lost.
+pub fn color_of_rgb(rgb: u32) -> u16 {
+    let [_, red, green, blue] = rgb.to_be_bytes().map(f32::from);
+    let most = red.max(green).max(blue);
+    let far = most - red.min(green).min(blue);
+    if far == 0. {
+        return 0;
+    }
+    let turn = if most == red {
+        ((green - blue) / far).rem_euclid(6.)
+    } else if most == green {
+        (blue - red) / far + 2.
+    } else {
+        (red - green) / far + 4.
+    };
+    let [hue, saturation] = [turn / 6., far / most].map(|part| (part * 255.).round() as u8);
+    u16::from_be_bytes([hue, saturation])
+}
+
 /// Red, green and blue of a full color given as hue and saturation.
-fn rgb(color: u16) -> [u8; 3] {
+pub(crate) fn rgb(color: u16) -> [u8; 3] {
     let [hue, saturation] = color.to_be_bytes().map(|one| f32::from(one) / 255.);
     [5., 3., 1.].map(|from| {
         let at = (from + hue * 6.) % 6.;
@@ -261,6 +312,7 @@ mod tests {
             effect: AsusEffect::Breathe,
             color: 0x55ff,
             speed: AsusSpeed::Fast,
+            ..Default::default()
         };
         let [effect, take, keep] = asus_glow(glow);
         assert_eq!(effect[..9], [0x5d, 0xb3, 0, 1, 0, 255, 0, 0xf5, 0]);
@@ -283,6 +335,13 @@ mod tests {
         }
         let [red, green, blue] = rgb(0x2bff);
         assert!(red > 250 && green > 250 && blue == 0, "yellow");
+        for color in [0x00ff, 0x12ff, 0x28ff, 0x55ff, 0x80ff, 0xaaff, 0xc4ff, 0] {
+            assert_eq!(color_of_rgb(full_rgb(color)), color, "{color:04x}");
+        }
+        assert_eq!(
+            (full_rgb(0x55ff), color_of_rgb(0x20_0000)),
+            (0xff00, 0x00ff)
+        );
     }
 
     #[test]

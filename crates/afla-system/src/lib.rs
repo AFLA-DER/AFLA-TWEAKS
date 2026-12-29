@@ -39,6 +39,7 @@ pub mod install;
 pub mod installed;
 pub mod key_colors;
 pub mod key_lights;
+pub mod keyboard_device;
 pub mod layouts;
 pub mod leftovers;
 pub mod linux;

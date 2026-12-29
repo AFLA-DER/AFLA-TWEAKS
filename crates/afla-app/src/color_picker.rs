@@ -281,7 +281,13 @@ fn give(app: &mut AflaApp, who: &For, color: Hsv, cx: &mut Context<AflaApp>) -> 
         For::Selection(part) => personalize_page::set_part(app, *part, rgb, cx),
         For::Lights(target) => {
             let code = [color.hue, color.saturation].map(|part| (part * 255.).round() as u8);
-            reel::tell(app, target, u16::from_be_bytes(code).into(), cx)
+            let code = u16::from_be_bytes(code);
+            let value = match target {
+                // It wants red, green and blue.
+                Target::Own(_) => afla_core::key_lights::full_rgb(code),
+                _ => code.into(),
+            };
+            reel::tell(app, target, value, cx)
         }
         For::Dpi(step) => device::set_light(app, *step, rgb.0, cx),
     }

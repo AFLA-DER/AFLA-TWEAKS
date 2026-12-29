@@ -2,7 +2,8 @@
 
 use afla_core::battery_icon::Words;
 use afla_core::input::Setting;
-use afla_core::key_lights::Value;
+use afla_core::key_lights::{AsusEffect, Value};
+use afla_core::keyboard::Knob;
 use afla_core::macros::{Button, Problem};
 use afla_core::mouse::Dial;
 use afla_core::settings::Language;
@@ -95,8 +96,8 @@ pub const VERIFIED_TEXT: Both = [
 ];
 pub const IN_THEORY: Both = ["Teoricamente supportati", "Supported in theory"];
 pub const IN_THEORY_TEXT: Both = [
-    "L'app usa i comandi pubblici della loro famiglia, ma nessuno li ha ancora provati: qualcosa potrebbe non funzionare.",
-    "The app uses the public commands of their family, but nobody has tried them yet: something may not work.",
+    "L'app conosce i comandi della loro famiglia, ma nessuno li ha ancora provati: qualcosa potrebbe non funzionare.",
+    "The app knows the commands of their family, but nobody has tried them yet: something may not work.",
 ];
 /// "{what}": one of the `SETS`.
 pub const IT_SETS: Both = ["Si regolano: {what}.", "You can set: {what}."];
@@ -105,8 +106,16 @@ pub const SHARK_TRIED: Both = [
     "Tried: reading every value, battery, DPI, polling rate and sensor mode. The other values not yet.",
 ];
 pub const SETS_SHARK: Both = [
-    "DPI, livelli e luce, frequenza, sensore, attesa dei pulsanti e riposo",
-    "DPI, steps and light, polling rate, sensor, button debounce and sleep",
+    "DPI, livelli e luce, frequenza, sensore, attesa dei pulsanti e riposo, secondo il modello",
+    "DPI, steps and light, polling rate, sensor, button debounce and sleep, depending on the model",
+];
+pub const SETS_SENSOR: Both = [
+    "DPI, livelli, frequenza, sensore, attesa dei pulsanti e riposo, secondo il modello",
+    "DPI, steps, polling rate, sensor, button debounce and sleep, depending on the model",
+];
+pub const SETS_ASUS_MICE: Both = [
+    "DPI, livelli e luce, frequenza, movimenti raddrizzati, attesa dei pulsanti e riposo, secondo il modello",
+    "DPI, steps and light, polling rate, straightened movements, button debounce and sleep, depending on the model",
 ];
 pub const SETS_MICE: Both = ["DPI e frequenza", "DPI and polling rate"];
 pub const SETS_MAGNETIC: Both = [
@@ -116,6 +125,10 @@ pub const SETS_MAGNETIC: Both = [
 pub const SETS_VIA: Both = [
     "tasti salvati nella tastiera e luci",
     "keys saved in the keyboard and lights",
+];
+pub const SETS_OWN: Both = [
+    "luci, frequenza, riposo, tasto Windows, punto di attivazione e rilascio rapido, secondo il modello",
+    "lights, polling rate, sleep, Windows key, actuation point and rapid trigger, depending on the model",
 ];
 pub const SETS_ASUS: Both = ["luci", "lights"];
 pub const MODELS_LOGITECH: Both = [
@@ -331,6 +344,171 @@ pub fn inside(which: Inside) -> Both {
         Inside::Lights => ["Spegni le luci dopo", "Turn the lights off after"],
         Inside::Sleep => ["Riposo", "Sleep"],
     }
+}
+
+/// What a keyboard with commands of its own lets change of itself.
+pub fn knob(knob: Knob) -> Both {
+    match knob {
+        Knob::Brightness => light(Value::Brightness),
+        Knob::Effect => light(Value::Effect),
+        Knob::Speed => light(Value::Speed),
+        Knob::Color => light(Value::Color),
+        Knob::Rate => inside(Inside::Rate),
+        Knob::Debounce => inside(Inside::Wait),
+        Knob::Sleep => inside(Inside::Sleep),
+        Knob::NoWindowsKey => ["Blocca il tasto Windows", "Block the Windows key"],
+        Knob::Depth => ["Punto di attivazione", "Actuation point"],
+        Knob::RapidTrigger => ["Rilascio rapido", "Rapid trigger"],
+        Knob::Press => ["Corsa per premere", "Travel to press"],
+        Knob::Release => ["Corsa per rilasciare", "Travel to let go"],
+    }
+}
+
+pub fn knob_text(knob: Knob) -> Both {
+    match knob {
+        Knob::Rate => inside_text(Inside::Rate),
+        Knob::Debounce => inside_text(Inside::Wait),
+        Knob::Sleep => inside_text(Inside::Sleep),
+        Knob::NoWindowsKey => [
+            "Così un gioco non si chiude se lo premi per sbaglio.",
+            "So a game doesn't close if you press it by mistake.",
+        ],
+        Knob::Depth => [
+            "Quanto deve scendere un tasto per contare: vale per tutti i tasti.",
+            "How far a key goes down before it counts: the same for every key.",
+        ],
+        Knob::RapidTrigger => [
+            "Un tasto torna pronto appena inizia a salire, senza arrivare in cima. Vale per tutti i tasti.",
+            "A key is ready again as soon as it starts to rise, without reaching the top. The same for every key.",
+        ],
+        _ => ["", ""],
+    }
+}
+
+/// The name of an effect, from the one in English.
+pub fn effect(name: &'static str) -> Both {
+    let italian = match name {
+        "Off" => "Spento",
+        "Static" => "Fisso",
+        "Breathing" | "Breath" => "Respiro",
+        "Wave" => "Onda",
+        "Color cycle" => "Tutti i colori",
+        "Rainbow" => "Arcobaleno",
+        "Reactive" => "Alla pressione",
+        "Ripple" => "Cerchi",
+        "Starry night" | "Starry Night" => "Stelle",
+        "Rain" => "Pioggia",
+        "Spectral Cycle" => "Ciclo dei colori",
+        "Left and Right Surf" => "Onde a destra e a sinistra",
+        "Snake" => "Serpente",
+        "Magnetic" => "Magnetico",
+        "Rotate" => "Rotazione",
+        "Middle Surf" => "Onde dal centro",
+        "Colorful Fountain" => "Fontana colorata",
+        "Cross Surf" => "Onde incrociate",
+        "Traffic" => "Traffico",
+        "Rippling" => "Increspature",
+        "Dance Macabre" => "Danza macabra",
+        "Random Fountain" => "Fontana casuale",
+        "Love" => "Amore",
+        "Always On" | "Constant On" => "Sempre acceso",
+        "Raindrop" => "Goccia di pioggia",
+        "Press Action" => "Al tocco",
+        "Converge" => "Convergenza",
+        "Sine Wave" => "Onda sinusoidale",
+        "Kaleidoscope" => "Caleidoscopio",
+        "Line Wave" => "Onda lineare",
+        "User Picture" => "Immagine tua",
+        "Circle Wave" => "Onda circolare",
+        "Dazzling" => "Abbagliante",
+        "Rain Down" => "Pioggia che cade",
+        "Meteor" => "Meteora",
+        "Press Action Off" => "Spento al tocco",
+        "Music Follow 2" => "A ritmo di musica 2",
+        "Music Follow 3" => "A ritmo di musica 3",
+        "Screen Color" => "Colori dello schermo",
+        "Train" => "Treno",
+        "Fireworks" => "Fuochi d'artificio",
+        "Custom" => "Personalizzato",
+        "Key Ripple" => "Cerchi dal tasto",
+        "Marquee" => "Luci che scorrono",
+        "Click Highlight" => "Tasto premuto acceso",
+        "Bloom" | "Blossom" => "Fioritura",
+        "Breathing Rhythm" => "Respiro a ritmo",
+        "Hue Wave" => "Onda di tinte",
+        "Instant Flash" => "Lampo",
+        "Spinning Windmill" => "Mulino che gira",
+        "Rain Curtain" => "Tenda di pioggia",
+        "Rain Walk" => "Passeggiata nella pioggia",
+        "Pixel Flow" => "Flusso di pixel",
+        "Snow Trace" => "Tracce sulla neve",
+        "Horizontal Cycle" => "Ciclo orizzontale",
+        "Trigger" => "Attivazione",
+        "Rainbow Wheel" => "Ruota arcobaleno",
+        "Stars" => "Stelle",
+        "Snow" => "Neve",
+        "Flow" => "Flusso",
+        "Shadow" => "Ombra",
+        "Left-Right Scan" => "Scansione a destra e a sinistra",
+        "Windmill" => "Mulino",
+        "Waterfall" => "Cascata",
+        "Vortex" => "Vortice",
+        "Spectrum" => "Spettro",
+        "Ripple Row" => "Cerchi sulla riga",
+        "Raindrops" => "Gocce di pioggia",
+        "Twinkle" => "Luccichio",
+        "Stream" => "Corrente",
+        "Center Wave" => "Onda dal centro",
+        "Center Flash" => "Lampo dal centro",
+        "Rainbow Wave" => "Onda arcobaleno",
+        "Spectrum Cycle" => "Ciclo dello spettro",
+        "Trail" => "Scia",
+        "Starlight" => "Luce di stelle",
+        "Digital Rain" => "Pioggia digitale",
+        "Mixed Flow" => "Flusso misto",
+        "Horizontal Scan" => "Scansione orizzontale",
+        "Radial Pulse" => "Impulso dal centro",
+        "Spiral" => "Spirale",
+        "Reverse Glow" => "Luce al contrario",
+        "Gather" => "Raccolta",
+        "Running Light" => "Luce che corre",
+        "Starlit" => "Cielo stellato",
+        "Heatup" => "Riscaldamento",
+        "Lap" => "Giro",
+        "Light Wave" => "Onda di luce",
+        "Steady Stream" => "Corrente costante",
+        "Start Up" => "Avvio",
+        "Area Reactive" => "Zona alla pressione",
+        "Line Reactive" => "Riga alla pressione",
+        "Scanning" => "Scansione",
+        "Heartbeat" => "Battito",
+        "Fluxay" => "Luce fluida",
+        "Heart Breath" => "Respiro a cuore",
+        "Moon Breath" => "Respiro a luna",
+        "Star Breath" => "Respiro a stella",
+        "Wave 2" => "Onda 2",
+        "Horiz Wave" => "Onda orizzontale",
+        "Vert Wave" => "Onda verticale",
+        "Center Spread" => "Dal centro",
+        "Star Twinkle" => "Stelle che luccicano",
+        "RainbowCycle" => "Ciclo arcobaleno",
+        "Disco" => "Discoteca",
+        "Linear Grad" => "Sfumatura",
+        "Bottom Up" => "Dal basso",
+        "Recip Rebound" => "Rimbalzo",
+        "Center Spin" => "Giro dal centro",
+        "Diag Flow" => "Flusso in diagonale",
+        "Laser Rain" => "Pioggia di laser",
+        "Dot Twinkle" => "Punti che luccicano",
+        "Triangle Bounce" => "Triangolo che rimbalza",
+        "Solid Ripple" => "Cerchi pieni",
+        "Key Trail" => "Scia dal tasto",
+        "Key Firework" => "Fuochi dal tasto",
+        "Key Beam" => "Raggio dal tasto",
+        // The same in Italian: Laser, Neon, Aurora.
+        _ => name,
+    };
+    [italian, name]
 }
 
 pub fn inside_text(which: Inside) -> Both {
@@ -1284,8 +1462,8 @@ pub const LIGHTS_TEXT: Both = [
     "What can be changed from here, for each connected keyboard.",
 ];
 pub const LIGHTS_NONE: Both = [
-    "Nessuna tastiera collegata ha luci che l'app può cambiare. Funziona con le tastiere compatibili con VIA, con quelle dei portatili ASUS e con quelle che Windows gestisce da sé: le altre si cambiano dal programma del produttore.",
-    "No connected keyboard has lights the app can change. It works with keyboards that VIA supports, those of ASUS laptops and those Windows manages by itself: change the others in the maker's program.",
+    "Nessuna tastiera collegata ha luci che l'app può cambiare. Funziona con le tastiere compatibili con VIA, con quelle di ASUS, anche dei portatili, e con quelle che Windows gestisce da sé: le altre si cambiano dal programma del produttore.",
+    "No connected keyboard has lights the app can change. It works with keyboards that VIA supports, those of ASUS, laptops included, and those Windows manages by itself: change the others in the maker's program.",
 ];
 pub const LIGHTS_OPEN: Both = ["Apri le impostazioni", "Open settings"];
 pub const LIGHTS_WINDOWS: Both = [
@@ -1296,14 +1474,25 @@ pub const LIGHTS_ASUS: Both = [
     "La tastiera non dice com'è accesa adesso: l'app può rimettere solo quello che hai scelto da qui. Se è aperto un programma ASUS o simile, può rimettere il suo. Con le luci solo bianche contano luminosità ed effetto.",
     "The keyboard doesn't say how it is lit now: the app can only put back what you chose here. An open ASUS program or a similar one may put its own back. With white-only lights, brightness and effect are what count.",
 ];
-/// In the order of `AsusEffect::ALL`.
-pub const ASUS_EFFECTS: [Both; 5] = [
-    ["Fisso", "Still"],
-    ["Respiro", "Breathing"],
-    ["Tutti i colori", "All colors"],
-    ["Onda", "Wave"],
-    ["Lampeggio", "Flashing"],
+pub const LIGHTS_BOARD: Both = [
+    "La tastiera non dice com'è accesa adesso: l'app può rimettere solo quello che hai scelto da qui. Le modifiche restano nella tastiera anche se la scolleghi. Nessuno ha ancora provato questi comandi con l'app.",
+    "The keyboard doesn't say how it is lit now: the app can only put back what you chose here. Changes stay in the keyboard even if you unplug it. Nobody has tried these commands with the app yet.",
 ];
+pub fn asus_effect(effect: AsusEffect) -> Both {
+    match effect {
+        AsusEffect::Still => ["Fisso", "Still"],
+        AsusEffect::Breathe => ["Respiro", "Breathing"],
+        AsusEffect::Cycle => ["Tutti i colori", "All colors"],
+        AsusEffect::Wave => ["Onda", "Wave"],
+        AsusEffect::Stars => ["Stelle", "Stars"],
+        AsusEffect::Rain => ["Pioggia", "Rain"],
+        AsusEffect::React => ["Alla pressione", "On key press"],
+        AsusEffect::Ripple => ["Cerchi", "Ripples"],
+        AsusEffect::Pulse => ["Lampeggio", "Flashing"],
+        AsusEffect::Quicksand => ["Sabbie mobili", "Quicksand"],
+        AsusEffect::Current => ["Corrente", "Current"],
+    }
+}
 pub const ASUS_SPEEDS: [Both; 3] = [["Lento", "Slow"], ["Medio", "Medium"], ["Veloce", "Fast"]];
 
 pub const LIGHTS_VIA: Both = [

@@ -5,13 +5,13 @@ use std::time::Duration;
 use afla_core::mouse::{Battery, Change, DPI, Dial, State};
 use afla_core::razer::*;
 
-use super::maybe;
+use super::{Speaks, maybe};
 use crate::hid::{Open, Part, Trouble};
 
 pub struct Link {
     open: Open,
     id: u8,
-    pub name: String,
+    name: String,
     has_battery: bool,
 }
 
@@ -53,15 +53,6 @@ impl Link {
         self.open.ask(&sent, |heard| answer(&sent, heard))
     }
 
-    pub fn battery(&self) -> Result<Option<Battery>, Trouble> {
-        if !self.has_battery {
-            return Ok(None);
-        }
-        let charging = maybe(self.say(ask_charging(self.id)))?;
-        let level = maybe(self.say(ask_battery(self.id)))?;
-        Ok(level.map(|level| told_battery(&level, charging.as_ref())))
-    }
-
     /// The polling rate and the way this mouse says it.
     fn rate(&self) -> Result<Option<(Rates, u16)>, Trouble> {
         for way in [Rates::Fast, Rates::Usual] {
@@ -72,8 +63,23 @@ impl Link {
         }
         Ok(None)
     }
+}
 
-    pub fn read(&self) -> Result<State, Trouble> {
+impl Speaks for Link {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn battery(&self) -> Result<Option<Battery>, Trouble> {
+        if !self.has_battery {
+            return Ok(None);
+        }
+        let charging = maybe(self.say(ask_charging(self.id)))?;
+        let level = maybe(self.say(ask_battery(self.id)))?;
+        Ok(level.map(|level| told_battery(&level, charging.as_ref())))
+    }
+
+    fn read(&self) -> Result<State, Trouble> {
         let battery = self.battery()?;
         let dpi = told_dpi(&self.say(ask_dpi(self.id))?);
         let rate = self.rate()?;
@@ -81,21 +87,22 @@ impl Link {
         let dials = rate.map(|(_, rate)| (Dial::Rate, rate));
         Ok(State {
             name: self.name.clone(),
-            tried: false,
             on_cable: battery.is_none(),
             battery,
             profile: 1,
             dials: stage.into_iter().chain(dials).collect(),
             stages: dpi.into_iter().collect(),
-            colors: None,
-            rates: rate.map(|(way, _)| way.all()).unwrap_or_default(),
+            choices: rate
+                .map(|(way, _)| (Dial::Rate, way.all()))
+                .into_iter()
+                .collect(),
             dpi: DPI,
             most_stages: 1,
-            locked: false,
+            ..Default::default()
         })
     }
 
-    pub fn tell(&self, change: &Change) -> Result<(), Trouble> {
+    fn tell(&self, _profile: u8, change: &Change) -> Result<(), Trouble> {
         match change {
             Change::Dial(Dial::Rate, rate) => {
                 let (way, _) = self.rate()?.ok_or(Trouble::Refused)?;

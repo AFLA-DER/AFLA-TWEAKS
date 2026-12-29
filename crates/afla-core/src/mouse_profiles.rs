@@ -69,11 +69,9 @@ impl Profile {
             .map(|(dial, value)| Change::Dial(*dial, *value));
         (stages.map(Change::Stages).into_iter())
             .chain(dials)
-            // On the cable there are fewer rates.
-            .filter(|change| match change {
-                Change::Dial(Dial::Rate, rate) => state.rates.contains(rate),
-                _ => true,
-            })
+            // On the cable there are fewer rates, and another mouse has other
+            // values.
+            .filter(|change| state.takes(change))
             .filter_map(|change| Some((change.before(state)?, change)))
             .filter(|(before, change)| before != change)
             .map(|(before, change)| (change, before))
@@ -223,18 +221,11 @@ mod tests {
 
     fn state(rate: u16) -> State {
         State {
-            name: String::new(),
-            tried: true,
-            on_cable: false,
-            battery: None,
             profile: 1,
             dials: [(Dial::Rate, rate), (Dial::Stage, 1)].into(),
             stages: vec![[1600, 1600], [400, 400]],
-            colors: None,
-            rates: crate::mouse::rates(false).to_vec(),
             dpi: crate::mouse::DPI,
-            most_stages: 6,
-            locked: false,
+            ..Default::default()
         }
     }
 
@@ -386,7 +377,7 @@ mod tests {
         let mut now = state(1000);
         assert_eq!(profile("a.exe", 1000).changes(&now), []);
         now.on_cable = true;
-        now.rates = crate::mouse::rates(true).to_vec();
+        now.choices = [(Dial::Rate, vec![125, 250, 500, 1000])].into();
         assert_eq!(profile("a.exe", 8000).changes(&now), []);
     }
 

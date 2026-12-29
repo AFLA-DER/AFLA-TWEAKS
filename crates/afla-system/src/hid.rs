@@ -203,6 +203,11 @@ impl Part {
         Ok(open_path(&self.path, 0)?)
     }
 
+    /// The name the device gives itself, empty without one.
+    pub fn says(&self) -> String {
+        open_path(&self.path, 0).map_or_else(|_| String::new(), |open| open.names().0)
+    }
+
     /// Whether it has a packet of settings with this number, made of plain
     /// bytes, from what it says of itself.
     pub fn has_feature(&self, id: u8) -> bool {
@@ -225,10 +230,21 @@ impl Part {
     }
 
     pub fn talk(&self) -> Result<Talk, Trouble> {
-        let open = Open(self.open_as(FILE_FLAG_OVERLAPPED)?);
+        self.talk_on(self.open_as(FILE_FLAG_OVERLAPPED)?)
+    }
+
+    /// For a part that only answers, to packets sent elsewhere.
+    pub fn hear_only(&self) -> Result<Talk, Trouble> {
+        let access = FILE_GENERIC_READ.0;
+        self.talk_on(open_with(&self.path, access, FILE_FLAG_OVERLAPPED)?)
+    }
+
+    fn talk_on(&self, handle: HANDLE) -> Result<Talk, Trouble> {
+        let open = Open(handle);
         // SAFETY: a new event of ours, closed with the rest.
         let event = Open(unsafe { CreateEventW(None, true, false, None) }?);
-        Ok(Talk { open, event })
+        let hears = self.lengths.input.into();
+        Ok(Talk { open, event, hears })
     }
 }
 
@@ -243,14 +259,35 @@ impl Open {
         }
     }
 
+    /// Asks for a report the device gives only when asked, the report's number
+    /// in its first byte.
+    pub fn input(&self, report: &mut [u8]) -> Result<(), Trouble> {
+        let length = report.len() as u32;
+        // SAFETY: a whole buffer, with its size.
+        if unsafe { HidD_GetInputReport(self.0, report.as_mut_ptr().cast(), length) } {
+            Ok(())
+        } else {
+            Err(windows::core::Error::from_thread().into())
+        }
+    }
+
     /// Sends a packet and waits for its own answer, which `answer` knows.
     pub fn ask<const N: usize>(
         &self,
         report: &[u8; N],
         answer: impl Fn(&[u8; N]) -> Answer,
     ) -> Result<[u8; N], Trouble> {
+        self.ask_every(report, Duration::from_millis(10), answer)
+    }
+
+    /// `ask` for a device that is slower, looked at once every `wait`.
+    pub fn ask_every<const N: usize>(
+        &self,
+        report: &[u8; N],
+        wait: Duration,
+        answer: impl Fn(&[u8; N]) -> Answer,
+    ) -> Result<[u8; N], Trouble> {
         const TRIES: u32 = 12;
-        const WAIT: Duration = Duration::from_millis(10);
         let failed = || Trouble::from(windows::core::Error::from_thread());
         // SAFETY: whole buffers, with their size.
         if !unsafe { HidD_SetFeature(self.0, report.as_ptr().cast(), N as u32) } {
@@ -258,8 +295,10 @@ impl Open {
         }
         let mut last = Trouble::Failed("no answer".into());
         for _ in 0..TRIES {
-            std::thread::sleep(WAIT);
+            std::thread::sleep(wait);
             let mut reply = [0u8; N];
+            // Which report is asked back: the same as was sent.
+            reply[..1].copy_from_slice(&report[..1]);
             // SAFETY: as above.
             if !unsafe { HidD_GetFeature(self.0, reply.as_mut_ptr().cast(), N as u32) } {
                 last = failed();
@@ -273,6 +312,25 @@ impl Open {
             }
         }
         Err(last)
+    }
+
+    /// Reads the settings report whose number is in `reply[0]`.
+    pub fn get(&self, reply: &mut [u8]) -> Result<(), Trouble> {
+        let len = reply.len() as u32;
+        // SAFETY: a whole buffer, with its size.
+        if unsafe { HidD_GetFeature(self.0, reply.as_mut_ptr().cast(), len) } {
+            Ok(())
+        } else {
+            Err(windows::core::Error::from_thread().into())
+        }
+    }
+
+    /// `get` for the report with this number, as long as its answer.
+    pub fn page<const N: usize>(&self, report: u8) -> Result<[u8; N], Trouble> {
+        let mut reply = [0; N];
+        reply[..1].copy_from_slice(&[report]);
+        self.get(&mut reply)?;
+        Ok(reply)
     }
 
     /// The device's name and its maker's, as it says them.
@@ -300,6 +358,8 @@ impl Open {
 pub struct Talk {
     open: Open,
     event: Open,
+    /// How long its reports are.
+    hears: usize,
 }
 
 impl Talk {
@@ -320,8 +380,16 @@ impl Talk {
         within: Duration,
         heard: impl Fn(&[u8]) -> Option<T>,
     ) -> Result<T, Trouble> {
-        const LONGEST: usize = 64;
         self.tell(message, within)?;
+        self.hear(within, heard)
+    }
+
+    /// Gives every report to `heard` until it knows one.
+    pub fn hear<T>(
+        &self,
+        within: Duration,
+        heard: impl Fn(&[u8]) -> Option<T>,
+    ) -> Result<T, Trouble> {
         let handle = self.open.0;
         let until = Instant::now() + within;
         loop {
@@ -329,8 +397,8 @@ impl Talk {
             if left.is_zero() {
                 return Err(Trouble::Asleep);
             }
-            let mut reply = [0u8; LONGEST];
-            let buffer = &mut reply[..message.len()];
+            let mut reply = vec![0u8; self.hears];
+            let buffer = &mut reply[..];
             // SAFETY: as in `tell`.
             let len = self.wait(left, |state| unsafe {
                 ReadFile(handle, Some(buffer), None, Some(state))
@@ -379,52 +447,15 @@ impl Talk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use afla_core::mouse::*;
 
-    /// Only packets that read: nothing changes in the mouse.
     #[test]
-    #[ignore = "reads this PC's mouse"]
-    fn what_this_mouse_says() {
+    #[ignore = "reads this PC's devices"]
+    fn what_is_connected() {
         println!("{:?}", names());
         for part in parts() {
             let (vendor, product) = (part.vendor, part.product);
-            println!("{vendor:04x}:{product:04x} {:04x?}", part.usage);
-            let Some((model, cable)) = Model::find(vendor, product) else {
-                continue;
-            };
-            if part.usage != USAGE {
-                continue;
-            }
-            println!("{} cable {cable}", model.name);
-            let open = part.open().unwrap();
-            let say = |what: &str, packet: Packet| {
-                assert!(packet.is_read());
-                let mut heard = open.ask(&packet.report(), |heard| packet.answer(heard));
-                for _ in 0..3 {
-                    if heard != Err(Trouble::Asleep) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                    heard = open.ask(&packet.report(), |heard| packet.answer(heard));
-                }
-                match &heard {
-                    Ok(bytes) => println!("  {what}: {:02x?}", &bytes[..34]),
-                    Err(trouble) => println!("  {what}: {trouble:?}"),
-                }
-                heard.ok()
-            };
-            let battery = say("battery", ask_battery()).and_then(|r| told_battery(&r));
-            println!("  {battery:?}");
-            let profile = say("profile", ask_profile()).and_then(|r| told_profile(&r));
-            println!("  {profile:?}");
-            let profile = profile.unwrap_or(1);
-            let stages = say("stages", ask_stages(profile)).and_then(|r| told_stages(&r));
-            println!("  {stages:?}");
-            say("colors", ask_colors(profile));
-            for dial in Dial::ALL {
-                let value = say(dial.key(), ask(dial, profile)).and_then(|r| told(dial, &r));
-                println!("  {dial:?} = {value:?}");
-            }
+            let (usage, lengths) = (part.usage, part.lengths);
+            println!("{vendor:04x}:{product:04x} {usage:04x?} {lengths:?}");
         }
     }
 }

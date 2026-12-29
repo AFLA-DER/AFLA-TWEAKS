@@ -5,7 +5,7 @@ use std::time::Duration;
 use afla_core::logitech::*;
 use afla_core::mouse::{Battery, Change, Dial, State};
 
-use super::maybe;
+use super::{Speaks, maybe};
 use crate::hid::{Part, Talk, Trouble};
 
 /// The parts that take these messages: of a receiver, or of a mouse alone.
@@ -14,7 +14,7 @@ const PAGES: [u16; 2] = [0xff00, 0xff43];
 pub struct Link {
     talk: Talk,
     device: u8,
-    pub name: String,
+    name: String,
     /// The places of the abilities this mouse has.
     battery: Option<(u16, u8)>,
     dpi: Option<(u16, u8)>,
@@ -89,15 +89,6 @@ impl Link {
         Ok(told.map(|told| told[0]).filter(|place| *place != 0))
     }
 
-    pub fn battery(&self) -> Result<Option<Battery>, Trouble> {
-        let Some((which, place)) = self.battery else {
-            return Ok(None);
-        };
-        let function = u8::from(which == BATTERY_NEW);
-        let told = maybe(self.say(place, function, &[]))?;
-        Ok(told.and_then(|told| told_battery(which, &told)))
-    }
-
     /// The DPI in use, across and up, and the lift-off to say again with it.
     fn dpi(&self) -> Result<Option<([u16; 2], u8)>, Trouble> {
         let Some((which, place)) = self.dpi else {
@@ -145,8 +136,23 @@ impl Link {
         let told = maybe(self.say(place, 2, &[]))?;
         Ok(told.is_some_and(|told| told[0] == ONBOARD_MODE))
     }
+}
 
-    pub fn read(&self) -> Result<State, Trouble> {
+impl Speaks for Link {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn battery(&self) -> Result<Option<Battery>, Trouble> {
+        let Some((which, place)) = self.battery else {
+            return Ok(None);
+        };
+        let function = u8::from(which == BATTERY_NEW);
+        let told = maybe(self.say(place, function, &[]))?;
+        Ok(told.and_then(|told| told_battery(which, &told)))
+    }
+
+    fn read(&self) -> Result<State, Trouble> {
         let mut dials = std::collections::BTreeMap::new();
         let mut all = Vec::new();
         if let Some((which, place)) = self.rate {
@@ -159,21 +165,20 @@ impl Link {
         dials.extend(dpi.map(|_| (Dial::Stage, 1)));
         Ok(State {
             name: self.name.clone(),
-            tried: false,
             on_cable: self.device == DIRECT,
             battery: self.battery()?,
             profile: 1,
             dials,
             stages: dpi.into_iter().collect(),
-            colors: None,
-            rates: all,
+            choices: [(Dial::Rate, all)].into(),
             dpi: self.range()?.unwrap_or(afla_core::mouse::DPI),
             most_stages: 1,
             locked: self.is_locked()?,
+            ..Default::default()
         })
     }
 
-    pub fn tell(&self, change: &Change) -> Result<(), Trouble> {
+    fn tell(&self, _profile: u8, change: &Change) -> Result<(), Trouble> {
         if self.is_locked()? {
             return Err(Trouble::Refused);
         }

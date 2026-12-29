@@ -1,83 +1,145 @@
 //! The settings inside the mouse: reading them and changing them, each one
-//! read again to see that the mouse has kept it. Three families, each with
-//! its own way to speak; `Link` hides which one it is.
+//! read again to see that the mouse has kept it. Every family has its own way
+//! to speak and its own module; `Link` hides which one it is.
 
+mod ajazz;
+mod ajazz_aj200p;
+mod asus;
+mod aula;
+mod bytech;
+mod compx;
+mod corsair_bragi;
+mod darmoshark;
+mod eightbitdo;
+mod endgame;
+mod gwolves;
+mod huawei;
+mod hyperx;
+mod hyperx2;
+mod incott;
+mod intellimouse;
+mod keychron;
+mod kone_xp;
 mod logitech;
+mod mchose;
+mod mm712;
+mod motospeed;
+mod ninjutso;
+mod pulsar;
+mod rapoo;
 mod razer;
+mod redragon;
+mod redragon_compx;
+mod redragon_m690;
+mod roccat;
+mod sinowealth;
+mod utechsmart;
+mod vaxee;
+mod wallhack;
+mod wlmouse_4k;
+mod xiaomi;
+mod xvi;
 
 use std::time::Duration;
 
 use afla_core::mouse::*;
 
-use crate::hid::{self, Open, Trouble};
+use crate::hid::{self, Part, Trouble};
 
-pub enum Link {
-    Shark(Shark),
-    Razer(razer::Link),
-    Logitech(logitech::Link),
+/// The mouse needs a moment to write a value down.
+const WRITING: Duration = Duration::from_millis(30);
+
+/// A mouse of one of the families.
+trait Speaks: Send {
+    fn name(&self) -> &str;
+
+    fn battery(&self) -> Result<Option<Battery>, Trouble>;
+
+    /// Everything the mouse says; what it refuses is left out.
+    fn read(&self) -> Result<State, Trouble>;
+
+    /// Changes one thing in the set `profile`.
+    fn tell(&self, profile: u8, change: &Change) -> Result<(), Trouble>;
+
+    /// Whether the change stayed.
+    fn has(&self, _profile: u8, change: &Change) -> Result<bool, Trouble> {
+        std::thread::sleep(WRITING);
+        Ok(change.before(&self.read()?).as_ref() == Some(change))
+    }
 }
+
+pub struct Link(Box<dyn Speaks>);
+
+/// What a family says of the parts of this PC's devices.
+type Connect = fn(&[Part]) -> Option<Result<Link, Trouble>>;
+
+fn boxed<T: Speaks + 'static>(link: Result<T, Trouble>) -> Result<Link, Trouble> {
+    link.map(|link| Link(Box::new(link)))
+}
+
+const FAMILIES: [Connect; 37] = [
+    |parts| xvi::connect(parts).map(boxed),
+    |parts| asus::connect(parts).map(boxed),
+    |parts| mchose::connect(parts).map(boxed),
+    |parts| keychron::connect(parts).map(boxed),
+    |parts| pulsar::connect(parts).map(boxed),
+    |parts| endgame::connect(parts).map(boxed),
+    |parts| wlmouse_4k::connect(parts).map(boxed),
+    |parts| gwolves::connect(parts).map(boxed),
+    |parts| ninjutso::connect(parts).map(boxed),
+    |parts| incott::connect(parts).map(boxed),
+    |parts| compx::connect(parts).map(boxed),
+    |parts| razer::connect(parts).map(boxed),
+    |parts| logitech::connect(parts).map(|link| boxed(Ok(link))),
+    |parts| hyperx::connect(parts).map(boxed),
+    |parts| hyperx2::connect(parts).map(boxed),
+    |parts| corsair_bragi::connect(parts).map(boxed),
+    |parts| roccat::connect(parts).map(boxed),
+    |parts| kone_xp::connect(parts).map(boxed),
+    |parts| mm712::connect(parts).map(boxed),
+    |parts| intellimouse::connect(parts).map(boxed),
+    |parts| xiaomi::connect(parts).map(boxed),
+    |parts| huawei::connect(parts).map(boxed),
+    |parts| rapoo::connect(parts).map(boxed),
+    |parts| darmoshark::connect(parts).map(boxed),
+    |parts| eightbitdo::connect(parts).map(boxed),
+    |parts| redragon::connect(parts).map(boxed),
+    |parts| redragon_compx::connect(parts).map(boxed),
+    |parts| redragon_m690::connect(parts).map(boxed),
+    |parts| sinowealth::connect(parts).map(boxed),
+    |parts| utechsmart::connect(parts).map(boxed),
+    |parts| vaxee::connect(parts).map(boxed),
+    |parts| motospeed::connect(parts).map(boxed),
+    |parts| wallhack::connect(parts).map(boxed),
+    |parts| ajazz::connect(parts).map(boxed),
+    |parts| ajazz_aj200p::connect(parts).map(boxed),
+    |parts| aula::connect(parts).map(boxed),
+    |parts| bytech::connect(parts).map(boxed),
+];
 
 /// The mouse of this PC that the app knows, if there is one.
 pub fn connect() -> Option<Result<Link, Trouble>> {
     let parts = hid::parts();
-    if let Some(shark) = Shark::connect(&parts) {
-        return Some(shark.map(Link::Shark));
-    }
-    if let Some(razer) = razer::connect(&parts) {
-        return Some(razer.map(Link::Razer));
-    }
-    logitech::connect(&parts).map(|link| Ok(Link::Logitech(link)))
+    FAMILIES.iter().find_map(|connect| connect(&parts))
 }
 
 impl Link {
     pub fn name(&self) -> &str {
-        match self {
-            Link::Shark(link) => link.model.name,
-            Link::Razer(link) => &link.name,
-            Link::Logitech(link) => &link.name,
-        }
+        self.0.name()
     }
 
     pub fn battery(&self) -> Result<Option<Battery>, Trouble> {
-        match self {
-            Link::Shark(link) => link.battery(),
-            Link::Razer(link) => link.battery(),
-            Link::Logitech(link) => link.battery(),
-        }
+        self.0.battery()
     }
 
-    /// Everything the mouse says; what it refuses is left out.
     pub fn read(&self) -> Result<State, Trouble> {
-        match self {
-            Link::Shark(link) => link.read(),
-            Link::Razer(link) => link.read(),
-            Link::Logitech(link) => link.read(),
-        }
+        self.0.read()
     }
 
     /// Changes one thing in the set `profile` and looks whether it stayed.
     pub fn change(&self, profile: u8, change: &Change) -> Result<(), Trouble> {
-        /// The mouse needs a moment to write it down.
-        const WRITING: Duration = Duration::from_millis(30);
-        let kept = match self {
-            Link::Shark(link) => {
-                let packet = change.packet(profile).ok_or(Trouble::Refused)?;
-                link.say(&packet)?;
-                std::thread::sleep(WRITING);
-                change.is_kept(&link.say(&change.check(profile))?)
-            }
-            Link::Razer(link) => {
-                link.tell(change)?;
-                std::thread::sleep(WRITING);
-                change.before(&link.read()?).as_ref() == Some(change)
-            }
-            Link::Logitech(link) => {
-                link.tell(change)?;
-                std::thread::sleep(WRITING);
-                change.before(&link.read()?).as_ref() == Some(change)
-            }
-        };
-        if kept {
+        self.0.tell(profile, change)?;
+        if self.0.has(profile, change)? {
             Ok(())
         } else {
             Err(Trouble::Failed("the mouse kept another value".into()))
@@ -91,88 +153,6 @@ fn maybe<T>(heard: Result<T, Trouble>) -> Result<Option<T>, Trouble> {
         Ok(reply) => Ok(Some(reply)),
         Err(Trouble::Refused) => Ok(None),
         Err(trouble) => Err(trouble),
-    }
-}
-
-pub struct Shark {
-    open: Open,
-    model: Model,
-    on_cable: bool,
-}
-
-impl Shark {
-    /// The one on its cable before the others.
-    fn connect(parts: &[hid::Part]) -> Option<Result<Shark, Trouble>> {
-        let known = parts.iter().filter(|part| part.usage == USAGE);
-        let (part, model, on_cable) = known
-            .filter_map(|part| {
-                let (model, on_cable) = Model::find(part.vendor, part.product)?;
-                Some((part, model, on_cable))
-            })
-            .max_by_key(|(_, _, on_cable)| *on_cable)?;
-        Some(part.open().map(|open| Shark {
-            open,
-            model,
-            on_cable,
-        }))
-    }
-
-    fn say(&self, packet: &Packet) -> Result<[u8; REPLY], Trouble> {
-        const TRIES: usize = 3;
-        let ask = || {
-            self.open
-                .ask(&packet.report(), |heard| packet.answer(heard))
-        };
-        let mut heard = ask();
-        for _ in 1..TRIES {
-            if heard != Err(Trouble::Asleep) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(60));
-            heard = ask();
-        }
-        heard
-    }
-
-    fn battery(&self) -> Result<Option<Battery>, Trouble> {
-        let battery = told_battery(&self.say(&ask_battery())?);
-        // The cable gives it power, whatever it says.
-        Ok(battery.map(|battery| Battery {
-            charging: battery.charging || self.on_cable,
-            ..battery
-        }))
-    }
-
-    fn read(&self) -> Result<State, Trouble> {
-        let battery = self.battery()?;
-        let profile = maybe(self.say(&ask_profile()))?
-            .and_then(|reply| told_profile(&reply))
-            .unwrap_or(1);
-        let mut dials = std::collections::BTreeMap::new();
-        for dial in Dial::ALL {
-            let reply = maybe(self.say(&ask(dial, profile)))?;
-            if let Some(value) = reply.and_then(|reply| told(dial, &reply)) {
-                dials.insert(dial, value);
-            }
-        }
-        let stages = maybe(self.say(&ask_stages(profile)))?;
-        let colors = maybe(self.say(&ask_colors(profile)))?;
-        Ok(State {
-            name: self.model.name.into(),
-            tried: self.model.tried,
-            on_cable: self.on_cable,
-            battery,
-            profile,
-            dials,
-            stages: stages
-                .and_then(|reply| told_stages(&reply))
-                .unwrap_or_default(),
-            colors: colors.map(|reply| told_colors(&reply)),
-            rates: rates(self.on_cable).to_vec(),
-            dpi: DPI,
-            most_stages: MOST_STAGES,
-            locked: false,
-        })
     }
 }
 
