@@ -9,3 +9,8 @@
 *.otf binary
 *.exe binary
 *.dll binary
+
+# Scripts left out of the languages GitHub shows for the repository
+*.ps1 linguist-detectable=false
+crates/afla-system/src/linux/*.py linguist-detectable=false
+crates/afla-system/src/linux/*.sh linguist-detectable=false
