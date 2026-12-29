@@ -26,6 +26,12 @@ struct Row {
     sets: &'static str,
 }
 
+impl Row {
+    fn is_mouse(&self) -> bool {
+        matches!(self.icon, IconName::Mouse)
+    }
+}
+
 /// The models someone has used the app with, each with what was tried.
 fn verified(at: usize) -> Vec<Row> {
     let tried = MODELS.iter().filter(|model| model.tried);
@@ -175,13 +181,13 @@ fn own_keyboards() -> impl Iterator<Item = (&'static str, &'static str)> {
     all.into_iter().flatten()
 }
 
-pub fn filter(shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+fn filter(mice: bool, shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
     let all = [
         (Proof::All, IconName::List),
         (Proof::Verified, IconName::BadgeCheck),
         (Proof::Theory, IconName::Info),
     ];
-    let all = (all.into_iter().zip(text::PROOFS))
+    let all = (all.into_iter().zip(text::PROOFS[usize::from(!mice)]))
         .map(|((proof, icon), name)| (proof, name[at].into(), icon))
         .collect();
     segmented_with_icons("supported-proof", all, shown, ui, cx, |proof, cx| {
@@ -190,35 +196,95 @@ pub fn filter(shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> An
     .into_any_element()
 }
 
-pub fn render(shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<AnyElement> {
+/// Opens the list of the page's own devices.
+pub fn open_button(page: Page, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
+    button(
+        "supported-open",
+        text::SUPPORTED[usize::from(page != Page::Mouse)][at],
+        Some(IconName::BadgeCheck),
+        ButtonKind::Secondary,
+        cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.input.supported = true;
+            cx.notify();
+        }),
+        ui,
+        cx,
+    )
+}
+
+/// The supported mice, or keyboards, over the page.
+pub fn dialog(
+    mice: bool,
+    shown: Proof,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
     let p = ui.p;
-    let list = |rows: Vec<Row>| v_flex().children(rows.into_iter().map(|one| row(one, at, &p)));
+    let title = text::SUPPORTED[usize::from(!mice)][at];
+    let shut = |this: &mut AflaApp, _: &ClickEvent, _: &mut Window, cx: &mut Context<AflaApp>| {
+        this.input.close_dialog();
+        cx.notify();
+    };
+    let head = h_flex()
+        .flex_shrink_0()
+        .gap_3()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(section_title(title)))
+        .child(icon_button(
+            "supported-close",
+            IconName::X,
+            crate::i18n::tr(cx).close,
+            34.,
+            p.surface,
+            Some(Box::new(cx.listener(shut))),
+            ui,
+            cx,
+        ));
+    let filter = h_flex()
+        .flex_shrink_0()
+        .child(filter(mice, shown, ui, at, cx));
+    let body = v_flex().gap_5().children(lists(mice, shown, ui, at, cx));
+    // Each filter starts from its top.
+    let key = match (mice, shown) {
+        (true, Proof::All) => "supported-mice",
+        (true, Proof::Verified) => "supported-mice-verified",
+        (true, Proof::Theory) => "supported-mice-theory",
+        (false, Proof::All) => "supported-boards",
+        (false, Proof::Verified) => "supported-boards-verified",
+        (false, Proof::Theory) => "supported-boards-theory",
+    };
+    let panel = crate::details::panel("supported", title, 760., &p)
+        .h(size_px(680.))
+        .child(head)
+        .child(filter)
+        .child(crate::app::dialog_body(key, body));
+    crate::app::modal("supported-backdrop", panel, cx.listener(shut)).into_any_element()
+}
+
+fn lists(mice: bool, shown: Proof, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Vec<Div> {
+    let p = ui.p;
+    let list = |rows: Vec<Row>| {
+        let ours = rows.into_iter().filter(|one| one.is_mouse() == mice);
+        v_flex().children(ours.map(|one| row(one, at, &p)))
+    };
     let mut blocks = Vec::new();
-    if shown != Proof::Theory {
+    if shown != Proof::Theory && mice {
         let (title, words) = (text::VERIFIED[at], text::VERIFIED_TEXT[at]);
         let head = headline_in(IconName::BadgeCheck, p.green, title, words, &p);
-        blocks.push(card(&p).child(head).child(list(verified(at))));
+        blocks.push(v_flex().gap_3().child(head).child(list(verified(at))));
+    } else if shown == Proof::Verified {
+        blocks.push(body_text(text::NO_BOARD_TRIED[at], &p));
     }
     if shown != Proof::Verified {
         let (title, words) = (text::IN_THEORY[at], text::IN_THEORY_TEXT[at]);
         let head = headline(IconName::Info, title, words, &p);
-        blocks.push(card(&p).child(head).child(list(in_theory(at))));
+        blocks.push(v_flex().gap_3().child(head).child(list(in_theory(at))));
     }
-    blocks.push(
-        card(&p)
-            .child(body_text(text::EVERY_OTHER[at], &p))
-            .child(tell_us(
-                "supported-tell-us",
-                text::TELL_IT_WORKS,
-                ui,
-                at,
-                cx,
-            )),
-    );
+    blocks.push(body_text(text::EVERY_OTHER[at], &p));
+    let words = text::TELL_IT_WORKS;
+    blocks.push(tell_us("supported-tell-us", words, ui, at, cx));
     blocks
-        .into_iter()
-        .map(|one| one.into_any_element())
-        .collect()
 }
 
 fn row(row: Row, at: usize, p: &Palette) -> Div {
@@ -250,6 +316,9 @@ mod tests {
                 theory[0].models,
                 "M5 Ultra, R6, R8, RS3 Ultra, V2 Air, V8, R2, R3, X3 Pro"
             );
+            // No keyboard was tried: the list says so instead of a title.
+            assert!(verified.iter().all(|row| row.is_mouse()));
+            assert!(theory.iter().any(|row| !row.is_mouse()));
             assert!(theory.iter().all(|row| !row.models.is_empty()));
             let mut names: Vec<_> = theory
                 .iter()

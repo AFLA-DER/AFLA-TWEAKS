@@ -69,34 +69,36 @@ pub const USB_SUBTITLE: [Both; 3] = [
         "Ports read from Windows' hubs without waking the devices: controller, speed and bInterval.",
     ],
 ];
-pub const SUPPORTED_SUBTITLE: [Both; 3] = [
-    [
-        "Quali mouse e tastiere puoi regolare da qui.",
-        "Which mice and keyboards you can set from here.",
-    ],
-    [
-        "Quali mouse e tastiere si regolano da qui, e quali sono stati provati davvero.",
-        "Which mice and keyboards can be set from here, and which ones were really tried.",
-    ],
-    [
-        "Modelli e famiglie di cui l'app conosce i comandi, con quelli provati su un dispositivo vero.",
-        "Models and families whose commands the app knows, with those tried on a real device.",
-    ],
+/// The mice, then the keyboards.
+pub const SUPPORTED: [Both; 2] = [
+    ["Mouse supportati", "Supported mice"],
+    ["Tastiere supportate", "Supported keyboards"],
 ];
-/// In the order of `Proof`.
-pub const PROOFS: [Both; 3] = [
-    ["Tutti", "All"],
-    ["Verificati", "Verified"],
-    ["Teorici", "In theory"],
+pub const NO_BOARD_TRIED: Both = [
+    "Nessuna tastiera è stata ancora provata con l'app.",
+    "No keyboard has been tried with the app yet.",
+];
+/// In the order of `Proof`, for the mice and for the keyboards.
+pub const PROOFS: [[Both; 3]; 2] = [
+    [
+        ["Tutti", "All"],
+        ["Verificati", "Verified"],
+        ["Teorici", "In theory"],
+    ],
+    [
+        ["Tutte", "All"],
+        ["Verificate", "Verified"],
+        ["Teoriche", "In theory"],
+    ],
 ];
 pub const VERIFIED: Both = ["Verificati", "Verified"];
 pub const VERIFIED_TEXT: Both = [
     "Provati davvero con l'app, su un dispositivo vero.",
     "Really tried with the app, on a real device.",
 ];
-pub const IN_THEORY: Both = ["Teoricamente supportati", "Supported in theory"];
+pub const IN_THEORY: Both = ["Supporto teorico", "Supported in theory"];
 pub const IN_THEORY_TEXT: Both = [
-    "L'app conosce i comandi della loro famiglia, ma nessuno li ha ancora provati: qualcosa potrebbe non funzionare.",
+    "L'app conosce i comandi della loro famiglia, ma nessuno ha ancora provato questi modelli: qualcosa potrebbe non funzionare.",
     "The app knows the commands of their family, but nobody has tried them yet: something may not work.",
 ];
 /// "{what}": one of the `SETS`.
@@ -157,7 +159,7 @@ pub const EVERY_OTHER: Both = [
     "With every other mouse and keyboard you can still change keys and buttons from Windows, set the pointer, use macros and run the tests.",
 ];
 pub const TELL_IT_WORKS: Both = [
-    "Ne hai uno teoricamente supportato? Scrivici su Discord come va: se funziona, passa tra i verificati.",
+    "Hai un modello con supporto teorico? Scrivici su Discord come va: se funziona, passa tra quelli verificati.",
     "Do you have one supported in theory? Tell us on Discord how it goes: if it works, it joins the verified ones.",
 ];
 /// In the order of `KeyboardView`.

@@ -422,19 +422,16 @@ fn page_keywords(page: Page) -> &'static str {
             "test dischi disco disk drive benchmark velocita speed lettura read scrittura write sequenziale sequential casuale random ssd nvme hdd chiavetta usb stick lento slow"
         }
         Page::Keyboard => {
-            "tastiera keyboard test prova tasti keys tasto rotto broken key ghosting rollover ripetizione repeat velocita speed riassegna rimappa remap reassign cambia tasto change key disattiva disable tasto windows win key blocco maiuscole caps lock multimediali media volume scorciatoia shortcut luci lights led rgb switch meccanici mechanical magnetici magnetic hall effect attivazione actuation rilascio rapido rapid trigger dks socd snap tap levetta stick gamepad controller fn keychron lemokey logitech razer corsair steelseries asus colore color layout qwerty lingua language"
+            "tastiera keyboard test prova tasti keys tasto rotto broken key ghosting rollover ripetizione repeat velocita speed riassegna rimappa remap reassign cambia tasto change key disattiva disable tasto windows win key blocco maiuscole caps lock multimediali media volume scorciatoia shortcut luci lights led rgb switch meccanici mechanical magnetici magnetic hall effect attivazione actuation rilascio rapido rapid trigger dks socd snap tap levetta stick gamepad controller fn keychron lemokey logitech razer corsair steelseries asus colore color layout qwerty lingua language dispositivi supportati supported devices compatibili compatible compatibilita compatibility verificati verified teorici in theory modelli models elenco lista list"
         }
         Page::Mouse => {
-            "mouse puntatore pointer cursore cursor test prova doppio clic double click rotella wheel scroll righe lines frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione precision pulsanti buttons laterali side riassegna rimappa remap reassign mancino left handed scambia swap logitech razer corsair steelseries asus attack shark batteria battery icona icon disegno drawing stile style numero number percentuale percentage simbolo sign immagine image personalizzata custom orologio clock carica charge ricarica avviso reminder profili profiles gioco game ritardo delay latenza latency sensore sensor distacco lift off debounce colore color"
+            "mouse puntatore pointer cursore cursor test prova doppio clic double click rotella wheel scroll righe lines frequenza polling rate hz dpi velocita speed accelerazione acceleration precisione precision pulsanti buttons laterali side riassegna rimappa remap reassign mancino left handed scambia swap logitech razer corsair steelseries asus attack shark batteria battery icona icon disegno drawing stile style numero number percentuale percentage simbolo sign immagine image personalizzata custom orologio clock carica charge ricarica avviso reminder profili profiles gioco game ritardo delay latenza latency sensore sensor distacco lift off debounce colore color dispositivi supportati supported devices compatibili compatible compatibilita compatibility verificati verified teorici in theory modelli models elenco lista list"
         }
         Page::Macros => {
             "macro macros autoclicker clicker clic automatici auto click trascinamento drag ripeti repeat registra record tasti keys mouse automatico automation scorciatoia shortcut"
         }
         Page::Usb => {
             "usb porta porte port ports hub ricevitore receiver chiavetta stick dongle disco esterno external drive connettore connector chipset processore processor velocita speed lento slow dispositivi devices collegati connected"
-        }
-        Page::Supported => {
-            "dispositivi supportati supported devices compatibili compatible compatibilita compatibility verificati verified teorici teoria theory modelli models elenco lista list mouse mice tastiera tastiere keyboard keyboards attack shark logitech razer keychron lemokey via qmk asus"
         }
         Page::Linux => {
             "linux wsl sottosistema subsystem ubuntu debian fedora arch kali distribuzione distribution terminale terminal bash virtualizzazione virtualization hyper-v docker scrivania desktop finestra window xfce utente user password ram memoria memory processori processors prestazioni performance limiti limits"

@@ -134,6 +134,8 @@ pub struct InputState {
     /// The macros were read, in this mode of the app.
     mode: Option<UiMode>,
     ask: Option<Ask>,
+    /// The list of the supported mice, or keyboards, is open.
+    supported: bool,
     /// Where the menu of the chosen keys is open.
     key_menu: Option<Point<Pixels>>,
     device: device::Device,
@@ -152,6 +154,7 @@ impl InputState {
     pub fn close_dialog(&mut self) -> bool {
         self.key_menu.take().is_some()
             || self.ask.take().is_some()
+            || std::mem::take(&mut self.supported)
             || self.letters.close()
             || self.picker.close()
     }
@@ -163,6 +166,7 @@ impl InputState {
         self.testing = false;
         self.lost = false;
         self.key_menu = None;
+        self.supported = false;
         self.keys_of.leave();
         self.letters.close();
         self.picker.close();
@@ -499,6 +503,10 @@ pub fn dialog(
 ) -> Option<AnyElement> {
     let p = ui.p;
     let at = s.language as usize;
+    if app.input.supported {
+        let mice = app.page == Page::Mouse;
+        return Some(supported::dialog(mice, s.supported, ui, at, cx));
+    }
     let close = |this: &mut AflaApp| {
         this.input.close_dialog();
     };
@@ -598,6 +606,7 @@ fn made_up(app: &mut AflaApp, what: &str, window: &mut Window, cx: &mut Context<
         "switches" | "steps" | "pad" | "pair" => magnetic::made_up(state, what),
         "wired" => wired::made_up(state),
         "own" => own_keys::made_up(state),
+        "supported" => state.supported = true,
         "ports" => ports::made_up(state),
         "pick" => picker::toggle(app, picker::For::Profile, window, cx),
         "asleep" => device::made_up(state, true, false, battery),
@@ -757,7 +766,6 @@ pub fn render(
         Page::Keyboard => text::KEYBOARD_SUBTITLE,
         Page::Mouse => text::MOUSE_SUBTITLE,
         Page::Macros => text::MACROS_SUBTITLE,
-        Page::Supported => text::SUPPORTED_SUBTITLE,
         _ => text::USB_SUBTITLE,
     };
     let this = cx.entity();
@@ -815,12 +823,16 @@ pub fn render(
             );
             Some(views.into_any_element())
         }
-        Page::Supported => Some(supported::filter(s.supported, ui, at, cx)),
         _ => None,
     };
     let back = reel::back_button(ui, at, cx);
     let tests = matches!(page, Page::Keyboard | Page::Mouse) && !app.input.testing;
-    let tests = tests.then(|| test_button(page, ui, at, cx));
+    let tests = tests.then(|| {
+        [
+            supported::open_button(page, ui, at, cx),
+            test_button(page, ui, at, cx),
+        ]
+    });
     let title = page.info(s.language, s.mode).title;
     let subtitle = s.explain.pick(subtitle)[at];
     let head = if page == Page::Keyboard {
@@ -838,7 +850,12 @@ pub fn render(
                 .items_center()
                 .justify_between()
                 .children(views)
-                .child(h_flex().gap_3().children(back).children(tests))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .children(back)
+                        .children(tests.into_iter().flatten()),
+                )
                 .into_any_element(),
         );
     }
@@ -849,7 +866,6 @@ pub fn render(
         Page::Keyboard => keyboard::render(app, &s, ui, at, window, cx),
         Page::Mouse => mouse::render(app, &s, ui, at, window, cx),
         Page::Macros => vec![macros::render(app, ui, at, window, cx)],
-        Page::Supported => supported::render(s.supported, ui, at, cx),
         _ => ports::render(app, ui, at, cx),
     });
     // Beside the drawing of the mouse each setting stays on one line.
