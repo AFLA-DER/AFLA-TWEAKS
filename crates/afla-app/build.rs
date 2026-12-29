@@ -12,6 +12,8 @@ fn main() {
     // next to the exe (afla_system::protected::harden_dll_search).
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        // The file's own checksum in its header, as Windows' programs have.
+        println!("cargo:rustc-link-arg-bins=/RELEASE");
     }
 
     let mut resource = winresource::WindowsResource::new();
@@ -19,6 +21,8 @@ fn main() {
     resource.set("ProductName", "AFLA TWEAKS");
     resource.set("FileDescription", "AFLA TWEAKS");
     resource.set("CompanyName", "AFLA TWEAKS");
+    resource.set("InternalName", "afla-tweaks");
+    resource.set("OriginalFilename", "afla-tweaks.exe");
     resource.set(
         "LegalCopyright",
         "Copyright (C) 2026 AFLA DER. GPL-3.0-or-later.",
