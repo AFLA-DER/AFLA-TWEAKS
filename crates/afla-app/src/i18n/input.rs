@@ -1412,8 +1412,8 @@ pub const OPPOSITES_TEXT: Both = [
     "What happens when you press two together, such as A and D.",
 ];
 pub const OPPOSITES_CHEAT: Both = [
-    "Può essere considerato cheating. Counter-Strike 2, per esempio, ti espelle dalla partita sui server ufficiali. Prima di giocare online controlla le regole del gioco e, se lo vieta, togli la coppia.",
-    "It may be considered cheating. Counter-Strike 2, for example, kicks you from the match on official servers. Before playing online check the game's rules and, if it is forbidden, remove the pair.",
+    "Può essere considerato cheating. Counter-Strike 2, per esempio, ti espelle dalla partita sui server ufficiali. Prima di giocare online controlla le regole del gioco e, se lo vieta, disattiva l'opzione.",
+    "It may be considered cheating. Counter-Strike 2, for example, kicks you from the match on official servers. Before playing online check the game's rules and, if it is forbidden, turn the option off.",
 ];
 pub const OPPOSITES_PICK: Both = [
     "Scegli due tasti sul disegno.",

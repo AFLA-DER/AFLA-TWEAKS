@@ -25,7 +25,7 @@
 > [!NOTE]
 > **It's an alpha.** Some parts of 0.5.0 were tried on one PC only, and others not yet on a real one. The [release notes](docs/release-notes/0.5.0.md) say which, under "Good to know".
 
-https://github.com/user-attachments/assets/2a683a50-4c15-459a-9a6d-f2847a53235c
+https://github.com/user-attachments/assets/34501e71-d8d4-4691-ab7d-361fb0866f06
 
 <p align="center">
   <img src="assets/readme/en-home.webp" width="100%" alt="The Home page: downloads, a notification about low disk space, the search box and the advice, each piece with its button.">
