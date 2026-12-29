@@ -25,7 +25,7 @@
 > [!NOTE]
 > **È un'alpha.** Alcune parti della 0.5.0 sono state provate su un solo PC, altre non ancora su un PC vero. Le [note di versione](docs/release-notes/0.5.0.md) dicono quali, alla voce "Da sapere".
 
-<!-- VIDEO: qui, da solo sulla riga, l'indirizzo che dà GitHub quando trascini afla-tweaks-0.5.0-it.mp4 nel suo editor. -->
+https://github.com/user-attachments/assets/13c1f52f-6de1-4de3-90e4-6f6ef4f4fe17
 
 <p align="center">
   <img src="assets/readme/it-home.webp" width="100%" alt="La Home: i download, una notifica di poco spazio libero, la casella di ricerca e i consigli, ognuno con il suo pulsante.">
