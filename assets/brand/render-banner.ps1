@@ -1,5 +1,5 @@
 # Renders assets/brand/banner.xaml to assets/banner.png at 2x (2560x1280) using WPF, built into Windows.
-# Numbers and bars come from assets/brand/stats.json (see update-stats.ps1).
+# Numbers and lines come from assets/brand/stats.json (see update-stats.ps1).
 # The chart has two lines, downloads in red and stars in yellow, with one point per day: the totals, so that they
 # grow day by day. Each line has its own scale, because the downloads are many more than the stars.
 # Fonts (SIL Open Font License) are downloaded once from Google Fonts into -Fonts if missing.
@@ -79,19 +79,19 @@ function Get-NiceMax([double]$max) {
 }
 
 # --- Chart: the last 30 days; a line goes straight over the days nobody read, no point is made up for them ---
-$w = 412; $h = 120
+$w = 540; $h = 210
 $dates = @($days.Keys | Sort-Object | Where-Object { [datetime]$_ -gt $last.AddDays(-30) })
 $first = [datetime]$dates[0]
 $span = [math]::Max(1, ($last - $first).Days)
-$side = 44; $plotWidth = $w - 2 * $side  # the downloads' scale stands on the left of the lines, the stars' on the right
+$side = 56; $plotWidth = $w - 2 * $side  # the downloads' scale stands on the left of the lines, the stars' on the right
 $sb = New-Object Text.StringBuilder
 foreach ($y in 0, ($h / 2), $h) {
-    [void]$sb.Append("<Line X1=`"$side`" Y1=`"$y`" X2=`"$($w - $side)`" Y2=`"$y`" Stroke=`"{StaticResource Line}`" StrokeThickness=`"1`"/>")
+    [void]$sb.Append("<Line X1=`"$side`" Y1=`"$y`" X2=`"$($w - $side)`" Y2=`"$y`" Stroke=`"#24FFFFFF`" StrokeThickness=`"1`" StrokeDashArray=`"2 5`"/>")
 }
 
 $lines = @(
-    @{ Name = "stars"; Color = "E3B341"; Label = "Canvas.Left=`"$($w - $side + 12)`"" }
-    @{ Name = "downloads"; Color = "FF0033"; Label = "Canvas.Right=`"$($w - $side + 12)`"" }
+    @{ Name = "stars"; Color = "E3B341"; Label = "Canvas.Left=`"$($w - $side + 20)`"" }
+    @{ Name = "downloads"; Color = "FF0033"; Label = "Canvas.Right=`"$($w - $side + 14)`"" }
 )
 foreach ($line in $lines) {
     $known = @($dates | Where-Object { $null -ne $days[$_].($line.Name) })
@@ -105,38 +105,43 @@ foreach ($line in $lines) {
     $from = $points[0].Split(",")[0]
     $to, $end = $points[-1].Split(",")
     $color = $line.Color
-    [void]$sb.Append("<Path Data=`"M$($points -join ' L') L$to,$h L$from,$h Z`"><Path.Fill><LinearGradientBrush StartPoint=`"0,0`" EndPoint=`"0,1`"><GradientStop Color=`"#40$color`" Offset=`"0`"/><GradientStop Color=`"#00$color`" Offset=`"1`"/></LinearGradientBrush></Path.Fill></Path>")
-    [void]$sb.Append("<Polyline Points=`"$($points -join ' ')`" Stroke=`"#$color`" StrokeThickness=`"3`" StrokeLineJoin=`"Round`" StrokeStartLineCap=`"Round`" StrokeEndLineCap=`"Round`"/>")
-    [void]$sb.Append([string]::Format($inv, '<Ellipse Canvas.Left="{0:F2}" Canvas.Top="{1:F2}" Width="10" Height="10" Fill="#{2}"/>',
-        ([double]::Parse($to, $inv) - 5), ([double]::Parse($end, $inv) - 5), $color))
-    foreach ($label in @{ Top = -10; Value = $nice }, @{ Top = ($h / 2 - 10); Value = ($nice / 2) }) {
-        [void]$sb.Append("<TextBlock $($line.Label) Canvas.Top=`"$($label.Top)`" Text=`"$(Format-Count $label.Value 1000 10)`" FontFamily=`"{StaticResource Mono}`" FontWeight=`"Bold`" FontSize=`"16`" Foreground=`"#$color`"/>")
+    [void]$sb.Append("<Path Data=`"M$($points -join ' L') L$to,$h L$from,$h Z`"><Path.Fill><LinearGradientBrush StartPoint=`"0,0`" EndPoint=`"0,1`"><GradientStop Color=`"#59$color`" Offset=`"0`"/><GradientStop Color=`"#00$color`" Offset=`"1`"/></LinearGradientBrush></Path.Fill></Path>")
+    # The line twice: blurred, for its light, then sharp
+    $stroke = "Stroke=`"#$color`" StrokeLineJoin=`"Round`" StrokeStartLineCap=`"Round`" StrokeEndLineCap=`"Round`""
+    [void]$sb.Append("<Polyline Points=`"$($points -join ' ')`" $stroke StrokeThickness=`"8`" Opacity=`"0.55`"><Polyline.Effect><BlurEffect Radius=`"22`"/></Polyline.Effect></Polyline>")
+    [void]$sb.Append("<Polyline Points=`"$($points -join ' ')`" $stroke StrokeThickness=`"4.5`"/>")
+    foreach ($dot in @{ Size = 26; Alpha = "3D" }, @{ Size = 14; Alpha = "FF" }) {
+        [void]$sb.Append([string]::Format($inv, '<Ellipse Canvas.Left="{0:F2}" Canvas.Top="{1:F2}" Width="{2}" Height="{2}" Fill="#{3}{4}"/>',
+            ([double]::Parse($to, $inv) - $dot.Size / 2), ([double]::Parse($end, $inv) - $dot.Size / 2), $dot.Size, $dot.Alpha, $color))
+    }
+    foreach ($label in @{ Top = -12; Value = $nice }, @{ Top = ($h / 2 - 12); Value = ($nice / 2) }) {
+        [void]$sb.Append("<TextBlock $($line.Label) Canvas.Top=`"$($label.Top)`" Text=`"$(Format-Count $label.Value 1000 10)`" FontFamily=`"{StaticResource Mono}`" FontWeight=`"Bold`" FontSize=`"19`" Foreground=`"#$color`"/>")
     }
 }
-# The day halfway, under its own point of the lines
-if ($span -ge 2) {
-    $half = [math]::Floor($span / 2)
-    [void]$sb.Append([string]::Format($inv, '<TextBlock Canvas.Left="{0:F2}" Canvas.Top="{1}" Width="80" TextAlignment="Center" Text="{2}" FontFamily="{{StaticResource Mono}}" FontWeight="Medium" FontSize="16" Foreground="{{StaticResource Dim}}"/>',
-        ($side + $half * $plotWidth / $span - 40), ($h + 10), $first.AddDays($half).ToString("MMM d", $en).ToUpper()))
+# The first day, the last one and, when there is one, the day halfway, under its own point of the lines
+$half = [math]::Floor($span / 2)
+$marks = @(@{ Day = 0; Align = "Left"; Shift = 0 })
+if ($last -gt $first) { $marks += @{ Day = $span; Align = "Right"; Shift = 90 } }
+if ($span -ge 2) { $marks += @{ Day = $half; Align = "Center"; Shift = 45 } }
+foreach ($mark in $marks) {
+    [void]$sb.Append([string]::Format($inv, '<TextBlock Canvas.Left="{0:F2}" Canvas.Top="{1}" Width="90" TextAlignment="{2}" Text="{3}" FontFamily="{{StaticResource Mono}}" FontWeight="Medium" FontSize="19" Foreground="{{StaticResource Dim}}"/>',
+        ($side + $mark.Day * $plotWidth / $span - $mark.Shift), ($h + 16), $mark.Align, $first.AddDays($mark.Day).ToString("MMM d", $en).ToUpper()))
 }
-$xStart = $first.ToString("MMM d", $en).ToUpper()
-$xEnd = $last.ToString("MMM d", $en).ToUpper()
 
-# When the numbers were read, Italian time: "DEC 28, 17:16".
-$status = $xEnd
-if ($stats.updated) { $status += ", " + $stats.updated.Substring(11) }
+# The two totals share one row: same size for both, smaller when together they are too long for it.
+$downloadsText = Format-Count $total
+$starsText = Format-Count $stars
+$numberSize = [math]::Min(84, [math]::Floor(84 * 404 / (66 * ($downloadsText.Length + $starsText.Length))))
 
 # --- Build and render ---
 $fontsUri = ([Uri]((Resolve-Path $Fonts).Path + "\")).AbsoluteUri
 $xaml = [IO.File]::ReadAllText((Join-Path $brandDir "banner.xaml"), [Text.Encoding]::UTF8)
 $values = [ordered]@{
     "@FONTS@"     = $fontsUri
-    "@STATUS@"    = $status
-    "@DOWNLOADS@" = Format-Count $total
-    "@STARS@"     = Format-Count $stars
+    "@DOWNLOADS@" = $downloadsText
+    "@STARS@"     = $starsText
+    "@NUMBER@"    = $numberSize
     "@CHART@"     = $sb.ToString()
-    "@XSTART@"    = $xStart
-    "@XEND@"      = $xEnd
 }
 foreach ($key in $values.Keys) { $xaml = $xaml.Replace($key, $values[$key]) }
 
