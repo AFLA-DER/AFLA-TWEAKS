@@ -85,7 +85,7 @@ Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
 - **Base lavora con i permessi del tuo account:** cambia le tue impostazioni e i piani di energia del PC, e quando serve di più, come per togliere alcuni programmi, è Windows a chiedertelo. Pro può cambiare anche impostazioni di sistema, e lì il lavoro lo fa un processo a parte con i permessi di amministratore, mai la finestra.
 - **Prima si salvano i valori originali.** A ogni modifica di sistema l'app li scrive in un kit d'emergenza, e alla prima della giornata crea un punto di ripristino se la Protezione sistema è accesa.
-- **Se cambi un tasto o un pulsante, l'app deve vedere i tasti che premi in ogni programma** per sostituirli. Non li salva e non li manda da nessuna parte. I tasti che registri in una macro restano in chiaro sul PC, quindi non registrare password.
+- **Se cambi un tasto o un pulsante, o usi la funzione Tasti opposti della pagina Tastiera, l'app deve vedere i tasti o i pulsanti che premi in ogni programma** per applicare la modifica. Non li salva e non li manda da nessuna parte. I tasti che registri in una macro restano in chiaro sul PC, quindi non registrare password.
 - **PawnIO è un driver a parte.** Legge la temperatura di ogni core e il chip della RAM, solo in Pro e solo dopo il tuo sì.
 - **Il file pubblicato lo costruisce GitHub** da questo codice pubblico, con [questi passaggi](.github/workflows/release.yml).
 
@@ -157,7 +157,7 @@ Cambiare cosa fa un tasto o un pulsante funziona con tutti. Le regolazioni salva
 <summary><b>Posso usare tasti cambiati e macro nei giochi online?</b></summary>
 <br>
 
-Alcuni giochi non ammettono i tasti cambiati, e molti vietano le macro e possono bloccare l'account. Lì spegnili.
+Alcuni giochi non ammettono i tasti cambiati o i Tasti opposti, e molti vietano le macro e possono bloccare l'account. Lì spegnili.
 
 </details>
 

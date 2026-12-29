@@ -85,7 +85,7 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
 - **Base works with your account's rights:** it changes your own settings and the PC's power plans, and when something needs more, such as removing some programs, Windows asks you. Pro can also change system settings, and there a separate process does the work with administrator rights, never the window.
 - **The original values are saved first.** Before each system change the app writes them in an emergency kit, and with the first change of the day it creates a restore point if System Protection is on.
-- **If you change a key or a button, the app has to see the keys you press in every program** to replace them. It doesn't save them or send them anywhere. The keys you record in a macro stay on the PC in plain text, so don't record passwords.
+- **If you change a key or a button, or use the Opposite keys feature of the Keyboard page, the app has to see the keys or buttons you press in every program** to apply the change. It doesn't save them or send them anywhere. The keys you record in a macro stay on the PC in plain text, so don't record passwords.
 - **PawnIO is a separate driver.** It reads the temperature of each core and the RAM's chip, only in Pro and only after your yes.
 - **GitHub builds the published file** from this public code, with [these steps](.github/workflows/release.yml).
 
@@ -157,7 +157,7 @@ Changing what a key or a button does works with all of them. The settings kept i
 <summary><b>Can I use changed keys and macros in online games?</b></summary>
 <br>
 
-Some games don't allow changed keys, and many forbid macros and can ban the account. Turn them off there.
+Some games don't allow changed keys or Opposite keys, and many forbid macros and can ban the account. Turn them off there.
 
 </details>
 
