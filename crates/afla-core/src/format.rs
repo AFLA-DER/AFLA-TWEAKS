@@ -109,13 +109,19 @@ pub fn speed(bytes_per_sec: f64) -> String {
     }
 }
 
-/// Formats a duration in seconds: "3 h 12 min", "2 g 5 h", "45 min".
+/// Formats a duration in seconds: "3 h 12 min", "45 min", "2 g 5 h" (in
+/// English "2 d 5 h").
 pub fn duration(secs: u64) -> String {
+    duration_in(secs, ENGLISH.load(Ordering::Relaxed))
+}
+
+fn duration_in(secs: u64, english: bool) -> String {
     let days = secs / 86_400;
     let hours = (secs % 86_400) / 3_600;
     let minutes = (secs % 3_600) / 60;
     if days > 0 {
-        format!("{days} g {hours} h")
+        let day = if english { "d" } else { "g" };
+        format!("{days} {day} {hours} h")
     } else if hours > 0 {
         format!("{hours} h {minutes} min")
     } else {
@@ -203,7 +209,8 @@ mod tests {
     fn duration_picks_the_largest_units() {
         assert_eq!(duration(45 * 60), "45 min");
         assert_eq!(duration(3 * 3600 + 12 * 60), "3 h 12 min");
-        assert_eq!(duration(2 * 86_400 + 5 * 3600), "2 g 5 h");
+        assert_eq!(duration_in(2 * 86_400 + 5 * 3600, false), "2 g 5 h");
+        assert_eq!(duration_in(2 * 86_400 + 5 * 3600, true), "2 d 5 h");
     }
 }
 

@@ -778,7 +778,7 @@ fn below_the_bar(block: usize, scroll: ScrollHandle) -> impl IntoElement {
             let offset = scroll.offset();
             if (f32::from(offset.y) + down).abs() > 0.5 {
                 scroll.set_offset(point(offset.x, px(-down)));
-                window.refresh();
+                crate::widgets::redraw_after(window);
             }
         },
         |_, _, _, _| {},

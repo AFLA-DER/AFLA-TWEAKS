@@ -582,7 +582,7 @@ pub(crate) fn board(
     let measure = canvas(
         move |bounds, window, _| {
             if measured.replace(bounds.size) != bounds.size {
-                window.refresh();
+                crate::widgets::redraw_after(window);
             }
         },
         |_, _, _, _| {},

@@ -3959,7 +3959,7 @@ mod tests {
     /// out by name.
     #[test]
     fn the_catalog_shows_every_component_of_the_app() {
-        const NOT_COMPONENTS: [&str; 18] = [
+        const NOT_COMPONENTS: [&str; 19] = [
             // The frame of a page whose list fills the window.
             "list_page",
             // The clickable `sort_title`, which the catalog shows, and the frame
@@ -3967,6 +3967,7 @@ mod tests {
             "sort_button",
             "fast_list",
             "pressed",
+            "redraw_after",
             "row_height",
             // Drawn by tweak_card_view, which the catalog shows.
             "switch_over",

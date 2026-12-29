@@ -590,6 +590,12 @@ pub fn page(
     scroll_frame(id, column, scroll)
 }
 
+/// Draws the window again after the drawing going on, for what measures the
+/// page while it is drawn: there `Window::refresh` does nothing.
+pub fn redraw_after(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
 /// The measured widths of the grids that count their columns (`fitting_grid`).
 #[derive(Default)]
 struct GridWidths(std::collections::HashMap<&'static str, f32>);
@@ -633,7 +639,7 @@ pub fn fitting_columns(
             if columns_in(before, max_columns, min_column)
                 != columns_in(Some(width), max_columns, min_column)
             {
-                window.refresh();
+                redraw_after(window);
             }
         },
         |_, _, _, _| {},
@@ -672,7 +678,7 @@ fn measure_head(id: &'static str, head: bool) -> impl IntoElement {
                 heights.1 = height;
             }
             if head_fits(Some(*heights)) != before {
-                window.refresh();
+                redraw_after(window);
             }
         },
         |_, _, _, _| {},
@@ -821,7 +827,7 @@ pub fn page_with_sticky(
                         && sticky.bar_height <= sticky.frame_height * HEAD_MAX_SHARE;
                     if should != sticky.pinned {
                         sticky.pinned = should;
-                        window.refresh();
+                        redraw_after(window);
                     }
                 },
                 |_, _, _, _| {},
@@ -1012,12 +1018,24 @@ impl RenderOnce for ScrollRail {
             window.request_animation_frame();
         }
         let max = handle.max_offset().y;
+        // The area, laid out before this, may scroll less or more than drawn here.
+        let measured = handle.clone();
+        let measure = canvas(
+            move |_, window, _| {
+                if (measured.max_offset().y - max).abs() > px(0.5) {
+                    redraw_after(window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute();
         let rail = div()
             .absolute()
             .top_0()
             .right_0()
             .bottom_0()
-            .w(px(SCROLL_ARROW));
+            .w(px(SCROLL_ARROW))
+            .child(measure);
         if max <= px(0.) {
             return rail;
         }

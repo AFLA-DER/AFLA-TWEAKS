@@ -2792,7 +2792,7 @@ impl AflaApp {
                         if opened.get().is_none() {
                             opened.set(Some(f32::from(area.size.height)));
                             // Placed by its real height from the next frame on.
-                            window.refresh();
+                            crate::widgets::redraw_after(window);
                         }
                     },
                     |_, _, _, _| {},

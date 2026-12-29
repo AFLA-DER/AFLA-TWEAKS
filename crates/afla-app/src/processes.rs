@@ -886,6 +886,7 @@ impl ProcessesPage {
                 delegate.available = Some(available);
                 delegate.rebuild_columns();
                 state.refresh(cx);
+                cx.notify();
             });
         });
     }
@@ -908,7 +909,7 @@ impl ProcessesPage {
                             let measured = Some(f32::from(bounds.size.width));
                             if width.get() != measured {
                                 width.set(measured);
-                                window.refresh();
+                                crate::widgets::redraw_after(window);
                             }
                         },
                         |_, _, _, _| {},
