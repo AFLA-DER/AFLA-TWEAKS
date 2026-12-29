@@ -6,12 +6,13 @@ use afla_core::input::Proof;
 use afla_core::magnetic::{self, KEYCHRON, LEMOKEY};
 use afla_core::xvi::{self, MODELS};
 use afla_core::{
-    ajazz, ajazz_aj200p, arbiter_keys, asus_boards, asus_mouse, atk_keys, attackshark_keys, aula,
-    aula_keys, bytech, corsair_bragi, dareu_keys, darmoshark, eightbitdo, endgame, gwolves,
-    holtek_keys, huawei, hyperx, hyperx2, incott, intellimouse, keychron, kone_xp, logitech_keys,
-    mchose, mchose_keys, mm712, motospeed, ninjutso, pulsar, rapoo, razer_keys, redragon,
-    redragon_compx, redragon_keys, redragon_m690, roccat, sinowealth, utechsmart, vaxee, wallhack,
-    wlmouse_4k, wooting_keys, wuque_keys, xiaomi,
+    ajazz, ajazz_aj200p, arbiter_keys, asus_boards, asus_mouse, atk_keys, atk_nearlink,
+    attackshark_keys, aula, aula_keys, bytech, corsair_bragi, dareu_keys, darmoshark, eightbitdo,
+    endgame, finalmouse, gearhub, gwolves, holtek_keys, huawei, hyperx, hyperx2, incott,
+    intellimouse, keychron, kone_xp, ksnake, logitech_keys, mchose, mchose_keys, mm712, motospeed,
+    ninjutso, pulsar, rapoo, razer_keys, redgear, redragon, redragon_compx, redragon_keys,
+    redragon_m690, roccat, sinowealth, utechsmart, vaxee, wallhack, wlmouse_4k, wooting_keys,
+    wuque_keys, xiaomi,
 };
 
 use super::*;
@@ -114,7 +115,7 @@ fn in_theory(at: usize) -> Vec<Row> {
 
 /// The mice of the makers with commands of their own.
 fn own_mice() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let all: [Vec<_>; 32] = [
+    let all: [Vec<_>; 37] = [
         ajazz::names().collect(),
         ajazz_aj200p::names().collect(),
         aula::names().collect(),
@@ -143,6 +144,11 @@ fn own_mice() -> impl Iterator<Item = (&'static str, &'static str)> {
         sinowealth::names().collect(),
         utechsmart::names().collect(),
         vaxee::names().collect(),
+        finalmouse::names().collect(),
+        ksnake::names().collect(),
+        atk_nearlink::names().collect(),
+        gearhub::names().collect(),
+        redgear::names().collect(),
         motospeed::names().collect(),
         wallhack::names().collect(),
         wlmouse_4k::names().collect(),
@@ -240,7 +246,10 @@ mod tests {
             let names: Vec<_> = verified.iter().map(|row| row.name.as_str()).collect();
             assert_eq!(names, ["Attack Shark R5 Ultra"]);
             assert_eq!(theory[0].name, "Attack Shark");
-            assert_eq!(theory[0].models, "M5 Ultra, R6, R8, RS3 Ultra, V2 Air, V8");
+            assert_eq!(
+                theory[0].models,
+                "M5 Ultra, R6, R8, RS3 Ultra, V2 Air, V8, R2, R3, X3 Pro"
+            );
             assert!(theory.iter().all(|row| !row.models.is_empty()));
             let mut names: Vec<_> = theory
                 .iter()

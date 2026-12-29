@@ -5,6 +5,7 @@
 mod ajazz;
 mod ajazz_aj200p;
 mod asus;
+mod atk_nearlink;
 mod aula;
 mod bytech;
 mod compx;
@@ -12,6 +13,8 @@ mod corsair_bragi;
 mod darmoshark;
 mod eightbitdo;
 mod endgame;
+mod finalmouse;
+mod gearhub;
 mod gwolves;
 mod huawei;
 mod hyperx;
@@ -20,6 +23,7 @@ mod incott;
 mod intellimouse;
 mod keychron;
 mod kone_xp;
+mod ksnake;
 mod logitech;
 mod mchose;
 mod mm712;
@@ -28,6 +32,7 @@ mod ninjutso;
 mod pulsar;
 mod rapoo;
 mod razer;
+mod redgear;
 mod redragon;
 mod redragon_compx;
 mod redragon_m690;
@@ -77,7 +82,7 @@ fn boxed<T: Speaks + 'static>(link: Result<T, Trouble>) -> Result<Link, Trouble>
     link.map(|link| Link(Box::new(link)))
 }
 
-const FAMILIES: [Connect; 37] = [
+const FAMILIES: [Connect; 42] = [
     |parts| xvi::connect(parts).map(boxed),
     |parts| asus::connect(parts).map(boxed),
     |parts| mchose::connect(parts).map(boxed),
@@ -109,6 +114,11 @@ const FAMILIES: [Connect; 37] = [
     |parts| sinowealth::connect(parts).map(boxed),
     |parts| utechsmart::connect(parts).map(boxed),
     |parts| vaxee::connect(parts).map(boxed),
+    |parts| finalmouse::connect(parts).map(boxed),
+    |parts| ksnake::connect(parts).map(boxed),
+    |parts| atk_nearlink::connect(parts).map(boxed),
+    |parts| gearhub::connect(parts).map(boxed),
+    |parts| redgear::connect(parts).map(boxed),
     |parts| motospeed::connect(parts).map(boxed),
     |parts| wallhack::connect(parts).map(boxed),
     |parts| ajazz::connect(parts).map(boxed),
