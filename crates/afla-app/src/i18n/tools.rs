@@ -611,7 +611,7 @@ static IT: Tools = Tools {
         subtitle: [
             "Controlla quanto è veloce e stabile la tua connessione, e cosa puoi fare per migliorarla.",
             "Misura latenza, velocità, stabilità e DNS in circa mezzo minuto, poi ti dice cosa migliorare.",
-            "Ping ICMP a riposo e sotto carico verso 1.1.1.1, sei connessioni HTTPS in parallelo verso speed.cloudflare.com, query DNS di tipo A sulla porta UDP 53.",
+            "Ping ICMP a riposo e sotto carico verso 1.1.1.1, sei connessioni in parallelo verso speed.cloudflare.com (HTTPS in download, HTTP in upload), query DNS di tipo A sulla porta UDP 53.",
         ],
         consent_title: "Rete: usare Internet per il test?",
         consent: "Quando premi \"Avvia il test\", l'app scambia dati finti con il server di prova di Cloudflare (speed.cloudflare.com e 1.1.1.1) e chiede l'indirizzo di quattro siti noti ai DNS che usi e a Cloudflare, Google, Quad9, OpenDNS e AdGuard. Ricevono l'indirizzo IP del PC e queste richieste, nient'altro. Un test usa al massimo circa 600 MB. Si toglie da Impostazioni › Permessi.",
@@ -1166,7 +1166,7 @@ static EN: Tools = Tools {
         subtitle: [
             "Check how fast and steady your connection is, and what you can do to improve it.",
             "Measures delay, speed, steadiness and DNS in about half a minute, then tells you what to improve.",
-            "ICMP pings at rest and under load to 1.1.1.1, six parallel HTTPS connections to speed.cloudflare.com, type A DNS queries on UDP port 53.",
+            "ICMP pings at rest and under load to 1.1.1.1, six parallel connections to speed.cloudflare.com (HTTPS for the download, HTTP for the upload), type A DNS queries on UDP port 53.",
         ],
         consent_title: "Network: use the Internet for the test?",
         consent: "When you press \"Start the test\", the app exchanges made-up data with Cloudflare's test server (speed.cloudflare.com and 1.1.1.1) and asks the address of four well-known sites to the DNS you use and to Cloudflare, Google, Quad9, OpenDNS and AdGuard. They receive your PC's IP address and these requests, nothing else. A test uses at most about 600 MB. Take it back in Settings › Permissions.",

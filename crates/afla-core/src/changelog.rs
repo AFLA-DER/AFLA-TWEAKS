@@ -42,7 +42,7 @@ pub struct Release {
 pub const RELEASES: &[Release] = &[
     Release {
         version: "0.5.0",
-        date: Some("2026-12-29"),
+        date: Some("2026-12-30"),
         title: text(
             "Consigli nella Home, Linux con la scrivania, tastiera e mouse, misura mentre giochi",
             "Advice in Home, Linux with a desktop, keyboard and mouse, measuring while you play",

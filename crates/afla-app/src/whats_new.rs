@@ -214,8 +214,8 @@ pub const HISTORY: &[Release] = &[
                 1,
                 t("Nuovo catalogo dei programmi", "A new programs catalog"),
                 t(
-                    "I consigliati passano da 30 a 48, con le categorie Video, Audio e AI: tra gli altri Claude, ChatGPT, Ollama, Zed, Docker Desktop e Apple Music. Un tag segna quelli open source. Sui portatili ASUS c'è anche G-Helper, che la Home suggerisce. Quelli tolti si trovano ancora con la ricerca.",
-                    "The recommended programs go from 30 to 48, with the Video, Audio and AI categories: among them Claude, ChatGPT, Ollama, Zed, Docker Desktop and Apple Music. A tag marks the open source ones. ASUS laptops also get G-Helper, which the Home suggests. The ones removed can still be found with the search.",
+                    "I consigliati passano da 30 a 49, con le categorie Video, Audio e AI: tra gli altri Claude, ChatGPT, Ollama, Zed, Docker Desktop e Apple Music. Un tag segna quelli open source. Sui portatili ASUS c'è anche G-Helper, che la Home suggerisce. Quelli tolti si trovano ancora con la ricerca.",
+                    "The recommended programs go from 30 to 49, with the Video, Audio and AI categories: among them Claude, ChatGPT, Ollama, Zed, Docker Desktop and Apple Music. A tag marks the open source ones. ASUS laptops also get G-Helper, which the Home suggests. The ones removed can still be found with the search.",
                 ),
             ),
             new(
@@ -306,8 +306,16 @@ pub const HISTORY: &[Release] = &[
                         "In Live monitor, in Pro, the app can read from the RAM's chip whether there is an XMP or EXPO profile and how fast it is.",
                     ),
                     t(
-                        "Se il mouse o la tastiera non sono ancora supportati, l'app lo dice e ti invita a segnalarli sul server Discord.",
-                        "If your mouse or keyboard isn't supported yet, the app says so and invites you to report it on the Discord server.",
+                        "Se il mouse o la tastiera non sono ancora supportati, l'app lo dice e decidi tu se cambiare tasti e pulsanti con l'app, da Windows. Puoi segnalarli sul server Discord.",
+                        "If your mouse or keyboard isn't supported yet, the app says so and you decide whether to change keys and buttons with the app, from Windows. You can report it on the Discord server.",
+                    ),
+                    t(
+                        "Nei menu Mouse e Tastiera un pulsante apre l'elenco dei modelli supportati, con un filtro tra quelli verificati e quelli supportati solo in teoria.",
+                        "In the Mouse and Keyboard menus a button opens the list of supported models, with a filter between the verified ones and those supported only in theory.",
+                    ),
+                    t(
+                        "L'app conosce i mouse di circa sessanta marche e le tastiere di circa diciotto. Quasi tutti sono supportati solo in teoria: nessuno li ha ancora provati con l'app.",
+                        "The app knows the mice of about sixty makers and the keyboards of about eighteen. Nearly all are supported only in theory: nobody has tried them with the app yet.",
                     ),
                     t(
                         "Con il tasto destro nascondi una sezione della Home; la rimetti dalle sue opzioni.",
