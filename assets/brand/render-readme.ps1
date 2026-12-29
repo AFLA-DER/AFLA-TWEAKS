@@ -1,7 +1,6 @@
 ﻿# Renders the README graphics with WPF, built into Windows, from the XAML files in assets/brand/readme:
-#   shot.xaml     -> assets/readme/<lang>-home.png (with a header, 1280x888) and <lang>-base.png, -pro.png
-#                    (without, 1280x822: they are shown two per row, and the README puts
-#                    their captions under them as text); screenshots from assets/brand/shots in an app panel
+#   shot.xaml     -> assets/readme/<lang>-base.png, -pro.png (1280x822: they are shown two per row, and
+#                    the README puts their captions under them as text); screenshots from assets/brand/shots in an app panel
 #                 -> assets/readme/<lang>-base-vs-pro.svg (the animated Base / Pro slider, both screenshots inside)
 #   card.xaml     -> assets/readme/<lang>-discord.png, <lang>-kofi.png (820x224, shown 410 wide)
 #   download.xaml -> assets/readme/<lang>-download.png (600x112, shown 300 wide)
@@ -127,7 +126,6 @@ function New-Shot([string]$shot, [string]$tag = "", [string]$title = "", [string
 $text = @{
     en = @{
         base = "For new users"; pro = "For experts"
-        home = @("Home", "Search, notifications and what is active")
         download = "Download for Windows 11"
         discord = @("Need a hand?", "Ask anything on the Discord server.")
         kofi = @('<Run Text="Support "/><Run Text="AFLA TWEAKS" Foreground="#FF0033"/>', "It's free. Ko-fi keeps it going.")
@@ -136,7 +134,6 @@ $text = @{
     }
     it = @{
         base = "Per chi inizia"; pro = "Per gli esperti"
-        home = @("Home", "Ricerca, notifiche e cosa è attivo")
         download = "Scarica per Windows 11"
         discord = @("Serve una mano?", "Chiedi pure sul server Discord.")
         kofi = @('<Run Text="Sostieni "/><Run Text="AFLA TWEAKS" Foreground="#FF0033"/>', "È gratis. Ko-fi lo tiene in vita.")
@@ -151,8 +148,6 @@ $red = New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]:
 
 foreach ($lang in "en", "it") {
     $t = $text[$lang]
-
-    Save-Visual (New-Shot "$lang-pro-home" "PRO" $t.home[0] $t.home[1]) 1 (Join-Path $outDir "$lang-home.png")
 
     # Base / Pro: stills for the README, JPEG copies with the header for the slider
     $jpegs = @{}

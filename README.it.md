@@ -25,8 +25,10 @@
 > [!NOTE]
 > **È un'alpha.** Alcune parti della 0.5.0 sono state provate su un solo PC, altre non ancora su un PC vero. Le [note di versione](docs/release-notes/0.5.0.md) dicono quali, alla voce "Da sapere".
 
+<!-- VIDEO: qui, da solo sulla riga, l'indirizzo che dà GitHub quando trascini afla-tweaks-0.5.0-it.mp4 nel suo editor. -->
+
 <p align="center">
-  <img src="assets/readme/it-home.png" width="100%" alt="La Home: tweak attivi, download, una notifica di poco spazio libero, la casella di ricerca e tre consigli con il loro pulsante.">
+  <img src="assets/readme/it-home.webp" width="100%" alt="La Home: i download, una notifica di poco spazio libero, la casella di ricerca e i consigli, ognuno con il suo pulsante.">
 </p>
 
 ## Cosa fa
@@ -37,6 +39,17 @@
 - **Si occupa di programmi e driver.** Installa e aggiorna le app da un catalogo, e in Pro installa la versione del driver NVIDIA o AMD che scegli tu, anche una più vecchia.
 - **Regola schermo, tastiera e mouse**: risoluzioni su misura, luce notturna, colori, cosa fa ogni tasto, DPI e batteria dei mouse supportati.
 - **Aiuta quando qualcosa non va**, con il test dei dischi, un diario di cosa è cambiato sul PC, le riparazioni e i backup.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-monitor.webp" alt="Monitor live: uso, frequenza, temperatura e potenza del processore, e la memoria in uso."></td>
+    <td width="50%"><img src="assets/readme/it-space.webp" alt="Pulizia: lo spazio che puoi liberare e le voci da scegliere."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/it-devices.webp" alt="Mouse e Tastiera: cosa fa ogni pulsante del mouse, la sua batteria e i tasti disegnati sullo schermo."></td>
+    <td width="50%"><img src="assets/readme/it-programs.webp" alt="Programmi: il catalogo delle app consigliate, divise per categoria."></td>
+  </tr>
+</table>
 
 ### Base o Pro
 

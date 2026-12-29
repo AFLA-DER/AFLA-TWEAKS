@@ -25,8 +25,10 @@
 > [!NOTE]
 > **It's an alpha.** Some parts of 0.5.0 were tried on one PC only, and others not yet on a real one. The [release notes](docs/release-notes/0.5.0.md) say which, under "Good to know".
 
+<!-- VIDEO: put here, alone on its line, the address GitHub gives when afla-tweaks-0.5.0-en.mp4 is dropped in its editor. -->
+
 <p align="center">
-  <img src="assets/readme/en-home.png" width="100%" alt="The Home page: active tweaks, downloads, a notification about low disk space, the search box and three pieces of advice with a button each.">
+  <img src="assets/readme/en-home.webp" width="100%" alt="The Home page: downloads, a notification about low disk space, the search box and the advice, each piece with its button.">
 </p>
 
 ## What it does
@@ -37,6 +39,17 @@
 - **Takes care of programs and drivers.** It installs and updates apps from a catalog, and in Pro it installs the NVIDIA or AMD driver version you choose, older ones included.
 - **Sets up screen, keyboard and mouse**: custom resolutions, night light, colors, what each key does, and the DPI and battery of supported mice.
 - **Helps when something goes wrong**, with a disk test, a diary of what changed on the PC, repairs and backups.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-monitor.webp" alt="Live monitor: load, frequency, temperature and power of the processor, and the memory in use."></td>
+    <td width="50%"><img src="assets/readme/en-space.webp" alt="Cleanup: the space you can free and the items to choose from."></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="assets/readme/en-devices.webp" alt="Mouse and Keyboard: what each button of the mouse does, its battery, and the keys drawn on screen."></td>
+    <td width="50%"><img src="assets/readme/en-programs.webp" alt="Programs: the catalog of recommended apps, by category."></td>
+  </tr>
+</table>
 
 ### Base or Pro
 

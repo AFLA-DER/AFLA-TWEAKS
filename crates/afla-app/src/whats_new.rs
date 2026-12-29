@@ -97,7 +97,7 @@ pub const HISTORY: &[Release] = &[
             ),
             new(
                 IconName::Activity,
-                1,
+                2,
                 t("Misura durante un'app", "Measure while using an app"),
                 t(
                     "Monitor live misura il PC mentre giochi: parte quando apri l'app, dopo un'attesa o con una scorciatoia, dura quanto vuoi e si ferma da sola se il PC scalda o lavora troppo. Continua anche con la finestra chiusa e un avviso ti dice quando ha finito.",
@@ -105,33 +105,33 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
-                IconName::Gamepad2,
-                2,
-                t("Giochi di Epic", "Epic games"),
-                t(
-                    "I giochi installati con l'Epic Games Launcher compaiono in Programmi › Installati con icona, versione e spazio. Si aggiornano e si tolgono da Epic: un pulsante lo apre.",
-                    "Games installed with the Epic Games Launcher show in Programs › Installed with icon, version and size. They are updated and removed in Epic: a button opens it.",
-                ),
-            ),
-            new(
-                IconName::Type,
+                IconName::Thermometer,
                 3,
                 t(
-                    "Un font per chi ha la dislessia",
-                    "A font for people with dyslexia",
+                    "Dischi, temperature, rete e cambiamenti",
+                    "Drives, temperatures, network and changes",
                 ),
                 t(
-                    "Tra i caratteri di Impostazioni › Aspetto c'è OpenDyslexic, disegnato per chi ha la dislessia. Non aiuta tutti allo stesso modo: provalo e tieni quello con cui leggi meglio.",
-                    "Among the fonts in Settings › Appearance there is OpenDyslexic, designed for people with dyslexia. It doesn't help everyone in the same way: try it and keep the one you read best.",
+                    "Monitor live mostra l'usura nella scheda di ogni disco e una notifica avvisa se la scheda video resta troppo calda (in Pro anche il processore). In Pro, la pagina Rete dice chi usa Internet. In Diagnostica un diario mostra cosa è cambiato, accanto agli errori.",
+                    "Live monitor shows the wear in each drive's card, and a notification warns if the graphics card stays too hot (in Pro the processor too). In Pro, the Network page says who uses the Internet. In Diagnostics a diary shows what changed, next to the errors.",
                 ),
             ),
             new(
-                IconName::Package,
-                1,
-                t("Nuovo catalogo dei programmi", "A new programs catalog"),
+                IconName::SlidersHorizontal,
+                0,
+                t("100 tweak", "100 tweaks"),
                 t(
-                    "I consigliati passano da 30 a 48, con le categorie Video, Audio e AI: tra gli altri Claude, ChatGPT, Ollama, Zed, Docker Desktop e Apple Music. Un tag segna quelli open source. Sui portatili ASUS c'è anche G-Helper, che la Home suggerisce. Quelli tolti si trovano ancora con la ricerca.",
-                    "The recommended programs go from 30 to 48, with the Video, Audio and AI categories: among them Claude, ChatGPT, Ollama, Zed, Docker Desktop and Apple Music. A tag marks the open source ones. ASUS laptops also get G-Helper, which the Home suggests. The ones removed can still be found with the search.",
+                    "Un elenco molto più ampio, con una categoria per Esplora file e barra delle applicazioni e il driver nativo di Windows per gli SSD. Nessun doppione: ciò che sta in Personalizzazione, Energia o Mouse si cambia solo lì. In Riparazioni un pulsante riavvia il PC nel BIOS una volta sola.",
+                    "A much longer list, with a category for File Explorer and the taskbar and Windows' native driver for SSDs. No doubles: what Personalize, Power or Mouse has is changed only there. In Repairs a button restarts the PC into the BIOS, once.",
+                ),
+            ),
+            new(
+                IconName::Zap,
+                1,
+                t("Tre piani per l'energia", "Three power plans"),
+                t(
+                    "In Energia trovi AFLA-ECO, AFLA-BALANCED e AFLA-PERFORMANCE: dal più silenzioso al più veloce. Nessuno spegne lo schermo o sospende il PC da solo.",
+                    "In Power you find AFLA-ECO, AFLA-BALANCED and AFLA-PERFORMANCE: from the quietest to the fastest. None of them turns off the screen or puts the PC to sleep by itself.",
                 ),
             ),
             new(
@@ -144,51 +144,15 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
-                IconName::SquareTerminal,
+                IconName::Monitor,
                 3,
-                t("Linux dentro Windows", "Linux inside Windows"),
                 t(
-                    "In Pro installi un vero Linux con i comandi di Microsoft e lo usi in una finestra, con la sua scrivania, i file e un browser. Nome utente e password li scegli nell'app, e decidi quanti processori e quanta RAM può usare. Lo togli solo dopo aver scritto il suo nome.",
-                    "In Pro you install a real Linux with Microsoft's commands and use it in a window, with its desktop, its files and a browser. You choose user name and password in the app, and decide how many processors and how much RAM it may use. You remove it only after typing its name.",
-                ),
-            ),
-            new(
-                IconName::Timer,
-                0,
-                t("Test dei dischi", "Disk test"),
-                t(
-                    "Misuri lettura e scrittura di un disco con le stesse prove di CrystalDiskMark, così i numeri si confrontano. Scegli grandezza e ripetizioni; l'app dice prima quanto scrive e cancella il file di prova anche se la fermi. I risultati restano, per confrontarli.",
-                    "You measure how fast a drive reads and writes with the same tests as CrystalDiskMark, so the numbers can be compared. You choose size and repetitions; the app says first how much it writes, and deletes the test file even if you stop it. The results stay, so you can compare them.",
-                ),
-            ),
-            new(
-                IconName::Keyboard,
-                1,
-                t(
-                    "Tastiera, Mouse, Macro e USB",
-                    "Keyboard, Mouse, Macros and USB",
+                    "Schermo: risoluzioni, luce notturna e colori",
+                    "Display: resolutions, night light and colors",
                 ),
                 t(
-                    "Quattro pagine nuove nel menu Dispositivi. Clicchi un tasto o un pulsante sul disegno e scegli cosa fa, regoli DPI, luci e switch magnetici dei modelli compatibili e vedi cosa c'è in ogni porta USB. In Pro crei macro con tasti, clic e trascinamenti; all'inizio sono spente. I tasti che premi non vengono mai salvati, tranne quelli che registri in una macro.",
-                    "Four new pages in the Devices menu. You click a key or a button on the drawing and choose what it does, set DPI, lights and magnetic switches of the supported models and see what is in each USB port. In Pro you make macros with keys, clicks and drags; they are off at first. The keys you press are never saved, except those you record in a macro.",
-                ),
-            ),
-            new(
-                IconName::BatteryCharging,
-                2,
-                t("Batteria del mouse", "The mouse's battery"),
-                t(
-                    "Accanto all'orologio un'icona, un numero o immagini tue mostrano la carica del mouse, e scegli ogni quanto controllarla. Passandoci sopra leggi quanto dura ancora o quanto manca alla carica completa. Se vuoi, un avviso all'80% ti ricorda di staccare il cavo e uno al 20% di ricaricare.",
-                    "By the clock, an icon, a number or pictures of yours show the mouse's charge, and you choose how often it is checked. Point at it to read how long it still lasts or how long until it is full. If you want, a reminder at 80% tells you to unplug the cable and one at 20% to charge it.",
-                ),
-            ),
-            new(
-                IconName::Zap,
-                3,
-                t("Tre piani per l'energia", "Three power plans"),
-                t(
-                    "In Energia trovi AFLA-ECO, AFLA-BALANCED e AFLA-PERFORMANCE: dal più silenzioso al più veloce. Nessuno spegne lo schermo o sospende il PC da solo.",
-                    "In Power you find AFLA-ECO, AFLA-BALANCED and AFLA-PERFORMANCE: from the quietest to the fastest. None of them turns off the screen or puts the PC to sleep by itself.",
+                    "Scrivi una risoluzione su misura, anche solo per quando apri un gioco: l'app dice se l'immagine riempie lo schermo. Ci sono anche HDR, luce notturna, profili di colore e calibrazione.",
+                    "Type a custom resolution, even only for when you open a game: the app says whether the picture fills the screen. HDR, night light, color profiles and calibration are there too.",
                 ),
             ),
             new(
@@ -213,8 +177,77 @@ pub const HISTORY: &[Release] = &[
                 ),
             ),
             new(
-                IconName::ListFilter,
+                IconName::Type,
                 2,
+                t(
+                    "Un font per chi ha la dislessia",
+                    "A font for people with dyslexia",
+                ),
+                t(
+                    "Tra i caratteri di Impostazioni › Aspetto c'è OpenDyslexic, disegnato per chi ha la dislessia. Non aiuta tutti allo stesso modo: provalo e tieni quello con cui leggi meglio.",
+                    "Among the fonts in Settings › Appearance there is OpenDyslexic, designed for people with dyslexia. It doesn't help everyone in the same way: try it and keep the one you read best.",
+                ),
+            ),
+            new(
+                IconName::Keyboard,
+                3,
+                t(
+                    "Tastiera, Mouse, Macro e USB",
+                    "Keyboard, Mouse, Macros and USB",
+                ),
+                t(
+                    "Quattro pagine nuove nel menu Dispositivi. Clicchi un tasto o un pulsante sul disegno e scegli cosa fa, regoli DPI, luci e switch magnetici dei modelli compatibili e vedi cosa c'è in ogni porta USB. In Pro crei macro con tasti, clic e trascinamenti; all'inizio sono spente. I tasti che premi non vengono mai salvati, tranne quelli che registri in una macro.",
+                    "Four new pages in the Devices menu. You click a key or a button on the drawing and choose what it does, set DPI, lights and magnetic switches of the supported models and see what is in each USB port. In Pro you make macros with keys, clicks and drags; they are off at first. The keys you press are never saved, except those you record in a macro.",
+                ),
+            ),
+            new(
+                IconName::BatteryCharging,
+                0,
+                t("Batteria del mouse", "The mouse's battery"),
+                t(
+                    "Accanto all'orologio una sola icona mostra la carica del mouse: un disegno, anche tuo, oppure il numero, e tutti e due cambiano con la carica. Si mette da sola nella barra di Windows. Con un clic apre una piccola finestra con il mouse, il profilo attivo, quanto dura ancora la batteria e in quanto si ricarica. Se vuoi, un avviso all'80% ti ricorda di staccare il cavo e uno al 20% di ricaricare.",
+                    "By the clock, a single icon shows the mouse's charge: a drawing, one of yours too, or the number, and both change with the charge. It puts itself on the Windows taskbar. A click opens a small window with the mouse, its active profile, how long the battery still lasts and how long it takes to charge. If you want, a reminder at 80% tells you to unplug the cable and one at 20% to charge it.",
+                ),
+            ),
+            new(
+                IconName::Package,
+                1,
+                t("Nuovo catalogo dei programmi", "A new programs catalog"),
+                t(
+                    "I consigliati passano da 30 a 48, con le categorie Video, Audio e AI: tra gli altri Claude, ChatGPT, Ollama, Zed, Docker Desktop e Apple Music. Un tag segna quelli open source. Sui portatili ASUS c'è anche G-Helper, che la Home suggerisce. Quelli tolti si trovano ancora con la ricerca.",
+                    "The recommended programs go from 30 to 48, with the Video, Audio and AI categories: among them Claude, ChatGPT, Ollama, Zed, Docker Desktop and Apple Music. A tag marks the open source ones. ASUS laptops also get G-Helper, which the Home suggests. The ones removed can still be found with the search.",
+                ),
+            ),
+            new(
+                IconName::Gamepad2,
+                2,
+                t("Giochi di Epic", "Epic games"),
+                t(
+                    "I giochi installati con l'Epic Games Launcher compaiono in Programmi › Installati con icona, versione e spazio. Si aggiornano e si tolgono da Epic: un pulsante lo apre.",
+                    "Games installed with the Epic Games Launcher show in Programs › Installed with icon, version and size. They are updated and removed in Epic: a button opens it.",
+                ),
+            ),
+            new(
+                IconName::SquareTerminal,
+                3,
+                t("Linux dentro Windows", "Linux inside Windows"),
+                t(
+                    "In Pro installi un vero Linux con i comandi di Microsoft e lo usi in una finestra, con la sua scrivania, i file e un browser. Nome utente e password li scegli nell'app, e decidi quanti processori e quanta RAM può usare. Lo togli solo dopo aver scritto il suo nome.",
+                    "In Pro you install a real Linux with Microsoft's commands and use it in a window, with its desktop, its files and a browser. You choose user name and password in the app, and decide how many processors and how much RAM it may use. You remove it only after typing its name.",
+                ),
+            ),
+            new(
+                IconName::Timer,
+                0,
+                t("Test dei dischi", "Disk test"),
+                t(
+                    "Misuri lettura e scrittura di un disco con le stesse prove di CrystalDiskMark, così i numeri si confrontano. Scegli grandezza e ripetizioni; l'app dice prima quanto scrive e cancella il file di prova anche se la fermi. I risultati restano, per confrontarli.",
+                    "You measure how fast a drive reads and writes with the same tests as CrystalDiskMark, so the numbers can be compared. You choose size and repetitions; the app says first how much it writes, and deletes the test file even if you stop it. The results stay, so you can compare them.",
+                ),
+            ),
+            new(
+                IconName::ListFilter,
+                1,
                 t("Filtri in Diagnostica", "Filters in Diagnostics"),
                 t(
                     "In Affidabilità scegli quali tipi di errore vedere e cerchi per programma, numero o testo.",
@@ -260,6 +293,46 @@ pub const HISTORY: &[Release] = &[
                         "Nella Home puoi mettere una stella al progetto su GitHub.",
                         "In Home you can star the project on GitHub.",
                     ),
+                    t(
+                        "Il primo backup è completo: punto di ripristino e copia dei driver in modalità Pro, impostazioni, profilo, tweak e valori di Windows. Per gli altri scegli cosa salvare dalle opzioni della pagina Backup.",
+                        "The first backup is complete: restore point and copy of the drivers in Pro mode, settings, profile, tweaks and Windows values. For the others, choose what to save in the options of the Backup page.",
+                    ),
+                    t(
+                        "Quando apri un gioco con un suo profilo del mouse, una notifica dice quale profilo è attivo. Si spegne dalla scheda Profili.",
+                        "When you open a game with its own mouse profile, a notification says which profile is on. Turn it off in the Profiles tab.",
+                    ),
+                    t(
+                        "In Monitor live, in Pro, l'app può leggere dal chip della RAM se c'è un profilo XMP o EXPO e a che velocità va.",
+                        "In Live monitor, in Pro, the app can read from the RAM's chip whether there is an XMP or EXPO profile and how fast it is.",
+                    ),
+                    t(
+                        "Se il mouse o la tastiera non sono ancora supportati, l'app lo dice e ti invita a segnalarli sul server Discord.",
+                        "If your mouse or keyboard isn't supported yet, the app says so and invites you to report it on the Discord server.",
+                    ),
+                    t(
+                        "Con il tasto destro nascondi una sezione della Home; la rimetti dalle sue opzioni.",
+                        "Right-click to hide a section of Home; its options bring it back.",
+                    ),
+                    t(
+                        "Energia mostra tutte le sezioni del piano, e sotto ogni voce spiega cosa fa.",
+                        "Power shows every section of the plan, and explains under each setting what it does.",
+                    ),
+                    t(
+                        "La configurazione di benvenuto ha un interruttore per ogni permesso, con la spiegazione intera se clicchi la voce.",
+                        "The first setup has a switch for each permission, with the whole explanation if you click it.",
+                    ),
+                    t(
+                        "In Personalizzazione gli schermi sono disegnati nelle loro misure vere.",
+                        "In Personalize the screens are drawn in their real sizes.",
+                    ),
+                    t(
+                        "La pulizia non chiude più l'app: se restano file suoi, puoi riavviarla per togliere anche quelli.",
+                        "The cleanup no longer closes the app: if files of its own are left, you can restart it to remove those too.",
+                    ),
+                    t(
+                        "I test dei dischi salvati si possono eliminare.",
+                        "Saved disk tests can be deleted.",
+                    ),
                 ],
             },
             Change {
@@ -269,6 +342,26 @@ pub const HISTORY: &[Release] = &[
                 title: t("Correzioni", "Fixes"),
                 text: t("", ""),
                 points: &[
+                    t(
+                        "Un gioco di Steam risulta disinstallato appena Steam lo toglie, senza aspettare che Steam si chiuda. Se annulli le app restano selezionate.",
+                        "A Steam game counts as uninstalled as soon as Steam removes it, without waiting for Steam to close. If you cancel, the apps stay selected.",
+                    ),
+                    t(
+                        "Monitor live in vista completa resta fluido anche con ogni thread e ogni temperatura.",
+                        "Live monitor's complete view stays smooth even with every thread and every temperature.",
+                    ),
+                    t(
+                        "In Pro la priorità Alta funziona anche sui processi avviati come amministratore, compresa l'app stessa.",
+                        "In Pro, High priority also works on processes run as administrator, the app itself included.",
+                    ),
+                    t(
+                        "Servizi su misura elenca anche le app all'avvio senza un servizio, come Wallpaper Engine.",
+                        "Tailored services also lists the startup apps without a service, such as Wallpaper Engine.",
+                    ),
+                    t(
+                        "Nella prova del mouse la rotella del disegno gira, e i segnali persi si contano meglio.",
+                        "In the mouse test the drawing's wheel turns, and lost signals are counted better.",
+                    ),
                     t(
                         "Nella Home, con un carattere largo, il titolo Notifiche non va più a capo a ogni lettera.",
                         "In Home, with a wide font, the Notifications title no longer breaks at every letter.",
