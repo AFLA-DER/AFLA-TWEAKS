@@ -898,28 +898,32 @@ pub fn render(
         }
         .into_any_element(),
     ];
-    blocks.push(
-        h_flex()
-            .flex_wrap()
-            .gap_4()
-            .items_center()
-            .justify_between()
-            .child(
-                body_text(text::WINDOWS_SETTINGS[at], &p)
-                    .flex_1()
-                    .min_w(size_px(240.)),
-            )
-            .child(small_button(
-                "look-windows",
-                text::OPEN_WINDOWS[at],
-                Some(IconName::ExternalLink),
-                ButtonKind::Link,
-                |_, _, cx| cx.open_url("ms-settings:personalization"),
-                ui,
-                cx,
-            ))
-            .into_any_element(),
-    );
+    // The themes and the lock screen, which the app does not change, go with
+    // the background.
+    if tab == LookTab::Background {
+        blocks.push(
+            h_flex()
+                .flex_wrap()
+                .gap_4()
+                .items_center()
+                .justify_between()
+                .child(
+                    body_text(text::WINDOWS_SETTINGS[at], &p)
+                        .flex_1()
+                        .min_w(size_px(240.)),
+                )
+                .child(small_button(
+                    "look-windows",
+                    text::OPEN_WINDOWS[at],
+                    Some(IconName::ExternalLink),
+                    ButtonKind::Link,
+                    |_, _, cx| cx.open_url("ms-settings:personalization"),
+                    ui,
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
     let (columns, measure) = fitting_columns("look-columns", 2, COLUMN_MIN_WIDTH, cx);
     let tall = f32::from(window.viewport_size().height) >= TWO_COLUMNS_HEIGHT * s.text_factor();
     let content = match preview {
