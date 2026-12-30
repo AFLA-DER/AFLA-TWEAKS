@@ -20,12 +20,12 @@ const CLIMB: f32 = 0.45;
 /// Many switches that go on together leave one after the other, up to these.
 const APART: f32 = 0.09;
 const TOGETHER: usize = 14;
-/// Shapes that read well from the size of a switch's firework.
-const SHAPES: [Shape; 7] = [
+/// Shapes that read well from the size of a switch's firework, and leave no
+/// trails that fall.
+const SHAPES: [Shape; 6] = [
     Shape::Peony,
     Shape::Ring,
     Shape::Double,
-    Shape::Palm,
     Shape::Cross,
     Shape::Saturn,
     Shape::Twinkling,
@@ -117,17 +117,9 @@ impl Stage {
             opens: Some(opens),
         };
         self.show.rocket(wait + FUSE, CLIMB, climb);
-        // A light of it goes to the window of the tweak.
-        if let Some((index, at)) = index.and_then(|index| Some((index, self.city.window(index)?))) {
-            let falls = Rocket {
-                from: to,
-                to: at,
-                tint: Tint::Gold,
-                opens: None,
-                ..climb
-            };
-            self.show.rocket(wait + FUSE + CLIMB, 0.6, falls);
-            let all = Duration::from_secs_f32(wait + FUSE + CLIMB + 0.6);
+        // The window of the tweak lights up as it opens.
+        if let Some(index) = index {
+            let all = Duration::from_secs_f32(wait + FUSE + CLIMB);
             self.switched.late.push((index, now + all));
         }
         true
