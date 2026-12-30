@@ -86,7 +86,12 @@ fn program_of(pid: u32) -> Option<PathBuf> {
 /// The file of the program in front.
 pub fn in_front() -> Option<PathBuf> {
     // SAFETY: only asks which window it is.
-    program_of(owner_of(unsafe { GetForegroundWindow() }))
+    program_with(unsafe { GetForegroundWindow() })
+}
+
+/// The file of the program that has this window.
+pub(crate) fn program_with(window: HWND) -> Option<PathBuf> {
+    program_of(owner_of(window))
 }
 
 unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> BOOL {

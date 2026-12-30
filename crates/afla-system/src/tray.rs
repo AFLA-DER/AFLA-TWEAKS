@@ -781,16 +781,15 @@ mod imp {
             if IsIconic(window).as_bool() {
                 let _ = ShowWindow(window, SW_RESTORE);
             }
-            let _ = SetForegroundWindow(window);
-            GetForegroundWindow() == window || raise(window)
+            raise(window)
         }
     }
 
-    /// Windows refused the front, which it does when the click is too old or
-    /// was in another program: the window would stay behind, flashing on the
-    /// taskbar. Above every other window for an instant, then a plain window
-    /// again, now the first of them; and the front asked once more as part of
-    /// the window that has it.
+    /// Windows refuses the front when the click is too old or was in another
+    /// program, and at times it gives the keyboard to a window that stays
+    /// under all the others. Above every other window for an instant, then a
+    /// plain window again, now the first of them; and the front asked as part
+    /// of the window that has it.
     ///
     /// # Safety
     /// `window` is a window's handle.
@@ -1021,7 +1020,12 @@ mod tests {
         assert!(above(before, ours), "the other program covers it");
         let forward = bring_forward(std::process::id());
         let style = unsafe { GetWindowLongW(ours, GWL_EXSTYLE) } as u32;
-        println!("with the keyboard: {forward}");
+        // One that stays above all the others keeps its place.
+        let other = unsafe { GetWindowLongW(before, GWL_EXSTYLE) } as u32;
+        println!(
+            "with the keyboard: {forward}, in front was {:?}, style {other:#x}",
+            crate::program_window::program_with(before)
+        );
         assert!(above(ours, before), "it is above");
         assert_eq!(style & WS_EX_TOPMOST.0, 0, "a window like the others");
         // As a click on the other one does.
