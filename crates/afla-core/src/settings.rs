@@ -883,6 +883,30 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Allows a use of the Internet, or not. The icons then show too: the
+    /// permission alone would change nothing.
+    pub fn allow(&mut self, what: InternetUse, on: bool) {
+        let consent = if on {
+            Consent::Allowed
+        } else {
+            Consent::NotNow
+        };
+        self.internet.set(what, consent);
+        if on && what == InternetUse::Icons {
+            self.programs.icons = true;
+        }
+    }
+
+    /// The first setup shows as on every use the user didn't turn off, and
+    /// going on accepts them.
+    pub fn accept_the_shown(&mut self) {
+        for what in InternetUse::ALL {
+            if self.internet.get(what) == Consent::Unasked {
+                self.allow(what, true);
+            }
+        }
+    }
+
     /// Snaps values edited by hand back to the allowed choices.
     pub fn sanitized(mut self) -> Self {
         self.animation_speed = nearest(&ANIMATION_SPEEDS, self.animation_speed);
@@ -1037,13 +1061,27 @@ mod tests {
 
     #[test]
     fn going_on_accepts_what_was_not_turned_off() {
-        let mut allowed = InternetPermissions::default();
-        allowed.set(InternetUse::Icons, Consent::NotNow);
-        allowed.accept_the_shown();
+        let mut settings = Settings::default();
+        settings.allow(InternetUse::Icons, false);
+        settings.accept_the_shown();
         for what in InternetUse::ALL {
             let on = what != InternetUse::Icons;
-            assert_eq!(allowed.get(what).allowed(), on, "{what:?}");
+            assert_eq!(settings.internet.get(what).allowed(), on, "{what:?}");
         }
+    }
+
+    #[test]
+    fn the_permission_for_the_icons_shows_them() {
+        let mut settings = Settings::default();
+        settings.programs.icons = false;
+        settings.accept_the_shown();
+        assert!(settings.programs.icons);
+        // Hidden later from their own page, they stay hidden.
+        settings.programs.icons = false;
+        settings.accept_the_shown();
+        assert!(!settings.programs.icons);
+        settings.allow(InternetUse::Icons, false);
+        assert!(!settings.programs.icons);
     }
 
     #[test]
@@ -1585,16 +1623,6 @@ impl InternetUse {
 }
 
 impl InternetPermissions {
-    /// The first setup shows as on every use the user didn't turn off, and
-    /// going on accepts them.
-    pub fn accept_the_shown(&mut self) {
-        for what in InternetUse::ALL {
-            if self.get(what) == Consent::Unasked {
-                self.set(what, Consent::Allowed);
-            }
-        }
-    }
-
     pub fn get(self, what: InternetUse) -> Consent {
         match what {
             InternetUse::Programs => self.programs,

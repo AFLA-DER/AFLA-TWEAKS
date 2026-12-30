@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use afla_core::core_temps::CoreTemps;
@@ -135,10 +136,71 @@ fn remove_from(folder: &Path, names: &[&str]) {
     let _ = std::fs::remove_dir(folder);
 }
 
+/// PawnIO's own uninstaller, beside its library.
+fn uninstaller() -> Result<PathBuf, String> {
+    imp::library()
+        .map(|library| library.with_file_name("uninstall.exe"))
+        .filter(|program| program.is_file())
+        .ok_or_else(|| "PawnIO's uninstaller is not there".into())
+}
+
+/// Uninstalls PawnIO, for every program that uses it, and the app's modules
+/// with it. For the resident, which has the rights.
+pub(crate) fn uninstall() -> Result<(), String> {
+    let program = uninstaller()?;
+    let_go();
+    // As in Windows' own entry for it.
+    let args = ["-uninstall", "-silent"];
+    let (code, _, error) = run_quietly(&program, None, &args, Duration::from_secs(120))?;
+    if !gone() {
+        return Err(format!("PawnIO {code}: {}", error.trim()));
+    }
+    remove();
+    Ok(())
+}
+
+/// The same from the window, where there is no resident with the rights:
+/// Windows asks the user. The modules (84 KB) stay, in a folder of the
+/// administrator's, until the app itself is uninstalled.
+pub fn uninstall_as_admin() -> Result<(), String> {
+    let program = uninstaller()?;
+    let done = crate::schedule::run_elevated(&program.to_string_lossy(), "-uninstall -silent");
+    // It may ask for a restart with a code that is not zero.
+    if done.is_err() && program.is_file() {
+        return done;
+    }
+    gone().then_some(()).ok_or_else(|| "PawnIO".into())
+}
+
+/// The uninstaller may end a moment before its last file.
+fn gone() -> bool {
+    let there = || imp::library().is_some_and(|library| library.is_file());
+    for _ in 0..40 {
+        if !there() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    !there()
+}
+
 type Answer = Sender<Result<CoreTemps, String>>;
+type Reading = (Sender<Answer>, JoinHandle<()>);
 
 /// The thread that holds the driver while someone asks.
-static READER: Mutex<Option<Sender<Answer>>> = Mutex::new(None);
+static READER: Mutex<Option<Reading>> = Mutex::new(None);
+
+/// Closes the driver now, without waiting for `IDLE`.
+fn let_go() {
+    let reader = READER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    if let Some((sender, thread)) = reader {
+        drop(sender);
+        let _ = thread.join();
+    }
+}
 
 /// One reading. The driver stays open between readings close to each other.
 pub fn read() -> Result<CoreTemps, String> {
@@ -148,15 +210,15 @@ pub fn read() -> Result<CoreTemps, String> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let sent = reader
         .as_ref()
-        .is_some_and(|reader| reader.send(reply.clone()).is_ok());
+        .is_some_and(|(reader, _)| reader.send(reply.clone()).is_ok());
     if !sent {
         let (sender, inbox) = channel();
         let _ = sender.send(reply.clone());
-        *reader = Some(sender);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("afla-core-temps".into())
             .spawn(move || serve(&inbox))
             .map_err(|error| error.to_string())?;
+        *reader = Some((sender, thread));
     }
     drop((reader, reply));
     answer
@@ -635,6 +697,18 @@ mod tests {
         assert!(!has_modules(&dir, For::Memory.files()));
         remove_from(&dir, &FILES);
         assert!(!dir.exists());
+    }
+
+    /// The uninstaller would find it in use.
+    #[test]
+    fn the_driver_is_let_go_at_once() {
+        let (sender, inbox) = channel::<Answer>();
+        let thread = std::thread::spawn(move || while inbox.recv_timeout(IDLE).is_ok() {});
+        *READER.lock().unwrap() = Some((sender, thread));
+        let start = std::time::Instant::now();
+        let_go();
+        assert!(start.elapsed() < IDLE / 2);
+        assert!(READER.lock().unwrap().is_none());
     }
 
     /// Asks GitHub, writes in a folder of its own.

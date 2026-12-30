@@ -307,7 +307,7 @@ impl SettingAnchor {
                 "aggiornamento refresh frequenza interval monitor monitoraggio monitoring dati data temperatura temperature gradi degrees celsius fahrenheit core sensori sensors pawnio"
             }
             Self::Permissions => {
-                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected windows senza without modalita mode request"
+                "permessi permissions amministratore administrator admin internet rete network privacy dati data cartella folder telemetria telemetry uac richiesta prompt conferma confirm copia protetta protected windows senza without modalita mode request pawnio driver temperature icone icons"
             }
             Self::About => {
                 "informazioni about info versione version licenza license autore author community discord dona donate"

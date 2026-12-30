@@ -33,6 +33,7 @@ enum Ask {
     CoreTemps(Missing),
     /// The same, for the memory's chips (`ram_chip`).
     RamChip(Missing),
+    PawnIoRemove,
 }
 
 /// Settings' own state while the app runs.
@@ -44,23 +45,27 @@ pub struct SettingsState {
     pub cleanup_sync: Option<Task<()>>,
     /// The temperatures of the cores are being turned on.
     pub core_work: Option<crate::core_temps::Work>,
+    /// How that, or PawnIO's uninstall, went.
+    pub core_said: Option<SharedString>,
 }
 
 impl SettingsState {
     pub fn new() -> Self {
-        // Development builds only: AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio|ram a question.
+        // Development builds only: AFLA_DEV_SETTINGS_ASK=close|restart|delete|pawnio|pawnio-remove|ram a question.
         Self {
             ask: match crate::app::dev_env("AFLA_DEV_SETTINGS_ASK").as_deref() {
                 Some("close") => Some(Ask::Close),
                 Some("restart") => Some(Ask::Restart),
                 Some("delete") => Some(Ask::DeleteData),
                 Some("pawnio") => Some(Ask::CoreTemps(Missing::PawnIo)),
+                Some("pawnio-remove") => Some(Ask::PawnIoRemove),
                 Some("ram") => Some(Ask::RamChip(Missing::PawnIo)),
                 _ => None,
             },
             nav: ScrollHandle::new(),
             cleanup_sync: None,
             core_work: None,
+            core_said: None,
         }
     }
 
@@ -70,6 +75,10 @@ impl SettingsState {
 
     pub fn ask_ram_chip(&mut self, missing: Missing) {
         self.ask = Some(Ask::RamChip(missing));
+    }
+
+    pub fn ask_pawnio_remove(&mut self) {
+        self.ask = Some(Ask::PawnIoRemove);
     }
 
     pub fn ask_restart(&mut self) {
@@ -151,6 +160,12 @@ pub fn dialog(
                 monitor::RAM_YES[only_modules],
             )
         }
+        Ask::PawnIoRemove => (
+            IconName::Trash,
+            monitor::PAWNIO_REMOVE_ASK,
+            monitor::PAWNIO_REMOVE_TEXT,
+            monitor::PAWNIO_REMOVE,
+        ),
     };
     let kind = match ask {
         Ask::CoreTemps(_) | Ask::RamChip(_) => ButtonKind::Primary,
@@ -174,6 +189,7 @@ pub fn dialog(
                 Ask::DeleteData => delete_data(at, cx),
                 Ask::CoreTemps(_) => crate::core_temps::start(app, cx),
                 Ask::RamChip(_) => crate::ram_chip::start(app, cx),
+                Ask::PawnIoRemove => crate::core_temps::remove(app, cx),
             }
             cx.notify();
         },
@@ -440,6 +456,8 @@ pub fn monitoring(
             &ui.p,
         ))
         .child(crate::core_temps::setting(app, ui, s, cx))
+        .children(crate::core_temps::pawnio_row(app, ui, s, cx))
+        .children(notice_banner(notice(cx), &ui.p))
 }
 
 /// The settings in a file, the log's length, back to the start.

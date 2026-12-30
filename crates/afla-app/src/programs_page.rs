@@ -1172,19 +1172,10 @@ pub(crate) fn ask_consent(app: &mut AflaApp, what: InternetUse, cx: &mut Context
 /// Saves the answer. Allowed: the page loads what it needs.
 fn answer_consent(app: &mut AflaApp, what: InternetUse, allow: bool, cx: &mut Context<AflaApp>) {
     let asked = app.programs.consent_for.take().is_some();
-    let consent = if allow {
-        Consent::Allowed
-    } else {
-        Consent::NotNow
-    };
-    settings_store::update(cx, |s| s.internet.set(what, consent));
+    crate::settings_page::set_internet(app, what, allow, cx);
     match app.programs.direct.take() {
         Some((id, name, folder)) if allow => install_one(app, id, name, folder, cx),
         _ => {}
-    }
-    if allow && what == InternetUse::Icons && app.programs.installed_asked {
-        want_recommended_icons(app, cx);
-        want_result_icons(app, cx);
     }
     if what == InternetUse::Drivers {
         // Only the click that opened the box goes on.
@@ -1390,6 +1381,15 @@ pub(crate) fn toggle_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         }
     }
     cx.notify();
+}
+
+/// The icons may be downloaded now: those of the apps on show are, if the page
+/// was already opened; otherwise it does it by itself.
+pub(crate) fn icons_allowed(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.programs.installed_asked {
+        want_recommended_icons(app, cx);
+        want_result_icons(app, cx);
+    }
 }
 
 fn want_recommended_icons(app: &mut AflaApp, cx: &mut Context<AflaApp>) {

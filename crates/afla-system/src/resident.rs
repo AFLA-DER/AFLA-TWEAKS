@@ -540,6 +540,19 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // PawnIO goes, with its own uninstaller: nothing comes from the message.
+        Some("pawnio_remove") => {
+            working_on(Some("core_temps"));
+            let result = crate::core_temps::uninstall();
+            working_on(None);
+            let body = match result {
+                Ok(()) => serde_json::json!({ "ok": true }),
+                Err(error) => {
+                    serde_json::json!({ "ok": false, "err": AdminError::Failed(error).code() })
+                }
+            };
+            (body, false)
+        }
         // Only which card, which version and which parts: the resident looks
         // for the card and the address by itself.
         Some("maker_install") => {
@@ -772,7 +785,7 @@ fn audit_line(request: &str, reply: &str, client: &Requester, unix_ms: u64) -> O
         "keys_approve" => "keys".into(),
         "driver_package_remove" => "driver file".into(),
         "program_uninstall" => "program".into(),
-        "core_temps_prepare" | "ram_chip_prepare" => "PawnIO".into(),
+        "core_temps_prepare" | "ram_chip_prepare" | "pawnio_remove" => "PawnIO".into(),
         // Only when a point was really made: reading one changes nothing.
         "restore_point" => {
             (reply["made"].as_bool() == Some(true)).then(|| "restore point".into())?

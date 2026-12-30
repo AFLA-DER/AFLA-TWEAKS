@@ -106,11 +106,53 @@ pub const CORE_TEMPS_TEXT: Both = [
 ];
 pub const CORE_PRO: Both = ["Serve la modalità Pro", "It needs Pro mode"];
 /// While it turns on, step by step.
-pub const CORE_WORK: [Both; 3] = [
+pub const CORE_WORK: [Both; 4] = [
     ["Installo PawnIO…", "Installing PawnIO…"],
     ["Scarico i moduli…", "Downloading the modules…"],
     ["Provo a leggere…", "Trying to read…"],
+    ["Disinstallo PawnIO…", "Uninstalling PawnIO…"],
 ];
+pub const PAWNIO: Both = [
+    "Temperature del processore: PawnIO",
+    "Processor temperatures: PawnIO",
+];
+pub const PAWNIO_TEXT: Both = [
+    "Un driver gratuito e aperto, obbligatorio per leggere le temperature di ogni core. L'app lo usa solo per leggere: queste e, se lo chiedi, il chip della RAM.",
+    "A free and open driver, required to read the temperature of each core. The app only uses it to read: these and, if you ask, the RAM's chip.",
+];
+/// In the first-run setup: going on installs it.
+pub const PAWNIO_SETUP: Both = [
+    "Obbligatorio per leggere le temperature di ogni core. Andando avanti l'app installa PawnIO, un driver gratuito, e accetti la sua licenza.\nWindows ti chiederà i diritti di amministratore. PawnIO è firmato, ha il codice aperto e lavora dentro Windows con i diritti più alti; l'app lo usa solo per leggere. Arriva con WinGet, e i suoi moduli firmati da GitHub: Microsoft e GitHub ricevono l'indirizzo IP del PC. Senza PawnIO il resto dell'app funziona. Lo disinstalli quando vuoi da Impostazioni › Permessi.",
+    "Required to read the temperature of each core. Going on, the app installs PawnIO, a free driver, and you accept its license.\nWindows will ask for administrator rights. PawnIO is signed, has open source code and works inside Windows with the highest rights; the app only uses it to read. It comes with WinGet, and its signed modules from GitHub: Microsoft and GitHub receive the PC's IP address. Without PawnIO the rest of the app works. Uninstall it any time in Settings › Permissions.",
+];
+/// What the temperatures still need, in the order of `Missing`.
+pub const PAWNIO_NEEDED: [Both; 3] = [
+    [
+        "Per leggerle serve PawnIO, un driver gratuito e aperto.",
+        "Reading them takes PawnIO, a free and open driver.",
+    ],
+    [
+        "PawnIO è installato: mancano i suoi moduli firmati (84 KB).",
+        "PawnIO is installed: its signed modules are missing (84 KB).",
+    ],
+    [
+        "PawnIO è installato e la lettura è spenta.",
+        "PawnIO is installed and the reading is off.",
+    ],
+];
+pub const PAWNIO_GET: [Both; 3] = [
+    ["Installa PawnIO", "Install PawnIO"],
+    ["Scarica i moduli", "Download the modules"],
+    ["Leggi le temperature", "Read the temperatures"],
+];
+pub const PAWNIO_REMOVE: Both = ["Disinstalla", "Uninstall"];
+pub const PAWNIO_REMOVE_ASK: Both = ["Disinstallare PawnIO?", "Uninstall PawnIO?"];
+pub const PAWNIO_REMOVE_TEXT: Both = [
+    "L'app non leggerà più le temperature di ogni core né il chip della RAM. PawnIO è uno solo per tutto il PC: se lo usa anche un altro programma, per esempio per le ventole, smetterà di funzionare anche lì.\n\nPuoi reinstallarlo quando vuoi da Monitor live.",
+    "The app will no longer read the temperature of each core or the RAM's chip. There is one PawnIO for the whole PC: if another program uses it too, for example for the fans, it will stop working there as well.\n\nYou can install it again any time from Live monitor.",
+];
+pub const PAWNIO_REMOVED: Both = ["PawnIO disinstallato", "PawnIO uninstalled"];
+pub const PAWNIO_KEPT: Both = ["PawnIO non disinstallato", "PawnIO not uninstalled"];
 pub const CORE_ASK: [Both; 2] = [
     ["Installare PawnIO?", "Install PawnIO?"],
     [
@@ -120,8 +162,8 @@ pub const CORE_ASK: [Both; 2] = [
 ];
 pub const CORE_ASK_TEXT: [Both; 2] = [
     [
-        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i sensori del processore. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nL'app lo usa solo per leggere. Per tornare indietro spegni questa voce e disinstalla PawnIO dalla pagina Programmi.",
-        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the processor's sensors. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nThe app only uses it to read. To go back, turn this off and uninstall PawnIO from the Programs page.",
+        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i sensori del processore. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nL'app lo usa solo per leggere. Lo disinstalli quando vuoi da Impostazioni › Permessi.",
+        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the processor's sensors. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nThe app only uses it to read. Uninstall it any time in Settings › Permissions.",
     ],
     [
         "PawnIO è già su questo PC. L'app scarica da GitHub i suoi moduli firmati (84 KB), ne controlla l'impronta e li tiene in una cartella protetta. GitHub riceve l'indirizzo IP del PC.\n\nL'app li usa solo per leggere le temperature. Per tornare indietro spegni questa voce.",
@@ -184,8 +226,8 @@ pub const RAM_READ_TEXT: Both = [
 ];
 pub const RAM_ASK_TEXT: [Both; 2] = [
     [
-        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i componenti del PC. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nCon PawnIO l'app legge il chip dei moduli di RAM. Per arrivare ai profili deve girare la pagina del chip: è l'unica cosa che scrive, e alla fine la rimette com'era. Per tornare indietro disinstalla PawnIO dalla pagina Programmi.",
-        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the PC's parts. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nWith PawnIO the app reads the chip of the RAM modules. To reach the profiles it has to turn the chip's page: it is the only thing it writes, and at the end it puts it back. To go back, uninstall PawnIO from the Programs page.",
+        "PawnIO è un programma a parte, gratuito e con il codice aperto: un driver firmato che permette di leggere i componenti del PC. Lavora dentro Windows con i diritti più alti, perciò installalo solo se ti serve.\n\nL'app lo installa con WinGet, poi scarica da GitHub i suoi moduli firmati (84 KB) e ne controlla l'impronta. Microsoft e GitHub ricevono l'indirizzo IP del PC. Windows ti chiederà i diritti di amministratore. Se continui accetti la licenza di PawnIO.\n\nCon PawnIO l'app legge il chip dei moduli di RAM. Per arrivare ai profili deve girare la pagina del chip: è l'unica cosa che scrive, e alla fine la rimette com'era. Lo disinstalli quando vuoi da Impostazioni › Permessi.",
+        "PawnIO is a separate program, free and with open source code: a signed driver that lets programs read the PC's parts. It works inside Windows with the highest rights, so install it only if you need it.\n\nThe app installs it with WinGet, then downloads its signed modules from GitHub (84 KB) and checks their fingerprint. Microsoft and GitHub receive the PC's IP address. Windows will ask for administrator rights. By going on you accept PawnIO's license.\n\nWith PawnIO the app reads the chip of the RAM modules. To reach the profiles it has to turn the chip's page: it is the only thing it writes, and at the end it puts it back. Uninstall it any time in Settings › Permissions.",
     ],
     [
         "PawnIO è già su questo PC. L'app scarica da GitHub i suoi moduli firmati (84 KB), ne controlla l'impronta e li tiene in una cartella protetta. GitHub riceve l'indirizzo IP del PC.\n\nPoi legge il chip dei moduli di RAM. Per arrivare ai profili deve girare la pagina del chip: è l'unica cosa che scrive, e alla fine la rimette com'era.",

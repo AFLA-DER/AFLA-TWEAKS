@@ -17,7 +17,7 @@ use gpui_kit::*;
 use super::{AflaApp, TITLE_BAR_HEIGHT};
 use crate::assets::DISCORD_ICON;
 use crate::i18n::Tr;
-use crate::i18n::settings as texts;
+use crate::i18n::{monitor, settings as texts};
 use crate::links;
 use crate::pages::Page;
 use crate::profile;
@@ -28,7 +28,7 @@ use crate::settings_store;
 use crate::switch::switch;
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
-    ButtonKind, Mark, R_PANEL, R_TILE, SafeTooltip as _, Tone, Ui, badge, button, card,
+    ButtonKind, Mark, R_PANEL, R_TILE, SafeTooltip as _, Tone, Ui, badge, body_text, button, card,
     choice_card, eyebrow, icon_badge, id2, link_button, notice_banner, size_px, small_button,
     text_px,
 };
@@ -178,7 +178,9 @@ impl AflaApp {
             }
         }
         if step == WelcomeStep::Permissions {
-            settings_store::update(cx, |s| s.internet.accept_the_shown());
+            settings_store::update(cx, |s| s.accept_the_shown());
+            crate::programs_page::icons_allowed(self, cx);
+            crate::core_temps::accept(self, self.welcome_pawnio, cx);
         }
         match step.next() {
             Some(next) => self.welcome_go(next, true, window, cx),
@@ -654,12 +656,31 @@ fn permissions_step(
     let mut rows = Vec::new();
     for (what, words) in internet_words(tr, cx) {
         let on = s.internet.get(what) != Consent::NotNow;
-        let turn = move |_: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
-            set_internet(what, !on, cx)
+        let turn = move |app: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+            set_internet(app, what, !on, cx)
         };
         let control = switch(words.0, on, turn, ui, cx).into_any_element();
         rows.push(permission(app, words, control, rows.is_empty(), &p, cx));
     }
+    let at = tr.at();
+    let words = (
+        "perm-pawnio",
+        IconName::Thermometer,
+        monitor::PAWNIO[at],
+        monitor::PAWNIO_SETUP[at],
+    );
+    let control = match app.settings_state.core_work {
+        Some(work) => body_text(monitor::CORE_WORK[work as usize][at], &p).into_any_element(),
+        None if s.mode != UiMode::Pro => body_text(monitor::CORE_PRO[at], &p).into_any_element(),
+        None => {
+            let turn = |app: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+                app.welcome_pawnio = !app.welcome_pawnio;
+                cx.notify();
+            };
+            switch(words.0, app.welcome_pawnio, turn, ui, cx).into_any_element()
+        }
+    };
+    rows.push(permission(app, words, control, false, &p, cx));
     let protected = app.protected.filter(|_| s.mode == UiMode::Pro);
     let answer = protected.and_then(|on| {
         let words = (

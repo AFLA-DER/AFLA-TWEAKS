@@ -1,6 +1,7 @@
-//! The temperature of each core (Live monitor › Options): the switch, the
-//! question before PawnIO is installed, and what turning it on does. Reading
-//! is in `afla_system::core_temps`, drawing in `monitor_page`.
+//! The temperature of each core: the switch (Live monitor › Options), the line
+//! in the processor's card while they are not read, the first setup, the
+//! question before PawnIO is installed or uninstalled, and what each does.
+//! Reading is in `afla_system::core_temps`, drawing in `monitor_page`.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -9,9 +10,11 @@ use afla_core::core_temps::CoreTemps;
 use afla_core::log::LogTag;
 use afla_core::settings::{Settings, UiMode};
 use afla_core::winget::InstallKind;
-use afla_system::core_temps::{For, Missing, PAWNIO, missing};
+use afla_system::core_temps::{For, Missing, PAWNIO, missing, uninstall_as_admin};
 use afla_system::resident::serde_json;
 use afla_system::winget;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::app::AflaApp;
@@ -20,7 +23,7 @@ use crate::resident_link::{self, TweakError};
 use crate::settings_page::row;
 use crate::settings_store::{self, settings};
 use crate::switch::switch;
-use crate::widgets::{Ui, body_text};
+use crate::widgets::{ButtonKind, Ui, body_text, small_button};
 
 /// What turning it on is doing, in the order of [`text::CORE_WORK`].
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,18 @@ pub enum Work {
     PawnIo,
     Modules,
     Trying,
+    Removing,
+}
+
+/// What the readings still need on this PC.
+fn lacking() -> Missing {
+    // Development builds only: AFLA_DEV_PAWNIO=missing|modules|there, what it seems to have.
+    match crate::app::dev_env("AFLA_DEV_PAWNIO").as_deref() {
+        Some("missing") => Missing::PawnIo,
+        Some("modules") => Missing::Modules,
+        Some("there") => Missing::Nothing,
+        _ => missing(For::Cores),
+    }
 }
 
 pub fn setting(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div {
@@ -51,21 +66,199 @@ pub fn setting(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -
     )
 }
 
+/// Under the switch, once PawnIO is on this PC.
+pub fn pawnio_row(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<Div> {
+    if lacking() == Missing::PawnIo {
+        return None;
+    }
+    let at = s.language as usize;
+    let control = pawnio_control(app, ui, s, cx);
+    Some(row(text::PAWNIO[at], text::PAWNIO_TEXT[at], control, &ui.p))
+}
+
+/// Installs PawnIO, or uninstalls it: also in Settings › Permissions.
+pub fn pawnio_control(
+    app: &AflaApp,
+    ui: &Ui,
+    s: Settings,
+    cx: &mut Context<AflaApp>,
+) -> AnyElement {
+    let at = s.language as usize;
+    if let Some(work) = app.settings_state.core_work {
+        return body_text(text::CORE_WORK[work as usize][at], &ui.p).into_any_element();
+    }
+    let there = lacking() != Missing::PawnIo;
+    if !there && s.mode != UiMode::Pro {
+        return body_text(text::CORE_PRO[at], &ui.p).into_any_element();
+    }
+    let (key, label, icon) = if there {
+        ("pawnio-remove", text::PAWNIO_REMOVE[at], IconName::Trash)
+    } else {
+        (
+            "pawnio-install",
+            text::PAWNIO_GET[0][at],
+            IconName::Download,
+        )
+    };
+    small_button(
+        key,
+        label,
+        Some(icon),
+        ButtonKind::Secondary,
+        cx.listener(move |app, _: &ClickEvent, _, cx| match there {
+            true => {
+                app.settings_state.ask_pawnio_remove();
+                cx.notify();
+            }
+            false => turn_on(app, cx),
+        }),
+        ui,
+        cx,
+    )
+}
+
+/// Whether the result on show is PawnIO's: it goes under its own line.
+pub fn told(app: &AflaApp, cx: &App) -> bool {
+    let said = &app.settings_state.core_said;
+    said.is_some() && settings_store::notice(cx).map(|notice| notice.text) == *said
+}
+
+/// In the processor's card of Live monitor, while its temperatures are not
+/// read: what they need, and the button for it.
+pub fn line(app: &AflaApp, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyElement> {
+    let p = &ui.p;
+    let at = s.language as usize;
+    let needed = lacking();
+    let work = app.settings_state.core_work;
+    let read = s.mode == UiMode::Pro && s.core_temps && needed == Missing::Nothing;
+    if read && work.is_none() {
+        return None;
+    }
+    let said = |words: &'static str| div().text_color(p.muted).child(words).into_any_element();
+    let control = match work {
+        Some(work) => said(text::CORE_WORK[work as usize][at]),
+        None if s.mode != UiMode::Pro => said(text::CORE_PRO[at]),
+        None => small_button(
+            "monitor-pawnio",
+            text::PAWNIO_GET[needed as usize][at],
+            Some(IconName::Thermometer),
+            ButtonKind::Secondary,
+            cx.listener(|app, _: &ClickEvent, _, cx| turn_on(app, cx)),
+            ui,
+            cx,
+        ),
+    };
+    let words = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap_0p5()
+        .child(div().text_sm().child(text::CORES_SHOWN[at]))
+        .child(
+            div()
+                .text_color(p.dim)
+                .child(text::PAWNIO_NEEDED[needed as usize][at]),
+        );
+    let line = h_flex()
+        .gap_3()
+        .text_xs()
+        .items_center()
+        .child(words)
+        .child(div().flex_shrink_0().child(control));
+    Some(line.into_any_element())
+}
+
 fn toggle(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if settings(cx).core_temps {
         settings_store::update(cx, |s| s.core_temps = false);
         return;
     }
-    if !resident_link::ready(cx) {
-        let error = resident_link::error_text(cx, TweakError::NoResident);
-        settings_store::set_failure_in(cx, LogTag::App, error);
+    turn_on(app, cx);
+}
+
+/// Asks before anything is installed or downloaded.
+fn turn_on(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if !has_rights(cx) {
         return;
     }
-    match missing(For::Cores) {
+    match lacking() {
         Missing::Nothing => start(app, cx),
-        lacking => app.settings_state.ask_core_temps(lacking),
+        needed => app.settings_state.ask_core_temps(needed),
     }
     cx.notify();
+}
+
+/// False, and says so, without the resident: it downloads and reads.
+fn has_rights(cx: &mut App) -> bool {
+    let ready = resident_link::ready(cx);
+    if !ready {
+        let error = resident_link::error_text(cx, TweakError::NoResident);
+        settings_store::set_failure_in(cx, LogTag::App, error);
+    }
+    ready
+}
+
+/// The first setup went on with the temperatures on or off: its line says what
+/// going on installs, so nothing else is asked.
+pub fn accept(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
+    let s = settings(cx);
+    if s.mode != UiMode::Pro {
+        return;
+    }
+    if !on {
+        if s.core_temps {
+            settings_store::update(cx, |s| s.core_temps = false);
+        }
+        return;
+    }
+    let read = s.core_temps && lacking() == Missing::Nothing;
+    if !read && has_rights(cx) {
+        start(app, cx);
+    }
+}
+
+/// Uninstalls PawnIO, after the user's yes. The readings stop first, so that
+/// nothing holds the driver.
+pub fn remove(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    if app.settings_state.core_work.is_some() || app.ram.work.is_some() {
+        return;
+    }
+    app.settings_state.core_work = Some(Work::Removing);
+    let were_read = settings(cx).core_temps;
+    if were_read {
+        settings_store::update(cx, |s| s.core_temps = false);
+    }
+    cx.notify();
+    let with_rights = settings(cx).mode == UiMode::Pro && resident_link::ready(cx);
+    cx.spawn(async move |this, cx| {
+        let done = if with_rights {
+            answer(resident_link::pawnio_remove, cx).await.map(|_| ())
+        } else {
+            cx.background_executor()
+                .spawn(async { uninstall_as_admin() })
+                .await
+        };
+        let _ = this.update(cx, |this, cx| {
+            this.settings_state.core_work = None;
+            let at = crate::i18n::at(cx);
+            match done {
+                Ok(()) => {
+                    let said = text::PAWNIO_REMOVED[at];
+                    settings_store::set_notice_in(cx, LogTag::App, said, true);
+                }
+                Err(error) => {
+                    // Still there: it reads as before.
+                    if were_read && lacking() == Missing::Nothing {
+                        settings_store::update(cx, |s| s.core_temps = true);
+                    }
+                    let said = format!("{}: {error}", text::PAWNIO_KEPT[at]);
+                    settings_store::set_failure_in(cx, LogTag::App, said);
+                }
+            }
+            this.settings_state.core_said = settings_store::notice(cx).map(|notice| notice.text);
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// Installs what is missing, then turns the readings on once one worked.
@@ -110,6 +303,7 @@ pub fn start(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                     settings_store::set_failure_in(cx, LogTag::App, said);
                 }
             }
+            this.settings_state.core_said = settings_store::notice(cx).map(|notice| notice.text);
             cx.notify();
         });
     })

@@ -3,9 +3,9 @@
 
 use afla_core::backup::{AutoBackup, BACKUP_COUNTS, BACKUP_SPACES_MB, BackupOptions};
 use afla_core::settings::{
-    ANIMATION_SPEEDS, AnimationLevel, CloseAction, Consent, ExplainLevel, FontChoice, InternetUse,
-    Language, MenuHandle, MenuPosition, SearchBarMode, Settings, Shortcut, ShortcutAction,
-    Shortcuts, SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
+    ANIMATION_SPEEDS, AnimationLevel, CloseAction, ExplainLevel, FontChoice, InternetUse, Language,
+    MenuHandle, MenuPosition, SearchBarMode, Settings, Shortcut, ShortcutAction, Shortcuts,
+    SidebarMode, TEXT_SCALE_DEFAULT, ThemeChoice, TitleLine, UiMode,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::slider::Slider;
@@ -15,7 +15,7 @@ use gpui_kit::*;
 
 use crate::app::{AflaApp, update_choices};
 use crate::assets::{DISCORD_ICON, flag_path};
-use crate::i18n::{Tr, settings as text, transfer};
+use crate::i18n::{Tr, monitor, settings as text, transfer};
 use crate::links;
 use crate::profile::{AvatarLook, avatar, profile};
 use crate::settings_sections as sections;
@@ -914,22 +914,25 @@ pub(crate) fn internet_words(tr: &'static Tr, cx: &App) -> [(InternetUse, Permis
     })
 }
 
-/// On allows it, Off is "Not now" (PRD §6.8).
-pub(crate) fn set_internet(what: InternetUse, on: bool, cx: &mut App) {
-    let consent = if on {
-        Consent::Allowed
-    } else {
-        Consent::NotNow
-    };
-    settings_store::update(cx, |s| s.internet.set(what, consent));
+/// On allows it, Off is "Not now" (PRD §6.8). Allowed icons come at once.
+pub(crate) fn set_internet(
+    app: &mut AflaApp,
+    what: InternetUse,
+    on: bool,
+    cx: &mut Context<AflaApp>,
+) {
+    settings_store::update(cx, |s| s.allow(what, on));
+    if on && what == InternetUse::Icons {
+        crate::programs_page::icons_allowed(app, cx);
+    }
 }
 
 /// The Internet permissions.
 fn internet_lines(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 4] {
     internet_words(tr, cx).map(|(what, (id, icon, title, text))| {
         let on = s.internet.get(what).allowed();
-        let flip = move |_: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
-            set_internet(what, !on, cx)
+        let flip = move |app: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+            set_internet(app, what, !on, cx)
         };
         let control = switch(id, on, flip, ui, cx);
         permission_line(icon, title, text, control, false, &ui.p)
@@ -966,11 +969,12 @@ fn protected_line(
         &p,
     );
     // How turning it on or off went ("No" to Windows included).
+    let answer = notice(cx).filter(|_| !crate::core_temps::told(app, cx));
     Some(
         v_flex()
             .gap_4()
             .child(line)
-            .children(notice_banner(notice(cx), &p)),
+            .children(notice_banner(answer, &p)),
     )
 }
 
@@ -989,6 +993,8 @@ fn permissions_section(
     };
     let protected = protected_line(app, ui, tr, cx);
     let internet = internet_lines(ui, tr, s, cx);
+    let at = s.language as usize;
+    let pawnio = crate::core_temps::pawnio_control(app, ui, s, cx);
     let folder = button(
         "permissions-open-folder",
         tr.open_folder,
@@ -1038,6 +1044,17 @@ fn permissions_section(
             false,
         ))
         .children(internet)
+        .child(line(
+            IconName::Thermometer,
+            monitor::PAWNIO[at],
+            monitor::PAWNIO_TEXT[at],
+            pawnio,
+            false,
+        ))
+        .children(notice_banner(
+            notice(cx).filter(|_| crate::core_temps::told(app, cx)),
+            &p,
+        ))
         .child(line(
             IconName::HardDrive,
             tr.perm_files,

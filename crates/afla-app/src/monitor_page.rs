@@ -228,6 +228,8 @@ pub fn render(
         return page("monitor", Some(PAGE_MAX_WIDTH), blocks, &ui.scroll);
     }
     blocks.push(controls(app, &measured, &parts, ui, tr, s, cx).into_any_element());
+    let said = notice_banner(settings_store::notice(cx), &p);
+    blocks.extend(said.map(IntoElement::into_any_element));
     blocks.push(crate::app_measure::page_card(app, ui, at, cx).into_any_element());
     if measured.stats.is_empty() {
         blocks.push(
@@ -268,12 +270,15 @@ pub fn render(
     }
     disk_wear::follow(app, cx);
     let shown = parts_of(&measured);
-    // Drawn once, under the memory.
+    // Each drawn once: under the memory, and under the processor.
     let slots = afla_system::memory::slots();
     let profile = RefCell::new(crate::ram_chip::line(app, slots, ui, s, cx));
+    let temperatures = RefCell::new(crate::core_temps::line(app, ui, s, cx));
     let more = |part| {
-        if part == Part::Memory {
-            return profile.borrow_mut().take();
+        match part {
+            Part::Cpu => return temperatures.borrow_mut().take(),
+            Part::Memory => return profile.borrow_mut().take(),
+            _ => {}
         }
         let degrees = !measured.stats.contains_key(&(part, Quantity::Temperature));
         disk_wear::line(app, part, degrees, s, &p)

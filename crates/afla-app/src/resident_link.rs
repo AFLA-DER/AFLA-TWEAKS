@@ -483,6 +483,11 @@ pub fn ram_chip_prepare(cx: &App) -> Long {
     send_long(cx, "ram_chip_prepare", serde_json::json!({}))
 }
 
+/// Uninstalls PawnIO, and its modules with it.
+pub fn pawnio_remove(cx: &App) -> Long {
+    send_long(cx, "pawnio_remove", serde_json::json!({}))
+}
+
 /// The speeds the memory's chips declare.
 pub fn ram_chip(cx: &App) -> Long {
     send_long(cx, "ram_chip", serde_json::json!({}))
@@ -868,6 +873,7 @@ fn changed_elsewhere(cx: &mut App, entry: &serde_json::Value) {
         "core_temps_prepare" | "ram_chip_prepare" => {
             crate::i18n::monitor::CORE_ELSEWHERE[language as usize].to_string()
         }
+        "pawnio_remove" => crate::i18n::monitor::PAWNIO_REMOVED[language as usize].to_string(),
         "restore_point" => {
             crate::i18n::system_backup::ELSEWHERE_POINT[language as usize].to_string()
         }
