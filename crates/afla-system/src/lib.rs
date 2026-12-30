@@ -41,6 +41,8 @@ pub mod installed;
 pub mod key_colors;
 mod key_ear;
 pub mod key_lights;
+#[cfg(windows)]
+pub mod key_show;
 pub mod keyboard_device;
 pub mod layouts;
 pub mod leftovers;

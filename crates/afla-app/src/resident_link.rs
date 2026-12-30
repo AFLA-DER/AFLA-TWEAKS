@@ -691,12 +691,13 @@ impl Global for ResidentLink {}
 
 /// The settings the icon by the clock follows, sent to the resident with
 /// `settings_changed`: its tooltip's language, whether one click opens the
-/// app, and the mouse's battery beside it.
+/// app, the mouse's battery beside it and the effect drawn on the keyboard.
 #[derive(Clone, Copy, PartialEq)]
 pub struct IconSettings {
     language: Language,
     single_click: bool,
     battery: afla_core::battery_icon::Look,
+    lights: afla_core::key_show::Show,
 }
 
 impl IconSettings {
@@ -705,6 +706,7 @@ impl IconSettings {
             language: settings.language,
             single_click: settings.tray_single_click,
             battery: settings.battery_icon,
+            lights: settings.key_show(),
         }
     }
 
@@ -713,6 +715,7 @@ impl IconSettings {
             "language": self.language,
             "single_click": self.single_click,
             "battery": self.battery,
+            "lights": self.lights,
         })
     }
 }
@@ -1633,6 +1636,7 @@ mod icon_tests {
                             "tell_full": true,
                             "tell_low": true,
                         },
+                        "lights": { "glow": null, "cores": false },
                     })
                 );
             }

@@ -48,6 +48,8 @@ pub enum Target {
     Light(String, Value),
     /// The color of an ASUS keyboard.
     Glow(Lit),
+    /// The other end of the gradient on an ASUS laptop.
+    GlowEnd,
     /// A number of the chosen magnetic switches.
     Switch(magnetic::Part),
     /// What a keyboard keeps of itself.
@@ -102,6 +104,7 @@ pub fn tell(app: &mut AflaApp, target: &Target, value: u32, cx: &mut Context<Afl
         Target::Windows(setting) => set(app, *setting, value, cx),
         Target::Light(id, light) => lights::set(app, id, *light, value as u16, cx),
         Target::Glow(which) => lights::color(*which, value as u16, cx),
+        Target::GlowEnd => lights::second(value as u16, cx),
         Target::Switch(part) => magnetic::set(app, *part, value, cx),
         Target::Inside(which) => wired::set_inside(app, *which, value, cx),
         Target::Own(knob) => own_keys::set(app, *knob, value, cx),

@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::key_show::Drawn;
+
 /// The part of a VIA keyboard that takes these packets.
 pub const VIA_USAGE: (u16, u16) = (0xff60, 0x61);
 /// The number of the report, always 0, and then its bytes.
@@ -205,8 +207,13 @@ impl AsusSpeed {
 #[serde(default)]
 pub struct AsusGlow {
     pub effect: AsusEffect,
+    /// The one the app draws in its place, only on a laptop: `effect` comes back
+    /// after it.
+    pub drawn: Option<Drawn>,
     /// Hue and saturation, as in `Value::Color`.
     pub color: u16,
+    /// The other end of a gradient.
+    pub second: u16,
     pub speed: AsusSpeed,
     /// One of `ASUS_LEVELS`. A laptop is told it by itself.
     pub level: u8,
@@ -216,22 +223,26 @@ impl Default for AsusGlow {
     fn default() -> Self {
         AsusGlow {
             effect: AsusEffect::Still,
+            drawn: None,
             color: 0x00ff,
+            second: 0xaaff,
             speed: AsusSpeed::Medium,
             level: ASUS_LEVELS - 1,
         }
     }
 }
 
+/// A whole packet about the effects.
+pub(crate) fn asus_packet(bytes: &[u8]) -> [u8; ASUS_REPORT] {
+    let mut packet = [0; ASUS_REPORT];
+    packet[0] = ASUS_EFFECTS_ID;
+    packet[1..1 + bytes.len()].copy_from_slice(bytes);
+    packet
+}
+
 /// The effect, then the order to take it and the one to keep it.
 pub fn asus_glow(glow: AsusGlow) -> [[u8; ASUS_REPORT]; 3] {
     let [red, green, blue] = rgb(glow.color);
-    let packet = |bytes: &[u8]| {
-        let mut packet = [0; ASUS_REPORT];
-        packet[0] = ASUS_EFFECTS_ID;
-        packet[1..1 + bytes.len()].copy_from_slice(bytes);
-        packet
-    };
     // The zero after the first number means the whole keyboard.
     let effect = [
         0xb3,
@@ -242,7 +253,17 @@ pub fn asus_glow(glow: AsusGlow) -> [[u8; ASUS_REPORT]; 3] {
         blue,
         glow.speed as u8,
     ];
-    [packet(&effect), packet(&[0xb5]), packet(&[0xb4])]
+    [&effect[..], &[0xb5], &[0xb4]].map(asus_packet)
+}
+
+/// Asks an ASUS laptop which kind of keyboard it has.
+pub fn asus_ask_kind() -> [u8; ASUS_REPORT] {
+    asus_packet(&[0x05, 0x20, 0x31, 0, 0x20])
+}
+
+/// Whether the keyboard has four zones. `None` for the answer to something else.
+pub fn asus_zones(heard: &[u8; ASUS_REPORT]) -> Option<bool> {
+    (heard[..4] == asus_ask_kind()[..4]).then_some(heard[9] == 2)
 }
 
 /// A full color given as hue and saturation, as 0xRRGGBB.
@@ -312,6 +333,8 @@ mod tests {
             effect: AsusEffect::Breathe,
             color: 0x55ff,
             speed: AsusSpeed::Fast,
+            // What the app draws is not for the keyboard to know.
+            drawn: Some(Drawn::Heat),
             ..Default::default()
         };
         let [effect, take, keep] = asus_glow(glow);
@@ -320,6 +343,17 @@ mod tests {
             (take[..3].to_vec(), keep[..3].to_vec()),
             (vec![0x5d, 0xb5, 0], vec![0x5d, 0xb4, 0])
         );
+    }
+
+    #[test]
+    fn an_asus_laptop_says_whether_it_has_zones() {
+        let mut heard = asus_ask_kind();
+        assert_eq!(heard[..7], [0x5d, 5, 0x20, 0x31, 0, 0x20, 0]);
+        assert_eq!(asus_zones(&heard), Some(false));
+        heard[9] = 2;
+        assert_eq!(asus_zones(&heard), Some(true));
+        heard[1] = 0xb3;
+        assert_eq!(asus_zones(&heard), None);
     }
 
     #[test]

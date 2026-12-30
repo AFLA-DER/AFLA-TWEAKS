@@ -3,6 +3,7 @@
 use afla_core::battery_icon::Words;
 use afla_core::input::Setting;
 use afla_core::key_lights::{AsusEffect, Value};
+use afla_core::key_show::Drawn;
 use afla_core::keyboard::Knob;
 use afla_core::macros::{Button, Problem};
 use afla_core::mouse::Dial;
@@ -1516,19 +1517,109 @@ pub const LIGHTS_BOARD: Both = [
 ];
 pub fn asus_effect(effect: AsusEffect) -> Both {
     match effect {
-        AsusEffect::Still => ["Fisso", "Still"],
+        AsusEffect::Still => ["Statico", "Static"],
         AsusEffect::Breathe => ["Respiro", "Breathing"],
-        AsusEffect::Cycle => ["Tutti i colori", "All colors"],
-        AsusEffect::Wave => ["Onda", "Wave"],
+        AsusEffect::Cycle => ["Ciclo colori", "Color cycle"],
+        AsusEffect::Wave => ["Arcobaleno", "Rainbow"],
         AsusEffect::Stars => ["Stelle", "Stars"],
         AsusEffect::Rain => ["Pioggia", "Rain"],
         AsusEffect::React => ["Alla pressione", "On key press"],
         AsusEffect::Ripple => ["Cerchi", "Ripples"],
-        AsusEffect::Pulse => ["Lampeggio", "Flashing"],
+        AsusEffect::Pulse => ["Strobo", "Strobe"],
         AsusEffect::Quicksand => ["Sabbie mobili", "Quicksand"],
         AsusEffect::Current => ["Corrente", "Current"],
     }
 }
+/// What an effect of the laptops does; the ones sold by themselves have only
+/// their names.
+pub fn asus_effect_text(effect: AsusEffect) -> Both {
+    match effect {
+        AsusEffect::Still => ["Un solo colore, sempre acceso.", "One color, always on."],
+        AsusEffect::Breathe => [
+            "Il colore si accende e si spegne piano.",
+            "The color slowly fades in and out.",
+        ],
+        AsusEffect::Cycle => [
+            "Tutta la tastiera passa da un colore all'altro.",
+            "The whole keyboard goes from one color to the next.",
+        ],
+        AsusEffect::Wave => [
+            "I colori scorrono da un lato all'altro.",
+            "The colors flow from one side to the other.",
+        ],
+        AsusEffect::Pulse => ["Il colore lampeggia veloce.", "The color flashes fast."],
+        _ => ["", ""],
+    }
+}
+pub fn drawn(effect: Drawn) -> Both {
+    match effect {
+        Drawn::Heat => ["Mappa di calore", "Heatmap"],
+        Drawn::Cards => ["Modalità GPU", "GPU mode"],
+        Drawn::Ambient => ["Ambiente", "Ambient"],
+        Drawn::Battery => ["Batteria", "Battery"],
+        Drawn::Spectrum => ["Spettro audio", "Audio spectrum"],
+        Drawn::Beat => ["Impulso audio", "Audio pulse"],
+        Drawn::Gradient => ["Sfumatura", "Gradient"],
+        Drawn::Zones => ["Prova delle zone", "Zone test"],
+    }
+}
+pub fn drawn_text(effect: Drawn) -> Both {
+    match effect {
+        Drawn::Heat => [
+            "Segue la temperatura del processore: blu fino a 40 °C, poi verde e giallo, rosso da 90 °C. Bianco se il PC non la dice.",
+            "Follows the processor's temperature: blue up to 40 °C, then green and yellow, red from 90 °C. White if the PC doesn't say it.",
+        ],
+        Drawn::Cards => [
+            "Le schede grafiche che Windows vede accese: verde solo l'integrata, giallo tutte e due, rosso solo la dedicata.",
+            "The graphics cards Windows sees on: green only the integrated one, yellow both, red only the dedicated one.",
+        ],
+        Drawn::Ambient => [
+            "I colori dello schermo principale. Se la tastiera ha le zone, ognuna segue la sua parte.",
+            "The colors of the main screen. If the keyboard has zones, each follows its own part.",
+        ],
+        Drawn::Battery => [
+            "Verde con la batteria carica, poi giallo, rosso quando è quasi vuota.",
+            "Green with a full battery, then yellow, red when it is almost empty.",
+        ],
+        Drawn::Spectrum => [
+            "Segue il suono del PC: rosso i bassi, poi verde e azzurro, viola gli acuti.",
+            "Follows the PC's sound: red the bass, then green and light blue, purple the treble.",
+        ],
+        Drawn::Beat => [
+            "Il colore è più forte quando il suono del PC è più forte.",
+            "The color is brighter when the PC's sound is louder.",
+        ],
+        Drawn::Gradient => [
+            "Dal primo colore, a sinistra, al secondo. Se la tastiera non ha le zone passa piano dall'uno all'altro.",
+            "From the first color, on the left, to the second. If the keyboard has no zones it slowly goes from one to the other.",
+        ],
+        Drawn::Zones => [
+            "Accende di bianco una zona alla volta, un secondo ciascuna.",
+            "Lights one zone at a time in white, a second each.",
+        ],
+    }
+}
+pub const EFFECT_CHOOSE: Both = ["Scegli un effetto", "Choose an effect"];
+pub const DRAWN_BY_APP: Both = [
+    "Lo disegna l'app: continua a finestra chiusa, finché resta vicino all'orologio. Quando l'app si chiude, la tastiera riprende l'ultimo effetto suo scelto da qui; se non ne hai scelti, resta su Statico.",
+    "The app draws it: it goes on with the window closed, as long as the app stays by the clock. When the app quits, the keyboard goes back to its own effect last chosen here; if you chose none, it stays on Static.",
+];
+pub const FLASHES: Both = [
+    "Luci lampeggianti: possono dare fastidio o causare crisi a chi è fotosensibile. Per spegnerle scegli un altro effetto.",
+    "Flashing lights: they can bother people who are photosensitive or cause them seizures. To turn them off choose another effect.",
+];
+/// Beside their names in the list.
+pub const FLASHES_NOTE: Both = ["lampeggia", "flashes"];
+pub const COSTS_NOTE: Both = ["consuma di più", "uses more"];
+pub const AMBIENT_COSTS: Both = [
+    "Guarda lo schermo circa 6 volte al secondo: può consumare più prestazioni, soprattutto nei giochi.",
+    "It looks at the screen about 6 times a second: it can use more performance, above all in games.",
+];
+/// The two ends of the gradient.
+pub const GRADIENT_ENDS: [Both; 2] = [
+    ["Primo colore", "First color"],
+    ["Secondo colore", "Second color"],
+];
 pub const ASUS_SPEEDS: [Both; 3] = [["Lento", "Slow"], ["Medio", "Medium"], ["Veloce", "Fast"]];
 
 pub const LIGHTS_VIA: Both = [

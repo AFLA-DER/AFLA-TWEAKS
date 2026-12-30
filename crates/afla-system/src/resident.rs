@@ -1898,6 +1898,8 @@ pub struct ServeConfig {
     pub single_click: bool,
     /// The mouse's battery by the clock, and the folder where it is written.
     pub battery: afla_core::battery_icon::Look,
+    /// The effect to draw on the keyboard, when the settings are known.
+    pub lights: afla_core::key_show::Show,
     pub folder: Option<PathBuf>,
     pub battery_words: fn(Language) -> afla_core::battery_icon::Words,
     /// Shows a Windows notification: its title and its text.
@@ -1907,6 +1909,13 @@ pub struct ServeConfig {
     /// Debug builds: starts programs through Explorer even without the
     /// administrator, to time that hop.
     pub force_shell_launch: bool,
+}
+
+/// Development builds never touch the devices by themselves.
+fn draw_on_keyboard(lights: afla_core::key_show::Show) {
+    if !cfg!(debug_assertions) {
+        crate::key_show::follow(lights);
+    }
 }
 
 /// Runs the resident with the icon until `exit`, `quit` or the end of the
@@ -1959,6 +1968,7 @@ pub fn serve_tray(config: ServeConfig) -> i32 {
     }
     core.battery.set(config.battery);
     crate::mouse_watch::read_battery_every(config.battery.reads_every());
+    draw_on_keyboard(config.lights);
     if let Some(folder) = config.folder {
         let showing = core.clone();
         std::thread::spawn(move || {
@@ -2649,6 +2659,11 @@ impl Core {
                             crate::mouse_watch::read_battery_every(battery.reads_every());
                             self.battery.set(battery);
                         }
+                        // Optional too.
+                        let lights = request.get("lights").cloned();
+                        if let Some(Ok(lights)) = lights.map(serde_json::from_value) {
+                            draw_on_keyboard(lights);
+                        }
                         *lock(&self.language) = language;
                         afla_core::format::set_english(language == Language::En);
                         self.show_tooltip();
@@ -2814,6 +2829,7 @@ impl Core {
             eprintln!("Resident: ending while a job still runs");
         }
         self.battery.close();
+        crate::key_show::close();
         let mut slot = lock(&self.icon);
         slot.closed = true;
         if let Some(icon) = &slot.icon {

@@ -1044,6 +1044,14 @@ impl Settings {
         }
     }
 
+    /// What draws on the keyboard needs of them.
+    pub fn key_show(&self) -> crate::key_show::Show {
+        crate::key_show::Show {
+            glow: self.asus_glow,
+            cores: self.core_temps && self.mode == UiMode::Pro,
+        }
+    }
+
     /// Reads settings, falling back to defaults when the text is not valid.
     pub fn from_json(text: &str) -> Self {
         serde_json::from_str::<Settings>(text)
@@ -1186,6 +1194,7 @@ mod tests {
                 ..Default::default()
             },
             asus_glow: Some(crate::key_lights::AsusGlow {
+                drawn: Some(crate::key_show::Drawn::Gradient),
                 color: 0x55ff,
                 ..Default::default()
             }),

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use afla_core::asus_boards;
 use afla_core::key_lights::{ASUS_LEVELS, AsusEffect, AsusGlow, AsusSpeed, Channel, Value};
+use afla_core::key_show::Drawn;
 use afla_system::hid::Trouble;
 use afla_system::key_lights::{self, Kind, Light};
 
@@ -153,8 +154,8 @@ fn color_of(light: &Light, s: &Settings) -> Option<Hsla> {
             let part = now.get(&Value::Brightness).copied().unwrap_or(255);
             (*now.get(&Value::Color)?, f32::from(part) / 255.)
         }
-        Kind::Asus { effects: true } => {
-            let glow = s.asus_glow.filter(|glow| glow.effect.has_color())?;
+        Kind::Asus { effects: true, .. } => {
+            let glow = s.asus_glow.filter(|glow| one_color(*glow))?;
             (glow.color, 1.)
         }
         Kind::Board(_) => {
@@ -165,6 +166,12 @@ fn color_of(light: &Light, s: &Settings) -> Option<Hsla> {
         _ => return None,
     };
     (bright > 0.).then(|| shade(color).opacity(0.25 + bright * 0.75))
+}
+
+/// Whether the chosen color is the only one it shows.
+fn one_color(glow: AsusGlow) -> bool {
+    let own = glow.effect.has_color();
+    (glow.drawn).map_or(own, |drawn| drawn == Drawn::Beat)
 }
 
 /// A keyboard's hue and saturation, as a color of the screen.
@@ -213,7 +220,10 @@ pub fn render(
     for light in &lights.list {
         let one = match &light.kind {
             Kind::Via(channel, now) => via(light, *channel, now, ui, at, window, cx),
-            Kind::Asus { effects } => asus(light, *effects, lights.asus, ui, at, window, cx),
+            Kind::Asus { effects, zones } => {
+                let effects = effects.then_some(*zones);
+                asus(light, effects, lights.asus, ui, at, window, cx)
+            }
             Kind::Board(model) => board(light, model.effects(), ui, at, window, cx),
             Kind::Windows => {
                 let open = small_button(
@@ -261,7 +271,7 @@ pub fn glow(which: Lit, glow: AsusGlow, target: Option<Target>, cx: &mut Context
         return Told::Done;
     }
     let before = was.unwrap_or_default();
-    let value = if glow.color != before.color {
+    let value = if (glow.color, glow.second) != (before.color, before.second) {
         Value::Color
     } else if glow.speed != before.speed {
         Value::Speed
@@ -273,6 +283,12 @@ pub fn glow(which: Lit, glow: AsusGlow, target: Option<Target>, cx: &mut Context
     let name = text::light(value)[at];
     if let Some(was) = was {
         reel::remember(name, target, Back::Glow(which, was), cx);
+    }
+    // The icon by the clock draws it: it follows the settings.
+    if glow.drawn.is_some() {
+        settings_store::save_view(cx, |s| s.asus_glow = Some(glow));
+        cx.notify();
+        return Told::Done;
     }
     let taken = Arc::new(AtomicBool::new(false));
     let done = taken.clone();
@@ -308,6 +324,16 @@ pub fn color(which: Lit, color: u16, cx: &mut Context<AflaApp>) -> Told {
         Some(Target::Glow(which)),
         cx,
     )
+}
+
+/// The other end of the gradient of a laptop.
+pub fn second(second: u16, cx: &mut Context<AflaApp>) -> Told {
+    let now = Lit::Laptop.last(&settings_store::settings(cx));
+    let to = AsusGlow {
+        second,
+        ..now.unwrap_or_default()
+    };
+    glow(Lit::Laptop, to, Some(Target::GlowEnd), cx)
 }
 
 /// The colors to click, and the color picker for any other.
@@ -374,9 +400,10 @@ pub fn colors(
         .into_any_element()
 }
 
+/// `effects`: whether it has zones, for a keyboard that takes the effects.
 fn asus(
     light: &Light,
-    effects: bool,
+    effects: Option<bool>,
     chosen: Option<u8>,
     ui: &Ui,
     at: usize,
@@ -411,15 +438,74 @@ fn asus(
     });
     let whole = titled(light, text::LIGHTS_ASUS[at], &p);
     let levels = levels.into_any_element();
-    let grid = tuners("lights-asus", cx).child(cell(Value::Brightness, levels, at, &p));
-    if !effects {
+    let grid = tuners("lights-asus", cx).child(cell(Value::Brightness, "", levels, at, &p));
+    let Some(zones) = effects else {
         return whole.child(grid);
-    }
-    let effects = &AsusEffect::LAPTOP;
-    whole.child(grid.children(effect_cells(Lit::Laptop, effects, ui, at, window, cx)))
+    };
+    let last = settings_store::settings(cx).asus_glow;
+    let now = last.unwrap_or_default();
+    let own = AsusEffect::LAPTOP.map(|effect| AsusGlow {
+        effect,
+        drawn: None,
+        ..now
+    });
+    let drawn = (Drawn::ALL.into_iter())
+        .filter(|drawn| zones || *drawn != Drawn::Zones)
+        .map(|drawn| AsusGlow {
+            drawn: Some(drawn),
+            ..now
+        });
+    let name = |glow: AsusGlow| match glow.drawn {
+        Some(drawn) => text::drawn(drawn)[at],
+        None => text::asus_effect(glow.effect)[at],
+    };
+    let flashes = |glow: AsusGlow| match glow.drawn {
+        Some(drawn) => drawn.flashes(),
+        None => glow.effect == AsusEffect::Pulse,
+    };
+    let costs = |glow: AsusGlow| glow.drawn == Some(Drawn::Ambient);
+    // Said before it is chosen: it starts at once.
+    let note = |glow| match (flashes(glow), costs(glow)) {
+        (true, _) => Some(text::FLASHES_NOTE[at].into()),
+        (_, true) => Some(text::COSTS_NOTE[at].into()),
+        _ => None,
+    };
+    let all = own.into_iter().chain(drawn);
+    let choice = dropdown(
+        "asus-effect",
+        last.map_or(text::EFFECT_CHOOSE[at], name),
+        all.map(|glow| (glow, name(glow).into(), note(glow)))
+            .collect(),
+        last,
+        ui,
+        cx,
+        |_, to, _, cx| {
+            glow(Lit::Laptop, to, None, cx);
+        },
+    );
+    let words = match now.drawn {
+        Some(drawn) => text::drawn_text(drawn)[at],
+        None if last.is_none() => "",
+        None => text::asus_effect_text(now.effect)[at],
+    };
+    whole
+        .child(grid.children(effect_cells(Lit::Laptop, choice, words, ui, at, window, cx)))
+        .children(flashes(now).then(|| attention(text::FLASHES[at], &p)))
+        .children(costs(now).then(|| attention(text::AMBIENT_COSTS[at], &p)))
+        .children(now.drawn.map(|_| body_text(text::DRAWN_BY_APP[at], &p)))
 }
 
-fn cell(value: Value, side: AnyElement, at: usize, p: &Palette) -> AnyElement {
+fn cell(value: Value, words: &'static str, side: AnyElement, at: usize, p: &Palette) -> AnyElement {
+    named_cell(value, text::light(value)[at], words, side, p)
+}
+
+fn named_cell(
+    value: Value,
+    name: &'static str,
+    words: &'static str,
+    side: AnyElement,
+    p: &Palette,
+) -> AnyElement {
     let icon = match value {
         Value::Brightness => IconName::Sun,
         Value::Effect => IconName::Sparkles,
@@ -427,7 +513,7 @@ fn cell(value: Value, side: AnyElement, at: usize, p: &Palette) -> AnyElement {
         Value::Color => IconName::Palette,
     };
     let side = Control::Below(h_flex().child(side).into_any_element());
-    tuner(icon, text::light(value)[at], "", side, None, p).into_any_element()
+    tuner(icon, name, words, side, None, p).into_any_element()
 }
 
 /// An ASUS keyboard sold by itself: every packet has the brightness too.
@@ -441,7 +527,22 @@ fn board(
 ) -> Div {
     let p = ui.p;
     let last = settings_store::settings(cx).asus_board;
-    let effect = effect_cells(Lit::Board, effects, ui, at, window, cx);
+    let now = last.unwrap_or_default();
+    let names = effects
+        .iter()
+        .map(|effect| (Some(*effect), text::asus_effect(*effect)[at].into()))
+        .collect();
+    let this = cx.entity();
+    let chosen = last.map(|last| last.effect);
+    let effect = segmented("board-effect", names, chosen, ui, cx, move |effect, cx| {
+        let Some(effect) = effect else { return };
+        this.update(cx, |_, cx| {
+            glow(Lit::Board, AsusGlow { effect, ..now }, None, cx);
+        });
+    });
+    let effect = effect.into_any_element();
+    let effect = effect_cells(Lit::Board, effect, "", ui, at, window, cx);
+
     let whole = titled(light, text::LIGHTS_BOARD[at], &p);
     let grid = tuners("lights-board", cx);
     // The brightness goes with the effect: until one is chosen, changing it
@@ -466,42 +567,33 @@ fn board(
             });
         },
     );
-    let bright = cell(Value::Brightness, levels.into_any_element(), at, &p);
+    let bright = cell(Value::Brightness, "", levels.into_any_element(), at, &p);
     whole.child(grid.child(bright).children(effect))
 }
 
 /// The effect, and its color and its speed when it has them.
 fn effect_cells(
     which: Lit,
-    effects: &[AsusEffect],
+    effect: AnyElement,
+    words: &'static str,
     ui: &Ui,
     at: usize,
     window: &mut Window,
     cx: &mut Context<AflaApp>,
 ) -> Vec<AnyElement> {
     let p = ui.p;
-    let (effect_id, speed_id) = match which {
+    let (color_id, speed_id) = match which {
         Lit::Laptop => ("asus-effect", "asus-speed"),
         Lit::Board => ("board-effect", "board-speed"),
     };
     let last = which.last(&settings_store::settings(cx));
     let now = last.unwrap_or_default();
     let this = cx.entity();
-    let names = effects
-        .iter()
-        .map(|effect| (Some(*effect), text::asus_effect(*effect)[at].into()))
-        .collect();
-    let chosen = last.map(|last| last.effect);
-    let effect = segmented(effect_id, names, chosen, ui, cx, {
-        let this = this.clone();
-        move |effect, cx| {
-            let Some(effect) = effect else { return };
-            this.update(cx, |_, cx| {
-                glow(which, AsusGlow { effect, ..now }, None, cx);
-            });
-        }
-    });
-    let speed = now.effect.has_speed().then(|| {
+    let (has_color, has_speed) = match now.drawn {
+        Some(drawn) => (drawn.has_color(), false),
+        None => (now.effect.has_color(), now.effect.has_speed()),
+    };
+    let speed = has_speed.then(|| {
         let names = AsusSpeed::ALL
             .into_iter()
             .zip(text::ASUS_SPEEDS)
@@ -513,13 +605,13 @@ fn effect_cells(
             });
         })
     });
-    let shade = now.effect.has_color().then(|| {
+    let shade = has_color.then(|| {
         let pick = move |_: &mut AflaApp, to: u16, cx: &mut Context<AflaApp>| {
             color(which, to, cx);
         };
         let color = last.map(|last| last.color);
         colors(
-            effect_id,
+            color_id,
             Target::Glow(which),
             color,
             pick,
@@ -529,11 +621,37 @@ fn effect_cells(
             cx,
         )
     });
-    let effect = Some((Value::Effect, effect.into_any_element()));
-    let shade = shade.map(|side| (Value::Color, side));
-    let speed = speed.map(|side| (Value::Speed, side.into_any_element()));
-    let all = [effect, shade, speed].into_iter().flatten();
-    all.map(|(value, side)| cell(value, side, at, &p)).collect()
+    let gradient = now.drawn == Some(Drawn::Gradient);
+    let end = gradient.then(|| {
+        let pick = |_: &mut AflaApp, to: u16, cx: &mut Context<AflaApp>| {
+            second(to, cx);
+        };
+        let chosen = Some(now.second);
+        colors(
+            "asus-end",
+            Target::GlowEnd,
+            chosen,
+            pick,
+            ui,
+            at,
+            window,
+            cx,
+        )
+    });
+    let [start, finish] = match gradient {
+        true => text::GRADIENT_ENDS.map(|name| name[at]),
+        false => [text::light(Value::Color)[at]; 2],
+    };
+    let speed = speed.map(|side| cell(Value::Speed, "", side.into_any_element(), at, &p));
+    [
+        Some(cell(Value::Effect, words, effect, at, &p)),
+        shade.map(|side| named_cell(Value::Color, start, "", side, &p)),
+        end.map(|side| named_cell(Value::Color, finish, "", side, &p)),
+        speed,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn via(
@@ -621,7 +739,14 @@ pub fn made_up(state: &mut InputState) {
                     .into(),
                 ),
             ),
-            light("N-KEY Device", "0b05-19b6", Kind::Asus { effects: true }),
+            light(
+                "N-KEY Device",
+                "0b05-19b6",
+                Kind::Asus {
+                    effects: true,
+                    zones: true,
+                },
+            ),
             light(
                 "ROG Azoth",
                 "0b05-1a83",

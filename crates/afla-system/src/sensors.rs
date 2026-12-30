@@ -33,6 +33,18 @@ pub fn card_degrees() -> Vec<f64> {
     imp::card_degrees()
 }
 
+/// The counter of the temperatures the firmware declares.
+pub(crate) const THERMAL_ZONE: &str = r"\Thermal Zone Information(*)\High Precision Temperature";
+
+/// In tenths of kelvin; the hottest zone. Some firmware declares zones that
+/// don't measure anything.
+pub(crate) fn hottest_zone(zones: &[(String, f64)]) -> Option<f64> {
+    let degrees = zones.iter().map(|(_, tenths)| tenths / 10. - 273.15);
+    degrees
+        .filter(|degrees| (5. ..=125.).contains(degrees))
+        .max_by(f64::total_cmp)
+}
+
 /// What a battery says of itself, in milliwatt-hours.
 #[derive(Clone, Copy, Debug, Default)]
 struct Battery {
@@ -130,7 +142,7 @@ mod imp {
         r"\Processor Information(*)\% Processor Utility",
         r"\Processor Information(*)\% Processor Performance",
         r"\Processor Information(_Total)\Processor Frequency",
-        r"\Thermal Zone Information(*)\High Precision Temperature",
+        super::THERMAL_ZONE,
         r"\Energy Meter(*)\Power",
         r"\GPU Engine(*)\Utilization Percentage",
         r"\GPU Adapter Memory(*)\Dedicated Usage",
@@ -283,16 +295,7 @@ mod imp {
             for (at, (_, use_)) in cores(self.counters.values(0)).into_iter().enumerate() {
                 add(Quantity::CoreUsage(at as u16), use_.clamp(0., 100.));
             }
-            // In tenths of kelvin; the hottest zone. Some firmware declares
-            // zones that don't measure anything.
-            let hottest = self
-                .counters
-                .values(3)
-                .into_iter()
-                .map(|(_, tenths)| tenths / 10. - 273.15)
-                .filter(|degrees| (5. ..=125.).contains(degrees))
-                .max_by(f64::total_cmp);
-            if let Some(degrees) = hottest {
+            if let Some(degrees) = super::hottest_zone(&self.counters.values(3)) {
                 add(Quantity::Temperature, degrees);
             }
             // The whole processor (package), in milliwatts.

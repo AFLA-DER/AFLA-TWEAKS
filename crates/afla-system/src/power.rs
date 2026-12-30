@@ -31,6 +31,17 @@ pub fn has_battery() -> bool {
     imp::has_battery()
 }
 
+/// How full the battery is, 0 to 100. `None` without one.
+#[cfg(windows)]
+pub(crate) fn charge() -> Option<u8> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut found = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the structure lives until the call returns.
+    unsafe { GetSystemPowerStatus(&mut found) }.ok()?;
+    // 255: Windows doesn't know.
+    Some(found.BatteryLifePercent).filter(|percent| *percent <= 100)
+}
+
 #[cfg(not(windows))]
 mod imp {
     use afla_core::power::{Group, Plan, Supply};

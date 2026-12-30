@@ -7,8 +7,10 @@ use std::time::Duration;
 use afla_core::asus_boards::{self, Model};
 use afla_core::asus_mouse;
 use afla_core::key_lights::*;
+use afla_core::key_show::{self, Frame};
+use afla_core::mouse::Answer;
 
-use crate::hid::{self, Part, Trouble};
+use crate::hid::{self, Part, Talk, Trouble};
 use crate::via::{id, is_via};
 
 const WITHIN: Duration = Duration::from_millis(250);
@@ -21,6 +23,8 @@ pub enum Kind {
     /// Whether it takes effects and colors too, not only the brightness.
     Asus {
         effects: bool,
+        /// It has four parts, each with its color.
+        zones: bool,
     },
     /// An ASUS keyboard sold by itself.
     Board(&'static Model),
@@ -59,8 +63,11 @@ pub fn lights() -> Vec<Light> {
         let kind = if is_via(part) {
             via(part)
         } else if is_asus(part) {
-            let effects = parts.iter().any(has_effects);
-            Some(Kind::Asus { effects })
+            let takes = parts.iter().find(|part| has_effects(part));
+            Some(Kind::Asus {
+                effects: takes.is_some(),
+                zones: takes.is_some_and(has_zones),
+            })
         } else if part.usage.0 == LAMPS {
             Some(Kind::Windows)
         } else {
@@ -145,6 +152,39 @@ pub fn asus_effect(glow: AsusGlow) -> Result<(), Trouble> {
         .ok_or(Trouble::Refused)?;
     let talk = part.talk()?;
     (asus_glow(glow).iter()).try_for_each(|packet| talk.tell(packet, WITHIN))
+}
+
+/// Asked as a setting: nothing changes. Who doesn't answer has none.
+fn has_zones(part: &Part) -> bool {
+    let known = |heard: &_| match asus_zones(heard) {
+        Some(_) => Answer::Yes,
+        None => Answer::Other,
+    };
+    let heard = (part.open_shared()).and_then(|open| open.ask(&asus_ask_kind(), known));
+    heard.is_ok_and(|heard| asus_zones(&heard) == Some(true))
+}
+
+/// The keyboard of an ASUS laptop, open to draw on it.
+pub(crate) struct Keyboard {
+    talk: Talk,
+    pub zones: bool,
+}
+
+impl Keyboard {
+    pub fn open() -> Result<Self, Trouble> {
+        let parts = hid::parts();
+        let part = parts.iter().find(|part| has_effects(part));
+        let part = part.ok_or(Trouble::Asleep)?;
+        Ok(Self {
+            zones: has_zones(part),
+            talk: part.talk()?,
+        })
+    }
+
+    pub fn show(&self, frame: &Frame) -> Result<(), Trouble> {
+        let packets = key_show::packets(frame, self.zones);
+        (packets.iter()).try_for_each(|packet| self.talk.tell(packet, WITHIN))
+    }
 }
 
 /// An ASUS keyboard, with the part of it that takes the lights.

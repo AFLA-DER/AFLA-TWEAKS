@@ -57,6 +57,7 @@ pub mod intellimouse;
 pub mod key_colors;
 pub mod key_inside;
 pub mod key_lights;
+pub mod key_show;
 pub mod keyboard;
 pub mod keychron;
 pub mod keymap;

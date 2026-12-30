@@ -384,6 +384,7 @@ fn serve(
     language: Language,
     single_click: bool,
     battery: afla_core::battery_icon::Look,
+    lights: afla_core::key_show::Show,
     open_window: bool,
 ) -> i32 {
     // `settings_changed` keeps it right when the user picks another language.
@@ -397,6 +398,7 @@ fn serve(
         language,
         single_click,
         battery,
+        lights,
         folder: settings_store::data_dir(),
         battery_words: i18n::input::battery_words,
         notify: |title, text| {
@@ -486,6 +488,7 @@ fn run_launcher() -> i32 {
         settings.language,
         settings.tray_single_click,
         settings.battery_icon,
+        settings.key_show(),
         open_window,
     )
 }
@@ -616,6 +619,7 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
             language.unwrap_or_default(),
             false,
             Default::default(),
+            Default::default(),
             false,
         ),
         // The protected task's: it never reads %APPDATA% (TRD §4.2); the
@@ -630,6 +634,7 @@ fn run_role(role: Role, entered_us: u64) -> Option<i32> {
                 None,
                 Language::default(),
                 false,
+                Default::default(),
                 Default::default(),
                 false,
             )
