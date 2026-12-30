@@ -1,4 +1,5 @@
-# Refresh of the README banner, GitHub stars and release downloads: at every new star, and as often as GitHub allows.
+# Refresh of the README banner, GitHub stars and release downloads: at every new star, at every new version, and as often
+# as GitHub allows.
 # The banner shows the totals day by day: every run updates today's point, and a new day starts at midnight in
 # Italy. The days before stay as their last run left them.
 # The banner and its data live on the "stats" branch, not on main, so main gets no daily bot commit.
@@ -18,6 +19,8 @@ on:
   # "watch" is GitHub's old name for a star: this runs when someone gives one.
   watch:
     types: [started]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
