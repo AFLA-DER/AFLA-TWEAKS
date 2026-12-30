@@ -222,14 +222,17 @@ fn listen_to_mouse(
 }
 
 /// The page and the usage of a kind of device.
-type Usage = (u16, u16, RAWINPUTDEVICE_FLAGS);
+pub(crate) type Usage = (u16, u16, RAWINPUTDEVICE_FLAGS);
 /// To a window that is never in front: `Ear` looks at which one is.
 const MOUSE: Usage = (1, 2, RIDEV_INPUTSINK);
 /// Everything the keyboards of ASUS say in their own way.
 const ASUS: Usage = (0xff31, 0, RIDEV_PAGEONLY);
 
 /// With no window: Windows stops sending.
-fn register((page, usage, flags): Usage, window: Option<HWND>) -> windows::core::Result<()> {
+pub(crate) fn register(
+    (page, usage, flags): Usage,
+    window: Option<HWND>,
+) -> windows::core::Result<()> {
     let device = RAWINPUTDEVICE {
         usUsagePage: page,
         usUsage: usage,
@@ -319,8 +322,8 @@ unsafe extern "system" fn procedure(
 
 /// What Windows gives for one message, with room for a maker's own report.
 #[repr(C)]
-struct Input {
-    known: RAWINPUT,
+pub(crate) struct Input {
+    pub known: RAWINPUT,
     more: [u8; 256],
 }
 
@@ -342,7 +345,7 @@ impl Input {
     }
 }
 
-fn raw(handle: HRAWINPUT) -> Option<Input> {
+pub(crate) fn raw(handle: HRAWINPUT) -> Option<Input> {
     // SAFETY: only plain numbers and handles, which can be zero.
     let mut input: Input = unsafe { std::mem::zeroed() };
     let mut size = size_of::<Input>() as u32;
@@ -360,7 +363,7 @@ fn raw(handle: HRAWINPUT) -> Option<Input> {
     (read != u32::MAX && read >= header).then_some(input)
 }
 
-fn each(input: &RAWINPUT, mut hear: impl FnMut(What)) {
+pub(crate) fn each(input: &RAWINPUT, mut hear: impl FnMut(What)) {
     if input.header.dwType == RIM_TYPEMOUSE.0 {
         // SAFETY: the type says which part Windows filled; both sides of the union are plain numbers.
         let (mouse, buttons) = unsafe {

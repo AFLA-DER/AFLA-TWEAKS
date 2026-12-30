@@ -79,13 +79,46 @@ impl Profile {
     }
 }
 
-/// Whether an open program is the file chosen, or one inside the folder chosen.
+/// Whether an open program is the file chosen, or one inside the folder chosen,
+/// also after an update that gave the folder another name.
 pub fn is_program(program: &Path, file: &Path, folder: bool) -> bool {
     if folder {
-        crate::processes::is_inside(program, file)
+        crate::processes::is_inside(&any_version(program), &any_version(file))
     } else {
         exe_name(program) == exe_name(file)
     }
+}
+
+/// A path without the versions in the names of its folders: Roblox is in
+/// "version-1a2b…", Discord in "app-1.0.9", a program of the Microsoft Store in
+/// "Name_1.2.0.0_x64__maker". A name with a plain number, as "Apex 2" or
+/// "Game 1.5", is another game.
+fn any_version(path: &Path) -> PathBuf {
+    let dotted = |text: &str| {
+        text.split('.').count() >= 3
+            && (text.split('.'))
+                .all(|one| !one.is_empty() && one.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let folder = |name: &str| {
+        let parts: Vec<&str> = name.split('_').collect();
+        if let [name, version, _, _, maker] = parts[..]
+            && dotted(version)
+        {
+            return format!("{name}_{maker}");
+        }
+        match name.rsplit_once('-') {
+            Some(("version", hash))
+                if hash.len() >= 8 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+            {
+                "version".into()
+            }
+            Some((before, version)) if dotted(version) => before.into(),
+            _ => name.into(),
+        }
+    };
+    let path = path.to_string_lossy().to_lowercase().replace('/', "\\");
+    let folders: Vec<String> = path.split('\\').map(folder).collect();
+    folders.join("\\").into()
 }
 
 /// The name of a program's file, in small letters.
@@ -370,6 +403,32 @@ mod tests {
         assert_eq!(step(&all, &open, None, None), Step::Apply(game));
         let other: [PathBuf; 1] = [r"d:\games\apex 2\play.exe".into()];
         assert_eq!(step(&all, &other, None, None), Step::Nothing);
+    }
+
+    #[test]
+    fn a_folder_that_changes_its_name_at_every_version_is_the_same() {
+        let is = |program: &str, folder: &str| is_program(program.as_ref(), folder.as_ref(), true);
+        let roblox = r"C:\Users\A\AppData\Local\Roblox\Versions\version-0123456789abcdef\";
+        for now in ["version-0123456789abcdef", "version-fedcba9876543210"] {
+            let program = format!(r"C:\Users\a\AppData\Local\Roblox\Versions\{now}\Player.exe");
+            assert!(is(&program, roblox), "{now}");
+        }
+        let store = r"C:\Program Files\WindowsApps\Maker.Game_2.600.1.0_x64__abc";
+        assert!(is(
+            r"C:\Program Files\WindowsApps\Maker.Game_2.601.0.0_x64__abc\game.exe",
+            store
+        ));
+        assert!(!is(
+            r"C:\Program Files\WindowsApps\Maker.Other_2.600.1.0_x64__abc\game.exe",
+            store
+        ));
+        assert!(is(r"D:\Chat\app-1.0.10\chat.exe", r"D:\Chat\app-1.0.9"));
+        assert!(!is(r"D:\Chat\beta-1.0.9\chat.exe", r"D:\Chat\app-1.0.9"));
+        assert!(!is(r"D:\Mail\app-1.0.9\mail.exe", r"D:\Chat\app-1.0.9"));
+        // Two games, and not two versions of one.
+        assert!(!is(r"D:\Game 2\play.exe", r"D:\Game"));
+        assert!(!is(r"D:\Game 1.6\play.exe", r"D:\Game 1.5"));
+        assert!(!is(r"D:\version-two\play.exe", r"D:\version-one"));
     }
 
     #[test]

@@ -747,6 +747,8 @@ pub const RECORDING_TEXT: Both = [
 pub const NOTHING_YET: Both = ["Ancora nessun tasto.", "No keys yet."];
 /// "{n}" steps, "{time}" seconds.
 pub const LENGTH: Both = ["{n} passi in {time} s", "{n} steps in {time} s"];
+/// The same, for one step.
+pub const LENGTH_ONE: Both = ["1 passo in {time} s", "1 step in {time} s"];
 pub const NAME: Both = ["Nome (facoltativo)", "Name (optional)"];
 pub const STARTS_WITH: Both = ["Parte con", "Starts with"];
 pub const TRIGGER_NONE: Both = ["Scegli un tasto", "Choose a key"];

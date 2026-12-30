@@ -137,7 +137,7 @@ impl Window {
         }
     }
 
-    fn hwnd(self) -> HWND {
+    pub(crate) fn hwnd(self) -> HWND {
         HWND(self.handle as *mut _)
     }
 

@@ -5,7 +5,7 @@
 //! them.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -38,6 +38,10 @@ const GLIDE_MS: u32 = 8;
 /// second. A window reads its messages in a row.
 const ARRIVED: Duration = Duration::from_millis(35);
 const ARRIVED_APART: Duration = Duration::from_millis(10);
+/// A game that looks at the keys once a frame misses one that goes down and up
+/// between two looks, and takes two quick presses for a long one: down or up, a
+/// key and a button stay so for more than a frame at 60 a second.
+const FRAME: Duration = Duration::from_millis(20);
 /// Another window is in front.
 const FRONT_CHANGED: u32 = WM_APP + 1;
 
@@ -449,7 +453,7 @@ fn play(stage: &Stage, at: usize, by_key: bool) -> Result<(), Trouble> {
     }
     // Windows drops what is sent to a program run as administrator, and says
     // that all went well.
-    if matches!(hands, Hands::Real(_))
+    if matches!(&hands, Hands::Real(window) if window.is_none_or(Window::is_front))
         && !crate::processes::is_elevated()
         && crate::remap::front_elevation() == Some(true)
     {
@@ -487,6 +491,8 @@ fn play(stage: &Stage, at: usize, by_key: bool) -> Result<(), Trouble> {
 struct Held {
     keys: Vec<Key>,
     button: Option<(Button, Point)>,
+    /// When each key and each button last went down or up.
+    changed: (BTreeMap<Key, Instant>, BTreeMap<Button, Instant>),
 }
 
 fn perform(
@@ -529,6 +535,11 @@ fn act(
     held: &mut Held,
 ) -> Result<bool, Trouble> {
     let ms = |ms: u32| Duration::from_millis(ms.into());
+    // Messages stay in a row: only the real ones can be missed.
+    let seen = |changed: Option<&Instant>| {
+        let left = changed.map_or(Duration::ZERO, |at| FRAME.saturating_sub(at.elapsed()));
+        left.is_zero() || matches!(hands, Hands::Apart { .. }) || wait(left)
+    };
     // From where the pointer is to `to`, in as many small moves as fit.
     let glide = |to: Point, time: u32, held: Option<Button>| {
         let from = hands.here();
@@ -550,7 +561,11 @@ fn act(
     };
     match act {
         Act::Key { key, down } => {
+            if !seen(held.changed.0.get(&key)) {
+                return Ok(false);
+            }
             hands.key(key, down)?;
+            held.changed.0.insert(key, Instant::now());
             held.keys.retain(|one| *one != key);
             if down {
                 held.keys.push(key);
@@ -572,12 +587,17 @@ fn act(
                 if time > 0 && !wait(ms(BETWEEN_CLICKS_MS)) {
                     return Ok(false);
                 }
+                if !seen(held.changed.1.get(&click)) {
+                    return Ok(false);
+                }
                 held.button = Some((click, place));
                 hands.button(click, true, time % 2 == 1, place)?;
-                if !wait(ms(hold_ms)) {
+                held.changed.1.insert(click, Instant::now());
+                if !wait(ms(hold_ms)) || !seen(held.changed.1.get(&click)) {
                     return Ok(false);
                 }
                 hands.button(click, false, false, place)?;
+                held.changed.1.insert(click, Instant::now());
                 held.button = None;
             }
         }
@@ -600,12 +620,15 @@ fn act(
                 return Ok(false);
             }
             hands.button(drag, false, false, to)?;
+            held.changed.1.insert(drag, Instant::now());
             held.button = None;
         }
         Act::Move { go, ms } => return glide(go, ms, None),
         Act::Wheel { wheel, at } => {
-            if let Some(at) = at {
-                hands.go(at, None)?;
+            if let Some(at) = at
+                && !arrive(at, hands, wait)?
+            {
+                return Ok(false);
             }
             let place = at.unwrap_or_else(|| hands.here());
             for _ in 0..wheel.unsigned_abs() {
@@ -1149,5 +1172,269 @@ mod tests {
         }
         assert_eq!(player.doing()[0].trouble, Some(Trouble::NotOpen));
         drop(player);
+    }
+
+    /// A pretend game, a window of the test on the second screen: it hears the
+    /// keys and the mouse in the three ways games do. Real keys and the real
+    /// pointer: run it alone, with nobody at the PC.
+    #[test]
+    #[ignore = "presses real keys, moves the pointer and comes in front"]
+    fn a_game_sees_all_of_a_macro() {
+        use crate::input::{Usage, each, raw, register};
+        use afla_core::input::What;
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+        };
+        use windows::Win32::UI::Input::{HRAWINPUT, RAWINPUTDEVICE_FLAGS, RIM_TYPEKEYBOARD};
+
+        const KEYS: Usage = (1, 6, RAWINPUTDEVICE_FLAGS(0));
+        const MOUSE: Usage = (1, 2, RAWINPUTDEVICE_FLAGS(0));
+        const TIMES: u32 = 3;
+        // What Windows calls each key a game asks about, and its place.
+        const ASKED: [(VIRTUAL_KEY, Key); 7] = [
+            (VK_W, 0x11),
+            (VK_D, 0x20),
+            (VK_LCONTROL, 0x1d),
+            (VK_RSHIFT, 0x36),
+            (VK_K, 0x25),
+            (VK_UP, 0x148),
+            (VK_RETURN, 0x11c),
+        ];
+        const FAR: Point = Point { x: 250, y: 150 };
+
+        // SAFETY: only this process, before its first window.
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+            .unwrap();
+        let window = test_window::make();
+        let mut before = POINT::default();
+        // SAFETY: the window made above and one point.
+        unsafe {
+            let (x, y) = (GetSystemMetrics(SM_CXSCREEN) + 200, 200);
+            let _ = GetCursorPos(&mut before);
+            SetWindowLongW(window.hwnd(), GWL_EXSTYLE, 0);
+            SetWindowPos(
+                window.hwnd(),
+                Some(HWND_TOPMOST),
+                x,
+                y,
+                300,
+                200,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            )
+            .unwrap();
+        }
+        // Windows lets a program come in front by itself only at times: a click
+        // on it always does.
+        send(moved(window.on_screen(FAR), screens())).unwrap();
+        for down in [true, false] {
+            test_window::told();
+            std::thread::sleep(ARRIVED);
+            send(pressed(Button::Left, down, false)).unwrap();
+        }
+        let limit = Instant::now() + Duration::from_secs(1);
+        while !window.is_front() && Instant::now() < limit {
+            test_window::told();
+            std::thread::sleep(SLICE);
+        }
+        std::thread::sleep(ARRIVED);
+        test_window::told();
+        assert!(window.is_front(), "it must be in front");
+        register(KEYS, Some(window.hwnd())).unwrap();
+        register(MOUSE, Some(window.hwnd())).unwrap();
+
+        // Two presses in a row that last nothing, a key held, a combination, two
+        // extended keys, and one time after the other without a pause.
+        let key = |key, down, wait_ms| Stroke::key(key, down, wait_ms);
+        let mut strokes = vec![
+            key(0x11, true, 0),
+            key(0x11, false, 0),
+            key(0x11, true, 0),
+            key(0x11, false, 0),
+            key(0x20, true, 50),
+            key(0x20, false, 300),
+            key(0x1d, true, 50),
+            key(0x36, true, 0),
+            key(0x25, true, 0),
+            key(0x25, false, 50),
+            key(0x36, false, 0),
+            key(0x1d, false, 0),
+            key(0x148, true, 0),
+            key(0x148, false, 0),
+            key(0x11c, true, 0),
+            key(0x11c, false, 0),
+        ];
+        let keys: Vec<(Key, bool)> = (strokes.iter())
+            .filter_map(|one| match one.act {
+                Act::Key { key, down } => Some((key, down)),
+                _ => None,
+            })
+            .collect();
+        let click = |click, at| Act::Click {
+            click,
+            times: 1,
+            hold_ms: 10,
+            at: Some(at),
+        };
+        for act in [
+            click(Button::Left, HERE),
+            double(Some(THERE)),
+            click(Button::Right, HERE),
+            Act::Drag {
+                drag: Button::Left,
+                from: HERE,
+                to: FAR,
+                ms: 100,
+            },
+            Act::Move { go: THERE, ms: 100 },
+            Act::Wheel {
+                wheel: -2,
+                at: Some(HERE),
+            },
+        ] {
+            strokes.push(Stroke { act, wait_ms: 0 });
+        }
+        let all = Macros {
+            on: true,
+            list: vec![Macro {
+                trigger: Trigger {
+                    key: 0x43,
+                    ctrl: true,
+                    alt: true,
+                    shift: false,
+                },
+                repeat: Repeat::Times(TIMES),
+                strokes,
+                target: Some(Target {
+                    file: std::env::current_exe().unwrap(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        };
+        assert_eq!(all.rests(0), None);
+
+        // The third way: what is down now, once a frame, and where the pointer is.
+        let over = Arc::new(AtomicBool::new(false));
+        let looking = std::thread::spawn({
+            let over = over.clone();
+            move || {
+                let mut looks: Vec<(BTreeSet<u16>, Point)> = Vec::new();
+                while !over.load(Ordering::Relaxed) {
+                    let buttons = [VK_LBUTTON, VK_RBUTTON];
+                    let all = ASKED.iter().map(|one| one.0).chain(buttons);
+                    let down = all.filter(|key| is_down(*key)).map(|key| key.0).collect();
+                    let place = window.inside(Hands::Real(None).here());
+                    if looks.last().is_none_or(|(was, _)| *was != down) {
+                        looks.push((down, place));
+                    }
+                    std::thread::sleep(Duration::from_millis(16));
+                }
+                looks
+            }
+        });
+
+        let player = Player::start(&all).unwrap();
+        player.press(0);
+        let (mut told, mut mouse) = (Vec::new(), Vec::new());
+        let (mut from_device, mut moves, mut buttons) = (Vec::new(), 0, Vec::new());
+        let mut message = MSG::default();
+        let limit = Instant::now() + Duration::from_secs(20);
+        let mut quiet = Instant::now();
+        while quiet.elapsed() < Duration::from_millis(300) && Instant::now() < limit {
+            if player.doing()[0].playing {
+                quiet = Instant::now();
+            }
+            // SAFETY: the messages of this thread's own window.
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                let about = message.lParam.0;
+                match message.message {
+                    WM_KEYDOWN | WM_KEYUP => {
+                        let extended = if about >> 24 & 1 == 1 { EXTENDED } else { 0 };
+                        let place = (about >> 16) as Key & 0x7f | extended;
+                        told.push((place, message.message == WM_KEYDOWN));
+                    }
+                    WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
+                        let place = Point {
+                            x: i32::from(about as i16),
+                            y: i32::from((about >> 16) as i16),
+                        };
+                        mouse.push((message.message, place));
+                    }
+                    WM_MOUSEWHEEL => mouse.push((WM_MOUSEWHEEL, HERE)),
+                    WM_INPUT => {
+                        let input = raw(HRAWINPUT(about as *mut _)).unwrap().known;
+                        if input.header.dwType == RIM_TYPEKEYBOARD.0 {
+                            // SAFETY: the type says which part Windows filled.
+                            let one = unsafe { input.data.keyboard };
+                            let extended = if one.Flags & 2 != 0 { EXTENDED } else { 0 };
+                            from_device.push((one.MakeCode | extended, one.Flags & 1 == 0));
+                        }
+                        each(&input, |what| match what {
+                            What::Move { .. } => moves += 1,
+                            what => buttons.push(what),
+                        });
+                    }
+                    _ => {}
+                }
+                // SAFETY: as above.
+                unsafe { DispatchMessageW(&message) };
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let doing = player.doing()[0].clone();
+        drop(player);
+        over.store(true, Ordering::Relaxed);
+        let looks = looking.join().unwrap();
+        // SAFETY: puts the pointer back.
+        let _ = unsafe { SetCursorPos(before.x, before.y) };
+        let _ = (register(KEYS, None), register(MOUSE, None));
+        test_window::close(window);
+
+        println!("{doing:?}\nmessages {told:x?}\nraw {from_device:x?}");
+        println!("mouse {mouse:?}\nraw {buttons:?}, {moves} moves\nlooks {looks:x?}");
+        assert_eq!(doing.trouble, None);
+        let keys = keys.repeat(TIMES as usize);
+        assert_eq!(told, keys, "by messages");
+        assert_eq!(from_device, keys, "by raw input");
+        let presses = |key: VIRTUAL_KEY| {
+            let down = |one: &(BTreeSet<u16>, Point)| one.0.contains(&key.0);
+            (looks.windows(2))
+                .filter(|two| !down(&two[0]) && down(&two[1]))
+                .count()
+        };
+        for (key, place) in ASKED {
+            let wanted = keys.iter().filter(|one| **one == (place, true)).count();
+            assert_eq!(presses(key), wanted, "once a frame, {place:x}");
+        }
+        let together = [VK_LCONTROL, VK_RSHIFT, VK_K].map(|key| key.0);
+        let whole = |one: &&(BTreeSet<u16>, Point)| together.iter().all(|key| one.0.contains(key));
+        assert_eq!(looks.iter().filter(whole).count(), TIMES as usize);
+
+        let clicks = [
+            (WM_LBUTTONDOWN, HERE),
+            (WM_LBUTTONUP, HERE),
+            (WM_LBUTTONDOWN, THERE),
+            (WM_LBUTTONUP, THERE),
+            (WM_LBUTTONDOWN, THERE),
+            (WM_LBUTTONUP, THERE),
+            (WM_RBUTTONDOWN, HERE),
+            (WM_RBUTTONUP, HERE),
+            (WM_LBUTTONDOWN, HERE),
+            (WM_LBUTTONUP, FAR),
+            (WM_MOUSEWHEEL, HERE),
+            (WM_MOUSEWHEEL, HERE),
+        ]
+        .repeat(TIMES as usize);
+        assert_eq!(mouse, clicks, "by messages");
+        assert_eq!(buttons.len(), clicks.len(), "by raw input");
+        assert!(moves > 0);
+        assert_eq!(presses(VK_LBUTTON), 4 * TIMES as usize, "once a frame");
+        assert_eq!(presses(VK_RBUTTON), TIMES as usize, "once a frame");
+        let pressed_at: Vec<Point> = (looks.windows(2))
+            .filter(|two| two[0].0.is_empty() && two[1].0.contains(&VK_LBUTTON.0))
+            .map(|two| two[1].1)
+            .collect();
+        let wanted = [HERE, THERE, THERE, HERE].repeat(TIMES as usize);
+        assert_eq!(pressed_at, wanted, "where the pointer is at a click");
     }
 }

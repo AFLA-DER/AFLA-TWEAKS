@@ -397,7 +397,11 @@ fn length(one: &Macro, at: usize) -> String {
     if at == 0 {
         time = time.replace('.', ",");
     }
-    text::LENGTH[at]
+    let words = match one.steps() {
+        1 => text::LENGTH_ONE[at],
+        _ => text::LENGTH[at],
+    };
+    words
         .replace("{n}", &one.steps().to_string())
         .replace("{time}", &time)
 }
