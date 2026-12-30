@@ -23,6 +23,8 @@ use crate::theme::Palette;
 use crate::widgets::*;
 
 const EVERY: Duration = Duration::from_secs(1);
+/// How often the minimized window looks whether it is back.
+const HIDDEN_EVERY: Duration = Duration::from_secs(2);
 const SHOWN: usize = 15;
 const COLUMN: f32 = 100.;
 
@@ -62,9 +64,19 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 if !here {
                     this.network.who = Who::default();
                 }
-                here.then(|| resident_link::net_usage(cx))
+                here.then(|| {
+                    let hidden = this.monitor.read(cx).hidden();
+                    (!hidden).then(|| resident_link::net_usage(cx))
+                })
             });
-            let Ok(Some(job)) = job else { return };
+            let job = match job {
+                Ok(Some(Some(job))) => job,
+                Ok(Some(None)) => {
+                    cx.background_executor().timer(HIDDEN_EVERY).await;
+                    continue;
+                }
+                _ => return,
+            };
             let answer = job.answer.await.unwrap_or(Err(TweakError::NoResident));
             let reading = answer.map(|answer| {
                 serde_json::from_value::<Reading>(answer["found"].clone()).unwrap_or_default()

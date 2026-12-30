@@ -141,12 +141,14 @@ fn look_at_battery(cx: &mut Context<AflaApp>) -> Task<()> {
             let open = this.read_with(cx, |this, cx| {
                 let device = &this.input.device;
                 let open = this.page == Page::Mouse && device.asked;
-                open.then(|| (device.reading, cx.active_window().is_some()))
+                // The icon's own readings go on without this page.
+                let away = device.reading || this.monitor.read(cx).hidden();
+                open.then(|| (away, cx.active_window().is_some()))
             });
-            let Ok(Some((reading, in_front))) = open else {
+            let Ok(Some((away, in_front))) = open else {
                 return;
             };
-            if reading {
+            if away {
                 continue;
             }
             let charges = cx.background_executor().spawn(async move {

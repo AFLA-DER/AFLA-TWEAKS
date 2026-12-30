@@ -21,6 +21,15 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
     app.input.watching = Some(cx.spawn(async move |this, cx| {
         loop {
+            let hidden = this.read_with(cx, |this, cx| this.monitor.read(cx).hidden());
+            match hidden {
+                Ok(true) => {
+                    cx.background_executor().timer(LOOK_EVERY).await;
+                    continue;
+                }
+                Ok(false) => {}
+                Err(_) => break,
+            }
             let look = async { afla_system::usb::controllers() };
             let list = cx.background_executor().spawn(look).await;
             let open = this.update(cx, |this, cx| {

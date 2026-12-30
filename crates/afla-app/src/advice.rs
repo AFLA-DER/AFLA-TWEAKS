@@ -154,10 +154,12 @@ pub fn watch_heat(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }
     cx.spawn(async move |this, cx| {
         loop {
-            let wanted = cx.update(|cx| {
+            // Minimized, only the bell of the temperatures needs them.
+            let wanted = this.read_with(cx, |this, cx| {
                 let s = settings(cx);
-                s.home.advice || s.notify.heat
+                s.notify.heat || (s.home.advice && !this.monitor.read(cx).hidden())
             });
+            let Ok(wanted) = wanted else { return };
             if !wanted {
                 cx.background_executor().timer(HEAT_EVERY).await;
                 continue;

@@ -174,7 +174,8 @@ impl Monitor {
         }
     }
 
-    fn hidden(&self) -> bool {
+    /// The window is minimized: nobody sees what it reads.
+    pub fn hidden(&self) -> bool {
         self.window.is_some_and(afla_system::desktop::is_minimized)
     }
 

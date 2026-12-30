@@ -484,6 +484,9 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         loop {
             cx.background_executor().timer(EVERY).await;
             let open = this.update(cx, |this, cx| {
+                if this.monitor.read(cx).hidden() {
+                    return;
+                }
                 let doing = (this.input.player.as_ref()).map(Player::doing);
                 let doing = doing.unwrap_or_default();
                 if doing != this.input.doing {
