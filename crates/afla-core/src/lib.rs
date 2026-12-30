@@ -85,6 +85,7 @@ pub mod night_light;
 pub mod ninjutso;
 pub mod notifications;
 pub mod originals;
+pub mod party;
 pub mod power;
 pub mod processes;
 pub mod profile;
