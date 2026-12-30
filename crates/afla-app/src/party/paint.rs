@@ -26,6 +26,14 @@ impl Brush<'_> {
         !self.p.is_dark
     }
 
+    /// Draws all of a group at one height: much lighter than each on its own.
+    /// In a group the lights come first, then the rectangles, then the paths.
+    pub fn layer(&mut self, draw: impl FnOnce(&mut Brush)) {
+        let p = self.p;
+        self.window
+            .paint_layer(|window| draw(&mut Brush { window, p }));
+    }
+
     pub fn color(&self, tint: Tint) -> Hsla {
         let [dark, light] = match tint {
             Tint::Red => [0xFF0033, 0xD0002A],

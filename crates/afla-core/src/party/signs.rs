@@ -150,7 +150,7 @@ impl Sign {
         let before = self.age;
         self.age += dt;
         let style = &self.style;
-        let radius = (style.step * 0.27).max(1.5);
+        let radius = (style.step * 0.33).max(1.6);
         let end = if self.stop {
             0.
         } else {

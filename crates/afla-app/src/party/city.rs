@@ -14,8 +14,6 @@ use super::paint::{Brush, tone};
 pub const HEIGHT: f32 = 214.;
 const WATER: f32 = 30.;
 const GROUND: f32 = HEIGHT - WATER;
-/// The windows that a tweak can light.
-pub const WINDOWS: usize = 110;
 /// Between two windows, down.
 const FLOOR: f32 = 14.;
 
@@ -123,7 +121,6 @@ impl City {
             windows.swap(last, (chance.next() * (last + 1) as f32) as usize);
         }
         blocks.extend(windows.iter().map(|[x, y]| ([*x, *y, 6., 8.], Part::Dark)));
-        windows.truncate(WINDOWS);
         for (block, part) in [
             ([tower - 18., GROUND - 146., 36., 146.], Part::Wall),
             ([tower + 8., GROUND - 146., 10., 146.], Part::Side),
@@ -196,77 +193,86 @@ impl City {
             ),
         );
         if !light {
-            for star in &self.stars {
-                let shine = (clock * 1.7 + star.phase * 5.).sin().max(0.) * 0.5;
-                let color = tone(0xFFF3D6).opacity((star.strength + shine).min(1.));
-                brush.dot(star.at, star.side + shine * 1.6, color);
-            }
-            for index in 0..4 {
-                let i = index as f32;
-                let x = w * [0.06, 0.4, 0.61, 0.95][index];
-                let y = h - 110.;
-                let angle = -PI / 2. + (clock * (0.21 + i * 0.05) + i * 2.1).sin() * 0.5;
-                let long = h * 0.95;
-                let far = |angle: f32| [x + angle.cos() * long, y + angle.sin() * long];
-                let (color, strength) = if index % 2 == 1 {
-                    (tone(0xFF0033), 0.17)
-                } else {
-                    (tone(0xF2C14E), 0.13)
-                };
-                brush.polygon(
-                    &[
-                        [x - 3., y],
-                        far(angle - 0.07),
-                        far(angle + 0.07),
-                        [x + 3., y],
-                    ],
+            brush.layer(|brush| {
+                for star in &self.stars {
+                    let shine = (clock * 1.7 + star.phase * 5.).sin().max(0.) * 0.5;
+                    let color = tone(0xFFF3D6).opacity((star.strength + shine).min(1.));
+                    brush.dot(star.at, star.side + shine * 1.6, color);
+                }
+            });
+            brush.layer(|brush| {
+                for index in 0..4 {
+                    let i = index as f32;
+                    let x = w * [0.06, 0.4, 0.61, 0.95][index];
+                    let y = h - 110.;
+                    let angle = -PI / 2. + (clock * (0.21 + i * 0.05) + i * 2.1).sin() * 0.5;
+                    let long = h * 0.95;
+                    let far = |angle: f32| [x + angle.cos() * long, y + angle.sin() * long];
+                    let (color, strength) = if index % 2 == 1 {
+                        (tone(0xFF0033), 0.17)
+                    } else {
+                        (tone(0xF2C14E), 0.13)
+                    };
+                    brush.polygon(
+                        &[
+                            [x - 3., y],
+                            far(angle - 0.07),
+                            far(angle + 0.07),
+                            [x + 3., y],
+                        ],
+                        linear_gradient(
+                            0.,
+                            linear_color_stop(color.opacity(strength), 0.),
+                            linear_color_stop(color.opacity(0.), 1.),
+                        ),
+                    );
+                }
+            });
+        }
+        brush.layer(|brush| {
+            for lantern in &self.lanterns {
+                let around = h * 1.2;
+                let y =
+                    h - 60. - (lantern.at[1] * around + clock * lantern.speed).rem_euclid(around);
+                let x = lantern.at[0] * w + (clock * 0.4 + lantern.phase).sin() * 26.;
+                let s = lantern.side;
+                brush.glow([x, y], s * 3.4, tone(0xFF8A1F), 0.34);
+                let red = tone(if light { 0xD0402A } else { 0xC22A12 });
+                brush.round(
+                    x - s * 0.68,
+                    y - s,
+                    s * 1.36,
+                    s * 1.9,
+                    s * 0.55,
                     linear_gradient(
-                        0.,
-                        linear_color_stop(color.opacity(strength), 0.),
-                        linear_color_stop(color.opacity(0.), 1.),
+                        180.,
+                        linear_color_stop(red.opacity(0.95), 0.),
+                        linear_color_stop(tone(0xFFCF66).opacity(0.95), 1.),
                     ),
                 );
             }
-        }
-        for lantern in &self.lanterns {
-            let around = h * 1.2;
-            let y = h - 60. - (lantern.at[1] * around + clock * lantern.speed).rem_euclid(around);
-            let x = lantern.at[0] * w + (clock * 0.4 + lantern.phase).sin() * 26.;
-            let s = lantern.side;
-            brush.glow([x, y], s * 3.4, tone(0xFF8A1F), 0.34);
-            let red = tone(if light { 0xD0402A } else { 0xC22A12 });
-            brush.round(
-                x - s * 0.68,
-                y - s,
-                s * 1.36,
-                s * 1.9,
-                s * 0.55,
-                linear_gradient(
-                    180.,
-                    linear_color_stop(red.opacity(0.95), 0.),
-                    linear_color_stop(tone(0xFFCF66).opacity(0.95), 1.),
-                ),
-            );
-        }
-        for (index, paper) in self.papers.iter().enumerate() {
-            let around = h + 60.;
-            let y = (paper.at[1] * around + clock * paper.speed).rem_euclid(around) - 30.;
-            let x = paper.at[0] * w + (clock * 0.7 + paper.phase).sin() * 24.;
-            let color = brush.color(Tint::BRIGHT[index % 5]);
-            let turn = clock * 1.1 + paper.phase;
-            brush.paper([x, y], paper.side, turn, color, 0.8);
-        }
+            for (index, paper) in self.papers.iter().enumerate() {
+                let around = h + 60.;
+                let y = (paper.at[1] * around + clock * paper.speed).rem_euclid(around) - 30.;
+                let x = paper.at[0] * w + (clock * 0.7 + paper.phase).sin() * 24.;
+                let color = brush.color(Tint::BRIGHT[index % 5]);
+                let turn = clock * 1.1 + paper.phase;
+                brush.paper([x, y], paper.side, turn, color, 0.8);
+            }
+        });
         // At rest the fireworks stand still in the sky.
         if pace < 1. {
-            let still = 1. - pace;
-            for (x, y, radius, tint, strength, seed) in [
-                (0.1, 0.36, 80., Tint::Red, 0.75, 1.3),
-                (0.9, 0.42, 96., Tint::Gold, 0.7, 2.1),
-                (0.17, 0.66, 42., Tint::Blue, 0.6, 0.7),
-                (0.83, 0.68, 36., Tint::Green, 0.55, 4.),
-            ] {
-                still_burst(brush, [w * x, h * y], radius, tint, strength * still, seed);
-            }
+            brush.layer(|brush| {
+                let still = 1. - pace;
+                for (x, y, radius, tint, strength, seed) in [
+                    (0.1, 0.36, 80., Tint::Red, 0.75, 1.3),
+                    (0.9, 0.42, 96., Tint::Gold, 0.7, 2.1),
+                    (0.17, 0.66, 42., Tint::Blue, 0.6, 0.7),
+                    (0.83, 0.68, 36., Tint::Green, 0.55, 4.),
+                ] {
+                    still_burst(brush, [w * x, h * y], radius, tint, strength * still, seed);
+                }
+            });
         }
     }
 
@@ -298,12 +304,7 @@ impl City {
             .filter(|glow| glow.layer == Layer::Sky)
             .collect();
         let (blocks, roofs) = (&self.blocks, &self.roofs);
-        let mut layer = |draw: &mut dyn FnMut(&mut Brush)| {
-            let p = brush.p;
-            brush
-                .window
-                .paint_layer(|window| draw(&mut Brush { window, p }));
-        };
+        let mut layer = |draw: &mut dyn FnMut(&mut Brush)| brush.layer(draw);
         layer(&mut |brush| {
             for ([x, y, w, h], part) in blocks {
                 brush.rect(*x, top + y, *w, *h, shade(*part));

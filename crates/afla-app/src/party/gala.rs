@@ -116,7 +116,7 @@ impl Gala {
             let heart = brush.heart();
             brush.dot(end, 6., heart);
         }
-        brush.marks(&self.marks);
+        brush.layer(|brush| brush.marks(&self.marks));
     }
 }
 
@@ -242,7 +242,7 @@ impl Stage {
             hold: 1.1,
             leave: Leave::Burst,
             rockets_from: None,
-            step: (size(n) / if last { 26. } else { 20. }).max(6.),
+            step: (size(n) / if last { 32. } else { 26. }).max(6.),
         };
         gala.signs.push(Sign::new(
             &n.to_string(),

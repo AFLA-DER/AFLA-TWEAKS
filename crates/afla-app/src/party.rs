@@ -505,9 +505,11 @@ impl Render for Shell {
                         let stage = stage.borrow();
                         let brush = &mut Brush { window, p };
                         stage.paint_sky(brush, home, area, side, bars);
-                        for part in quiet {
-                            veil(brush, part, home);
-                        }
+                        brush.layer(|brush| {
+                            for part in quiet {
+                                veil(brush, part, home);
+                            }
+                        });
                         count_sky(start, stage.show.sparks.len());
                     },
                 )
@@ -521,8 +523,10 @@ impl Render for Shell {
                     move |_, _, window, _| {
                         let stage = over.borrow();
                         let brush = &mut Brush { window, p };
-                        brush.lights(&stage.show.glows, &stage.show.heads, Layer::Over);
-                        brush.sparks(&stage.show.sparks, Layer::Over);
+                        brush.layer(|brush| {
+                            brush.lights(&stage.show.glows, &stage.show.heads, Layer::Over)
+                        });
+                        brush.layer(|brush| brush.sparks(&stage.show.sparks, Layer::Over));
                         if let Some(gala) = &stage.gala {
                             gala.paint(brush);
                         }
@@ -598,8 +602,8 @@ impl Stage {
             self.drones
                 .paint(brush, [middle, y], (side * 0.42).min(116.), self.clock);
         }
-        brush.lights(&self.show.glows, &self.show.heads, Layer::Sky);
-        brush.sparks(&self.show.sparks, Layer::Sky);
+        brush.layer(|brush| brush.lights(&self.show.glows, &self.show.heads, Layer::Sky));
+        brush.layer(|brush| brush.sparks(&self.show.sparks, Layer::Sky));
         // Midnight is zero on the clock of the tower.
         let minutes = (-self.to_midnight()).rem_euclid(86_400_000) as f32 / 60_000.;
         let now = Now {
@@ -608,16 +612,18 @@ impl Stage {
             reveal: self.reveal,
             dark: self.gala.as_ref().map_or(0., Gala::dark),
             all: self.gala.as_ref().is_some_and(Gala::midnight),
-            time: (minutes / 60., minutes % 60.),
+            time: ((minutes / 60.).floor(), minutes % 60.),
         };
         self.city.paint(brush, &now, &self.show.glows);
-        city::string_of_lights(
-            brush,
-            bars,
-            self.city.size[0],
-            self.clock,
-            self.pace,
-            self.reveal,
-        );
+        brush.layer(|brush| {
+            city::string_of_lights(
+                brush,
+                bars,
+                self.city.size[0],
+                self.clock,
+                self.pace,
+                self.reveal,
+            )
+        });
     }
 }
