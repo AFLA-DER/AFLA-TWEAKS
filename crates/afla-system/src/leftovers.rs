@@ -616,13 +616,65 @@ const KEYS_LEFT_ALONE: &[&str] = &[
     "afla tweaks",
 ];
 
+/// Links and kinds of file that are nobody's: a program can put itself there,
+/// and without the key the others would open nothing either.
+const SHARED_LINKS: &[&str] = &[
+    "http",
+    "https",
+    "ftp",
+    "file",
+    "mailto",
+    "tel",
+    "callto",
+    "sip",
+    "sips",
+    "sms",
+    "geo",
+    "webcal",
+    "magnet",
+    "news",
+    "nntp",
+    "snews",
+    "irc",
+    "ircs",
+    "feed",
+    "telnet",
+    "ldap",
+    "folder",
+    "directory",
+    "drive",
+    "unknown",
+    "network",
+    "printers",
+    "compressedfolder",
+    "cabfolder",
+];
+
+/// Whether what `Software\Classes\<name>` opens was only the program that is
+/// gone, by all its `commands`.
+fn opened_only_it(name: &str, commands: &[String], search: &Search) -> bool {
+    let name = name.to_lowercase();
+    // ".txt" and "txtfile", "Paint.Picture" and the others of Windows.
+    let shared = name.starts_with(['.', '*'])
+        || name.ends_with("file")
+        || ["windows", "microsoft", "appx", "paint.", "wordpad."]
+            .iter()
+            .any(|start| name.starts_with(start))
+        || SHARED_LINKS.contains(&name.as_str());
+    !shared
+        && !commands.is_empty()
+        && commands.iter().all(|command| {
+            program_in(command).is_some_and(|exe| !exe.exists() && search.was_its_program(&exe))
+        })
+}
+
 #[cfg(windows)]
 mod scan {
     use std::path::PathBuf;
 
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
-    use super::{KEYS_LEFT_ALONE, Kind, Leftover, Search, program_in};
+    use super::{KEYS_LEFT_ALONE, Kind, Leftover, Search, opened_only_it, program_in};
     use crate::installed::registry::{dword, string, subkeys, value_names};
 
     fn left_alone(name: &str) -> bool {
@@ -683,9 +735,12 @@ mod scan {
         ] {
             for name in subkeys(root, r"Software\Classes") {
                 let opened = format!(r"Software\Classes\{name}");
-                let program = string(root, &format!(r"{opened}\shell\open\command"), "")
-                    .and_then(|command| program_in(&command));
-                if program.is_some_and(|exe| !exe.exists() && search.was_its_program(&exe)) {
+                let shell = format!(r"{opened}\shell");
+                let commands: Vec<String> = subkeys(root, &shell)
+                    .iter()
+                    .filter_map(|verb| string(root, &format!(r"{shell}\{verb}\command"), ""))
+                    .collect();
+                if opened_only_it(&name, &commands, search) {
                     found.push(key(Kind::RegistryKey, format!(r"{hive}\{opened}"), admin));
                 }
             }
@@ -1313,6 +1368,41 @@ mod tests {
         }
         assert_eq!(expand_env("100% sure"), "100% sure");
         assert_eq!(expand_env("%NOT_THERE_X%"), "%NOT_THERE_X%");
+    }
+
+    #[test]
+    fn a_link_goes_only_if_nothing_else_opens_with_it() {
+        let program = InstalledApp {
+            name: "Zzqx Probe".into(),
+            location: Some(r"C:\Zzqx Probe Missing".into()),
+            ..InstalledApp::default()
+        };
+        let search = Search::new(&program, &[]);
+        let gone = r#""C:\Zzqx Probe Missing\zzqx.exe" "%1""#.to_string();
+        let other = r#""C:\Another Missing\other.exe" "%1""#.to_string();
+        let here = format!("\"{}\"", std::env::current_exe().unwrap().display());
+        let its = |name: &str, commands: &[&String]| {
+            let commands: Vec<String> = commands.iter().copied().cloned().collect();
+            opened_only_it(name, &commands, &search)
+        };
+        assert!(its("sgnl", &[&gone]));
+        assert!(its("ZzqxHTML", &[&gone, &gone]));
+        assert!(!its("sgnl", &[]));
+        assert!(!its("sgnl", &[&other]));
+        // Another verb still opens a program that is there.
+        assert!(!its("sgnl", &[&gone, &here]));
+        // It had put itself where everybody's are.
+        for shared in [
+            "txtfile",
+            "htmlfile",
+            "HTTP",
+            "mailto",
+            ".txt",
+            "Directory",
+            "Paint.Picture",
+        ] {
+            assert!(!its(shared, &[&gone]), "{shared}");
+        }
     }
 
     #[cfg(windows)]
