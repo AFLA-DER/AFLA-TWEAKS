@@ -110,13 +110,14 @@ pub fn foreground_is_this_thread() -> bool {
     imp::foreground_is_this_thread()
 }
 
-/// Takes away the frame Windows 11 draws by itself around a window without a
-/// title bar (a thin gray border, rounded corners, a shadow), so only what the
-/// window paints is seen. The tray menu's window is larger than its panel, to
-/// leave room for the shadow, and its edges must not show. `window` is the
+/// Gives a window in its place, without a title bar, the frame of Windows' own
+/// menus: rounded corners, a shadow and a border of this color (0xBBGGRR). None
+/// of it makes the window bigger, and the invisible border Windows gives to its
+/// other windows goes away: the window is only what it shows, also for what
+/// takes a picture of it. `window` is the
 /// window's handle (HWND) as a number.
-pub fn frameless(window: isize) {
-    imp::frameless(window)
+pub fn like_a_menu(window: isize, border: u32) {
+    imp::like_a_menu(window, border)
 }
 
 /// Hides a window from the screen, or shows it, without Windows treating it as
@@ -185,13 +186,12 @@ mod imp {
         WPARAM,
     };
     use windows::Win32::Graphics::Dwm::{
-        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_COLOR_NONE,
-        DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         DWMWINDOWATTRIBUTE, DwmSetWindowAttribute,
     };
     use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-        MonitorFromPoint,
+        ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MonitorFromPoint,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -204,16 +204,17 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, CWPSTRUCT, CallNextHookEx, ChangeWindowMessageFilterEx,
         CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows,
-        GW_OWNER, GWL_EXSTYLE, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow,
-        GetWindowLongPtrW, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HICON, HWND_NOTOPMOST,
-        HWND_TOPMOST, IMAGE_ICON, IsHungAppWindow, IsIconic, IsWindowVisible, KillTimer,
-        LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
-        RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-        SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx,
-        WH_CALLWNDPROC, WINDOWPOS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-        WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER,
-        WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+        GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, GetClientRect, GetForegroundWindow,
+        GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowLongW, GetWindowThreadProcessId, HHOOK,
+        HICON, HWND_NOTOPMOST, HWND_TOPMOST, IMAGE_ICON, IsHungAppWindow, IsIconic,
+        IsWindowVisible, KillTimer, LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW,
+        PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+        ShowWindow, TranslateMessage, UnhookWindowsHookEx, WH_CALLWNDPROC, WINDOWPOS, WM_APP,
+        WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION,
+        WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER, WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CAPTION,
+        WS_EX_TOOLWINDOW, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -723,13 +724,34 @@ mod imp {
         unsafe { CallNextHookEx(None, code, from, about) }
     }
 
-    pub fn frameless(window: isize) {
+    pub fn like_a_menu(window: isize, border: u32) {
         let set = |attribute, value| set_attribute(window, attribute, value);
-        // No frame and no shadow drawn around the window...
-        set(DWMWA_NCRENDERING_POLICY, DWMNCRP_DISABLED.0 as u32);
-        // ...and, on Windows 11, no rounded corners and no border either.
-        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
-        set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0 as u32);
+        set(DWMWA_BORDER_COLOR, border);
+        let window = HWND(window as *mut _);
+        let mut inside = RECT::default();
+        let mut corner = POINT::default();
+        // SAFETY: a window of this thread, asked and changed with values that
+        // live for the calls.
+        unsafe {
+            if GetClientRect(window, &mut inside).is_err()
+                || !ClientToScreen(window, &mut corner).as_bool()
+            {
+                return;
+            }
+            let style = GetWindowLongPtrW(window, GWL_STYLE);
+            let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU).0 as isize;
+            SetWindowLongPtrW(window, GWL_STYLE, (style & !frame) | WS_POPUP.0 as isize);
+            let _ = SetWindowPos(
+                window,
+                None,
+                corner.x,
+                corner.y,
+                inside.right,
+                inside.bottom,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
     }
 
     pub fn trim_memory() {
@@ -847,7 +869,7 @@ mod imp {
         false
     }
 
-    pub fn frameless(_: isize) {}
+    pub fn like_a_menu(_: isize, _: u32) {}
 
     pub fn cover(_: isize, _: bool) {}
 

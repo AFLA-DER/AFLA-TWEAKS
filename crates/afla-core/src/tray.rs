@@ -414,59 +414,26 @@ fn fit(start: i32, len: i32, low: i32, high: i32) -> i32 {
     start.min(high.saturating_sub(len)).max(low)
 }
 
-/// The popup window for a `panel` (logical size) with a `margin` around it
-/// for the glow, on `monitor` at `scale`: its logical origin and size.
-/// Logical means physical / that monitor's scale, origin included, as GPUI
-/// counts on Windows; the panel's centre, and so the window's, stays in the
-/// work area.
+/// Where a popup window of this logical `size` goes on `monitor` at `scale`:
+/// its logical origin. Logical means physical / that monitor's scale, origin
+/// included, as GPUI counts on Windows; the window stays in the work area.
 pub fn popup_bounds(
     anchor: (i32, i32),
     monitor: &Monitor,
-    panel: (f32, f32),
-    margin: f32,
+    size: (f32, f32),
     scale: f32,
-) -> ((f32, f32), (f32, f32)) {
+) -> (f32, f32) {
     let scale = if scale.is_finite() && scale > 0. {
         scale
     } else {
         1.
     };
     let physical = (
-        (panel.0 * scale).ceil() as i32,
-        (panel.1 * scale).ceil() as i32,
+        (size.0 * scale).ceil() as i32,
+        (size.1 * scale).ceil() as i32,
     );
     let (x, y) = menu_origin(anchor, physical, monitor.work);
-    (
-        (x as f32 / scale - margin, y as f32 / scale - margin),
-        (panel.0 + 2. * margin, panel.1 + 2. * margin),
-    )
-}
-
-/// How much of a shadow GPUI still paints `distance` logical pixels outside
-/// the straight edge of the shape it falls from, as a share of its color's
-/// strength: 1 deep inside, 0.5 on the edge, near 0 far out. GPUI blurs with
-/// a Gaussian whose sigma is the shadow's blur radius (gpui-pre-windows
-/// shaders.hlsl, prepare_blurred_rounded_rect), so the edge fades as
-/// 0.5 · erfc(distance / (blur · √2)). A popup window cuts its shadow at its
-/// own edge: what is left there shows as the window's outline.
-pub fn shadow_left(distance: f32, blur: f32) -> f32 {
-    if blur <= 0. {
-        return if distance < 0. { 1. } else { 0. };
-    }
-    0.5 * erfc(distance / (blur * std::f32::consts::SQRT_2))
-}
-
-/// The complementary error function, to about 1e-7 (Abramowitz and Stegun
-/// 7.1.26).
-fn erfc(x: f32) -> f32 {
-    if x < 0. {
-        return 2. - erfc(-x);
-    }
-    let t = 1. / (1. + 0.327_591_1 * x);
-    let poly = t
-        * (0.254_829_6
-            + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4))));
-    poly * (-x * x).exp()
+    (x as f32 / scale, y as f32 / scale)
 }
 
 /// The tooltip of one language: Base, and Pro with the administrator.
@@ -1031,25 +998,6 @@ pub fn should_quit(main_window_closed: bool, windows_left: usize) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn shadows_fade_as_gpui_paints_them() {
-        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
-        // Half on the edge, nearly all deep inside, nearly none far out.
-        assert!(close(shadow_left(0., 12.), 0.5));
-        assert!(shadow_left(-100., 12.) > 0.9999);
-        assert!(shadow_left(100., 12.) < 1e-4);
-        // One sigma·√2 out: 0.5 · erfc(1).
-        assert!(close(
-            shadow_left(12. * std::f32::consts::SQRT_2, 12.),
-            0.5 * 0.157_299_2
-        ));
-        // A wider blur reaches further.
-        assert!(shadow_left(32., 48.) > shadow_left(32., 12.));
-        // No blur: a hard edge.
-        assert_eq!(shadow_left(1., 0.), 0.);
-        assert_eq!(shadow_left(-1., 0.), 1.);
-    }
-
     const SID: &str = "S-1-5-21-1-2-3-1001";
 
     fn role_of(line: &str) -> Option<Role> {
@@ -1445,15 +1393,11 @@ mod tests {
             rect: rect(0, 0, 2880, 1620),
             work: rect(0, 0, 2880, 1548),
         };
-        let (scale, margin, panel) = (1.5, 16., (260., 150.));
-        let (origin, size) = popup_bounds((2700, 1590), &monitor, panel, margin, scale);
+        let (scale, size) = (1.5, (260., 150.));
+        let origin = popup_bounds((2700, 1590), &monitor, size, scale);
         let (x, y) = menu_origin((2700, 1590), (390, 225), monitor.work);
-        assert_eq!(
-            origin,
-            (x as f32 / scale - margin, y as f32 / scale - margin)
-        );
-        assert_eq!(origin, (1644., 866.));
-        assert_eq!(size, (292., 182.));
+        assert_eq!(origin, (x as f32 / scale, y as f32 / scale));
+        assert_eq!(origin, (1660., 882.));
         // A second monitor at 150% right of the main one, and one left of it.
         for monitor in [
             monitor,
@@ -1469,7 +1413,7 @@ mod tests {
             },
         ] {
             for anchor in [(2700, 1590), (4700, 1400), (-100, 1600), (0, 0)] {
-                let (origin, size) = popup_bounds(anchor, &monitor, panel, margin, scale);
+                let origin = popup_bounds(anchor, &monitor, size, scale);
                 // GPUI's check_given_bounds: the centre, in physical pixels,
                 // must be on this monitor.
                 let centre = (
@@ -1488,7 +1432,7 @@ mod tests {
             }
         }
         // A broken scale counts as 100%.
-        let (origin, _) = popup_bounds((2700, 1590), &monitor, panel, 0., 0.);
+        let origin = popup_bounds((2700, 1590), &monitor, size, 0.);
         assert_eq!(origin, (2620., 1398.));
     }
 

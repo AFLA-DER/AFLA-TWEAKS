@@ -4,10 +4,14 @@
 //! with the mouse in it (`mouse_card`).
 //!
 //! It closes when it stops being the active window (a click elsewhere), on Esc,
-//! on a click around the panel, and after a row's action. A menu that never
+//! and after a row's action. A menu that never
 //! became active (Windows refused it the foreground) closes by itself once a
 //! second has passed and the mouse is not over it, since a click elsewhere
 //! could not reach it.
+//!
+//! The window is exactly as big as the panel, so what takes a picture of a
+//! window finds the panel and nothing around it: the corners, the border and
+//! the shadow are the ones Windows gives to its own menus.
 //!
 //! The panel has no glow around it, and its rows none either: the row under
 //! the mouse lights its name and icon red (the author's choice, 19/12/2026).
@@ -20,14 +24,14 @@ use std::time::Duration;
 
 use afla_core::tray::{Monitor, now_us, popup_bounds};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::i18n::input as text;
 use crate::motion::Motion;
 use crate::mouse_card::{self, Facts};
 use crate::theme::{Palette, REM_PX, TEXT_PX};
-use crate::widgets::{Hover, HoverHost, Ui, floating_panel, size_px, text_px};
+use crate::widgets::{Hover, HoverHost, Ui, size_px, text_px};
 
 /// Width of the panel at 100% text size, as in the design catalog.
 const PANEL_WIDTH: f32 = 260.;
@@ -37,20 +41,9 @@ const ROW_HEIGHT: f32 = 36.;
 /// (`widgets::floating_panel`: `p_1`, `gap_0p5`).
 const PANEL_PADDING: f32 = 4.;
 const ROW_GAP: f32 = 2.;
-/// The panel's border, which does not grow with the text.
-const PANEL_BORDER: f32 = 1.;
 /// How many rows the menu has: `render` builds exactly this many, and the
 /// window is sized for them.
 const MENU_ROWS: usize = 3;
-/// Room around the panel for its shadow, in logical pixels: a window draws
-/// nothing outside itself. A wider margin would cover more of the taskbar, and
-/// a click there would only close the menu.
-const SHADOW_MARGIN: f32 = 32.;
-/// The blur of the panel's shadow in the menu, narrower than on the app's
-/// panels (24): GPUI's blur is a Gaussian's sigma, so a 24 shadow would still
-/// show SHADOW_MARGIN out, and the window's edge would cut it as a visible
-/// box. At 12 it has faded to nothing there.
-const MENU_BLUR: f32 = 12.;
 /// How long, after its first frame, a menu may stay without having been the
 /// active window before it closes by itself; with the mouse over it, it waits
 /// as long again, until the mouse has gone.
@@ -83,7 +76,7 @@ enum Content {
 }
 
 impl Content {
-    /// The panel's size at 100% text size, without its border.
+    /// The panel's size at 100% text size.
     fn size(&self) -> (f32, f32) {
         match self {
             Content::Menu(_) => (PANEL_WIDTH, rows_height(MENU_ROWS)),
@@ -175,14 +168,12 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
         close_old(old, cx);
         return;
     };
-    // Its own window, not gpui_kit::open_window: gpui-kit's root paints an
-    // opaque background, which would cut the panel's shadow.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         focus: true,
         // Shown at once, Windows drew its own square frame for a moment
-        // before `frameless` took it away (the user's report, 22/12/2026).
+        // before `like_a_menu` changed it (the user's report, 22/12/2026).
         show: false,
         kind: WindowKind::PopUp,
         is_movable: false,
@@ -196,7 +187,6 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
         // Covered until its first frame is on it (`render`): neither the
         // frame Windows draws nor an empty window ever shows.
         if let Some(hwnd) = hwnd(window) {
-            afla_system::tray::frameless(hwnd);
             afla_system::tray::cover(hwnd, true);
         }
         // Puts the window in its place, shows it and gives it the keyboard.
@@ -238,7 +228,7 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
     cx.set_global(OpenMenu(Some(handle)));
     cx.spawn(async move |cx| {
         cx.background_executor().timer(COVERED_MAX).await;
-        cx.update(|cx| handle.update(cx, |_, window, _| uncover(window)).ok());
+        cx.update(|cx| handle.update(cx, |_, window, cx| show(window, cx)).ok());
     })
     .detach();
     // AFLA_DEV_MENU_AUTOCLOSE_MS=500 closes it by itself, so measured runs
@@ -261,6 +251,15 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
 /// window, and would never close.
 fn in_front(window: &Window) -> bool {
     window.is_window_active() && afla_system::tray::foreground_is_this_thread()
+}
+
+/// Uncovers the menu, now that it is in its place, in the frame of a menu.
+fn show(window: &Window, cx: &App) {
+    if let Some(hwnd) = hwnd(window) {
+        let edge = cx.global::<Palette>().border_strong;
+        afla_system::tray::like_a_menu(hwnd, rgb_of(edge));
+    }
+    uncover(window);
 }
 
 pub fn uncover(window: &Window) {
@@ -299,19 +298,23 @@ fn fallback_display(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
         .or_else(|| cx.primary_display())
 }
 
-/// The panel's height at 100% text size for `rows` rows, without its border:
+/// A color as Windows wants it: 0xBBGGRR.
+fn rgb_of(color: Hsla) -> u32 {
+    let color = Rgba::from(color);
+    let byte = |part: f32| (part.clamp(0., 1.) * 255.).round() as u32;
+    byte(color.r) | byte(color.g) << 8 | byte(color.b) << 16
+}
+
+/// The panel's height at 100% text size for `rows` rows:
 /// the rows, the gaps between them and the padding above and below.
 fn rows_height(rows: usize) -> f32 {
     rows as f32 * ROW_HEIGHT + rows.saturating_sub(1) as f32 * ROW_GAP + 2. * PANEL_PADDING
 }
 
 /// The panel's logical size at `text_factor` (the text size setting, 1 at
-/// 100%): the rows, padding and gaps grow with the text, the border does not.
+/// 100%): the rows, padding and gaps grow with the text.
 fn panel_size((width, height): (f32, f32), text_factor: f32) -> (f32, f32) {
-    (
-        width * text_factor,
-        height * text_factor + 2. * PANEL_BORDER,
-    )
+    (width * text_factor, height * text_factor)
 }
 
 /// A monitor's scale from its width in physical pixels and in GPUI's logical
@@ -327,8 +330,8 @@ fn display_scale(physical_width: i32, logical_width: f32) -> f32 {
 }
 
 /// The menu's window, in GPUI's logical pixels, for a click at `anchor` on
-/// `monitor`, which GPUI shows `logical_width` wide: the panel (`panel_size`)
-/// beside the click inside the work area, SHADOW_MARGIN around it.
+/// `monitor`, which GPUI shows `logical_width` wide: beside the click, inside
+/// the work area.
 fn menu_bounds(
     anchor: (i32, i32),
     monitor: &Monitor,
@@ -336,37 +339,19 @@ fn menu_bounds(
     panel: (f32, f32),
 ) -> Bounds<Pixels> {
     let scale = display_scale(monitor.rect.right - monitor.rect.left, logical_width);
-    let ((x, y), (width, height)) = popup_bounds(anchor, monitor, panel, SHADOW_MARGIN, scale);
-    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    let (x, y) = popup_bounds(anchor, monitor, panel, scale);
+    Bounds::new(point(px(x), px(y)), size(px(panel.0), px(panel.1)))
 }
 
 /// The menu's window in the bottom-right corner of `work` (a screen without
-/// its taskbar, in logical pixels): the panel touches the corner, the window
-/// reaches SHADOW_MARGIN past the panel on every side.
+/// its taskbar, in logical pixels).
 fn corner_bounds(work: Bounds<Pixels>, panel: (f32, f32)) -> Bounds<Pixels> {
     let right = f32::from(work.origin.x + work.size.width);
     let bottom = f32::from(work.origin.y + work.size.height);
     Bounds::new(
-        point(
-            px(right - panel.0 - SHADOW_MARGIN),
-            px(bottom - panel.1 - SHADOW_MARGIN),
-        ),
-        size(
-            px(panel.0 + 2. * SHADOW_MARGIN),
-            px(panel.1 + 2. * SHADOW_MARGIN),
-        ),
+        point(px(right - panel.0), px(bottom - panel.1)),
+        size(px(panel.0), px(panel.1)),
     )
-}
-
-/// The shadow of every floating panel, without its glow, blurred by
-/// MENU_BLUR: the window cuts it SHADOW_MARGIN out from the panel, where it
-/// must be gone.
-fn menu_shadow(p: &Palette) -> Vec<BoxShadow> {
-    let mut shadows = p.card_shadow();
-    for shadow in shadows.iter_mut().filter(|shadow| !shadow.inset) {
-        shadow.blur_radius = px(MENU_BLUR);
-    }
-    shadows
 }
 
 /// A row's name or icon at `lit` (0 = resting, 1 = under the mouse): from its
@@ -472,7 +457,7 @@ fn release(menu: &mut TrayMenu, _: &MouseUpEvent, _: &mut Window, cx: &mut Conte
 impl TrayMenu {
     /// The menu is drawn: it shows.
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        uncover(window);
+        show(window, cx);
         timing_line(&format!(
             "tray-menu visible {:.1} ms {}",
             elapsed_ms(self.at_us, now_us()),
@@ -559,10 +544,12 @@ impl Render for TrayMenu {
                 vec![facts.render(&p, settings.language), page]
             }
         };
-        // The window is the panel plus SHADOW_MARGIN on every side.
-        div()
+        // As `floating_panel`, inside the frame Windows draws.
+        v_flex()
             .size_full()
-            .p(px(SHADOW_MARGIN))
+            .p_1()
+            .gap_0p5()
+            .bg(p.surface)
             .track_focus(&self.focus)
             .on_key_down(|event: &KeyDownEvent, window, _| {
                 if event.keystroke.key == "escape" {
@@ -572,56 +559,24 @@ impl Render for TrayMenu {
             .text_color(p.text)
             .font_family(settings.font.family())
             .text_size(text_px(TEXT_PX))
-            .child(
-                floating_panel(&p)
-                    .shadow(menu_shadow(&p))
-                    .size_full()
-                    // A click on the shadow around the panel is a click
-                    // elsewhere, though it lands in this window.
-                    .on_mouse_down_out(|_, window, _| window.remove_window())
-                    .children(rows),
-            )
+            .children(rows)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MENU_ROWS, PANEL_WIDTH, SHADOW_MARGIN, closes_unused, corner_bounds, display_scale,
-        elapsed_ms, lit_color, menu_bounds, menu_shadow, panel_size, rows_height,
+        MENU_ROWS, PANEL_WIDTH, closes_unused, corner_bounds, display_scale, elapsed_ms, lit_color,
+        menu_bounds, panel_size, rgb_of, rows_height,
     };
     use crate::theme::Palette;
-    use afla_core::settings::{GLOW_MAX, ThemeChoice};
-    use afla_core::tray::{Monitor, RectPx, shadow_left};
-    use gpui_kit::{Bounds, point, px, size};
+    use afla_core::settings::ThemeChoice;
+    use afla_core::tray::{Monitor, RectPx};
+    use gpui_kit::{Bounds, point, px, rgb, size};
 
-    /// The window's edge must not show: there, the panel's shadow is below one
-    /// step of 255, in every theme. No glow, even at the strongest setting.
     #[test]
-    fn the_shadow_is_gone_at_the_window_edge() {
-        for theme in [ThemeChoice::Dark, ThemeChoice::Oled, ThemeChoice::Light] {
-            let mut p = Palette::new(theme);
-            p.glow_factor = f32::from(GLOW_MAX) / 100.;
-            let shadows = menu_shadow(&p);
-            // The card's shadow only, its colors kept: no red glow.
-            let card = p.card_shadow();
-            assert_eq!(shadows.len(), card.len(), "{theme:?}");
-            assert!(
-                shadows
-                    .iter()
-                    .zip(&card)
-                    .all(|(menu, card)| menu.color == card.color)
-            );
-            for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-                let shift = f32::from(shadow.offset.x)
-                    .abs()
-                    .max(f32::from(shadow.offset.y).abs());
-                // From the shadow's own edge to the nearest window edge.
-                let distance = SHADOW_MARGIN - f32::from(shadow.spread_radius) - shift;
-                let left = shadow_left(distance, f32::from(shadow.blur_radius)) * shadow.color.a;
-                assert!(left <= 1. / 255., "{theme:?}: {left} left of {shadow:?}");
-            }
-        }
+    fn windows_wants_the_blue_first() {
+        assert_eq!(rgb_of(rgb(0xFF8001).into()), 0x0001_80FF);
     }
 
     #[test]
@@ -655,9 +610,9 @@ mod tests {
 
     #[test]
     fn the_window_fits_the_panel_at_every_text_size() {
-        assert_eq!(menu_size(1.), (260., 122.));
-        assert_eq!(menu_size(2.), (520., 242.));
-        assert_eq!(menu_size(0.5), (130., 62.));
+        assert_eq!(menu_size(1.), (260., 120.));
+        assert_eq!(menu_size(2.), (520., 240.));
+        assert_eq!(menu_size(0.5), (130., 60.));
     }
 
     fn menu_size(text_factor: f32) -> (f32, f32) {
@@ -669,17 +624,15 @@ mod tests {
         // Three rows of 36 px, two 2 px gaps, 4 px padding above and below.
         assert_eq!(MENU_ROWS, 3);
         assert_eq!(rows_height(3), 120.);
-        // The window placed on a 100% monitor: the rows, the 1 px border on
-        // each side, and the shadow margin.
+        // The window placed on a 100% monitor: the panel and nothing else.
         let monitor = Monitor {
             id: 1,
             rect: rect(0, 0, 1920, 1080),
             work: rect(0, 0, 1920, 1032),
         };
         let bounds = menu_bounds((1800, 1060), &monitor, 1920., menu_size(1.));
-        let height = rows_height(3) + 2. + 2. * SHADOW_MARGIN;
-        assert_eq!(f32::from(bounds.size.height), height);
-        assert_eq!(f32::from(bounds.size.width), 260. + 2. * SHADOW_MARGIN);
+        assert_eq!(f32::from(bounds.size.height), rows_height(3));
+        assert_eq!(f32::from(bounds.size.width), 260.);
     }
 
     #[test]
@@ -704,14 +657,11 @@ mod tests {
             work: rect(0, 0, 2880, 1548),
         };
         let bounds = menu_bounds((2700, 1590), &monitor, 1920., menu_size(1.));
-        let (panel_x, panel_y) = (
-            f32::from(bounds.origin.x) + SHADOW_MARGIN,
-            f32::from(bounds.origin.y) + SHADOW_MARGIN,
-        );
-        // The panel (390x183 physical) is pushed left from the screen's edge
+        let (x, y) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        // The window (390x180 physical) is pushed left from the screen's edge
         // and sits on the taskbar.
-        assert_eq!((panel_x * 1.5, panel_y * 1.5), (2490., 1365.));
-        assert_eq!((panel_y + 122.) * 1.5, 1548.);
+        assert_eq!((x * 1.5, y * 1.5), (2490., 1368.));
+        assert_eq!((y + 120.) * 1.5, 1548.);
         // GPUI keeps the bounds only when their centre is on the given screen.
         let centre = bounds.center();
         let centre = (
@@ -725,11 +675,11 @@ mod tests {
     fn without_a_monitor_the_menu_sits_in_the_corner_of_the_work_area() {
         // A second screen left of the main one, with its taskbar at the bottom.
         let work = Bounds::new(point(px(-1920.), px(0.)), size(px(1920.), px(1032.)));
-        let bounds = corner_bounds(work, (260., 122.));
-        assert_eq!(f32::from(bounds.origin.x), -260. - SHADOW_MARGIN);
-        assert_eq!(f32::from(bounds.origin.y), 1032. - 122. - SHADOW_MARGIN);
-        assert_eq!(f32::from(bounds.size.width), 260. + 2. * SHADOW_MARGIN);
-        assert_eq!(f32::from(bounds.size.height), 122. + 2. * SHADOW_MARGIN);
+        let bounds = corner_bounds(work, (260., 120.));
+        assert_eq!(f32::from(bounds.origin.x), -260.);
+        assert_eq!(f32::from(bounds.origin.y), 1032. - 120.);
+        assert_eq!(f32::from(bounds.size.width), 260.);
+        assert_eq!(f32::from(bounds.size.height), 120.);
         // GPUI keeps the bounds only when their centre is on the given screen.
         assert!(work.contains(&bounds.center()));
     }
