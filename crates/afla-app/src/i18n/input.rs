@@ -1725,8 +1725,8 @@ pub const OPPOSITES_SEES: Both = [
     "To notice two keys together the app has to see the ones you press in every program: it doesn't save them or send them.",
 ];
 pub const OPPOSITES_CHEAT: Both = [
-    "Può essere considerato cheating. Counter-Strike 2, per esempio, ti espelle dalla partita sui server ufficiali. Prima di giocare online controlla le regole del gioco e, se lo vieta, disattiva l'opzione.",
-    "It may be considered cheating. Counter-Strike 2, for example, kicks you from the match on official servers. Before playing online check the game's rules and, if it is forbidden, turn the option off.",
+    "Alcuni giochi online possono considerarlo cheating e sospendere il tuo account. Prima di giocare controlla le regole del gioco e, se lo vieta, spegni l'opzione.",
+    "Some online games may consider it cheating and suspend your account. Check the game's rules before you play and, if they forbid it, turn the option off.",
 ];
 pub const OPPOSITES_PICK: Both = [
     "Scegli due tasti sul disegno.",

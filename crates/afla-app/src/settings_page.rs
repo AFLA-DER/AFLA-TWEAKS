@@ -825,13 +825,12 @@ fn animations_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<Af
         cx,
         |speed, cx| settings_store::update(cx, |s| s.animation_speed = speed.value()),
     );
-    let smooth = segmented(
+    let smooth = switch(
         "smooth-scroll",
-        vec![(true, tr.on.into()), (false, tr.off.into())],
         s.smooth_scroll,
+        |_, _, cx| settings_store::update(cx, |s| s.smooth_scroll = !s.smooth_scroll),
         ui,
         cx,
-        |smooth, cx| settings_store::update(cx, |s| s.smooth_scroll = smooth),
     );
     let levels_desc = match (s.animations, settings_store::windows_animations(cx)) {
         (AnimationLevel::Auto, true) => tr.anim_auto_on,
@@ -928,15 +927,12 @@ pub(crate) fn set_internet(what: InternetUse, on: bool, cx: &mut App) {
 /// The Internet permissions.
 fn internet_lines(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> [Div; 4] {
     internet_words(tr, cx).map(|(what, (id, icon, title, text))| {
-        let control = segmented(
-            id,
-            vec![(true, tr.on.into()), (false, tr.off.into())],
-            s.internet.get(what).allowed(),
-            ui,
-            cx,
-            move |on, cx| set_internet(what, on, cx),
-        );
-        permission_line(icon, title, text, control.into_any_element(), false, &ui.p)
+        let on = s.internet.get(what).allowed();
+        let flip = move |_: &mut AflaApp, _: &mut Window, cx: &mut Context<AflaApp>| {
+            set_internet(what, !on, cx)
+        };
+        let control = switch(id, on, flip, ui, cx);
+        permission_line(icon, title, text, control, false, &ui.p)
     })
 }
 
@@ -950,21 +946,16 @@ fn protected_line(
 ) -> Option<Div> {
     let p = ui.p;
     let on = app.protected?;
-    let this = cx.entity().downgrade();
     let state = if app.protected_busy {
         badge(tr.perm_protected_busy, Tone::Neutral, &p).into_any_element()
     } else {
-        segmented(
+        switch(
             "perm-protected",
-            vec![(true, tr.on.into()), (false, tr.off.into())],
             on,
+            move |app, _, cx| app.set_protected(!on, cx),
             ui,
             cx,
-            move |on, cx| {
-                let _ = this.update(cx, |app, cx| app.set_protected(on, cx));
-            },
         )
-        .into_any_element()
     };
     let line = permission_line(
         IconName::ShieldCheck,
@@ -1070,24 +1061,24 @@ fn permissions_section(
 /// always shown.
 fn startup_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
-    let on = segmented(
+    let on = switch(
         "start-with-windows",
-        vec![(true, tr.on.into()), (false, tr.off.into())],
         s.start_with_windows,
+        |_, _, cx| settings_store::update(cx, |s| s.start_with_windows = !s.start_with_windows),
         ui,
         cx,
-        |on, cx| settings_store::update(cx, |s| s.start_with_windows = on),
     );
     let mut part =
         section(tr.startup_title, &p).child(row(tr.startup_on, tr.startup_on_desc, on, &p));
     if s.start_with_windows {
-        let background = segmented(
+        let background = switch(
             "start-in-background",
-            vec![(true, tr.on.into()), (false, tr.off.into())],
             s.start_in_background,
+            |_, _, cx| {
+                settings_store::update(cx, |s| s.start_in_background = !s.start_in_background)
+            },
             ui,
             cx,
-            |on, cx| settings_store::update(cx, |s| s.start_in_background = on),
         );
         // A choice of the one above: set in under it.
         part = part.child(div().pl(size_px(24.)).child(row(

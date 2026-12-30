@@ -331,9 +331,9 @@ fn profile(
                 }
                 Some(dial) => match choices(dial) {
                     [] => {
-                        let states = [0, 1]
-                            .map(|on| (on, device::dial_value(dial, on, at).into()))
-                            .to_vec();
+                        // The words of the app's switches; not a switch, because the one
+                        // beside it says whether this game changes the value at all.
+                        let states = vec![(1, "ON".into()), (0, "OFF".into())];
                         let this = cx.entity();
                         let states = segmented(dial.key(), states, value, ui, cx, move |on, cx| {
                             this.update(cx, |this, cx| {
