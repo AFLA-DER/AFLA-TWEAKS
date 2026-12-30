@@ -1558,25 +1558,6 @@ fn switches_card(
                 )
             }));
     }
-    if name == TASKBAR_CARD {
-        panel = panel.child(
-            h_flex()
-                .flex_wrap()
-                .gap_4()
-                .items_center()
-                .justify_between()
-                .child(body_text(text::TASKBAR_TEXT[at], &p))
-                .child(small_button(
-                    "look-taskbar",
-                    text::OPEN_WINDOWS[at],
-                    Some(IconName::ExternalLink),
-                    ButtonKind::Link,
-                    |_, _, cx| cx.open_url("ms-settings:taskbar"),
-                    ui,
-                    cx,
-                )),
-        );
-    }
     panel
         .when(!choices.is_empty(), |panel| {
             panel.child(v_flex().children(choices))

@@ -15,8 +15,9 @@ mod imp {
     use windows::Win32::Graphics::Gdi::{COLOR_HIGHLIGHT, COLOR_HOTLIGHT, SetSysColors};
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
     use windows::Win32::UI::Shell::{
-        DESKTOP_WALLPAPER_POSITION, DSS_SLIDESHOW, DesktopWallpaper, IDesktopWallpaper,
-        SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
+        ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, DESKTOP_WALLPAPER_POSITION,
+        DSS_SLIDESHOW, DesktopWallpaper, IDesktopWallpaper, SHAppBarMessage, SHCNE_ASSOCCHANGED,
+        SHCNF_IDLIST, SHChangeNotify,
     };
     use windows::Win32::UI::WindowsAndMessaging::*;
     use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
@@ -26,8 +27,11 @@ mod imp {
     const COLORS: &str = r"Control Panel\Colors";
 
     /// What to ask Windows for a switch: to read it, and to change it.
-    fn actions(param: Param) -> (SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_ACTION) {
-        match param {
+    /// None for the taskbar, which has a way of its own.
+    fn actions(
+        param: Param,
+    ) -> Option<(SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_ACTION)> {
+        Some(match param {
             Param::Controls => (SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION),
             Param::Menus => (SPI_GETMENUANIMATION, SPI_SETMENUANIMATION),
             Param::Tooltips => (SPI_GETTOOLTIPANIMATION, SPI_SETTOOLTIPANIMATION),
@@ -38,7 +42,20 @@ mod imp {
             Param::ListBoxes => (SPI_GETLISTBOXSMOOTHSCROLLING, SPI_SETLISTBOXSMOOTHSCROLLING),
             Param::Dragging => (SPI_GETDRAGFULLWINDOWS, SPI_SETDRAGFULLWINDOWS),
             Param::FontSmoothing => (SPI_GETFONTSMOOTHING, SPI_SETFONTSMOOTHING),
-        }
+            Param::TaskbarHides => return None,
+        })
+    }
+
+    /// Asks the taskbar what it does (`ABM_GETSTATE`), or tells it what to do
+    /// (`ABM_SETSTATE`).
+    fn taskbar(message: u32, state: u32) -> u32 {
+        let mut about = APPBARDATA {
+            cbSize: size_of::<APPBARDATA>() as u32,
+            lParam: LPARAM(state as isize),
+            ..Default::default()
+        };
+        // SAFETY: the structure is alive for the call and says its own size.
+        unsafe { SHAppBarMessage(message, &mut about) as u32 }
     }
 
     /// The value of a switch now; the optimizations have their own way.
@@ -48,11 +65,15 @@ mod imp {
                 read_dword(path, name)
             }
             Place::Param(param) => {
+                let Some((ask, _)) = actions(param) else {
+                    let hides = taskbar(ABM_GETSTATE, 0) & ABS_AUTOHIDE != 0;
+                    return Ok(Some(hides.into()));
+                };
                 let mut on = BOOL(0);
                 // SAFETY: Windows writes a BOOL there for every one of these.
                 unsafe {
                     SystemParametersInfoW(
-                        actions(param).0,
+                        ask,
                         0,
                         Some(&mut on as *mut BOOL as *mut _),
                         SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
@@ -73,6 +94,15 @@ mod imp {
             }
             Place::Param(param) => {
                 let on = u32::from(value.unwrap_or(0) != 0);
+                let Some((_, change)) = actions(param) else {
+                    // What else it does stays as it is.
+                    let others = taskbar(ABM_GETSTATE, 0) & !ABS_AUTOHIDE;
+                    taskbar(ABM_SETSTATE, others | (on * ABS_AUTOHIDE));
+                    return match taskbar(ABM_GETSTATE, 0) & ABS_AUTOHIDE == on * ABS_AUTOHIDE {
+                        true => Ok(()),
+                        false => Err("the taskbar did not answer".into()),
+                    };
+                };
                 // The two old ones take the number apart, the others in place
                 // of the pointer.
                 let (number, pointer) = match param {
@@ -82,7 +112,7 @@ mod imp {
                 // SAFETY: for these actions the pointer is a number, never read.
                 unsafe {
                     SystemParametersInfoW(
-                        actions(param).1,
+                        change,
                         number,
                         pointer,
                         SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
@@ -231,14 +261,14 @@ mod imp {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use afla_core::look::{EFFECTS_CHOICE, FILES, PERFORMANCE, Part, Place, WINDOWS};
+    use afla_core::look::{EFFECTS_CHOICE, Part, Place, TASKBAR, all};
 
     use super::*;
 
     /// Read-only: every switch, both colors and the background can be read.
     #[test]
     fn reads_every_look() {
-        for switch in WINDOWS.iter().chain(&FILES).chain(&PERFORMANCE) {
+        for switch in all() {
             if !matches!(switch.place, Place::Tweak { .. }) {
                 read(switch).unwrap_or_else(|error| panic!("{}: {error}", switch.key));
             }
@@ -249,11 +279,26 @@ mod tests {
         }
     }
 
+    /// The taskbar hides, or stays, and then does again what it did.
+    #[test]
+    #[ignore = "moves the taskbar for a moment"]
+    fn the_taskbar_hides_and_comes_back() {
+        let hides = TASKBAR
+            .iter()
+            .find(|switch| switch.key == "taskbar_hides")
+            .unwrap();
+        let before = read(hides).unwrap();
+        for now in [1 - before.unwrap(), before.unwrap()] {
+            write(hides, Some(now)).unwrap();
+            assert_eq!(read(hides), Ok(Some(now)));
+        }
+    }
+
     /// Read-only, by hand: what this PC says, to compare with Windows.
     #[test]
     #[ignore = "prints this PC's looks"]
     fn what_this_pc_says() {
-        for switch in WINDOWS.iter().chain(&FILES).chain(&PERFORMANCE) {
+        for switch in all() {
             println!(
                 "{}: {:?}",
                 switch.key,

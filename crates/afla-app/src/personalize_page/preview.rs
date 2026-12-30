@@ -493,6 +493,7 @@ fn taskbars(look: &Look) -> Div {
     // 0 always combined, 1 only when the bar is full (here it is not), 2 never.
     let apart = |key| look.number(key, 0) != 0;
     let second = look.number("taskbar_screens", 1) != 0;
+    let hides = look.on("taskbar_hides");
     // Which buttons go on which bar; the chat's window is on the second screen.
     let (first, other): (&[Program], &[Program]) = match look.number("taskbar_windows", 0) {
         _ if !second => (&[EXPLORER, BROWSER, CHAT], &[]),
@@ -559,18 +560,19 @@ fn taskbars(look: &Look) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(screen(1).child(menu).child(taskbar(
-                    look,
-                    first,
-                    apart("taskbar_buttons"),
-                    true,
-                ))),
+                .child(screen(1).child(menu).when(!hides, |screen| {
+                    screen.child(taskbar(look, first, apart("taskbar_buttons"), true))
+                })),
         )
-        .child(div().w(relative(0.36)).flex_shrink_0().child(
-            screen(2).h(size_px(HEIGHT * 0.7)).when(second, |screen| {
-                screen.child(taskbar(look, other, apart("taskbar_other_buttons"), false))
-            }),
-        ))
+        .child(
+            div().w(relative(0.36)).flex_shrink_0().child(
+                screen(2)
+                    .h(size_px(HEIGHT * 0.7))
+                    .when(second && !hides, |screen| {
+                        screen.child(taskbar(look, other, apart("taskbar_other_buttons"), false))
+                    }),
+            ),
+        )
 }
 
 /// The Start menu: pinned apps above, recommendations below.

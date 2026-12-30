@@ -51,6 +51,8 @@ pub enum Param {
     ListBoxes,
     Dragging,
     FontSmoothing,
+    /// The taskbar goes away until the mouse reaches its edge.
+    TaskbarHides,
 }
 
 /// Where Windows keeps a switch.
@@ -199,7 +201,7 @@ pub const WINDOWS: [Switch; 8] = [
 
 /// The taskbar and Start. The Widgets button is missing on purpose: Windows no
 /// longer lets programs change it.
-pub const TASKBAR: [Switch; 12] = [
+pub const TASKBAR: [Switch; 13] = [
     number(
         "taskbar_search",
         r"Software\Microsoft\Windows\CurrentVersion\Search",
@@ -242,6 +244,7 @@ pub const TASKBAR: [Switch; 12] = [
         &[0, 1, 2],
         Some(0),
     ),
+    param("taskbar_hides", Param::TaskbarHides),
     registry("taskbar_badges", ADVANCED, "TaskbarBadges", (1, 0), true),
     registry(
         "taskbar_flashing",

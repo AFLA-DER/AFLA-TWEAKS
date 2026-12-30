@@ -659,6 +659,10 @@ pub fn look(key: &str) -> Option<Both> {
             "Decide quanto spazio danno le due parti di Start. Più app aggiunte mostra una riga in più di icone fissate; Più consigli lascia posto a file e programmi recenti.",
             "It decides how much room the two parts of Start get. More pins shows an extra row of pinned icons; More recommendations leaves room for recent files and programs.",
         ],
+        "taskbar_hides" => [
+            "La barra sparisce e lascia tutto lo schermo ai programmi. Torna quando porti il mouse sul bordo, premi il tasto Windows o un programma chiede attenzione. Aiuta anche gli schermi OLED: un'immagine ferma per ore può lasciare il segno.",
+            "The taskbar goes away and leaves the whole screen to programs. It comes back when the mouse reaches the edge, when you press the Windows key or when a program asks for attention. It also helps OLED screens: a picture still for hours can leave a mark.",
+        ],
         "taskbar_badges" => [
             "È il numerino sopra l'icona di posta e chat. Spento non perdi i messaggi: vedi solo quanti sono quando apri il programma. Aiuta chi si distrae facilmente.",
             "The small number on top of mail and chat icons. Off you don't lose messages: you only see how many there are when you open the program. It helps if you are easily distracted.",

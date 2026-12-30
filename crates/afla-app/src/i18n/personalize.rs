@@ -125,10 +125,6 @@ pub const SELECTION_WINDOWS: Both = ["Colori di Windows", "Windows' own colors"]
 
 pub const WINDOWS: Both = ["Aspetto di Windows", "Windows' look"];
 pub const TASKBAR: Both = ["Barra delle applicazioni e Start", "Taskbar and Start"];
-pub const TASKBAR_TEXT: Both = [
-    "I widget e la barra che si nasconde da sola si cambiano dalle impostazioni di Windows.",
-    "The widgets and a taskbar that hides by itself are changed in Windows' settings.",
-];
 pub const FILES: Both = ["File ed Esplora file", "Files and File Explorer"];
 pub const PERFORMANCE: Both = ["Opzioni prestazioni", "Performance options"];
 pub const PERFORMANCE_TEXT: Both = [
@@ -335,6 +331,13 @@ pub fn switch(key: &str) -> [Both; 2] {
             [
                 "App aggiunte in alto e consigli in basso. Il menu Start più recente può non averli.",
                 "Pinned apps above and recommendations below. The newest Start menu may not have them.",
+            ],
+        ],
+        "taskbar_hides" => [
+            ["Nascondi la barra da sola", "Hide the taskbar by itself"],
+            [
+                "Ricompare quando porti il mouse sul bordo.",
+                "It comes back when the mouse reaches the edge.",
             ],
         ],
         "taskbar_badges" => [
