@@ -548,7 +548,9 @@ mod tests {
         for keys in [&[WINDOWS][..], &[ALT, TAB], &[A]] {
             assert_eq!(press(window, keys), 0, "{keys:?}");
             // SAFETY: only asks which window it is.
-            assert!(unsafe { GetForegroundWindow() } == window, "{keys:?}");
+            let front = unsafe { GetForegroundWindow() };
+            let who = crate::program_window::program_with(front);
+            assert!(front == window, "{keys:?}, in front is {who:?}");
         }
         assert_eq!(press(window, &[CTRL, ALT, ENTER]), 0);
         let all: Vec<String> = told.try_iter().collect();

@@ -1,9 +1,10 @@
 # The person's own account, which can install programs with sudo.
 # Before it: user, pass.
 main() {
-    # Arch comes without the keys of its programs, and without sudo.
+    # Arch comes without the keys of its programs, with or without their folder,
+    # and without sudo.
     if command -v pacman >/dev/null && ! command -v sudo >/dev/null; then
-        [ -d /etc/pacman.d/gnupg ] || { pacman-key --init && pacman-key --populate; } || return
+        pacman-key --init && pacman-key --populate || return
         pacman -Syu --noconfirm sudo || return
     fi
     if id "$user" >/dev/null 2>&1; then

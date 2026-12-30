@@ -809,6 +809,23 @@ mod tests {
         println!("{:?}\n{facts:#?}\n{:?}", facts.stage(), program());
     }
 
+    /// With a person `prova`, whose password is in AFLA_TEST_PASS.
+    #[test]
+    #[ignore = "downloads and installs the distribution in AFLA_TEST_LINUX"]
+    fn a_distribution_with_a_desktop_installs() {
+        let name = std::env::var("AFLA_TEST_LINUX").unwrap();
+        let pass = std::env::var("AFLA_TEST_PASS").unwrap();
+        let began = std::time::Instant::now();
+        println!("{:?}", install(&name, Default::default(), |_| {}));
+        println!("installed {:?}", began.elapsed());
+        account(&name, "prova", &pass).unwrap();
+        println!("account {:?}", began.elapsed());
+        let stop = AtomicBool::new(false);
+        let put = desktop(&name, true, "it_IT.UTF-8", &stop, |_| {});
+        println!("desktop {put:?} {:?}", began.elapsed());
+        assert!(put.is_ok());
+    }
+
     #[test]
     #[ignore = "opens the desktop of the distribution in AFLA_TEST_LINUX"]
     fn a_desktop_opens_once() {
@@ -834,6 +851,10 @@ mod tests {
             let began = std::time::Instant::now();
             println!("{:?}", open_desktop(&name, &look, None, false));
             println!("{:?} {:?}", began.elapsed(), running());
+        }
+        // For the keyboard, which goes to Linux only while the app is there.
+        if let Ok(seconds) = std::env::var("AFLA_TEST_STAYS") {
+            std::thread::sleep(Duration::from_secs(seconds.parse().unwrap()));
         }
     }
 

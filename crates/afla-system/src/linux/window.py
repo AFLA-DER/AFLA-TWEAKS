@@ -120,6 +120,7 @@ def work_area():
     )
 
 
+hiding = 0
 before = None
 # It was as large as the monitor when it went full screen.
 was_whole = False
@@ -153,12 +154,33 @@ def whole(on):
 
 
 def say(words):
+    global hiding
     hint.get_child().set_text(words)
     hint.show()
     # Over the screen inside, which is a window of the display's.
     hint.get_window().ensure_native()
     hint.get_window().raise_()
-    GLib.timeout_add(3500, hint.hide)
+    if hiding:
+        GLib.source_remove(hiding)
+    hiding = GLib.timeout_add(3500, hush)
+
+
+def hush(*_):
+    global hiding
+    if hiding:
+        GLib.source_remove(hiding)
+    hiding = 0
+    hint.hide()
+    return False
+
+
+def explain(one, words):
+    """Says what a button does while the mouse is on it. Not with a tooltip: WSL
+    puts that in front of the window, and the keys go there."""
+    one.get_accessible().set_name(words)
+    one.connect("enter-notify-event", lambda *_: say(words))
+    # The bar goes away with the full screen, whose own writing stays.
+    one.connect("leave-notify-event", lambda *_: hint.get_child().get_text() == words and hush())
 
 
 def full_screen():
@@ -177,7 +199,7 @@ def full_screen():
         say(keys_leave_words if keys else leave_words)
     else:
         tell_app("leave")
-        hint.hide()
+        hush()
         window.set_keep_above(False)
         bar.show()
         whole(was_whole)
@@ -198,9 +220,9 @@ def button(what, act):
 button("window-close", window.close)
 largest = button("window-maximize", lambda: whole(before is None))
 button("window-minimize", window.iconify)
-button("view-fullscreen", full_screen).set_tooltip_text(full_words)
+explain(button("view-fullscreen", full_screen), full_words)
 if xtst:
-    button("input-keyboard", lambda: ask_keyboard()).set_tooltip_text(keys_words)
+    explain(button("input-keyboard", lambda: ask_keyboard()), keys_words)
 
 # Ctrl + Alt + Enter: the keys go to the screen inside, so it is asked to the
 # display. With Num and Caps Lock on it is another shortcut for it.
