@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules};
+use afla_core::cleanup::{CleanupItem, CleanupReport, CleanupRules, LeftFiles};
 use afla_core::format::bytes;
 use afla_core::log::LogTag;
 use afla_core::notifications::NotificationKind;
@@ -34,11 +34,65 @@ use crate::widgets::{
 
 /// Starts the cleanup without a window.
 pub const ARG: &str = "--cleanup-scheduled";
+/// Tries again, without a window, the files a cleanup left in use.
+pub const LEFT_ARG: &str = "--cleanup-left";
+/// How long the second try waits for the resident, which starts with Windows
+/// too.
+const RESIDENT_WITHIN: Duration = Duration::from_secs(60);
 /// More folders than anyone picks by hand, and few enough for one request.
 pub const KEEP_MAX: usize = 30;
 
 fn result_path() -> Option<std::path::PathBuf> {
     data_dir().map(|dir| dir.join("cleanup-auto.json"))
+}
+
+fn left_path() -> Option<std::path::PathBuf> {
+    data_dir().map(|dir| dir.join("cleanup-left.json"))
+}
+
+/// Tries `left` again at the next sign-in, or forgets it (`None`).
+pub fn try_at_start(left: Option<&LeftFiles>) -> Result<(), String> {
+    let path = left_path().ok_or("no data folder")?;
+    let command = match left {
+        Some(left) => {
+            let text = serde_json::to_string(left).map_err(|error| error.to_string())?;
+            settings_store::write(&path, &text).map_err(|error| error.to_string())?;
+            let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+            Some(format!("\"{}\" {LEFT_ARG}", exe.display()))
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+            None
+        }
+    };
+    if !touches_windows() {
+        return Ok(());
+    }
+    afla_system::schedule::set_once(command.as_deref())
+}
+
+/// The copy Windows starts once, at sign-in: no window. Returns the exit code.
+pub fn run_left() -> i32 {
+    let left = settings_store::read(left_path())
+        .and_then(|text| serde_json::from_str::<LeftFiles>(&text).ok());
+    if let Some(path) = left_path() {
+        let _ = std::fs::remove_file(path);
+    }
+    let file = crate::schedule::read_file();
+    // The folders not to touch can't be read: nothing is deleted.
+    let Some(left) = left.filter(|left| !left.files.is_empty() && !file.keep_lost) else {
+        return 0;
+    };
+    let rules = CleanupRules {
+        only: left.files,
+        ..rules(&file, false)
+    };
+    let items = left
+        .items
+        .iter()
+        .filter_map(|key| CleanupItem::from_key(key))
+        .partition(|item| item.needs_admin());
+    clean(items, &rules, true)
 }
 
 /// What a cleanup leaves alone: the user's folders, and what is recent when it
@@ -47,6 +101,7 @@ pub fn rules(file: &ScheduleFile, by_itself: bool) -> CleanupRules {
     CleanupRules {
         keep: file.cleanup_keep.clone(),
         spare_recent: by_itself,
+        ..Default::default()
     }
 }
 
@@ -65,20 +120,39 @@ pub fn run() -> i32 {
         return 1;
     };
     let settings = crate::read_settings_capped(&dir.join("settings.json"));
-    settings_store::use_formats(&settings);
     let file = crate::schedule::read_file();
     if !file.cleanup.enabled {
         return 0;
     }
-    let rules = rules(&file, true);
-    let (admin, own) = chosen(&file.cleanup, settings.mode);
+    let items = chosen(&file.cleanup, settings.mode);
+    clean(items, &rules(&file, true), false)
+}
+
+/// Cleans the items, those with the administrator in the resident, and leaves
+/// the result for the window. Returns the exit code.
+fn clean(
+    (admin, own): (Vec<CleanupItem>, Vec<CleanupItem>),
+    rules: &CleanupRules,
+    second_try: bool,
+) -> i32 {
+    let Some(dir) = data_dir() else {
+        return 1;
+    };
+    let settings = crate::read_settings_capped(&dir.join("settings.json"));
+    settings_store::use_formats(&settings);
     let mut report = CleanupReport::default();
     for item in own {
-        afla_system::cleanup::run(item, &rules, &mut report);
+        afla_system::cleanup::run(item, rules, &mut report);
     }
     let mut no_admin = false;
     if !admin.is_empty() {
-        match ask_resident(&admin, &rules) {
+        let mut answer = ask_resident(&admin, rules);
+        let until = std::time::Instant::now() + RESIDENT_WITHIN;
+        while second_try && answer.is_none() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_secs(2));
+            answer = ask_resident(&admin, rules);
+        }
+        match answer {
             Some(more) => {
                 report.freed.files += more.freed.files;
                 report.freed.bytes += more.freed.bytes;
@@ -92,6 +166,7 @@ pub fn run() -> i32 {
         freed: report.freed,
         left: report.skipped.len() as u64,
         no_admin,
+        second_try,
     };
     let saved = result_path()
         .zip(serde_json::to_string(&done).ok())
@@ -100,7 +175,7 @@ pub fn run() -> i32 {
         let at = settings.language as usize;
         crate::schedule::show_notice(
             Some(&dir.join("notification-icon.png")),
-            text::CLEAN_DONE[at],
+            title(&done, at),
             &summary(&done, at),
             settings.notify.sound,
         );
@@ -123,6 +198,14 @@ fn ask_resident(items: &[CleanupItem], rules: &CleanupRules) -> Option<CleanupRe
     serde_json::from_value(answer["report"].clone()).ok()
 }
 
+fn title(done: &CleanupDone, at: usize) -> &'static str {
+    if done.second_try {
+        text::LEFT_DONE[at]
+    } else {
+        text::CLEAN_DONE[at]
+    }
+}
+
 /// "1,2 GB liberati (340 file)", and what it could not do.
 fn summary(done: &CleanupDone, at: usize) -> String {
     let mut said = text::CLEAN_FREED[at]
@@ -131,6 +214,10 @@ fn summary(done: &CleanupDone, at: usize) -> String {
     if done.no_admin {
         said.push(' ');
         said.push_str(text::CLEAN_NO_ADMIN[at]);
+    }
+    if done.second_try && done.left > 0 {
+        said.push(' ');
+        said.push_str(&text::LEFT_STILL[at].replace("{count}", &done.left.to_string()));
     }
     said
 }
@@ -151,7 +238,7 @@ pub fn take_result(cx: &mut App) {
     crate::logs::info(
         cx,
         LogTag::Windows,
-        format!("{}: {}", text::CLEAN_DONE[at], summary(&done, at)),
+        format!("{}: {}", title(&done, at), summary(&done, at)),
     );
     if settings_store::settings(cx).notify.cleanup {
         crate::notifications::push(
@@ -162,7 +249,9 @@ pub fn take_result(cx: &mut App) {
             },
         );
     }
-    update_file(cx, |file| file.cleanup.last = Some(done));
+    if !done.second_try {
+        update_file(cx, |file| file.cleanup.last = Some(done));
+    }
 }
 
 /// Makes Windows' task match the plan.

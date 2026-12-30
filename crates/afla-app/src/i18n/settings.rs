@@ -335,6 +335,20 @@ pub const CLEAN_NO_ADMIN: Both = [
     "Le voci di Windows sono rimaste: l'icona vicino all'orologio non era attiva come amministratore.",
     "Windows' items stayed: the icon near the clock was not running as administrator.",
 ];
+pub const LEFT_DONE: Both = ["Pulizia all'avvio finita", "Cleanup at startup done"];
+pub const LEFT_STILL: Both = [
+    "Restano {count} file: Windows o un driver li riapre subito.",
+    "{count} files stay: Windows or a driver opens them again at once.",
+];
+pub const LEFT_WHY: Both = [
+    "Un programma li tiene aperti e Windows non li lascia eliminare.",
+    "A program has them open, so Windows does not let them be deleted.",
+];
+pub const LEFT_GO: Both = ["Elimina al riavvio", "Delete at restart"];
+pub const LEFT_SET: Both = [
+    "Al prossimo accesso a Windows l'app li elimina prima che si aprano gli altri programmi. Quelli che Windows o un driver riapre subito possono restare.",
+    "At the next sign-in to Windows the app deletes them before other programs open. Those that Windows or a driver opens again at once may stay.",
+];
 pub const KEEP: Both = ["Cartelle da non toccare", "Folders not to touch"];
 pub const KEEP_TEXT: Both = [
     "Nessuna pulizia dell'app, a mano o programmata, cancella i file in queste cartelle.",
@@ -361,6 +375,7 @@ mod tests {
             (TWEAK_EXPORTED, "{path}"),
             (CLEAN_FREED, "{size}"),
             (CLEAN_FREED, "{count}"),
+            (LEFT_STILL, "{count}"),
             (TWEAK_ASK_CAREFUL, "{names}"),
             (TWEAK_ASK_SAFETY, "{names}"),
             (TWEAK_SKIP_ON, "{count}"),

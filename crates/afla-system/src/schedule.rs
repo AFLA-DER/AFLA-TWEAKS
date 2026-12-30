@@ -27,6 +27,8 @@ pub(crate) const RUN_VALUE: &str = "AFLA TWEAKS (aggiornamenti)";
 /// The Run value of "Start with Windows": `"<exe>" --resident`, the launcher
 /// (`afla_core::tray::autostart_command`).
 pub const STARTUP_VALUE: &str = "AFLA TWEAKS";
+/// The RunOnce value of the second try on the files a cleanup left.
+const ONCE_VALUE: &str = "AFLA TWEAKS (pulizia)";
 /// Legacy: the argument older versions wrote in the "Start with Windows"
 /// value. `afla_core::tray::role` maps it to the launcher, and the app
 /// rewrites the value on its first sync.
@@ -114,6 +116,12 @@ pub fn set_startup(command: Option<&str>) -> Result<(), String> {
     imp::set_run_value(STARTUP_VALUE, command)
 }
 
+/// Runs `command` once, at the next sign-in, before the programs that start
+/// with Windows (`None` forgets it). Windows deletes the value by itself.
+pub fn set_once(command: Option<&str>) -> Result<(), String> {
+    imp::set_value(imp::RUN_ONCE_KEY, ONCE_VALUE, command)
+}
+
 /// Caps Delivery Optimization's foreground downloads at `kilobytes_per_second`
 /// (`None`: back to Windows' own adjustment), with `Set-DOMaxForegroundBandwidth`
 /// in an elevated PowerShell. Windows asks the user for administrator rights;
@@ -165,8 +173,14 @@ mod imp {
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    pub const RUN_ONCE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
     pub fn set_run_value(name: &str, command: Option<&str>) -> Result<(), String> {
-        let (key, name) = (HSTRING::from(RUN_KEY), HSTRING::from(name));
+        set_value(RUN_KEY, name, command)
+    }
+
+    pub fn set_value(key: &str, name: &str, command: Option<&str>) -> Result<(), String> {
+        let (key, name) = (HSTRING::from(key), HSTRING::from(name));
         // SAFETY: the strings live until the calls return; the data size is in bytes.
         let status = unsafe {
             match command {
@@ -251,7 +265,13 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    pub const RUN_ONCE_KEY: &str = "";
+
     pub fn set_run_value(_name: &str, _command: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn set_value(_key: &str, _name: &str, _command: Option<&str>) -> Result<(), String> {
         Ok(())
     }
 

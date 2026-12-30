@@ -1075,6 +1075,10 @@ fn main() {
     if all_args.iter().any(|arg| arg == cleanup_plan::ARG) {
         std::process::exit(cleanup_plan::run());
     }
+    // No window: the files a cleanup left in use, tried again at sign-in.
+    if all_args.iter().any(|arg| arg == cleanup_plan::LEFT_ARG) {
+        std::process::exit(cleanup_plan::run_left());
+    }
     // A copy Windows starts (a scheduled task, or the launcher at sign-in)
     // goes away if the app is already open: that one does the work. Every
     // copy claims its place, so a later one can tell.

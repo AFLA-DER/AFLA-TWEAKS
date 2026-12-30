@@ -22,6 +22,7 @@ use crate::app::AflaApp;
 use crate::details;
 use crate::i18n::Tr;
 use crate::i18n::details as full;
+use crate::i18n::settings::{LEFT_GO, LEFT_SET, LEFT_WHY};
 use crate::pages::Page;
 use crate::resident_link::TweakError;
 use crate::settings_store;
@@ -32,6 +33,8 @@ use crate::widgets::*;
 pub const CLEANUP_ARG: &str = "--cleanup-after";
 /// At most this many skipped files are listed on the page; the log has the total.
 const SHOWN_SKIPPED: usize = 100;
+/// The list of the skipped files scrolls past about four of them.
+const SKIPPED_HEIGHT: f32 = 212.;
 
 /// The page's state while the app runs.
 #[derive(Default)]
@@ -52,6 +55,10 @@ pub struct Cleanup {
     resident: bool,
     /// What the last cleanup did.
     report: Option<CleanupReport>,
+    /// Where its list of skipped files is scrolled to.
+    left_scroll: ScrollHandle,
+    /// The files in use are tried again at the next sign-in.
+    at_start: bool,
     /// The items with files the app itself was using: they go only while it
     /// is closed, if the user wants.
     left: Vec<CleanupItem>,
@@ -112,6 +119,7 @@ pub fn run_after_exit(args: &[String]) -> i32 {
     let rules = crate::cleanup_plan::rules(&file, false);
     if file.keep_lost {
         report.skipped.push(Skipped {
+            item: String::new(),
             path: "schedule.json".into(),
             bytes: 0,
             reason: SkipReason::Other {
@@ -172,6 +180,23 @@ fn announce(app: &mut AflaApp, report: CleanupReport, cx: &mut Context<AflaApp>)
         .all(|skipped| matches!(skipped.reason, SkipReason::InUse { .. }));
     settings_store::set_notice_in(cx, LogTag::Windows, text, ok);
     app.cleanup.report = Some(report);
+    app.cleanup.left_scroll = ScrollHandle::new();
+    // What an earlier cleanup left is in this report too, if it is still there.
+    if std::mem::take(&mut app.cleanup.at_start)
+        && let Err(error) = crate::cleanup_plan::try_at_start(None)
+    {
+        settings_store::set_failure_in(cx, LogTag::Windows, error);
+    }
+}
+
+/// "Delete at restart" and its "Cancel".
+fn set_at_start(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
+    let left = app.cleanup.report.as_ref().and_then(|r| r.left_in_use());
+    match crate::cleanup_plan::try_at_start(left.as_ref().filter(|_| on)) {
+        Ok(()) => app.cleanup.at_start = on,
+        Err(error) => settings_store::set_failure_in(cx, LogTag::Windows, error),
+    }
+    cx.notify();
 }
 
 /// The items the page shows: those with the administrator only in Pro.
@@ -343,6 +368,7 @@ fn error_text(error: TweakError) -> String {
 /// The resident did not clean: one line of the report says why.
 fn failure(error: TweakError) -> Skipped {
     Skipped {
+        item: String::new(),
         path: "Windows".into(),
         bytes: 0,
         reason: SkipReason::Other {
@@ -783,7 +809,7 @@ pub fn render(
         blocks.push(own_files_card(ui, tr, cx).into_any_element());
     }
     if let Some(report) = &app.cleanup.report {
-        blocks.push(report_card(report, tr, &p).into_any_element());
+        blocks.push(report_card(app, report, ui, tr, cx).into_any_element());
     }
     let [own, windows] = groups;
     // A group's title and what its ticked items free. In Base the page has
@@ -1080,8 +1106,16 @@ fn item_row(
 }
 
 /// What the last cleanup freed, and each file it left with the reason.
-fn report_card(report: &CleanupReport, tr: &'static Tr, p: &Palette) -> Div {
-    let mut list = v_flex().gap_2();
+fn report_card(
+    app: &AflaApp,
+    report: &CleanupReport,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let p = &ui.p;
+    let at = tr.at();
+    let mut list = v_flex().gap_2().pr_4();
     for file in report.skipped.iter().take(SHOWN_SKIPPED) {
         list = list.child(
             v_flex()
@@ -1105,6 +1139,38 @@ fn report_card(report: &CleanupReport, tr: &'static Tr, p: &Palette) -> Div {
         );
     }
     let left = report.skipped_tally();
+    let scroll = &app.cleanup.left_scroll;
+    let list = div().max_h(size_px(SKIPPED_HEIGHT)).child(scroll_frame(
+        "cleanup-left",
+        div()
+            .id("cleanup-left")
+            .max_h(size_px(SKIPPED_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(scroll)
+            .child(list),
+        scroll,
+    ));
+    let on = app.cleanup.at_start;
+    let again = report.left_in_use().map(|_| {
+        h_flex()
+            .gap_4()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(body_text(if on { LEFT_SET[at] } else { LEFT_WHY[at] }, p)),
+            )
+            .child(button(
+                "cleanup-at-start",
+                if on { tr.cleanup_cancel } else { LEFT_GO[at] },
+                (!on).then_some(IconName::RotateCcw),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| set_at_start(this, !on, cx)),
+                ui,
+                cx,
+            ))
+    });
     card(p)
         .gap_3()
         .child(headline(
@@ -1130,6 +1196,7 @@ fn report_card(report: &CleanupReport, tr: &'static Tr, p: &Palette) -> Div {
                 ),
                 p,
             ))
+            .children(again)
             .child(list)
         })
 }

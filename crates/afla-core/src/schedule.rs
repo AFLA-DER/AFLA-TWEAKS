@@ -216,6 +216,9 @@ pub struct CleanupDone {
     /// Windows' items were chosen, but nothing with the administrator was
     /// running to clean them.
     pub no_admin: bool,
+    /// Not the scheduled cleanup, but the second try, at Windows' start, on
+    /// the files an earlier one left in use.
+    pub second_try: bool,
 }
 
 const DAY: i64 = 86_400;

@@ -182,6 +182,19 @@ pub struct CleanupRules {
     /// Temporary files of the last day stay: a cleanup that starts by itself
     /// can meet a program being installed, which unpacks its files there.
     pub spare_recent: bool,
+    /// When not empty, only these files go: the ones an earlier cleanup left
+    /// in use. They only make a cleanup smaller, like `keep`.
+    pub only: Vec<String>,
+}
+
+/// The files a cleanup left in use, tried again at the next start of Windows
+/// (`cleanup-left.json`). Installers resume from the temporary folders after
+/// a restart: nothing else there is touched.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftFiles {
+    /// The items they belong to (`CleanupItem::key`).
+    pub items: Vec<String>,
+    pub files: Vec<String>,
 }
 
 /// Whether `path` is `folder` or inside it. Whole names only, so "Games"
@@ -236,6 +249,10 @@ pub enum SkipReason {
 /// A file left in place, with its size and the reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skipped {
+    /// The item it belongs to (`CleanupItem::key`), empty for a step that is
+    /// not a file.
+    #[serde(default)]
+    pub item: String,
     pub path: String,
     pub bytes: u64,
     pub reason: SkipReason,
@@ -266,6 +283,20 @@ impl CleanupReport {
             tally.add(file.bytes);
         }
         tally
+    }
+
+    /// The files another program held; `None` when there are none.
+    pub fn left_in_use(&self) -> Option<LeftFiles> {
+        let mut left = LeftFiles::default();
+        for file in &self.skipped {
+            if !file.item.is_empty() && matches!(file.reason, SkipReason::InUse { .. }) {
+                if !left.items.contains(&file.item) {
+                    left.items.push(file.item.clone());
+                }
+                left.files.push(file.path.clone());
+            }
+        }
+        (!left.files.is_empty()).then_some(left)
     }
 }
 
@@ -386,6 +417,7 @@ mod tests {
             },
             skipped: vec![
                 Skipped {
+                    item: "temp".into(),
                     path: r"C:\T\a.tmp".into(),
                     bytes: 5,
                     reason: SkipReason::InUse {
@@ -393,11 +425,13 @@ mod tests {
                     },
                 },
                 Skipped {
+                    item: "temp".into(),
                     path: r"C:\T\b".into(),
                     bytes: 7,
                     reason: SkipReason::Denied,
                 },
                 Skipped {
+                    item: String::new(),
                     path: r"C:\T\c".into(),
                     bytes: 1,
                     reason: SkipReason::Other {
@@ -410,6 +444,15 @@ mod tests {
             CleanupReport::from_json(&report.to_json()),
             Some(report.clone())
         );
+        // Only the file in use is tried again at the next start.
+        assert_eq!(
+            report.left_in_use(),
+            Some(LeftFiles {
+                items: vec!["temp".into()],
+                files: vec![r"C:\T\a.tmp".into()],
+            })
+        );
+        assert_eq!(CleanupReport::default().left_in_use(), None);
         assert_eq!(
             report.skipped_tally(),
             Tally {

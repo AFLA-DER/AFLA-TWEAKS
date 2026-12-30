@@ -45,6 +45,10 @@ pub fn stops_service(name: &str) -> bool {
 /// How recent a temporary file is when a cleanup by itself leaves it.
 const RECENT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// Files held for a moment (an antivirus reading them, Explorer drawing a
+/// thumbnail) are free again after this.
+const AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A Windows program the cleanup runs (PowerShell, ipconfig) is stopped
 /// after this long.
 const RUN_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -181,27 +185,48 @@ fn run_in(item: CleanupItem, root: &Path, rules: &CleanupRules, report: &mut Cle
         );
         return;
     }
-    let mut lookups = 0;
     let guard = Guard::new(item, root, rules);
+    let mut stayed: Vec<(PathBuf, u64)> = Vec::new();
     walk(
         item,
         root,
         &guard,
         &mut |path, meta| match imp::remove_inside(path, &inside) {
             Ok(()) => report.freed.add(meta.len()),
-            Err(error) => {
-                let reason = reason_of(&error, path, &mut lookups);
-                report.skipped.push(Skipped {
-                    path: path.display().to_string(),
-                    bytes: meta.len(),
-                    reason,
-                });
-            }
+            Err(error) if is_gone(&error) => {}
+            Err(_) => stayed.push((path.to_path_buf(), meta.len())),
         },
     );
-    if matches!(shape(item), Shape::Tree) {
+    if !stayed.is_empty() {
+        std::thread::sleep(AGAIN_AFTER);
+    }
+    let mut lookups = 0;
+    for (path, bytes) in stayed {
+        match imp::remove_inside(&path, &inside) {
+            Ok(()) => report.freed.add(bytes),
+            Err(error) if is_gone(&error) => {}
+            Err(error) => report.skipped.push(Skipped {
+                item: item.key().to_string(),
+                path: path.display().to_string(),
+                bytes,
+                reason: reason_of(&error, &path, &mut lookups),
+            }),
+        }
+    }
+    if matches!(shape(item), Shape::Tree) && rules.only.is_empty() {
         remove_empty_folders(root, &inside, &guard);
     }
+}
+
+/// Its program deleted the file before the cleanup got to it: nothing stayed.
+fn is_gone(error: &std::io::Error) -> bool {
+    const FILE_NOT_FOUND: i32 = 2;
+    const PATH_NOT_FOUND: i32 = 3;
+    const DELETE_PENDING: i32 = 303;
+    matches!(
+        error.raw_os_error(),
+        Some(FILE_NOT_FOUND | PATH_NOT_FOUND | DELETE_PENDING)
+    )
 }
 
 /// Whether a `final_path` names `root` itself.
@@ -222,6 +247,7 @@ fn add(tally: &mut Tally, more: Tally) {
 /// A step that is not a file went wrong: it is listed with what failed.
 fn failed(report: &mut CleanupReport, what: &str, message: String) {
     report.skipped.push(Skipped {
+        item: String::new(),
         path: what.to_string(),
         bytes: 0,
         reason: SkipReason::Other { message },
@@ -360,6 +386,8 @@ struct Guard {
     keep: Vec<String>,
     /// Files made or changed after this stay.
     since: Option<std::time::SystemTime>,
+    /// When not empty, the only files that go, in lower case.
+    only: std::collections::HashSet<String>,
 }
 
 impl Guard {
@@ -379,7 +407,16 @@ impl Guard {
             since: (rules.spare_recent && temporary)
                 .then(|| std::time::SystemTime::now().checked_sub(RECENT))
                 .flatten(),
+            only: rules.only.iter().map(|path| path.to_lowercase()).collect(),
         }
+    }
+
+    /// Whether `file` is among those to delete.
+    fn wants(&self, file: &Path) -> bool {
+        self.only.is_empty()
+            || self
+                .only
+                .contains(&file.display().to_string().to_lowercase())
     }
 
     /// Whether `folder` (the root or one below it) is on the user's list.
@@ -446,7 +483,7 @@ fn walk(
                     }
                 }
             }
-            if !guard.spares(&meta) {
+            if guard.wants(&path) && !guard.spares(&meta) {
                 each(&path, &meta);
             }
         }
@@ -1158,6 +1195,7 @@ mod tests {
         let mut rules = CleanupRules {
             keep: vec![format!(r"{}KEEP", long.trim_start_matches(r"\\?\"))],
             spare_recent: true,
+            ..Default::default()
         };
         // Everything was made just now: a cleanup by itself takes nothing.
         let mut report = CleanupReport::default();
@@ -1171,6 +1209,69 @@ mod tests {
         assert!(root.join(r"Keep\inside\a.txt").exists());
         assert!(!root.join("Keep2").exists() && !root.join("empty").exists());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_held_for_a_moment_goes_and_one_already_gone_is_not_listed() {
+        let root = std::env::temp_dir().join(format!("afla-moment-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        write(&root.join("brief.txt"), 10);
+        write(&root.join("vanishes.txt"), 10);
+        let brief = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(root.join("brief.txt"))
+            .unwrap();
+        // Deleted when its program closes it, as browsers' temporary files.
+        let vanishes = OpenOptions::new()
+            .read(true)
+            .access_mode(0x8000_0000 | 0x0001_0000)
+            .share_mode(0)
+            .custom_flags(0x0400_0000)
+            .open(root.join("vanishes.txt"))
+            .unwrap();
+        let releases = std::thread::spawn(move || {
+            std::thread::sleep(AGAIN_AFTER / 2);
+            drop((brief, vanishes));
+        });
+        let mut report = CleanupReport::default();
+        run_in(
+            CleanupItem::UserTemp,
+            &root,
+            &CleanupRules::default(),
+            &mut report,
+        );
+        releases.join().unwrap();
+        assert_eq!(report.freed.files, 1);
+        assert_eq!(report.skipped, Vec::new());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn at_the_next_start_only_the_files_left_go() {
+        let root = std::env::temp_dir().join(format!("afla-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("installer")).unwrap();
+        write(&root.join("left.log"), 10);
+        write(&root.join(r"installer\resume.exe"), 10);
+        let outside = root.with_extension("outside");
+        write(&outside, 10);
+        let rules = CleanupRules {
+            only: vec![
+                root.join("LEFT.log").display().to_string(),
+                outside.display().to_string(),
+            ],
+            ..Default::default()
+        };
+        let mut report = CleanupReport::default();
+        run_in(CleanupItem::UserTemp, &root, &rules, &mut report);
+        assert_eq!(report.freed.files, 1);
+        assert!(!root.join("left.log").exists());
+        assert!(root.join(r"installer\resume.exe").exists());
+        assert!(outside.exists(), "the list never leads elsewhere");
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_file(&outside).unwrap();
     }
 
     #[test]

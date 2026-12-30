@@ -396,6 +396,9 @@ pub fn unregister() -> Result<(), String> {
                 errors.push(error);
             }
         }
+        if let Err(error) = crate::schedule::set_once(None) {
+            errors.push(error);
+        }
         for key in [APP_ID_KEY, UNINSTALL_KEY] {
             if let Err(error) = delete_key(key) {
                 errors.push(error);
