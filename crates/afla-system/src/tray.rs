@@ -95,8 +95,9 @@ pub fn allow_foreground(pid: u32) -> bool {
 }
 
 /// Brings the main window of process `pid` to the front, restored if it was
-/// minimized, with plain window calls: never synthesized input. True if it came
-/// forward.
+/// minimized, with plain window calls: never synthesized input. It stays a
+/// window like the others: the next one the user clicks covers it. True if it
+/// came forward with the keyboard.
 pub fn bring_forward(pid: u32) -> bool {
     imp::bring_forward(pid)
 }
@@ -193,7 +194,7 @@ mod imp {
         MonitorFromPoint,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -204,14 +205,15 @@ mod imp {
         AllowSetForegroundWindow, CWPSTRUCT, CallNextHookEx, ChangeWindowMessageFilterEx,
         CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EnumWindows,
         GW_OWNER, GWL_EXSTYLE, GWLP_USERDATA, GetForegroundWindow, GetMessageW, GetWindow,
-        GetWindowLongPtrW, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HICON, IMAGE_ICON,
-        IsIconic, IsWindowVisible, KillTimer, LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW,
-        PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
-        SW_RESTORE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-        SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WH_CALLWNDPROC,
-        WINDOWPOS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-        WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER, WM_WINDOWPOSCHANGING,
-        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
+        GetWindowLongPtrW, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HICON, HWND_NOTOPMOST,
+        HWND_TOPMOST, IMAGE_ICON, IsHungAppWindow, IsIconic, IsWindowVisible, KillTimer,
+        LR_DEFAULTCOLOR, LoadImageW, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage,
+        RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON, SW_RESTORE, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+        SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx,
+        WH_CALLWNDPROC, WINDOWPOS, WM_APP, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+        WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_TIMER,
+        WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows::core::{BOOL, PCWSTR, w};
 
@@ -779,7 +781,38 @@ mod imp {
             if IsIconic(window).as_bool() {
                 let _ = ShowWindow(window, SW_RESTORE);
             }
-            SetForegroundWindow(window).as_bool()
+            let _ = SetForegroundWindow(window);
+            GetForegroundWindow() == window || raise(window)
+        }
+    }
+
+    /// Windows refused the front, which it does when the click is too old or
+    /// was in another program: the window would stay behind, flashing on the
+    /// taskbar. Above every other window for an instant, then a plain window
+    /// again, now the first of them; and the front asked once more as part of
+    /// the window that has it.
+    ///
+    /// # Safety
+    /// `window` is a window's handle.
+    unsafe fn raise(window: HWND) -> bool {
+        let only_order = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let _ = SetWindowPos(window, Some(place), 0, 0, 0, 0, only_order);
+            }
+            let front = GetForegroundWindow();
+            let (here, there) = (GetCurrentThreadId(), GetWindowThreadProcessId(front, None));
+            // Never joined to a program that doesn't answer: this one would
+            // stop too.
+            let joined = there != 0
+                && there != here
+                && !IsHungAppWindow(front).as_bool()
+                && AttachThreadInput(here, there, true).as_bool();
+            let _ = SetForegroundWindow(window);
+            if joined {
+                let _ = AttachThreadInput(here, there, false);
+            }
+            GetForegroundWindow() == window
         }
     }
 }
@@ -937,6 +970,70 @@ mod tests {
     #[test]
     fn the_icon_is_at_least_as_big_as_the_smallest_icon() {
         assert!(imp::icon_px() >= 16);
+    }
+
+    /// Another program has the front, and this one no right to take it: the
+    /// window comes above all the same, and the other covers it when clicked.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "takes the keyboard for a moment"]
+    fn a_window_behind_comes_forward_and_does_not_stay_above() {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::core::w;
+
+        let x: i32 = std::env::var("AFLA_TEST_X").map_or(200, |x| x.parse().unwrap());
+        let plain = |parent: i32, at: i32| unsafe {
+            CreateWindowExW(
+                WS_EX_APPWINDOW,
+                w!("STATIC"),
+                w!("AFLA TWEAKS test"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                x + at,
+                200 + parent,
+                360,
+                220,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        // The first of `one` and `other` from the top of the screen.
+        let above = |one: HWND, other: HWND| unsafe {
+            let mut next = GetTopWindow(None).ok();
+            while let Some(window) = next {
+                if window == one || window == other {
+                    return window == one;
+                }
+                next = GetWindow(window, GW_HWNDNEXT).ok();
+            }
+            false
+        };
+        let before = unsafe { GetForegroundWindow() };
+        let ours = plain(0, 0);
+        // The window that was in front goes back there, over ours.
+        let only_order = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        unsafe {
+            let _ = SetWindowPos(ours, Some(HWND_BOTTOM), 0, 0, 0, 0, only_order);
+        }
+        assert!(above(before, ours), "the other program covers it");
+        let forward = bring_forward(std::process::id());
+        let style = unsafe { GetWindowLongW(ours, GWL_EXSTYLE) } as u32;
+        println!("with the keyboard: {forward}");
+        assert!(above(ours, before), "it is above");
+        assert_eq!(style & WS_EX_TOPMOST.0, 0, "a window like the others");
+        // As a click on the other one does.
+        unsafe {
+            let _ = SetForegroundWindow(before);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let covered = above(before, ours);
+        unsafe {
+            let _ = DestroyWindow(ours);
+        }
+        assert!(covered, "the window clicked covers it");
     }
 
     #[test]

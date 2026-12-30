@@ -900,6 +900,11 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     })
     .expect("failed to open the main window");
     cx.set_global(MainWindow(window.window_id()));
+    // Opened by the user: in front of the other programs even when Windows
+    // would leave it behind them, because the click was a while ago.
+    if start == WindowStart::default() && first_frame::may_take_front() {
+        afla_system::tray::bring_forward(std::process::id());
+    }
 
     // SPIKE (tray plan S0), development builds only: AFLA_DEV_MENU_WARM=1
     // times the menu opened by a process that is already running.

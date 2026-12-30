@@ -12,6 +12,13 @@ use crate::tray_menu::uncover;
 /// sign.
 const COVERED_MAX: Duration = Duration::from_secs(2);
 
+/// Development builds only: tests must not take the keyboard, unless
+/// AFLA_DEV_FRONT asks for it.
+pub fn may_take_front() -> bool {
+    crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_none()
+        || crate::app::dev_env("AFLA_DEV_FRONT").is_some()
+}
+
 /// `gpui_kit::open_window`, with the window covered until its first picture is
 /// on it. A `quiet` one leaves the keyboard to the window that has it.
 pub fn open_window<V: Render>(
@@ -20,11 +27,7 @@ pub fn open_window<V: Render>(
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) -> Result<(AnyWindowHandle, Entity<V>)> {
-    // Development builds only: tests must not take the keyboard either, unless
-    // AFLA_DEV_FRONT asks for it.
-    options.focus = !quiet
-        && (crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_none()
-            || crate::app::dev_env("AFLA_DEV_FRONT").is_some());
+    options.focus = !quiet && may_take_front();
     let covering = afla_system::tray::cover_what_opens();
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         // The first frame draws, the next one finds the picture on the window.
