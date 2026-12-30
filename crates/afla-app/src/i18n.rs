@@ -25,6 +25,7 @@ pub mod linux;
 pub mod monitor;
 pub mod more_tweaks;
 pub mod net_usage;
+pub mod party;
 pub mod personalize;
 pub mod power;
 pub mod reinstall;

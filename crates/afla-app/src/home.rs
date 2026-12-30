@@ -781,6 +781,7 @@ fn greeting(
         .child(div().child(eyebrow(&date, p)).into_any_element())
         .child(title.into_any_element())
         .when_some(link, |column, link| column.child(link))
+        .children(crate::party::options::on_home(ui, s, cx))
 }
 
 /// At night: tiredness makes mistakes easier, so system changes can wait.

@@ -8,6 +8,7 @@
 //! is not drawn again: its last picture is used.
 
 mod city;
+pub mod options;
 mod paint;
 
 use std::cell::{Cell, RefCell};
@@ -19,6 +20,7 @@ use afla_core::party::fireworks::{Fireworks, Layer, Rocket, Shell as Opens};
 use gpui_kit::*;
 
 use crate::app::{AflaApp, dev_env};
+
 use crate::motion::Motion;
 use crate::pages::Page;
 use crate::settings_store::settings;

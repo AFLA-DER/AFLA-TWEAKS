@@ -252,7 +252,7 @@ impl SettingAnchor {
     fn keywords(self) -> &'static str {
         match self {
             Self::Theme => {
-                "tema theme scuro dark chiaro light oled nero black colori colors aspetto appearance"
+                "capodanno new year fuochi artificio fireworks festa party countdown lampi flashes tema theme scuro dark chiaro light oled nero black colori colors aspetto appearance"
             }
             Self::Language => "lingua language italiano italian inglese english",
             Self::Explain => {

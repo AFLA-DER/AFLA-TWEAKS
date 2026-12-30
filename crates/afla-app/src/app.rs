@@ -2188,6 +2188,10 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && crate::party::options::close(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && crate::details::close(cx) {
             cx.stop_propagation();
             return;
@@ -3362,6 +3366,7 @@ impl Render for AflaApp {
         let net_consent = crate::programs_page::consent_dialog(self, &ui, tr, s, cx);
         let page_options = crate::page_options::dialog(self, window, &ui, tr, s, cx);
         let details = crate::details::dialog(&ui, tr, cx);
+        let party_warning = crate::party::options::dialog(&ui, s, cx);
         let look_large = crate::personalize_page::large(self, window, &ui, s, cx);
         let sched_panel = crate::schedule::panel(self, &ui, tr, s, cx);
         let leftovers = crate::leftovers::overlay(self, &ui, tr, cx);
@@ -3415,6 +3420,7 @@ impl Render for AflaApp {
             || page_options.is_some()
             || look_large.is_some()
             || details.is_some()
+            || party_warning.is_some()
             || sched_panel.is_some()
             || leftovers.is_some()
             || backup_offer.is_some()
@@ -3506,6 +3512,7 @@ impl Render for AflaApp {
             .when_some(page_options, |root, overlay| root.child(overlay))
             .when_some(look_large, |root, overlay| root.child(overlay))
             .when_some(details, |root, overlay| root.child(overlay))
+            .children(party_warning)
             .when_some(sched_panel, |root, overlay| root.child(overlay))
             .when_some(leftovers, |root, overlay| root.child(overlay))
             .when_some(optimize_dialog, |root, overlay| root.child(overlay))

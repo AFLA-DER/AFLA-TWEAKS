@@ -667,6 +667,8 @@ pub struct Settings {
     pub party_flashes: bool,
     /// The user read that it flashes, before the first time.
     pub party_told: bool,
+    /// The Home no longer offers the theme in its days.
+    pub party_offer_closed: bool,
     /// The app's color (since 0.4.0).
     pub accent: Accent,
     /// Rows and cards closer together (since 0.4.0).
@@ -821,6 +823,7 @@ impl Default for Settings {
             party: false,
             party_flashes: true,
             party_told: false,
+            party_offer_closed: false,
             accent: Accent::default(),
             compact_rows: false,
             mode: UiMode::default(),
@@ -1109,6 +1112,7 @@ mod tests {
             party: true,
             party_flashes: false,
             party_told: true,
+            party_offer_closed: true,
             accent: Accent::Custom(Rgb([0x12, 0x34, 0xAB])),
             compact_rows: true,
             mode: UiMode::Pro,

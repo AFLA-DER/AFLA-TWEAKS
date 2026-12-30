@@ -361,7 +361,8 @@ fn appearance_tab(
     );
     let theme = section(tr.theme, &p)
         .child(themes)
-        .child(sections::accent(ui, s, window, cx));
+        .child(sections::accent(ui, s, window, cx))
+        .children(crate::party::options::rows(ui, s, cx));
     let look = section(text::LOOK[tr.at()], &p)
         .child(sections::density(ui, s, cx))
         .child(row(tr.font, tr.font_desc, font, &p))
