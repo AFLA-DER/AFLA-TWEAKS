@@ -36,6 +36,9 @@ pub enum Leave {
     Burst,
 }
 
+/// How long a word that swings takes to go up and down once (seconds).
+pub const BEAT: f32 = 0.9;
+
 /// How a word comes and goes; times in seconds.
 #[derive(Clone, Debug)]
 pub struct Style {
@@ -71,8 +74,12 @@ pub struct Sign {
     style: Style,
     letters: usize,
     age: f32,
-    /// Where it goes, all together: from when, for how long, where, how big.
-    pub moves_to: Option<(f32, f32, Point, f32)>,
+    /// Where it goes, all together, one place after the other: from when, for
+    /// how long, where, how big.
+    pub moves_to: Vec<(f32, f32, Point, f32)>,
+    /// It goes up and down, once each [`BEAT`]: from when, how many times and
+    /// how far (below zero it starts upwards).
+    pub swings: Option<(f32, u8, f32)>,
     /// It leaves now.
     pub stop: bool,
 }
@@ -136,7 +143,8 @@ impl Sign {
             style,
             letters: count,
             age: 0.,
-            moves_to: None,
+            moves_to: Vec::new(),
+            swings: None,
             stop: false,
         }
     }
@@ -157,7 +165,16 @@ impl Sign {
             style.wait + self.letters as f32 * style.gap + style.hold
         };
         let (mut at, mut size) = (self.at, self.size);
-        if let Some((from, long, there, big)) = self.moves_to {
+        if let Some((from, times, far)) = self.swings
+            && moves == Moves::All
+        {
+            let long = f32::from(times) * BEAT;
+            let gone = (self.age - from).clamp(0., long);
+            // It starts and ends softly.
+            let soft = (gone.min(long - gone) / 0.3).min(1.);
+            at[1] += far * soft * (gone / BEAT * TAU).sin();
+        }
+        for &(from, long, there, big) in &self.moves_to {
             let e = match moves {
                 Moves::All => smooth(((self.age - from) / long).clamp(0., 1.)),
                 _ => f32::from(self.age >= from),
@@ -468,6 +485,31 @@ mod tests {
                 assert!((mark.at[1] - 200.).abs() <= 60., "{moves:?} {mark:?}");
             }
         }
+    }
+
+    #[test]
+    fn two_words_swing_against_each_other_and_come_back() {
+        let height = |far: f32, age: f32| {
+            let mut show = Fireworks::new(1);
+            let still = Style {
+                hold: 9.,
+                ..style(Leave::Fall)
+            };
+            let mut sign = Sign::new("7", [0., 0.], 80., still, &mut show);
+            sign.swings = Some((1., 3, far));
+            let mut marks = Vec::new();
+            for _ in 0..(age * 60.) as usize {
+                marks.clear();
+                sign.step(1. / 60., Moves::All, &mut show, &mut marks);
+            }
+            marks.iter().map(|mark| mark.at[1]).sum::<f32>() / marks.len() as f32
+        };
+        let rest = height(0., 5.);
+        // A quarter of the second beat: one down, the other up.
+        let quarter = 1. + BEAT * 1.25;
+        assert!(height(20., quarter) > rest + 17.);
+        assert!(height(-20., quarter) < rest - 17.);
+        assert!((height(20., 5.) - rest).abs() < 0.5);
     }
 
     #[test]

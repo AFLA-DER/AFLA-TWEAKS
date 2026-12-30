@@ -20,6 +20,11 @@ pub struct Letter {
 pub const GAP: f32 = 0.13;
 pub const SPACE: f32 = 0.42;
 
+/// Two open hands, the palm up, kept in the table beside the letters: these
+/// characters mean nothing elsewhere, so no name has them.
+pub const LEFT_HAND: &str = "\u{E006}";
+pub const RIGHT_HAND: &str = "\u{E007}";
+
 static LETTERS: LazyLock<HashMap<char, Letter>> = LazyLock::new(|| {
     include_str!("letters.txt")
         .lines()

@@ -25,6 +25,12 @@ use crate::widgets::{MONO, R_PANEL, Ui, size_px, text_px};
 /// without (seconds).
 const AFTER: f32 = 18.6;
 const AFTER_STILL: f32 = 9.6;
+/// From 2026 to 2027 the 6 and the 7 go up and down on two hands first, as in
+/// the "six seven" joke; then the 7 takes its place in the year. The rest of
+/// the scene comes this much later (seconds).
+const SIX_SEVEN: f32 = 3.7;
+const SWINGS: u8 = 3;
+
 /// How the way back is told: how long, and how long it takes to come and go
 /// (seconds).
 const NOTICE: f32 = 7.;
@@ -57,6 +63,8 @@ pub struct Gala {
     row: (f32, f32),
     /// Seconds since midnight.
     since: Option<f32>,
+    /// How much later the wishes come.
+    late: f32,
     /// A name the fireworks have no letters for, written as text.
     plain: Option<String>,
     /// The mouse went down on the sky here, and when.
@@ -76,6 +84,7 @@ impl Gala {
             units: Vec::new(),
             row: (0., 0.),
             since: None,
+            late: 0.,
             plain: None,
             held: None,
         }
@@ -185,7 +194,7 @@ impl Stage {
             *since += dt;
             // Shut by itself, or found over when the window comes back.
             let after = if moves == Moves::All {
-                AFTER
+                AFTER + gala.late
             } else {
                 AFTER_STILL
             };
@@ -386,6 +395,12 @@ impl Stage {
         gala.since = Some(0.);
         self.reveal = 0.;
         let year = wish.year.to_string();
+        let late = if wish.year == 2027 && !still {
+            SIX_SEVEN
+        } else {
+            0.
+        };
+        gala.late = late;
         let ground = Some(h - 110.);
         let mut style = Style {
             tints: vec![Tint::Gold, Tint::Ivory],
@@ -402,21 +417,23 @@ impl Stage {
         // Under the title bar.
         let top = [x, 44. + sky * 0.11];
         style.step = (big / 26.).max(6.);
-        let mut sign = if still {
-            Sign::new(&year, top, small, style.clone(), &mut self.show)
+        let centre = [x, sky * 0.5];
+        if still {
+            let sign = Sign::new(&year, top, small, style, &mut self.show);
+            gala.signs.push(sign);
+        } else if late > 0. {
+            self.six_seven(gala, (centre, big), (top, small), style);
         } else {
-            Sign::new(&year, [x, sky * 0.5], big, style.clone(), &mut self.show)
-        };
-        if !still {
-            sign.moves_to = Some((2.9, 0.9, top, small));
+            let mut sign = Sign::new(&year, centre, big, style, &mut self.show);
+            sign.moves_to.push((2.9, 0.9, top, small));
+            gala.signs.push(sign);
         }
-        gala.signs.push(sign);
         let name = wish.name.as_deref();
         let written = name.and_then(letters::written);
         gala.plain = name.filter(|_| written.is_none()).map(str::to_string);
         let mut line = |text: &str, high: f32, tall: f32, wait: f32, gap: f32, tint, part: f32| {
             let size = letters::fit(text, w * 0.84, sky * tall);
-            let (wait, gap) = if still { (0., 0.) } else { (wait, gap) };
+            let (wait, gap) = if still { (0., 0.) } else { (wait + late, gap) };
             let style = Style {
                 tints: vec![tint],
                 wait,
@@ -425,7 +442,7 @@ impl Stage {
                 hold: if still {
                     9.
                 } else {
-                    15.4 - wait - gap * text.len() as f32
+                    15.4 + late - wait - gap * text.len() as f32
                 },
                 leave: Leave::Fall,
                 rockets_from: ground,
@@ -456,7 +473,7 @@ impl Stage {
         ]);
         self.crown(middle, 4., 150, 620., 1.5);
         // At the sides, two by two; then golden willows, when the words fall.
-        for index in 0..24 {
+        for index in 0..24 + (late / 1.05) as usize * 2 {
             let wait = 0.7 + (index / 2) as f32 * 1.05;
             let power = self.show.chance.between(0.9, 1.3);
             self.beside(index % 2 == 0, power, wait);
@@ -471,9 +488,77 @@ impl Stage {
                 shape: Some(Shape::Willow),
                 ..Opens::of(1.25)
             };
-            self.go_up(to, willow, 14.6);
+            self.go_up(to, willow, 14.6 + late);
         }
-        self.show.rain(0.9, 9., w);
+        self.show.rain(0.9, 9. + late, w);
+    }
+
+    /// The last digit changes: the 6 and the 7 on two open hands, one up while
+    /// the other is down. The 6 bursts, the 7 goes where the year is written.
+    /// `first` and `then`: the middle and the height of the year.
+    fn six_seven(&mut self, gala: &mut Gala, first: (Spot, f32), then: (Spot, f32), style: Style) {
+        let [w, h] = self.city.size;
+        let sky = h - CITY;
+        let [x, y] = first.0;
+        let size = (sky * 0.36).min(w * 0.24);
+        let swing = |far: f32| Some((0.6, SWINGS, far * size));
+        for (side, digit, hand, tint) in [
+            (-1., "6", letters::LEFT_HAND, Tint::Red),
+            (1., "7", letters::RIGHT_HAND, Tint::Gold),
+        ] {
+            let at = [x + side * size * 0.72, y - size * 0.2];
+            let mut look = Style {
+                tints: vec![tint],
+                gap: 0.,
+                hold: SIX_SEVEN - 0.25,
+                leave: Leave::Burst,
+                step: (size / 24.).max(5.),
+                ..style.clone()
+            };
+            // The digit stands over the palm, clear of the thumb.
+            let wide = size * 0.56;
+            let palm = [at[0] - side * wide * 0.2, at[1] + size * 0.54 + wide * 0.2];
+            let mut held = Style {
+                tints: vec![Tint::Ivory],
+                leave: Leave::Fall,
+                step: (size / 46.).max(4.),
+                ..look.clone()
+            };
+            held.hold -= 0.1;
+            let mut hand = Sign::new(hand, palm, wide, held, &mut self.show);
+            hand.swings = swing(side * 0.2);
+            if digit == "7" {
+                look.hold = style.hold + SIX_SEVEN;
+                look.leave = style.leave;
+            }
+            let mut sign = Sign::new(digit, at, size, look, &mut self.show);
+            sign.swings = swing(side * 0.2);
+            if digit == "7" {
+                // The end of the year, wherever that is.
+                let end = |([x, y], size): (Spot, f32)| {
+                    let part = letters::width("2027") - letters::width("7");
+                    [x + part / 2. * size, y]
+                };
+                sign.moves_to = vec![
+                    (SIX_SEVEN - 0.25, 0.6, end(first), first.1),
+                    (SIX_SEVEN + 2.9, 0.9, end(then), then.1),
+                ];
+            }
+            gala.signs.extend([hand, sign]);
+        }
+        let start = |([x, y], size): (Spot, f32)| {
+            let part = letters::width("2027") - letters::width("202");
+            [x - part / 2. * size, y]
+        };
+        let rest = Style {
+            tints: vec![Tint::Ivory, Tint::Gold],
+            wait: SIX_SEVEN,
+            ..style
+        };
+        let mut sign = Sign::new("202", start(first), first.1, rest, &mut self.show);
+        sign.moves_to
+            .push((SIX_SEVEN + 2.9, 0.9, start(then), then.1));
+        gala.signs.push(sign);
     }
 }
 
@@ -566,7 +651,7 @@ pub fn page(bar: bool, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyEl
             );
         }
         if let (Some(name), Some(since)) = (&gala.plain, gala.since)
-            && (since > 5.9 || !ui.m.full())
+            && (since > 5.9 + gala.late || !ui.m.full())
         {
             let sky = stage.city.size[1] - CITY;
             words.push(
