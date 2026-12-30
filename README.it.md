@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="../../raw/stats/banner.png" width="100%" alt="AFLA TWEAKS: monitora, pulisci e ottimizza Windows 11. Gratuito, open source, senza account. Un grafico mostra giorno per giorno i download e le stelle su GitHub in totale.">
+  <img src="../../raw/stats/banner-it.png" width="100%" alt="AFLA TWEAKS: monitora, pulisci e ottimizza Windows 11. Gratuito, open source, senza account. Un grafico mostra giorno per giorno i download e le stelle su GitHub in totale.">
 </p>
 
 <p align="center">
