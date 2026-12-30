@@ -581,6 +581,15 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
             } else {
                 None
             };
+            // Its own shortcuts go with it, whether or not its traces are looked for.
+            let shortcuts = if kind == InstallKind::Uninstall {
+                let (id, name) = (job.id.clone(), job.name.clone());
+                cx.background_executor()
+                    .spawn(async move { crate::leftovers::shortcuts_of(&id, &name) })
+                    .await
+            } else {
+                Vec::new()
+            };
             // Uninstalling: whether Windows lists the program now, to check
             // afterwards if it really went (some uninstallers end with a code
             // other than 0 when all went well: Chromium's 19).
@@ -759,6 +768,11 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                 _ => drop(this.programs.removed.remove(&job.id)),
             });
             drop(gone);
+            let kept = if ok && !shortcuts.is_empty() {
+                clear_shortcuts(&this, shortcuts, &job, cx).await
+            } else {
+                Vec::new()
+            };
             if let Some(search) = search {
                 let id = job.id.clone();
                 if ok {
@@ -768,10 +782,11 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
                             .set(&id, crate::leftovers::Progress::Searching);
                         cx.notify();
                     });
-                    let found = cx
+                    let mut found = cx
                         .background_executor()
                         .spawn(async move { crate::leftovers::find_after_uninstall(&search) })
                         .await;
+                    found.extend(kept);
                     let _ = this.update(cx, |this, cx| {
                         this.programs.leftovers.found(&id, found);
                         cx.notify();
@@ -828,6 +843,97 @@ pub(crate) fn run_queue(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Removes the shortcuts of a program just uninstalled. If Windows still lists
+/// it after a while, its own uninstaller may be asking the user: looks for ten
+/// minutes more, without holding the others. Gives those that still open
+/// something, for the user to judge.
+async fn clear_shortcuts(
+    this: &WeakEntity<AflaApp>,
+    shortcuts: Vec<afla_system::home::OwnShortcut>,
+    job: &Download,
+    cx: &mut AsyncApp,
+) -> Vec<afla_system::leftovers::Leftover> {
+    let look = |shortcuts: Vec<_>, within: u64, cx: &AsyncApp| {
+        let (id, name) = (job.id.clone(), job.name.clone());
+        cx.background_executor().spawn(async move {
+            let within = Duration::from_secs(within);
+            crate::leftovers::clear_shortcuts(&shortcuts, &id, &name, within)
+        })
+    };
+    if let Some(mut cleared) = look(shortcuts.clone(), 10, cx).await {
+        let kept = std::mem::take(&mut cleared.kept);
+        shortcuts_cleared(this, cleared, &job.id, &job.name, cx).await;
+        return kept;
+    }
+    let later = look(shortcuts, 600, cx);
+    let (this, id, name) = (this.clone(), job.id.clone(), job.name.clone());
+    cx.spawn(async move |cx| {
+        if let Some(cleared) = later.await {
+            shortcuts_cleared(&this, cleared, &id, &name, cx).await;
+        }
+    })
+    .detach();
+    Vec::new()
+}
+
+/// The shortcuts of every account need the administrator: the resident, or
+/// Windows asks once. What went and what didn't goes to the log.
+async fn shortcuts_cleared(
+    this: &WeakEntity<AflaApp>,
+    cleared: afla_system::home::Cleared,
+    id: &str,
+    name: &str,
+    cx: &mut AsyncApp,
+) {
+    let (mut removed, denied) = (cleared.removed, cleared.denied);
+    let mut left = Vec::new();
+    if !denied.is_empty() {
+        let links: Vec<_> = denied.iter().filter_map(|item| item.path()).collect();
+        let job = cx.update(|cx| {
+            crate::resident_link::ready(cx)
+                .then(|| crate::resident_link::remove_shortcuts(cx, &links))
+        });
+        if let Some(job) = job {
+            let _ = job.answer.await;
+        }
+        let still = move || -> Vec<_> {
+            let still = denied.into_iter();
+            still.filter(afla_system::leftovers::exists).collect()
+        };
+        let count = links.len();
+        left = cx
+            .background_executor()
+            .spawn(async move {
+                let still = still();
+                match still.is_empty() {
+                    true => still,
+                    false => {
+                        afla_system::leftovers::remove_as_admin(&still, false).unwrap_or(still)
+                    }
+                }
+            })
+            .await;
+        removed += count - left.len();
+    }
+    let _ = this.update(cx, |this, cx| {
+        let at = crate::i18n::at(cx);
+        let log = |words: &str| words.replace("{name}", name);
+        if removed > 0 {
+            let words = log(crate::i18n::uninstall::SHORTCUTS_LOG[at])
+                .replace("{count}", &removed.to_string());
+            crate::logs::info(cx, LogTag::Install, words);
+            this.programs.leftovers.shortcuts_gone(id, removed);
+        }
+        if !left.is_empty() {
+            let links: Vec<&str> = left.iter().map(|item| item.target.as_str()).collect();
+            let words = log(crate::i18n::uninstall::SHORTCUTS_KEPT_LOG[at])
+                .replace("{links}", &links.join(", "));
+            crate::logs::error(cx, LogTag::Install, words);
+        }
+        cx.notify();
+    });
 }
 
 /// Ends when the user goes on without the program under way.

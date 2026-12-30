@@ -433,6 +433,15 @@ pub fn uninstall(cx: &App, product: &afla_system::msi::Product) -> Long {
     send_long(cx, "program_uninstall", fields)
 }
 
+/// Removes every account's shortcuts to a program that is gone.
+pub fn remove_shortcuts(cx: &App, links: &[std::path::PathBuf]) -> Long {
+    send_long(
+        cx,
+        "shortcuts_remove",
+        serde_json::json!({ "links": links }),
+    )
+}
+
 /// Turns on again a graphics card that is off (`Device::id`).
 pub fn turn_card_on(cx: &App, card: &str) -> Long {
     send_long(cx, "card_turn_on", serde_json::json!({ "card": card }))

@@ -267,6 +267,8 @@ pub struct AflaApp {
     pub(crate) show_changelog: bool,
     /// The window of an available update is open (updates.rs).
     pub(crate) show_update: bool,
+    /// "Download and reinstall" (Settings, by the updates).
+    pub(crate) reinstall: crate::reinstall::Reinstall,
     /// The change "What's new" shows (see whats_new.rs).
     pub(crate) whats_new_index: usize,
     /// Back and forward between pages.
@@ -1130,6 +1132,7 @@ impl AflaApp {
             // Development builds only: AFLA_DEV_CHANGELOG=1 opens "All updates".
             show_changelog: dev_env("AFLA_DEV_CHANGELOG").is_some(),
             show_update: dev_env("AFLA_DEV_UPDATE_OPEN").is_some(),
+            reinstall: Default::default(),
             whats_new_index: 0,
             history: History::new(),
             // Development builds only: AFLA_DEV_PANEL=notifications|downloads|profile.
@@ -2240,6 +2243,12 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
+        if keys.key == "escape" && self.reinstall.is_open() {
+            self.reinstall.close();
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if keys.key == "escape" && self.show_changelog {
             self.show_changelog = false;
             cx.notify();
@@ -3302,6 +3311,7 @@ impl Render for AflaApp {
             .show_changelog
             .then(|| crate::whats_new::overlay(self, window, &ui, tr, s, cx));
         let update_dialog = crate::updates::dialog(self, &ui, tr, cx);
+        let reinstall_dialog = crate::reinstall::dialog(self, &ui, tr, cx);
         let resizing = self.drag_width.is_some();
         let right = s.menu_position == MenuPosition::Right;
         let search_overlay = self
@@ -3384,6 +3394,7 @@ impl Render for AflaApp {
         // when this changes, since the page was built before).
         let modal_open = changelog.is_some()
             || update_dialog.is_some()
+            || reinstall_dialog.is_some()
             || search_overlay.is_some()
             || customizer.is_some()
             || profile_editor.is_some()
@@ -3475,6 +3486,7 @@ impl Render for AflaApp {
             .when_some(panel_backdrop, |root, backdrop| root.child(backdrop))
             .when_some(changelog, |root, overlay| root.child(overlay))
             .when_some(update_dialog, |root, overlay| root.child(overlay))
+            .children(reinstall_dialog)
             .when_some(customizer, |root, overlay| root.child(overlay))
             .when_some(profile_editor, |root, overlay| root.child(overlay))
             .when_some(install_terms, |root, overlay| root.child(overlay))

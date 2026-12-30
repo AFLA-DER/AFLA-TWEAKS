@@ -27,6 +27,7 @@ pub mod more_tweaks;
 pub mod net_usage;
 pub mod personalize;
 pub mod power;
+pub mod reinstall;
 pub mod screen;
 pub mod service_plan;
 pub mod settings;
@@ -1772,7 +1773,7 @@ pub static IT: Tr = Tr {
     net_allow: "Consenti",
     net_not_now: "Non ora",
     startup_tab: "Avvio",
-    startup_subtitle: "I programmi che partono con Windows. Spegnerne qualcuno rende l'avvio più veloce; niente viene cancellato.",
+    startup_subtitle: "I programmi e le app del Microsoft Store che partono con Windows. Spegnerne qualcuno rende l'avvio più veloce; niente viene cancellato.",
     startup_search: "Cerca nell'Avvio",
     startup_empty: "Nessun programma all'avvio.",
     startup_mine: "Il tuo account",
@@ -3219,7 +3220,7 @@ pub static EN: Tr = Tr {
     net_allow: "Allow",
     net_not_now: "Not now",
     startup_tab: "Startup",
-    startup_subtitle: "The programs that start with Windows. Turning some off makes startup faster; nothing is deleted.",
+    startup_subtitle: "The programs and the Microsoft Store apps that start with Windows. Turning some off makes startup faster; nothing is deleted.",
     startup_search: "Search Startup",
     startup_empty: "No startup programs.",
     startup_mine: "Your account",

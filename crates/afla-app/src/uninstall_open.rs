@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use afla_core::log::LogTag;
 use afla_core::winget::InstallKind;
-use afla_system::installed::{running_in, running_now};
+use afla_system::home::Home;
+use afla_system::installed::running_now;
 use gpui_kit::*;
 
 use crate::app::AflaApp;
@@ -19,12 +20,11 @@ use crate::programs_bar::ProgramsPopup;
 const CLOSE_WITHIN: Duration = Duration::from_secs(8);
 const LOOK_EVERY: Duration = Duration::from_millis(1500);
 
-/// A chosen program: its name, its folder and the other programs' folders.
+/// A chosen program: its name and where it lives.
 #[derive(Clone)]
 struct Place {
     name: String,
-    folder: PathBuf,
-    others: Vec<PathBuf>,
+    home: Home,
 }
 
 /// What of one program is open: its processes, number and file.
@@ -55,6 +55,14 @@ impl StillOpen {
     /// The open programs' names, ", " between them; none: `None`.
     pub fn names(&self) -> Option<String> {
         let names: Vec<&str> = self.open.iter().map(|open| open.name.as_str()).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
+    /// Those that can't be told open or closed: Windows doesn't say where
+    /// they are.
+    pub fn unknown(&self) -> Option<String> {
+        let unknown = self.places.iter().filter(|place| !place.home.is_known());
+        let names: Vec<&str> = unknown.map(|place| place.name.as_str()).collect();
         (!names.is_empty()).then(|| names.join(", "))
     }
 }
@@ -89,23 +97,14 @@ pub fn own_last(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 
 fn places(chosen: Vec<(String, String)>) -> Vec<Place> {
     let apps = afla_system::installed::every_entry();
-    let folders: Vec<PathBuf> = apps
-        .iter()
-        .filter_map(afla_system::installed::program_folder)
-        .collect();
     chosen
         .into_iter()
-        .filter_map(|(id, name)| {
-            let folder = match id.strip_prefix("MSIX\\") {
-                Some(full_name) => afla_system::installed::package_folder(full_name),
-                None => crate::leftovers::windows_entry(&id, &name, &apps)
-                    .and_then(afla_system::installed::program_folder),
-            }?;
-            Some(Place {
+        .map(|(id, name)| {
+            let app = crate::leftovers::windows_entry(&id, &name, &apps);
+            Place {
+                home: Home::of(&id, app, &apps),
                 name,
-                others: folders.clone(),
-                folder,
-            })
+            }
         })
         .collect()
 }
@@ -116,7 +115,7 @@ fn look(places: &[Place]) -> Vec<Open> {
         .iter()
         .map(|place| Open {
             name: place.name.clone(),
-            processes: running_in(&place.folder, &place.others, &running),
+            processes: place.home.running(&running),
         })
         .filter(|open| !open.processes.is_empty())
         .collect()
@@ -276,10 +275,14 @@ mod tests {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
+        let program = afla_system::installed::InstalledApp {
+            name: "Prova".into(),
+            location: Some(folder.clone()),
+            ..Default::default()
+        };
         let places = [Place {
             name: "Prova".into(),
-            folder: folder.clone(),
-            others: vec![folder.clone()],
+            home: afla_system::home::Home::of("", Some(&program), std::slice::from_ref(&program)),
         }];
         let open = look(&places);
         assert_eq!(open.len(), 1);

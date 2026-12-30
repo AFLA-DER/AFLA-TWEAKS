@@ -15,11 +15,11 @@ const RUN32: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 const FOLDER: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 
-/// Every entry, from all five places. Our own entries ("AFLA TWEAKS ...")
+/// Every entry, from all the places. Our own entries ("AFLA TWEAKS ...")
 /// are left out: the "Start with Windows" setting manages them.
 pub fn list() -> Vec<StartupEntry> {
     let mut entries = Vec::new();
-    for source in StartupSource::ALL {
+    for source in StartupSource::APPROVED {
         for (name, command) in items(source) {
             if name.starts_with("AFLA TWEAKS") {
                 continue;
@@ -29,6 +29,33 @@ pub fn list() -> Vec<StartupEntry> {
                 source,
                 windows: is_windows(source, &command),
                 enabled: afla_core::startup::approved_enabled(approved.as_deref()),
+                title: name.clone(),
+                name,
+                command,
+            });
+        }
+    }
+    entries.extend(packages());
+    entries
+}
+
+/// The startup tasks of the apps installed as packages, for this user.
+fn packages() -> Vec<StartupEntry> {
+    let mut entries: Vec<StartupEntry> = Vec::new();
+    for package in crate::installed::packages() {
+        let manifest = std::fs::read_to_string(package.folder.join("AppxManifest.xml"));
+        for task in afla_core::startup::declared_tasks(&manifest.unwrap_or_default()) {
+            let name = format!(r"{}\{}", package.family, task.id);
+            // Two versions can be there while one takes the other's place.
+            if entries.iter().any(|entry| entry.name == name) {
+                continue;
+            }
+            let command = format!("\"{}\"", package.folder.join(&task.program).display());
+            entries.push(StartupEntry {
+                source: StartupSource::Package,
+                windows: is_windows(StartupSource::Package, &command),
+                enabled: afla_core::startup::task_enabled(imp::task_state(&name), task.on),
+                title: package.text(&task.name).unwrap_or_else(|| task.id.clone()),
                 name,
                 command,
             });
@@ -47,10 +74,13 @@ pub fn own_approved() -> bool {
 
 /// Turns one entry on or off. Entries of all users need admin rights.
 pub fn set_enabled(source: StartupSource, name: &str, enabled: bool) -> Result<(), String> {
-    let filetime = std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|time| (time.as_secs() + 11_644_473_600) * 10_000_000)
-        .unwrap_or(0);
+        .map_or(0, |time| time.as_secs());
+    if source == StartupSource::Package {
+        return imp::write_task(name, enabled, now);
+    }
+    let filetime = (now + 11_644_473_600) * 10_000_000;
     imp::write_approved(source, name, &approved_bytes(enabled, filetime))
 }
 
@@ -233,6 +263,7 @@ pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
                 }),
                 ..StartupFacts::default()
             };
+            facts.packaged = entry.source == StartupSource::Package;
             if facts.is_script() {
                 return facts;
             }
@@ -254,6 +285,13 @@ pub fn facts(entries: &[StartupEntry]) -> Vec<StartupFacts> {
 /// The program's own icon as PNG, from its file on this PC (for a shortcut,
 /// what Explorer shows). Call it from a background thread.
 pub fn icon(entry: &StartupEntry) -> Option<Vec<u8>> {
+    if entry.source == StartupSource::Package {
+        let family = entry.name.split('\\').next()?;
+        let mut all = crate::installed::packages().into_iter();
+        let package = all.find(|package| package.family == family)?;
+        let logo = crate::installed::package_logo(&package.full_name)?;
+        return std::fs::read(logo).ok();
+    }
     let path = if folder(entry.source).is_some() {
         entry.command.clone()
     } else {
@@ -286,11 +324,13 @@ pub(crate) fn expand(text: &str) -> String {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{
+        ERROR_ACCESS_DISABLED_BY_POLICY, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+    };
     use windows::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_BINARY,
-        REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_BINARY, RegCloseKey, RegEnumValueW,
-        RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
+        REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_BINARY,
+        RegCloseKey, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
     };
     use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -302,8 +342,52 @@ mod imp {
         }
     }
 
-    fn approved_key(source: StartupSource) -> HSTRING {
-        HSTRING::from(format!("{APPROVED}\\{}", source.approved_subkey()))
+    fn approved_key(source: StartupSource) -> Option<HSTRING> {
+        let place = source.approved_subkey()?;
+        Some(HSTRING::from(format!("{APPROVED}\\{place}")))
+    }
+
+    /// Where Windows keeps what the user chose for the tasks of packages.
+    const TASKS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+
+    /// `name`: `Family_id\Task`, as in `StartupEntry`.
+    pub fn task_state(name: &str) -> Option<u32> {
+        let key = format!(r"{TASKS}\{name}");
+        crate::installed::registry::dword(HKEY_CURRENT_USER, &key, "State")
+    }
+
+    /// Writes what Task Manager writes.
+    pub fn write_task(name: &str, enabled: bool, now: u64) -> Result<(), String> {
+        if matches!(task_state(name), Some(3 | 4)) {
+            let policy = ERROR_ACCESS_DISABLED_BY_POLICY.to_hresult();
+            return Err(windows::core::Error::from(policy).message());
+        }
+        let key = HSTRING::from(format!(r"{TASKS}\{name}"));
+        let write = |value: &str, kind: REG_VALUE_TYPE, bytes: &[u8]| {
+            let value = HSTRING::from(value);
+            // SAFETY: the bytes and their length go together.
+            let status = unsafe {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(value.as_ptr()),
+                    kind.0,
+                    Some(bytes.as_ptr().cast()),
+                    bytes.len() as u32,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => Ok(()),
+                error => Err(windows::core::Error::from(error.to_hresult()).message()),
+            }
+        };
+        if enabled {
+            write("UserEnabledStartupOnce", REG_DWORD, &1u32.to_le_bytes())?;
+            write("State", REG_DWORD, &2u32.to_le_bytes())
+        } else {
+            write("LastDisabledTime", REG_QWORD, &now.to_le_bytes())?;
+            write("State", REG_DWORD, &1u32.to_le_bytes())
+        }
     }
 
     pub fn run_values(source: StartupSource) -> Vec<(String, String)> {
@@ -368,7 +452,7 @@ mod imp {
     }
 
     pub fn approved(source: StartupSource, name: &str) -> Option<Vec<u8>> {
-        let (key, name) = (approved_key(source), HSTRING::from(name));
+        let (key, name) = (approved_key(source)?, HSTRING::from(name));
         let mut data = [0u8; 64];
         let mut size = data.len() as u32;
         let status = unsafe {
@@ -386,7 +470,8 @@ mod imp {
     }
 
     pub fn write_approved(source: StartupSource, name: &str, bytes: &[u8]) -> Result<(), String> {
-        let (key, name) = (approved_key(source), HSTRING::from(name));
+        let key = approved_key(source).ok_or("no such place")?;
+        let name = HSTRING::from(name);
         let status = unsafe {
             RegSetKeyValueW(
                 root(source),
@@ -420,6 +505,14 @@ mod imp {
     pub fn write_approved(_: StartupSource, _: &str, _: &[u8]) -> Result<(), String> {
         Err("Windows only".into())
     }
+
+    pub fn task_state(_: &str) -> Option<u32> {
+        None
+    }
+
+    pub fn write_task(_: &str, _: bool, _: u64) -> Result<(), String> {
+        Err("Windows only".into())
+    }
 }
 
 #[cfg(test)]
@@ -445,14 +538,35 @@ mod tests {
         }
     }
 
+    /// Writes under a family of its own, and takes it away.
+    #[test]
+    #[cfg(windows)]
+    fn a_task_is_turned_off_and_on_as_task_manager_does() {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+        let family = format!("AflaTweaks.Test{}_id", std::process::id());
+        let name = format!(r"{family}\Task");
+        assert_eq!(imp::task_state(&name), None);
+        for (on, state) in [(false, 1), (true, 2), (false, 1)] {
+            set_enabled(StartupSource::Package, &name, on).unwrap();
+            assert_eq!(imp::task_state(&name), Some(state));
+        }
+        let key = format!(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\{family}"
+        );
+        // SAFETY: only the key made above, whose name holds this process.
+        let gone = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &windows::core::HSTRING::from(key)) };
+        assert!(gone.is_ok());
+        assert_eq!(imp::task_state(&name), None);
+    }
+
     /// Reads only: lists the real entries of this PC.
     #[test]
     #[ignore]
     fn prints_the_real_list() {
         for entry in list() {
             println!(
-                "{:?}\t{}\t{}\t{}",
-                entry.source, entry.enabled, entry.windows, entry.name
+                "{:?}\t{}\t{}\t{}\t{}",
+                entry.source, entry.enabled, entry.windows, entry.title, entry.name
             );
         }
     }

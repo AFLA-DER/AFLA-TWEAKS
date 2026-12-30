@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use afla_core::format;
 use afla_core::log::LogTag;
+use afla_system::home::{Cleared, Home, OwnShortcut};
 use afla_system::installed::{InstalledApp, SteamRemoval};
 use afla_system::leftovers::{Kind, Leftover, Outcome, Search};
 use gpui_kit::assets::IconName;
@@ -56,6 +57,8 @@ pub struct Group {
     pub name: String,
     pub progress: Progress,
     pub items: Vec<Leftover>,
+    /// Its shortcuts already removed by themselves.
+    pub shortcuts: usize,
 }
 
 /// The traces window.
@@ -92,6 +95,7 @@ impl Review {
                     name: name.clone(),
                     progress: Progress::Waiting,
                     items: Vec::new(),
+                    shortcuts: 0,
                 })
                 .collect(),
             open: true,
@@ -106,6 +110,7 @@ impl Review {
             name,
             progress: Progress::Last,
             items: Vec::new(),
+            shortcuts: 0,
         });
     }
 
@@ -131,6 +136,12 @@ impl Review {
         if let Some(group) = self.groups.iter_mut().find(|group| group.id == id) {
             group.items = items;
             group.progress = Progress::Done;
+        }
+    }
+
+    pub fn shortcuts_gone(&mut self, id: &str, count: usize) {
+        if let Some(group) = self.groups.iter_mut().find(|group| group.id == id) {
+            group.shortcuts += count;
         }
     }
 
@@ -245,6 +256,46 @@ pub fn search_for(id: &str, name: &str) -> Search {
         Some(app) => Search::new(app, &installed),
         None => Search::by_name(name, &installed),
     }
+}
+
+/// Before uninstalling `id`: the program's own shortcuts.
+pub fn shortcuts_of(id: &str, name: &str) -> Vec<OwnShortcut> {
+    let installed = afla_system::installed::every_entry();
+    let app = windows_entry(id, name, &installed);
+    Home::of(id, app, &installed).shortcuts()
+}
+
+/// After the uninstall: removes the program's own shortcuts, once Windows no
+/// longer lists it. `None` when it still does after `within`: some uninstallers
+/// go on, or are cancelled, after WinGet returned. Runs off the window's thread.
+pub fn clear_shortcuts(
+    shortcuts: &[OwnShortcut],
+    id: &str,
+    name: &str,
+    within: std::time::Duration,
+) -> Option<Cleared> {
+    use std::time::{Duration, Instant};
+    let since = Instant::now();
+    while still_installed(id, name) {
+        if since.elapsed() >= within {
+            return None;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let mut cleared = afla_system::home::clear(shortcuts);
+    // Its files can take a moment more to go.
+    for _ in 0..5 {
+        if cleared.kept.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        let next = afla_system::home::clear(shortcuts);
+        cleared = Cleared {
+            removed: cleared.removed + next.removed,
+            ..next
+        };
+    }
+    Some(cleared)
 }
 
 /// After the uninstall: waits for the uninstaller to finish its work (some
@@ -570,6 +621,17 @@ fn group_block(
                 .children(skip)
                 .children(take_out),
         );
+    if group.shortcuts > 0 {
+        let words = text::SHORTCUTS_GONE[at].replace("{count}", &group.shortcuts.to_string());
+        block = block.child(
+            div()
+                .px_2()
+                .pb_1()
+                .text_xs()
+                .text_color(p.muted)
+                .child(words),
+        );
+    }
     for item in &group.items {
         let on = !review.off.contains(&item_key(item));
         block = block.child(trace_row(item, on, review.busy, ui, tr, cx));

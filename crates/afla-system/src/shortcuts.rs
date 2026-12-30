@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::leftovers::Outcome;
+
 /// Where a shortcut goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -125,9 +127,35 @@ pub fn forget_actions() {
     imp::forget_actions();
 }
 
-/// Every shortcut on the desktops (the user's and everyone's) and in the
-/// Start menus (their folders too), with what each opens (`None`: unreadable).
+/// Every shortcut on the desktops (the user's and everyone's), in the Start
+/// menus (their folders too) and on the taskbar, with what each opens
+/// (`None`: unreadable).
 pub fn every_link() -> Vec<(PathBuf, Option<PathBuf>)> {
+    let links = link_files();
+    let targets = imp::link_targets(&links);
+    links.into_iter().zip(targets).collect()
+}
+
+/// The shortcuts of a Store app; `family`: its package without the version.
+pub fn links_to_package(family: &str) -> Vec<PathBuf> {
+    let start = format!("{family}!").to_lowercase();
+    let links = link_files();
+    let apps = imp::link_apps(&links);
+    links
+        .into_iter()
+        .zip(apps)
+        .filter(|(_, app)| {
+            // "::{…}\Family!App": the app is the last part.
+            app.as_deref().is_some_and(|app| {
+                let app = app.rsplit('\\').next().unwrap_or(app);
+                app.to_lowercase().starts_with(&start)
+            })
+        })
+        .map(|(link, _)| link)
+        .collect()
+}
+
+fn link_files() -> Vec<PathBuf> {
     let mut links: Vec<PathBuf> = imp::known_folders(imp::Known::Desktops)
         .iter()
         .flat_map(|folder| lnk_files(folder, false))
@@ -137,8 +165,76 @@ pub fn every_link() -> Vec<(PathBuf, Option<PathBuf>)> {
             .iter()
             .flat_map(|folder| lnk_files(folder, true)),
     );
-    let targets = imp::link_targets(&links);
-    links.into_iter().zip(targets).collect()
+    links.extend(taskbar().iter().flat_map(|folder| lnk_files(folder, false)));
+    links
+}
+
+fn taskbar() -> Vec<PathBuf> {
+    imp::known_folders(imp::Known::Taskbar)
+}
+
+/// Removes a shortcut, to the Recycle Bin or for good. One of the taskbar's
+/// is unpinned: deleting its file alone leaves the button there.
+pub(crate) fn remove(link: &Path, permanent: bool) -> Outcome {
+    imp::forget_pinned(link);
+    let pinned = taskbar().iter().any(|folder| link.starts_with(folder));
+    if pinned && link.exists() {
+        let _ = unpin_from_taskbar(link);
+    }
+    match link.exists() {
+        true => crate::leftovers::recycle(link, permanent),
+        false => Outcome::Removed,
+    }
+}
+
+/// Removes the Start menu folder a shortcut was in, if nothing is left there.
+pub(crate) fn remove_empty_folder(link: &Path) {
+    let menus = start_menus();
+    let mut folder = link.parent();
+    while let Some(dir) = folder {
+        let inside = menus
+            .iter()
+            .any(|menu| dir != menu.as_path() && dir.starts_with(menu));
+        // `remove_dir` refuses a folder with something in it.
+        if !inside || std::fs::remove_dir(dir).is_err() {
+            return;
+        }
+        folder = dir.parent();
+    }
+}
+
+/// The resident's part: removes from every account's desktop and Start menu
+/// the shortcuts that open nothing any more, and only those. Says how many
+/// are still there.
+pub(crate) fn remove_shared(links: &[PathBuf]) -> usize {
+    let shared = imp::known_folders(imp::Known::Shared);
+    let targets = imp::link_targets(links);
+    let mut left = 0;
+    for (link, target) in links.iter().zip(targets) {
+        if !link.exists() {
+            continue;
+        }
+        let gone = target.is_some_and(|target| !target.exists());
+        if gone && is_shared(link, &shared) {
+            let _ = crate::leftovers::recycle(link, false);
+            remove_empty_folder(link);
+        }
+        left += usize::from(link.exists());
+    }
+    left
+}
+
+/// Whether `link` is a shortcut really inside one of the folders of `shared`:
+/// not through ".." or a folder that leads elsewhere.
+fn is_shared(link: &Path, shared: &[PathBuf]) -> bool {
+    let real = |path: &Path| std::fs::canonicalize(path).ok();
+    let Some(folder) = link.parent().and_then(real) else {
+        return false;
+    };
+    link.extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("lnk"))
+        && std::fs::symlink_metadata(link).is_ok_and(|meta| meta.is_file())
+        && (shared.iter().filter_map(|dir| real(dir))).any(|dir| folder.starts_with(dir))
 }
 
 /// What a shortcut opens, when it is a file or a folder.
@@ -245,6 +341,8 @@ mod imp {
     pub enum Known {
         Desktops,
         StartMenus,
+        /// Every account's desktop and Start menu.
+        Shared,
         Taskbar,
     }
 
@@ -258,6 +356,10 @@ mod imp {
                 .filter_map(|id| known(id).ok())
                 .collect(),
             Known::StartMenus => [&FOLDERID_Programs, &FOLDERID_CommonPrograms]
+                .into_iter()
+                .filter_map(|id| known(id).ok())
+                .collect(),
+            Known::Shared => [&FOLDERID_PublicDesktop, &FOLDERID_CommonPrograms]
                 .into_iter()
                 .filter_map(|id| known(id).ok())
                 .collect(),
@@ -306,6 +408,68 @@ mod imp {
         })
         .join()
         .unwrap_or_else(|_| vec![None; count])
+    }
+
+    /// The Store app each shortcut opens, as the shell names it (`None` for
+    /// one that opens a file).
+    pub fn link_apps(links: &[PathBuf]) -> Vec<Option<String>> {
+        use windows::Win32::Foundation::PROPERTYKEY;
+        use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+        use windows::core::GUID;
+        // System.Link.TargetParsingPath.
+        const TARGET: PROPERTYKEY = PROPERTYKEY {
+            fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
+            pid: 2,
+        };
+        let links = links.to_vec();
+        let count = links.len();
+        std::thread::spawn(move || {
+            // SAFETY: COM is started and stopped on this thread only; the text
+            // is read, then freed as the documentation asks.
+            unsafe {
+                let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                let read = |link: &PathBuf| -> Option<String> {
+                    let name = HSTRING::from(link.as_os_str());
+                    let item: IShellItem2 = SHCreateItemFromParsingName(&name, None).ok()?;
+                    let text = item.GetString(&TARGET).ok()?;
+                    let app = text.to_string().ok();
+                    CoTaskMemFree(Some(text.0 as *const _));
+                    app.filter(|app| app.contains('!'))
+                };
+                let apps = links.iter().map(read).collect::<Vec<_>>();
+                if started {
+                    CoUninitialize();
+                }
+                apps
+            }
+        })
+        .join()
+        .unwrap_or_else(|_| vec![None; count])
+    }
+
+    /// Takes the program a shortcut opens off the taskbar and off Start, as an
+    /// uninstaller does before deleting it (`IStartMenuPinnedList`).
+    pub fn forget_pinned(link: &Path) {
+        use windows::Win32::UI::Shell::{
+            IShellItem, IStartMenuPinnedList, SHCreateItemFromParsingName, StartMenuPin,
+        };
+        let name = HSTRING::from(link.as_os_str());
+        let _ = std::thread::spawn(move || {
+            // SAFETY: COM is started and stopped on this thread only.
+            unsafe {
+                let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                let _ = (|| -> windows::core::Result<()> {
+                    let item: IShellItem = SHCreateItemFromParsingName(&name, None)?;
+                    let pins: IStartMenuPinnedList =
+                        CoCreateInstance(&StartMenuPin, None, CLSCTX_INPROC_SERVER)?;
+                    pins.RemoveFromList(&item)
+                })();
+                if started {
+                    CoUninitialize();
+                }
+            }
+        })
+        .join();
     }
 
     /// Asks the shell to unpin the program whose pinned shortcut is `link`:
@@ -452,6 +616,7 @@ mod imp {
     pub enum Known {
         Desktops,
         StartMenus,
+        Shared,
         Taskbar,
     }
 
@@ -462,6 +627,12 @@ mod imp {
     pub fn link_targets(links: &[PathBuf]) -> Vec<Option<PathBuf>> {
         vec![None; links.len()]
     }
+
+    pub fn link_apps(links: &[PathBuf]) -> Vec<Option<String>> {
+        vec![None; links.len()]
+    }
+
+    pub fn forget_pinned(_: &Path) {}
 
     pub fn forget_actions() {}
 
@@ -480,6 +651,35 @@ mod tests {
         assert_eq!(safe_file_name("A/B: c?*"), "AB c");
         assert_eq!(safe_file_name("Name. . "), "Name");
         assert_eq!(safe_file_name("<>"), "Program");
+    }
+
+    /// The resident removes nothing outside every account's folders, and no
+    /// shortcut that still opens something.
+    #[cfg(windows)]
+    #[test]
+    fn the_resident_leaves_other_shortcuts_alone() {
+        let dir = std::env::temp_dir().join(format!("afla-shared-test-{}", std::process::id()));
+        let shared = dir.join("shared");
+        std::fs::create_dir_all(dir.join("own")).unwrap();
+        std::fs::create_dir_all(shared.join("Program")).unwrap();
+        let link = shared.join(r"Program\a.lnk");
+        for file in [&link, &dir.join(r"own\a.lnk"), &shared.join("a.exe")] {
+            std::fs::write(file, b"x").unwrap();
+        }
+        let allowed = [shared.clone()];
+        assert!(is_shared(&link, &allowed));
+        for other in [
+            dir.join(r"own\a.lnk"),
+            shared.join(r"..\own\a.lnk"),
+            shared.join("a.exe"),
+            shared.join("missing.lnk"),
+        ] {
+            assert!(!is_shared(&other, &allowed), "{}", other.display());
+        }
+        let own = dir.join(r"own\a.lnk");
+        assert_eq!(remove_shared(std::slice::from_ref(&own)), 1);
+        assert!(own.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// By hand only (it changes the real taskbar): AFLA_TEST_UNPIN=<pinned .lnk>

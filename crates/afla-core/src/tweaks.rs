@@ -135,7 +135,7 @@ pub enum TweakId {
     WideScrollbars,
     /// JPEG wallpapers without recompression.
     WallpaperQuality,
-    /// No Widgets board, nor its processes.
+    /// No widgets: their button, their board, the lock screen, their processes.
     Widgets,
     /// The Start search only looks on this PC.
     WebSearch,
@@ -818,6 +818,7 @@ const SYNC_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\SettingSync";
 const EDGE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\Edge";
 const DNS_CLIENT: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient";
 /// "Allow network connectivity during connected-standby".
+const WIDGETS: &str = r"SOFTWARE\Policies\Microsoft\Dsh";
 const STANDBY_NETWORK: &str =
     r"SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9";
 const GAME_STORE: &str = r"System\GameConfigStore";
@@ -1630,12 +1631,12 @@ pub const CATALOG: [CatalogTweak; 110] = [
         TweakId::Widgets,
         Risk::Medium,
         Effect::NextSignIn,
-        &[machine(
-            r"SOFTWARE\Policies\Microsoft\Dsh",
-            "AllowNewsAndInterests",
-            0,
-            None,
-        )],
+        // Windows' parts read one or the other. See `CatalogTweak::is_on`.
+        &[
+            machine(WIDGETS, "AllowNewsAndInterests", 0, None),
+            machine(WIDGETS, "DisableWidgetsBoard", 1, None),
+            machine(WIDGETS, "DisableWidgetsOnLockScreen", 1, None),
+        ],
     ),
     registry(
         TweakId::WebSearch,
@@ -2255,6 +2256,17 @@ impl CatalogTweak {
         })
     }
 
+    /// Whether the PC is as the tweak makes it, from which of its registry
+    /// values are (in the order of `ops`). All of them must be, but for the
+    /// widgets: the first value alone turns everything off (up to 0.5.0 the
+    /// tweak wrote only that one), and so do the other two together.
+    pub fn is_on(&self, ops: &[bool]) -> bool {
+        match (self.id, ops) {
+            (TweakId::Widgets, [all, parts @ ..]) => *all || parts.iter().all(|on| *on),
+            _ => ops.iter().all(|on| *on),
+        }
+    }
+
     /// Its registry values are the whole change: they can be copied elsewhere.
     /// Not hibernation's file, the icon the hidden arrow needs, nor what Safe
     /// Mode needs with the new SSD driver.
@@ -2710,6 +2722,28 @@ mod tests {
         assert!(again.turned_off_by_hand(TweakId::GameDvr));
         journal.switched_by_hand(TweakId::GameDvr, true);
         assert!(!journal.turned_off_by_hand(TweakId::GameDvr));
+    }
+
+    /// Another program can turn the widgets off with a part of these values: the
+    /// switch says so, and turning it off takes them all away.
+    #[test]
+    fn widgets_are_off_whoever_turned_them_off() {
+        let widgets = catalog(TweakId::Widgets).unwrap();
+        assert_eq!(widgets.ops.len(), 3);
+        for (ops, on) in [
+            ([true, true, true], true),
+            ([true, false, false], true),
+            ([false, true, true], true),
+            // The lock screen alone, or the board alone.
+            ([false, false, true], false),
+            ([false, true, false], false),
+            ([false, false, false], false),
+        ] {
+            assert_eq!(widgets.is_on(&ops), on, "{ops:?}");
+        }
+        let keys = catalog(TweakId::LanguageHotkeys).unwrap();
+        assert!(keys.is_on(&[true, true, true]));
+        assert!(!keys.is_on(&[true, false, true]));
     }
 
     #[test]

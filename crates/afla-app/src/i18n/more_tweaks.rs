@@ -356,8 +356,8 @@ pub fn words(id: TweakId) -> Option<&'static Words> {
             icon: IconName::LayoutDashboard,
             name: ["Widget spenti", "Widgets off"],
             text: [
-                "Spegne la bacheca dei widget e i processi che la tengono aggiornata, non solo il pulsante sulla barra. Impostazioni mostra la voce come gestita.",
-                "Turns off the widgets board and the processes that keep it updated, not just the taskbar button. Settings shows the entry as managed.",
+                "Spegne il pulsante, la bacheca e i widget della schermata di blocco, con i processi che li tengono aggiornati. Vale dal prossimo accesso a Windows. Impostazioni mostra la voce come gestita.",
+                "Turns off the button, the board and the widgets of the lock screen, with the processes that keep them updated. It works from the next sign-in to Windows. Settings shows the entry as managed.",
             ],
             simple: [
                 "Niente notizie e meteo dalla barra, e un po' di memoria libera in più.",

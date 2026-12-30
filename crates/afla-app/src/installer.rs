@@ -124,6 +124,8 @@ pub fn tidy_after_update() {
             install::remove_old_program(&folder);
             std::thread::sleep(UPDATER_GONE_AFTER);
             install::remove_old_program(&folder);
+            // The installer of "Download and reinstall", closed by now.
+            let _ = std::fs::remove_dir_all(crate::reinstall::folder());
         });
     }
 }

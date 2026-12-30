@@ -35,7 +35,7 @@ pub(super) fn open(app: &mut AflaApp, changes: bool, cx: &mut Context<AflaApp>) 
     let task = cx.background_executor().spawn(async {
         let mut startup = afla_system::startup::list();
         startup.retain(|entry| !entry.windows);
-        startup.sort_by_key(|entry| entry.name.to_lowercase());
+        startup.sort_by_key(|entry| entry.title.to_lowercase());
         (afla_system::services::plan_facts(), startup)
     });
     cx.spawn(async move |this, cx| {
@@ -154,7 +154,7 @@ fn change(
             });
             let Ok(job) = job else { return };
             if let Err(error) = job.await {
-                failed.push((entry.name, error));
+                failed.push((entry.title, error));
                 continue;
             }
             done += 1;
@@ -380,10 +380,10 @@ fn questions(
             let on = (window.saved.startup.get(&key).copied()).unwrap_or(entry.enabled);
             let was = entry.enabled;
             let about = entry.command.clone().into();
-            tile(line(entry.name.clone().into(), about, &p), &p)
+            tile(line(entry.title.clone().into(), about, &p), &p)
                 .id(SharedString::from(format!("service-start-{key}")))
                 .role(Role::CheckBox)
-                .aria_label(entry.name.clone())
+                .aria_label(entry.title.clone())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     edit(this, cx, |saved| {
                         saved.flipped.remove(&key);
@@ -542,11 +542,11 @@ fn changes(
         let lines = programs.iter().map(|&(entry, on, picked)| {
             let key = entry.key();
             let about = if on { text::STARTS } else { text::STAYS };
-            line(entry.name.clone().into(), about[at].into(), &p)
+            line(entry.title.clone().into(), about[at].into(), &p)
                 .w_full()
                 .id(SharedString::from(format!("service-plan-{key}")))
                 .role(Role::CheckBox)
-                .aria_label(entry.name.clone())
+                .aria_label(entry.title.clone())
                 .cursor_pointer()
                 .hover(|line| line.bg(p.raised))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

@@ -469,10 +469,11 @@ mod imp {
     }
 
     fn catalog_applied(tweak: &CatalogTweak, user: HKEY) -> Result<bool, String> {
-        for op in tweak.ops {
-            if !op.is_on(&read_op(op, user)?) {
-                return Ok(false);
-            }
+        let ops = (tweak.ops.iter())
+            .map(|op| Ok(op.is_on(&read_op(op, user)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        if !tweak.is_on(&ops) {
+            return Ok(false);
         }
         for param in tweak.params {
             if !param.is_on(&read_param(param)?) {

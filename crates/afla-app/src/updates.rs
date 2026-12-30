@@ -172,13 +172,13 @@ pub struct Pill {
 }
 
 /// Whole percent; never 100 before the file is checked.
-fn percent(done: u64, size: u64) -> u64 {
+pub(crate) fn percent(done: u64, size: u64) -> u64 {
     (done.saturating_mul(100) / size.max(1)).min(99)
 }
 
 /// The version this program compares with. Development builds:
 /// `AFLA_DEV_VERSION=0.1.0` makes the published one look newer.
-fn current_version() -> String {
+pub(crate) fn current_version() -> String {
     dev_env("AFLA_DEV_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
@@ -212,9 +212,7 @@ fn own_folder() -> Option<PathBuf> {
 /// when it is newer than this one. Waits for the answer, so never on the
 /// window's thread.
 fn look() -> Result<Option<Offer>, String> {
-    let url = links::RELEASES_API.ok_or("no address")?;
-    let body = files::fetch(url)?;
-    let release = latest_release(&body).ok_or("GitHub's answer can't be read")?;
+    let release = latest()?;
     let offer = Offer::of(release.clone());
     save_record(
         offer
@@ -222,6 +220,13 @@ fn look() -> Result<Option<Offer>, String> {
             .map(|offer| (offer.version.as_str(), release)),
     );
     Ok(offer)
+}
+
+/// The latest public version. Waits for GitHub's answer.
+pub(crate) fn latest() -> Result<LatestRelease, String> {
+    let url = links::RELEASES_API.ok_or("no address")?;
+    let body = files::fetch(url)?;
+    latest_release(&body).ok_or_else(|| "GitHub's answer can't be read".to_string())
 }
 
 fn record_path() -> Option<std::path::PathBuf> {

@@ -1125,6 +1125,7 @@ fn updates_section(ui: &Ui, tr: &'static Tr, s: Settings, cx: &mut Context<AflaA
     section(tr.update_mode, &p)
         .children(update_choices(ui, tr, s, cx))
         .child(update_search(ui, tr, cx))
+        .child(crate::reinstall::row(ui, tr.at(), cx))
 }
 
 /// "Check for updates": the button and how the last check went.

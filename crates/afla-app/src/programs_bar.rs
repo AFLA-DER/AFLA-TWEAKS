@@ -496,6 +496,10 @@ fn uninstall_question(
                 }),
             )
         })
+        .when_some(still_open.unknown(), |panel, names| {
+            let words = text::CANT_TELL[at].replace("{names}", &names);
+            panel.child(div().text_sm().text_color(p.muted).child(words))
+        })
         .child(find_box)
         .child(
             h_flex()

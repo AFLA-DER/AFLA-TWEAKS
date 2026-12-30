@@ -76,6 +76,15 @@ pub const UNKNOWN: Both = [
 ];
 pub const SIGNED: Both = ["firmato da {name}", "signed by {name}"];
 pub const NOT_SIGNED: Both = ["file non firmato", "file not signed"];
+pub const PACKAGED: Both = [
+    "app installata come pacchetto: la firma la controlla Windows",
+    "app installed as a package: Windows checks its signature",
+];
+/// Under the list, in Base.
+pub const LEFT_OUT: Both = [
+    "Voci non mostrate, di Windows o di tutti gli account: {count}. Le vedi in modalità Pro.",
+    "Entries not shown, of Windows or of every account: {count}. You see them in Pro mode.",
+];
 /// A known name on a file nobody signed can be another program.
 pub const NAME_ONLY: Both = [
     "Riconosciuto solo dal nome: il file non è firmato, controlla che sia quello vero.",

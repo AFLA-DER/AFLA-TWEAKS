@@ -667,6 +667,18 @@ fn answer(id: u64, request: &str, admin: &mut AdminTweaks) -> (String, bool) {
             };
             (body, false)
         }
+        // Every account's shortcuts that open nothing any more: the resident
+        // looks at each one itself.
+        Some("shortcuts_remove") => {
+            let links: Vec<PathBuf> = (request.get("links").and_then(|links| links.as_array()))
+                .into_iter()
+                .flatten()
+                .filter_map(|link| Some(PathBuf::from(link.as_str()?)))
+                .take(200)
+                .collect();
+            let left = crate::shortcuts::remove_shared(&links);
+            (serde_json::json!({ "ok": left == 0 }), false)
+        }
         Some("hello") => (
             serde_json::json!({
                 "ok": true,

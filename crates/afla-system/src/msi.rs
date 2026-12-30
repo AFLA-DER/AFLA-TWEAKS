@@ -4,6 +4,8 @@
 //! with 1730 "You must be an Administrator" (seen on 27/12/2026). So the app
 //! asks, or the resident does it with the rights it has.
 
+use std::path::PathBuf;
+
 /// How Windows Installer calls a program: "{8-4-4-4-12}". Nothing else ever
 /// reaches its command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +60,51 @@ impl Product {
     }
 }
 
+/// The code in Windows' entry `arp_id` ("ARP\User\X64\{…}"), for all the
+/// users or for this one.
+pub(crate) fn code_of(arp_id: &str) -> Option<&str> {
+    let code = arp_id.rsplit('\\').next()?;
+    (arp_id.starts_with(r"ARP\") && is_code(code)).then_some(code)
+}
+
+/// The programs (.exe) of the product `code`, where Windows Installer put
+/// them; none when it is not one of its own.
+pub(crate) fn programs(code: &str) -> Vec<PathBuf> {
+    let Some(packed) = packed(code) else {
+        return Vec::new();
+    };
+    let files = imp::files(&packed).into_iter().map(PathBuf::from);
+    files
+        .filter(|file| {
+            file.is_absolute()
+                && (file.extension()).is_some_and(|kind| kind.eq_ignore_ascii_case("exe"))
+        })
+        .collect()
+}
+
+/// Where Windows Installer keeps the icons of the product `code`: some
+/// shortcuts name a file there instead of the program.
+pub(crate) fn icons(code: &str) -> Option<PathBuf> {
+    let windows = std::env::var_os("SystemRoot").filter(|dir| !dir.is_empty())?;
+    is_code(code).then(|| PathBuf::from(windows).join("Installer").join(code))
+}
+
+/// The code as Windows Installer writes it in its own lists: the first three
+/// groups backwards, then the pairs of the others turned round.
+fn packed(code: &str) -> Option<String> {
+    if !is_code(code) {
+        return None;
+    }
+    let groups: Vec<&str> = code[1..code.len() - 1].split('-').collect();
+    let back = |text: &str| text.chars().rev().collect::<String>();
+    let mut packed: String = groups[..3].iter().map(|group| back(group)).collect();
+    let rest = groups[3..].concat();
+    for at in (0..rest.len()).step_by(2) {
+        packed.push_str(&back(&rest[at..at + 2]));
+    }
+    Some(packed.to_uppercase())
+}
+
 fn is_code(text: &str) -> bool {
     let inside = text
         .strip_prefix('{')
@@ -97,12 +144,31 @@ mod imp {
             registry::dword(HKEY_LOCAL_MACHINE, &entry, "WindowsInstaller") == Some(1)
         })
     }
+
+    /// The main file of each part of a product, installed for all the users
+    /// or for one.
+    pub fn files(packed: &str) -> Vec<String> {
+        const USERS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData";
+        let mut files = Vec::new();
+        for user in registry::subkeys(HKEY_LOCAL_MACHINE, USERS) {
+            let parts = format!(r"{USERS}\{user}\Components");
+            for part in registry::subkeys(HKEY_LOCAL_MACHINE, &parts) {
+                let part = format!(r"{parts}\{part}");
+                files.extend(registry::string(HKEY_LOCAL_MACHINE, &part, packed));
+            }
+        }
+        files
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
     pub fn installed(_: &str) -> bool {
         false
+    }
+
+    pub fn files(_: &str) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -134,6 +200,19 @@ mod tests {
         ] {
             assert!(!is_code(wrong), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_code_is_packed_as_windows_installer_writes_it() {
+        assert_eq!(
+            packed(NODE).as_deref(),
+            Some("C8D6F3492E8045F4E8D326E328CDB60F")
+        );
+        assert_eq!(packed("{}"), None);
+        let user = format!(r"ARP\User\X64\{NODE}");
+        assert_eq!(code_of(&user), Some(NODE));
+        assert_eq!(code_of(r"ARP\Machine\X64\7-Zip"), None);
+        assert!(programs("7-Zip").is_empty());
     }
 
     #[test]

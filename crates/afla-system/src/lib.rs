@@ -34,6 +34,7 @@ pub mod exe_info;
 pub mod file_clipboard;
 pub mod graphics;
 pub mod hid;
+pub mod home;
 pub mod input;
 pub mod install;
 pub mod installed;

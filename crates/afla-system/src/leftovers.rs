@@ -69,7 +69,7 @@ pub struct Leftover {
 }
 
 impl Leftover {
-    fn file(kind: Kind, path: PathBuf) -> Self {
+    pub(crate) fn file(kind: Kind, path: PathBuf) -> Self {
         let admin = !user_owned(&path);
         Self {
             kind,
@@ -1013,9 +1013,8 @@ pub fn remove(items: &[Leftover], permanent: bool, backup: &Path) -> Vec<Outcome
                 return Outcome::Failed(error);
             }
             match item.kind {
-                Kind::Folder | Kind::File | Kind::Shortcut => {
-                    imp::recycle(Path::new(&item.target), permanent)
-                }
+                Kind::Shortcut => crate::shortcuts::remove(Path::new(&item.target), permanent),
+                Kind::Folder | Kind::File => recycle(Path::new(&item.target), permanent),
                 // A task the user made goes as the user: tried first.
                 _ if item.admin && item.kind != Kind::Task => Outcome::Denied,
                 Kind::RegistryKey => {
@@ -1039,6 +1038,11 @@ pub fn remove(items: &[Leftover], permanent: bool, backup: &Path) -> Vec<Outcome
             }
         })
         .collect()
+}
+
+/// To the Recycle Bin, or for good with `permanent`.
+pub(crate) fn recycle(path: &Path, permanent: bool) -> Outcome {
+    imp::recycle(path, permanent)
 }
 
 fn run_removal(command: &mut Command, item: &Leftover) -> Outcome {

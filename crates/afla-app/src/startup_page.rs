@@ -105,6 +105,7 @@ fn own_entry(app: &AflaApp, s: &Settings) -> StartupEntry {
     StartupEntry {
         source: StartupSource::UserRun,
         name: STARTUP_VALUE.to_string(),
+        title: STARTUP_VALUE.to_string(),
         command: afla_core::tray::autostart_command(&exe),
         enabled: s.start_with_windows && app.programs.own_approved,
         windows: false,
@@ -199,7 +200,7 @@ fn set(entry: &StartupEntry, on: bool, cx: &mut Context<AflaApp>) {
                     } else {
                         tr.startup_turned_off
                     };
-                    let said = format!("{done}: {}", entry.name);
+                    let said = format!("{done}: {}", entry.title);
                     settings_store::set_notice_in(cx, LogTag::Windows, said, true);
                     // The switch moves at once; the list is read again after.
                     for shown in app.programs.startup.iter_mut().flatten() {
@@ -246,6 +247,7 @@ fn detail(
         if let Some((_, advice)) = text::known(facts) {
             more = match facts.signer {
                 Some(_) => text::ADVICE[advice as usize][at],
+                None if facts.packaged => text::ADVICE[advice as usize][at],
                 None => text::NAME_ONLY[at],
             }
             .to_string();
@@ -274,6 +276,11 @@ fn detail(
                 text::FILE[at],
                 text::SIGNED[at].replace("{name}", name).into(),
             ),
+            None if facts.packaged => (
+                IconName::ShieldCheck,
+                text::FILE[at],
+                text::PACKAGED[at].into(),
+            ),
             None => (
                 IconName::ShieldAlert,
                 text::FILE[at],
@@ -290,7 +297,7 @@ fn detail(
         ));
     }
     Detail {
-        title: entry.name.clone().into(),
+        title: entry.title.clone().into(),
         short: short.into(),
         more: more.into(),
         facts: about,
@@ -408,6 +415,27 @@ pub fn render(
     if view.startup_reversed {
         list.reverse();
     }
+    // Base leaves out Windows' entries and those of every account: it says so.
+    let left_out = if pro {
+        0
+    } else {
+        visible(
+            &entries,
+            true,
+            StartupFilter::All,
+            &query,
+            view.startup_sort,
+        )
+        .len()
+            - visible(
+                &entries,
+                false,
+                StartupFilter::All,
+                &query,
+                view.startup_sort,
+            )
+            .len()
+    };
     let info = Page::Programs.info(s.language, s.mode);
     let field = search_box(
         "startup-search",
@@ -449,6 +477,7 @@ pub fn render(
             |filter, cx| settings_store::save_view(cx, |s| s.programs.startup_filter = filter),
         ));
     }
+    let note = |words: String| div().text_xs().text_color(p.muted).child(words);
     let boot = app.programs.startup_boot.as_ref();
     let mut rows = v_flex().child(columns(s, boot.is_some(), ui, tr).pb_2());
     if list.is_empty() {
@@ -463,7 +492,7 @@ pub fn render(
     }
     for (index, entry) in list.into_iter().enumerate() {
         let source = match entry.source {
-            StartupSource::UserRun | StartupSource::UserFolder => tr.startup_mine,
+            source if source.is_user() => tr.startup_mine,
             _ => tr.startup_all_users,
         };
         let on = entry.enabled;
@@ -478,7 +507,7 @@ pub fn render(
         } else {
             crate::programs_page::icon_or_initial(
                 app.programs.startup_icons.get(&entry.command),
-                &entry.name,
+                &entry.title,
                 ICON,
                 &p,
             )
@@ -487,7 +516,7 @@ pub fn render(
         let advice = facts.and_then(|facts| {
             let (_, advice) = text::known(facts)?;
             Some(match (&facts.signer, advice) {
-                (None, _) => badge(text::CHECK_IT[at], Tone::Accent, &p),
+                (None, _) if !facts.packaged => badge(text::CHECK_IT[at], Tone::Accent, &p),
                 // Already done.
                 (_, text::Advice::Free) if !on => return None,
                 (_, text::Advice::Free) => {
@@ -532,13 +561,13 @@ pub fn render(
             list_row(&p)
                 .id(("startup-row", index))
                 .role(Role::Button)
-                .aria_label(entry.name.clone())
+                .aria_label(entry.title.clone())
                 .gap_4()
                 .cursor_pointer()
                 .hover(|row| row.bg(p.raised))
                 .on_click(move |_, _, cx| crate::details::open(opened.clone(), cx))
                 .child(icon)
-                .child(row_text(entry.name.clone(), about, &p))
+                .child(row_text(entry.title.clone(), about, &p))
                 .children(entry.windows.then(|| badge("Windows", Tone::Neutral, &p)))
                 .children(advice)
                 .child(number(weight, WEIGHT_COLUMN))
@@ -573,12 +602,12 @@ pub fn render(
         vec![
             card(&p)
                 .child(rows)
-                .children(boot.map(|_| {
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(text::BOOT_NOTE[at])
-                }))
+                .children(boot.map(|_| note(text::BOOT_NOTE[at].into())))
+                .children(
+                    (left_out > 0).then(|| {
+                        note(text::LEFT_OUT[at].replace("{count}", &left_out.to_string()))
+                    }),
+                )
                 .into_any_element(),
         ],
         &ui.scroll,
@@ -599,6 +628,7 @@ mod tests {
         StartupEntry {
             source: StartupSource::UserRun,
             name: name.to_string(),
+            title: name.to_string(),
             command: command.to_string(),
             enabled: true,
             windows: false,

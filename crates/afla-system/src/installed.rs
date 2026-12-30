@@ -284,7 +284,8 @@ pub fn best_asset<'a>(stem: &str, names: &[&'a str]) -> Option<&'a str> {
 /// The folder that holds a program's files, to measure: the one Windows
 /// names (InstallLocation), else the folder of its uninstaller or of its
 /// icon's file when that folder carries the program's name ("…\Programs\
-/// Notion"). Never a base folder (Program Files, AppData, Windows…).
+/// Notion"), or the one above when it is called just like it ("…\oncord\
+/// app"). Never a base folder (Program Files, AppData, Windows…).
 pub fn program_folder(app: &InstalledApp) -> Option<PathBuf> {
     let keys = afla_core::leftovers::keys(&app.name, app.publisher.as_deref());
     let named = |dir: &std::path::Path| {
@@ -292,18 +293,26 @@ pub fn program_folder(app: &InstalledApp) -> Option<PathBuf> {
             afla_core::leftovers::is_leftover(&name.to_string_lossy(), &keys, &[])
         })
     };
+    let above = |dir: &std::path::Path| {
+        let above = dir.parent()?;
+        let name = above.file_name()?.to_string_lossy();
+        (keys.full.len() >= 3 && afla_core::leftovers::squeeze(&name) == keys.full)
+            .then(|| above.to_path_buf())
+    };
+    let named = |dir: &std::path::Path| match named(dir) {
+        true => Some(dir.to_path_buf()),
+        false => above(dir),
+    };
     let candidates = [
         app.location.clone(),
         app.uninstaller
             .as_ref()
             .and_then(|exe| exe.parent())
-            .filter(|dir| named(dir))
-            .map(PathBuf::from),
+            .and_then(named),
         app.icon
             .as_ref()
             .and_then(|(file, _)| file.parent())
-            .filter(|dir| named(dir))
-            .map(PathBuf::from),
+            .and_then(named),
     ];
     candidates
         .into_iter()
@@ -382,26 +391,6 @@ pub fn running_now() -> Vec<(u32, PathBuf)> {
         .collect()
 }
 
-/// Those of `running` whose file is in a program's folder. Not those of
-/// `others`, programs with a folder of their own in there (Steam's games).
-pub fn running_in(
-    folder: &std::path::Path,
-    others: &[PathBuf],
-    running: &[(u32, PathBuf)],
-) -> Vec<(u32, PathBuf)> {
-    use afla_core::processes::is_inside;
-    running
-        .iter()
-        .filter(|(_, exe)| {
-            is_inside(exe, folder)
-                && !others
-                    .iter()
-                    .any(|other| is_inside(other, folder) && is_inside(exe, other))
-        })
-        .cloned()
-        .collect()
-}
-
 /// The bytes of all a folder holds, links (junctions) not followed; Steam's
 /// games are left out of Steam's own folder, they have their own rows. On
 /// Windows the size of each file comes with the folder's listing (no file is
@@ -460,6 +449,45 @@ pub fn measure_folders(folders: &[PathBuf]) -> Vec<u64> {
         }
     });
     sizes.into_iter().map(|size| size.into_inner()).collect()
+}
+
+/// An app installed as a package, for this user.
+pub struct Package {
+    pub full_name: String,
+    /// The same in every version.
+    pub family: String,
+    pub folder: PathBuf,
+}
+
+impl Package {
+    /// A text of its manifest: written there, or in the app's own resources
+    /// in the language of Windows.
+    pub fn text(&self, text: &str) -> Option<String> {
+        let Some(place) = text.strip_prefix("ms-resource:") else {
+            return Some(text.trim().to_string()).filter(|text| !text.is_empty());
+        };
+        let name = self.family.split('_').next()?;
+        let place = match place.strip_prefix("//") {
+            Some(whole) => whole.to_string(),
+            None if place.contains('/') => format!("{name}/{}", place.trim_start_matches('/')),
+            None => format!("{name}/resources/{place}"),
+        };
+        imp::indirect(&format!("@{{{}?ms-resource://{place}}}", self.full_name))
+    }
+}
+
+/// The packages of this user.
+pub fn packages() -> Vec<Package> {
+    imp::packages()
+        .into_iter()
+        .filter_map(|full_name| {
+            Some(Package {
+                family: afla_core::startup::package_family(&full_name)?,
+                folder: imp::package_root(&full_name)?.into(),
+                full_name,
+            })
+        })
+        .collect()
 }
 
 /// Whether a Store package is still installed for this user.
@@ -531,6 +559,19 @@ mod imp {
             HKEY_CURRENT_USER,
             r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
         )
+    }
+
+    /// A text kept in a program's resources (`@{package?ms-resource://…}`).
+    pub fn indirect(place: &str) -> Option<String> {
+        let mut found = [0u16; 512];
+        // SAFETY: the buffer's length goes with it; the reserved argument is none.
+        unsafe {
+            windows::Win32::UI::Shell::SHLoadIndirectString(&HSTRING::from(place), &mut found, None)
+        }
+        .ok()?;
+        let end = found.iter().position(|c| *c == 0).unwrap_or(found.len());
+        let text = String::from_utf16_lossy(&found[..end]).trim().to_string();
+        (!text.is_empty()).then_some(text)
     }
 
     const LISTS: [(HKEY, &str, &str); 3] = [
@@ -732,39 +773,15 @@ mod imp {
     pub fn packages() -> Vec<String> {
         Vec::new()
     }
+
+    pub fn indirect(_: &str) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_program_s_processes_are_those_of_its_folder() {
-        let running: Vec<(u32, PathBuf)> = [
-            (10, r"C:\Program Files (x86)\Steam\steam.exe"),
-            (
-                11,
-                r"c:\program files (x86)\steam\bin\cef\steamwebhelper.exe",
-            ),
-            (
-                12,
-                r"C:\Program Files (x86)\Steam\steamapps\common\Gioco\gioco.exe",
-            ),
-            (13, r"C:\Program Files (x86)\SteamTools\tools.exe"),
-        ]
-        .map(|(pid, exe)| (pid, PathBuf::from(exe)))
-        .into();
-        let steam = PathBuf::from(r"C:\Program Files (x86)\Steam");
-        let game = steam.join(r"steamapps\common\Gioco");
-        let found = |folder: &PathBuf| -> Vec<u32> {
-            running_in(folder, &[steam.clone(), game.clone()], &running)
-                .into_iter()
-                .map(|(pid, _)| pid)
-                .collect()
-        };
-        assert_eq!(found(&steam), [10, 11]);
-        assert_eq!(found(&game), [12]);
-    }
 
     #[cfg(windows)]
     #[test]

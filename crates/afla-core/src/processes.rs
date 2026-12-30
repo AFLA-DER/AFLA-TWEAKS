@@ -623,11 +623,13 @@ pub fn is_windows_process(process: &ProcessInfo, windows_dir: &Path) -> bool {
     }
 }
 
-/// Whether a path is somewhere in a folder, in any case (not the folder itself).
+/// Whether a path is somewhere in a folder, in any case (not the folder
+/// itself, however it is written: "C:\Zed\" is "C:\Zed").
 pub fn is_inside(path: &Path, dir: &Path) -> bool {
     let path = path.to_string_lossy().to_lowercase().replace('/', "\\");
     let dir = dir.to_string_lossy().to_lowercase().replace('/', "\\");
-    path.strip_prefix(dir.trim_end_matches('\\'))
+    path.trim_end_matches('\\')
+        .strip_prefix(dir.trim_end_matches('\\'))
         .is_some_and(|rest| rest.starts_with('\\'))
 }
 

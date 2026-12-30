@@ -10,6 +10,25 @@ pub const STUCK: Both = [
     "Non si chiude da qui: {names}. Chiudilo tu, anche dall'icona vicino all'orologio. Se disinstalli lo stesso, possono restare dei file.",
     "Can't be closed from here: {names}. Close it yourself, also from its icon near the clock. If you uninstall anyway, some files may stay behind.",
 ];
+/// Windows doesn't say where they are.
+pub const CANT_TELL: Both = [
+    "Windows non dice dove si trova: {names}. Se è aperto, chiudilo tu prima di continuare.",
+    "Windows doesn't say where it is: {names}. If it is open, close it yourself before going on.",
+];
+/// In the traces window, under a program that is gone.
+pub const SHORTCUTS_GONE: Both = [
+    "Collegamenti tolti da desktop, Start e barra delle applicazioni: {count}",
+    "Shortcuts removed from the desktop, Start and the taskbar: {count}",
+];
+/// In the log.
+pub const SHORTCUTS_LOG: Both = [
+    "{name}: collegamenti tolti, {count}",
+    "{name}: shortcuts removed, {count}",
+];
+pub const SHORTCUTS_KEPT_LOG: Both = [
+    "{name}: non è stato possibile togliere questi collegamenti: {links}",
+    "{name}: these shortcuts could not be removed: {links}",
+];
 /// Closes the open programs and stays on the question.
 pub const CLOSE_NOW: Both = ["Chiudi ora", "Close now"];
 pub const CLOSE_AND_GO: Both = ["Chiudi e disinstalla", "Close and uninstall"];

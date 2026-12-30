@@ -1,9 +1,10 @@
 //! Programs › Startup (PRD §6.4): what Task Manager lists under "Startup
-//! apps", and the on/off state Windows keeps in `StartupApproved`.
+//! apps", and the on/off state Windows keeps in `StartupApproved`, or beside
+//! the package for the apps of the Microsoft Store.
 
 use serde::{Deserialize, Serialize};
 
-/// Where an entry comes from. Each has its own `StartupApproved` key.
+/// Where an entry comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartupSource {
@@ -17,10 +18,13 @@ pub enum StartupSource {
     UserFolder,
     /// The Startup folder of all users.
     CommonFolder,
+    /// The startup task of an app installed as a package (Microsoft Store).
+    Package,
 }
 
 impl StartupSource {
-    pub const ALL: [Self; 5] = [
+    /// The places with a `StartupApproved` key.
+    pub const APPROVED: [Self; 5] = [
         Self::UserRun,
         Self::MachineRun,
         Self::MachineRun32,
@@ -30,15 +34,17 @@ impl StartupSource {
 
     /// Only the user's own account: shown in Base, changed without admin.
     pub fn is_user(self) -> bool {
-        matches!(self, Self::UserRun | Self::UserFolder)
+        matches!(self, Self::UserRun | Self::UserFolder | Self::Package)
     }
 
     /// The subkey under `...\Explorer\StartupApproved` that holds the state.
-    pub fn approved_subkey(self) -> &'static str {
+    /// A package has none.
+    pub fn approved_subkey(self) -> Option<&'static str> {
         match self {
-            Self::UserRun | Self::MachineRun => "Run",
-            Self::MachineRun32 => "Run32",
-            Self::UserFolder | Self::CommonFolder => "StartupFolder",
+            Self::UserRun | Self::MachineRun => Some("Run"),
+            Self::MachineRun32 => Some("Run32"),
+            Self::UserFolder | Self::CommonFolder => Some("StartupFolder"),
+            Self::Package => None,
         }
     }
 }
@@ -47,8 +53,11 @@ impl StartupSource {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartupEntry {
     pub source: StartupSource,
-    /// Registry value name, or the file name in the Startup folder.
+    /// Registry value name, or the file name in the Startup folder; for a
+    /// package, its family and the task: `Family_id\Task`.
     pub name: String,
+    /// The name to show: the same, or the one the app gives its task.
+    pub title: String,
     /// The command line, or the file's full path.
     pub command: String,
     pub enabled: bool,
@@ -58,10 +67,156 @@ pub struct StartupEntry {
 
 /// What a backup keeps of one entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "WrittenState", into = "WrittenState")]
 pub struct StartupState {
     pub source: StartupSource,
     pub name: String,
     pub enabled: bool,
+}
+
+/// How it is written. Up to 0.5.0 the app doesn't know the packages, and a
+/// place it doesn't know would make it refuse the whole backup: there a package
+/// looks like an entry this PC doesn't have, and is left alone.
+#[derive(Clone, Serialize, Deserialize)]
+struct WrittenState {
+    source: StartupSource,
+    name: String,
+    enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    package: bool,
+}
+
+impl From<StartupState> for WrittenState {
+    fn from(state: StartupState) -> Self {
+        let package = state.source == StartupSource::Package;
+        Self {
+            source: if package {
+                StartupSource::UserRun
+            } else {
+                state.source
+            },
+            name: state.name,
+            enabled: state.enabled,
+            package,
+        }
+    }
+}
+
+impl From<WrittenState> for StartupState {
+    fn from(state: WrittenState) -> Self {
+        Self {
+            source: if state.package {
+                StartupSource::Package
+            } else {
+                state.source
+            },
+            name: state.name,
+            enabled: state.enabled,
+        }
+    }
+}
+
+/// A startup task as the app's manifest declares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredTask {
+    pub id: String,
+    /// Its name; it can be a reference to a text of the app.
+    pub name: String,
+    /// The program it starts, from the package's folder.
+    pub program: String,
+    /// Whether it is on until somebody chooses.
+    pub on: bool,
+}
+
+/// The startup tasks of a package, from its `AppxManifest.xml`.
+pub fn declared_tasks(manifest: &str) -> Vec<DeclaredTask> {
+    let mut found = Vec::new();
+    // The program of the app the tag is in, then of its extension.
+    let (mut app, mut program) = (String::new(), None);
+    for (name, values) in tags(manifest) {
+        let value = |wanted: &str| {
+            let mut all = values.iter();
+            all.find(|(name, _)| name == wanted)
+                .map(|(_, value)| value.clone())
+        };
+        match name {
+            "Application" => app = value("Executable").unwrap_or_default(),
+            "Extension" => {
+                program = (value("Category").as_deref() == Some("windows.startupTask"))
+                    .then(|| value("Executable").unwrap_or_else(|| app.clone()));
+            }
+            "StartupTask" => {
+                if let (Some(program), Some(id)) = (program.take(), value("TaskId")) {
+                    found.push(DeclaredTask {
+                        name: value("DisplayName").unwrap_or_default(),
+                        on: value("Enabled").is_some_and(|on| on == "true" || on == "1"),
+                        id,
+                        program,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The opening tags of an XML text, without their prefix, and their values.
+fn tags(xml: &str) -> impl Iterator<Item = (&str, Vec<(String, String)>)> {
+    let mut rest = xml;
+    std::iter::from_fn(move || {
+        loop {
+            rest = &rest[rest.find('<')? + 1..];
+            if let Some(comment) = rest.strip_prefix("!--") {
+                rest = &comment[comment.find("-->")?..];
+                continue;
+            }
+            let name = rest.split(|c: char| c.is_whitespace() || c == '>' || c == '/');
+            let name = name.clone().next().unwrap_or_default();
+            rest = &rest[name.len()..];
+            let mut values = Vec::new();
+            // A value can hold a ">": each one is read up to its own quote.
+            loop {
+                let at = rest.find(['=', '>'])?;
+                if rest.as_bytes()[at] == b'>' {
+                    break;
+                }
+                let value_name = rest[..at].trim().to_string();
+                let after = rest[at + 1..].trim_start();
+                let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+                let end = after[1..].find(quote)? + 1;
+                values.push((value_name, plain(&after[1..end])));
+                rest = &after[end + 1..];
+            }
+            // A closing tag has no name here, "?xml" is not one of ours.
+            if !name.is_empty() {
+                return Some((name.rsplit(':').next().unwrap_or(name), values));
+            }
+        }
+    })
+}
+
+/// The five signs XML writes by name.
+fn plain(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// Whether a startup task is on: the `State` Windows keeps for it (off, off by
+/// the user, on, off and on by a policy), or what its app declares.
+pub fn task_enabled(state: Option<u32>, declared: bool) -> bool {
+    state.map_or(declared, |state| matches!(state, 2 | 4))
+}
+
+/// The family of a package: its full name without version, processor and
+/// resources (`Name_1.2.3.0_x64__id`).
+pub fn package_family(full_name: &str) -> Option<String> {
+    let (name, rest) = full_name.split_once('_')?;
+    let (_, publisher) = rest.rsplit_once('_')?;
+    Some(format!("{name}_{publisher}"))
 }
 
 impl StartupEntry {
@@ -138,6 +293,9 @@ pub struct StartupFacts {
     pub description: Option<String>,
     /// Who signed it (a valid signature).
     pub signer: Option<String>,
+    /// The app is a package: Windows checked its signature when it installed
+    /// it, the single file may have none.
+    pub packaged: bool,
     /// Memory in use by its processes now; 0 when it isn't running.
     pub memory: u64,
     /// Processor time they used since they started, in seconds.
@@ -216,13 +374,13 @@ pub fn visible(
         })
         .filter(|entry| {
             search.is_empty()
-                || entry.name.to_lowercase().contains(&search)
+                || entry.title.to_lowercase().contains(&search)
                 || entry.command.to_lowercase().contains(&search)
         })
         .cloned()
         .collect();
     list.sort_by(|a, b| {
-        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        let by_name = a.title.to_lowercase().cmp(&b.title.to_lowercase());
         match sort {
             StartupSort::Name | StartupSort::Weight | StartupSort::Boot => by_name,
             StartupSort::State => b.enabled.cmp(&a.enabled).then(by_name),
@@ -239,6 +397,7 @@ mod tests {
         StartupEntry {
             source,
             name: name.to_string(),
+            title: name.to_string(),
             command: format!("C:\\x\\{name}.exe"),
             enabled,
             windows,
@@ -267,6 +426,85 @@ mod tests {
         assert_eq!(program_path("\"C:\\A B\\x.exe\" --min"), "C:\\A B\\x.exe");
         assert_eq!(program_path("C:\\Win\\a.EXE /s"), "C:\\Win\\a.EXE");
         assert_eq!(program_path("rundll32 x"), "rundll32");
+    }
+
+    const MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns:uap5="x" xmlns:desktop="y">
+  <Properties><DisplayName>Two &amp; one</DisplayName></Properties>
+  <Applications>
+    <Application Id="One" Executable="one.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="One" Description="a > b" />
+      <Extensions>
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="alias.exe">
+          <uap5:AppExecutionAlias/>
+        </uap5:Extension>
+        <!-- <desktop:Extension Category="windows.startupTask"><desktop:StartupTask TaskId="Old"/></desktop:Extension> -->
+        <desktop:Extension Category="windows.startupTask">
+          <desktop:StartupTask TaskId="OneTask" Enabled="false" DisplayName="ms-resource:AppName" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+    <Application Id="Two" Executable="two.exe">
+      <Extensions>
+        <uap5:Extension Executable="bin\start.exe"
+            Category='windows.startupTask' EntryPoint="x">
+          <uap5:StartupTask Enabled="true" TaskId="TwoTask" DisplayName="Two &amp; more"/>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>"#;
+
+    #[test]
+    fn finds_the_startup_tasks_of_a_package() {
+        let task = |id: &str, name: &str, program: &str, on| DeclaredTask {
+            id: id.into(),
+            name: name.into(),
+            program: program.into(),
+            on,
+        };
+        assert_eq!(
+            declared_tasks(MANIFEST),
+            [
+                task("OneTask", "ms-resource:AppName", "one.exe", false),
+                task("TwoTask", "Two & more", r"bin\start.exe", true),
+            ]
+        );
+        // Cut anywhere, it ends.
+        for end in 0..MANIFEST.len() {
+            assert!(declared_tasks(&MANIFEST[..end]).len() <= 2);
+        }
+    }
+
+    #[test]
+    fn a_task_is_on_as_windows_says_or_as_its_app_declares() {
+        let states = [0, 1, 2, 3, 4].map(|state| task_enabled(Some(state), true));
+        assert_eq!(states, [false, false, true, false, true]);
+        assert!(task_enabled(None, true) && !task_enabled(None, false));
+        let full = "Microsoft.WindowsTerminal_1.24.3504.0_x64__8wekyb3d8bbwe";
+        assert_eq!(
+            package_family(full).as_deref(),
+            Some("Microsoft.WindowsTerminal_8wekyb3d8bbwe")
+        );
+        assert_eq!(package_family("nothing"), None);
+    }
+
+    /// 0.5.0 knows five places: another one would make it refuse the backup.
+    #[test]
+    fn a_package_in_a_backup_is_read_by_older_versions_too() {
+        let state = StartupState {
+            source: StartupSource::Package,
+            name: r"App_id\Task".into(),
+            enabled: false,
+        };
+        let text = serde_json::to_string(&state).unwrap();
+        assert!(text.contains(r#""source":"user_run""#), "{text}");
+        assert_eq!(serde_json::from_str::<StartupState>(&text).unwrap(), state);
+        // Written by 0.5.0.
+        let old = r#"{"source":"machine_run","name":"A","enabled":true}"#;
+        let read: StartupState = serde_json::from_str(old).unwrap();
+        assert_eq!(read.source, StartupSource::MachineRun);
+        assert_eq!(serde_json::to_string(&read).unwrap(), old);
     }
 
     #[test]

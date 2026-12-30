@@ -50,6 +50,7 @@ mod profile;
 mod programs_bar;
 mod programs_page;
 mod ram_chip;
+mod reinstall;
 mod repairs_page;
 mod resident_link;
 mod resident_probe;
