@@ -152,7 +152,11 @@ impl Stage {
             let since = gala.since.get_or_insert(0.);
             *since += dt;
             // Shut by itself, or found over when the window comes back.
-            let after = if moves == Moves::All { AFTER } else { AFTER_STILL };
+            let after = if moves == Moves::All {
+                AFTER
+            } else {
+                AFTER_STILL
+            };
             if *since > after {
                 self.show.clear();
                 return;
@@ -240,8 +244,13 @@ impl Stage {
             rockets_from: None,
             step: (size(n) / if last { 26. } else { 20. }).max(6.),
         };
-        gala.signs
-            .push(Sign::new(&n.to_string(), at, size(n), style, &mut self.show));
+        gala.signs.push(Sign::new(
+            &n.to_string(),
+            at,
+            size(n),
+            style,
+            &mut self.show,
+        ));
         if moves != Moves::All {
             return;
         }
@@ -311,7 +320,7 @@ impl Stage {
         let chance = &mut self.show.chance;
         let from = [to[0] + chance.around(35.), self.city.size[1] - 120.];
         let up = chance.between(0.62, 0.88);
-        let tint = chance.pick(&Tint::BRIGHT);
+        let tint = opens.tint.unwrap_or_else(|| chance.pick(&Tint::BRIGHT));
         self.show.rocket(
             delay,
             up,
@@ -321,7 +330,10 @@ impl Stage {
                 to,
                 tint,
                 bright: false,
-                opens: Some(opens),
+                opens: Some(Opens {
+                    tint: Some(tint),
+                    ..opens
+                }),
             },
         );
     }
@@ -378,13 +390,22 @@ impl Stage {
                 wait,
                 gap,
                 pace: 1.,
-                hold: if still { 9. } else { 15.4 - wait - gap * text.len() as f32 },
+                hold: if still {
+                    9.
+                } else {
+                    15.4 - wait - gap * text.len() as f32
+                },
                 leave: Leave::Fall,
                 rockets_from: ground,
                 step: (size / part).max(5.),
             };
-            gala.signs
-                .push(Sign::new(text, [x, sky * high], size, style, &mut self.show));
+            gala.signs.push(Sign::new(
+                text,
+                [x, sky * high],
+                size,
+                style,
+                &mut self.show,
+            ));
         };
         let alone = name.is_none();
         let (high, tall) = if alone { (0.62, 0.3) } else { (0.42, 0.18) };
@@ -410,7 +431,10 @@ impl Stage {
         }
         for index in 0..7 {
             let i = index as f32;
-            let to = [w * (0.07 + i * 0.143), h * (0.14 + (index % 2) as f32 * 0.09)];
+            let to = [
+                w * (0.07 + i * 0.143),
+                h * (0.14 + (index % 2) as f32 * 0.09),
+            ];
             let willow = Opens {
                 shape: Some(Shape::Willow),
                 ..Opens::of(1.25)
@@ -456,7 +480,14 @@ pub fn page(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
     let stage = cx.global::<Party>().0.clone();
     let stage = stage.borrow();
     let mut words: Vec<AnyElement> = Vec::new();
-    let line = |y: f32| div().absolute().top(px(y - up)).left_0().w_full().text_center();
+    let line = |y: f32| {
+        div()
+            .absolute()
+            .top(px(y - up))
+            .left_0()
+            .w_full()
+            .text_center()
+    };
     if let Some(gala) = &stage.gala {
         let (y, size) = gala.row;
         if !gala.units.is_empty() {

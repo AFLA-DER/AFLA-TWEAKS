@@ -8,6 +8,7 @@
 //! is not drawn again: its last picture is used.
 
 mod city;
+pub mod gala;
 pub mod options;
 mod paint;
 
@@ -15,8 +16,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use afla_core::party::Tint;
-use afla_core::party::fireworks::{Fireworks, Layer, Rocket, Shell as Opens};
+use afla_core::party::fireworks::{Fireworks, Layer, Shell as Opens};
+use afla_core::settings::AnimationLevel;
 use gpui_kit::*;
 
 use crate::app::{AflaApp, dev_env};
@@ -26,6 +27,7 @@ use crate::pages::Page;
 use crate::settings_store::settings;
 use crate::theme::Palette;
 use city::{City, Drones, Now};
+use gala::{Gala, Wish};
 use paint::Brush;
 
 /// Without the mouse or the keyboard for this long, the sky stands still.
@@ -35,6 +37,8 @@ const SLOWS: f32 = 0.8;
 /// Between two frames of the background, and of what the user set off.
 const CALM_FRAME: Duration = Duration::from_millis(30);
 const QUICK_FRAME: Duration = Duration::from_millis(15);
+/// Of the countdown, without the animations.
+const STILL_FRAME: Duration = Duration::from_millis(200);
 /// The app's own picture is drawn again at least this often.
 const APP_FRAME: Duration = Duration::from_millis(300);
 /// And at every frame for this long after the user touched something.
@@ -58,6 +62,14 @@ pub struct Stage {
     /// Seconds to the next rocket, and how many left.
     next: f32,
     turn: usize,
+    year: i32,
+    gala: Option<Gala>,
+    /// A midnight that is not the real one: seen again, or tried.
+    other_midnight: Option<Instant>,
+    /// The user closed the countdown in its last minute.
+    skip: bool,
+    /// Milliseconds to midnight at the last step.
+    before: i64,
 }
 
 impl Stage {
@@ -74,30 +86,89 @@ impl Stage {
             last: None,
             next: 0.5,
             turn: 0,
+            year,
+            gala: None,
+            // Development builds only: AFLA_DEV_MIDNIGHT=<seconds from now>.
+            other_midnight: dev_env("AFLA_DEV_MIDNIGHT")
+                .and_then(|seconds| seconds.parse().ok())
+                .map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+            skip: false,
+            before: 0,
+        }
+    }
+
+    /// Milliseconds to midnight; less than zero once it has passed.
+    fn to_midnight(&self) -> i64 {
+        let now = Instant::now();
+        match self.other_midnight {
+            Some(then) if then > now => (then - now).as_millis() as i64,
+            Some(then) => -((now - then).as_millis() as i64),
+            None => options::to_midnight(self.year),
+        }
+    }
+
+    /// In the first days of the year the countdown starts again, near its end.
+    fn replay(&mut self) {
+        if self.to_midnight() <= 0 {
+            self.other_midnight = Some(Instant::now() + Duration::from_secs(10));
+        }
+    }
+
+    fn close_gala(&mut self) {
+        self.gala = None;
+        self.show.clear();
+        let left = self.to_midnight();
+        self.skip = left > 0;
+        if left <= 0 {
+            self.other_midnight = None;
         }
     }
 
     /// Goes on to now; false when nothing moves any more.
-    fn step(&mut self, m: Motion, live: bool, home: bool, side: f32) -> bool {
+    fn step(&mut self, m: Motion, live: bool, home: bool, side: f32, wish: &Wish) -> bool {
         let now = Instant::now();
-        let dt = self
+        let gone = self
             .last
             .replace(now)
-            .map_or(0., |last| (now - last).as_secs_f32())
-            .min(0.05)
-            * m.speed;
+            .map_or(0., |last| (now - last).as_secs_f32());
+        let ms = self.to_midnight();
+        let came = self.before > 0 && ms <= 0;
+        self.before = ms;
+        let level = if live { m.level } else { AnimationLevel::Off };
+        let shown = self.gala.is_some();
+        let longest = if m.full() { 0.05 } else { 1. };
+        self.step_gala(gone.min(longest), level, ms, wish);
+        if shown && self.gala.is_none() {
+            self.close_gala();
+        }
         if !m.full() {
             self.show.clear();
-            (self.pace, self.reveal, self.last) = (0., 99., None);
-            return false;
+            (self.pace, self.reveal) = (0., 99.);
+            let waits = live && self.gala.is_some();
+            if !waits {
+                self.last = None;
+            }
+            return waits;
+        }
+        // The countdown goes with the real time, whatever the speed chosen.
+        let dt = gone.min(0.05) * if shown { 1. } else { m.speed };
+        if came && !shown && live {
+            for index in 0..8 {
+                self.launch(true, self.city.size[0] * 0.2, index as f32 * 0.2);
+            }
         }
         let way = if live { 1. } else { -1. };
         self.pace = (self.pace + way * dt / SLOWS).clamp(0., 1.);
         self.clock += dt * self.pace;
         self.reveal += dt;
         self.next -= dt;
-        if live && self.pace > 0.8 && self.next < 0. {
-            self.launch(home, side);
+        let busy = self.gala.as_ref().is_some_and(Gala::busy);
+        if live && self.pace > 0.8 && self.next < 0. && !busy {
+            if self.gala.is_some() {
+                self.launch(true, self.city.size[0] * 0.2, 0.);
+            } else {
+                self.launch(home, side, 0.);
+            }
         }
         self.show.step(dt);
         let moves = live || self.pace > 0. || !self.show.quiet();
@@ -108,7 +179,7 @@ impl Stage {
     }
 
     /// A firework of the background, where the page leaves the sky in sight.
-    fn launch(&mut self, home: bool, side: f32) {
+    fn launch(&mut self, home: bool, side: f32, delay: f32) {
         let [w, h] = self.city.size;
         let chance = &mut self.show.chance;
         self.next = if home {
@@ -137,25 +208,11 @@ impl Stage {
             chance.between(0.7, 1.)
         };
         let to = [if left { edge } else { w - edge }, h * high];
-        let from = [to[0] + chance.around(35.), h - 120.];
-        let up = chance.between(0.62, 0.88);
-        let tint = chance.pick(&Tint::BRIGHT);
-        self.show.rocket(
-            0.,
-            up,
-            Rocket {
-                layer: Layer::Sky,
-                from,
-                to,
-                tint,
-                bright: false,
-                opens: Some(Opens {
-                    tint: Some(tint),
-                    ambient: true,
-                    ..Opens::of(power)
-                }),
-            },
-        );
+        let opens = Opens {
+            ambient: true,
+            ..Opens::of(power)
+        };
+        self.go_up(to, opens, delay);
     }
 }
 
@@ -194,6 +251,8 @@ pub struct Shell {
     /// A frame is on its way.
     asked: bool,
     app_drawn: Instant,
+    /// Wakes the window for the last minute.
+    alarm: Option<Task<()>>,
     _active: Subscription,
 }
 
@@ -208,7 +267,26 @@ impl Shell {
             only_sky: false,
             asked: false,
             app_drawn: Instant::now(),
+            alarm: None,
             _active: active,
+        }
+    }
+
+    /// The last minute opens by itself, but only over an app that is in front
+    /// and that is neither working nor asking something.
+    fn open_last_minute(&self, stage: &RefCell<Stage>, window: &Window, cx: &App) {
+        let mut stage = stage.borrow_mut();
+        let left = stage.to_midnight();
+        if !(1..=(afla_core::party::LAST * 1000) as i64).contains(&left) {
+            stage.skip = false;
+            return;
+        }
+        let asking = cx
+            .try_global::<crate::widgets::TooltipGate>()
+            .is_some_and(|gate| gate.modal_open);
+        let working = crate::settings_sections::working(self.app.read(cx), cx);
+        if !stage.skip && !asking && !working && in_front(window) {
+            stage.open_gala();
         }
     }
 
@@ -226,7 +304,9 @@ impl Shell {
                     return;
                 };
                 let stage = stage.borrow();
-                let gap = if stage.show.sparks.iter().any(|spark| !spark.ambient) {
+                let gap = if !Motion::of(cx).full() {
+                    STILL_FRAME
+                } else if stage.show.sparks.iter().any(|spark| !spark.ambient) {
                     QUICK_FRAME
                 } else {
                     CALM_FRAME
@@ -241,6 +321,26 @@ impl Shell {
             });
         });
     }
+}
+
+/// Wakes the window a minute before midnight, and through that minute.
+fn alarm(cx: &mut Context<Shell>) -> Task<()> {
+    cx.spawn(async move |shell, cx| {
+        loop {
+            let wait = shell.update(cx, |_, cx| {
+                let left = cx.try_global::<Party>()?.0.borrow().to_midnight();
+                if left <= 61_000 {
+                    cx.notify();
+                }
+                let soon = if left > 0 { left - 60_000 } else { i64::MAX };
+                Some(Duration::from_millis(soon.clamp(1_000, 600_000) as u64))
+            });
+            let Ok(Some(wait)) = wait else {
+                return;
+            };
+            cx.background_executor().timer(wait).await;
+        }
+    })
 }
 
 fn touch() {
@@ -298,17 +398,14 @@ impl Render for Shell {
         if !s.party {
             if cx.has_global::<Party>() {
                 cx.remove_global::<Party>();
+                self.alarm = None;
             }
             return self.app.clone().into_any_element();
         }
-        let today = chrono::Local::now();
+        let eve = options::eve_now();
         if !cx.has_global::<Party>() {
-            let eve = afla_core::party::eve(
-                chrono::Datelike::year(&today),
-                chrono::Datelike::month(&today),
-                chrono::Datelike::day(&today),
-            );
             cx.set_global(Party(Rc::new(RefCell::new(Stage::new(eve.year)))));
+            self.alarm = Some(alarm(cx));
             touch();
         }
         let stage = cx.global::<Party>().0.clone();
@@ -318,8 +415,25 @@ impl Render for Shell {
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let app = self.app.read(cx);
         let home = app.page == Page::Dashboard;
-        let bars = app.below_bars(s) * s.text_factor();
-        let quiet: Vec<Bounds<Pixels>> = if home {
+        let wish = Wish {
+            year: eve.year,
+            words: crate::i18n::party::WISH[s.language as usize],
+            name: crate::profile::profile(cx)
+                .display_name()
+                .map(str::to_string),
+        };
+        self.open_last_minute(&stage, window, cx);
+        let app = self.app.read(cx);
+        let gala = stage.borrow().gala.is_some();
+        let bars = s.text_factor()
+            * if gala {
+                crate::app::TITLE_BAR_HEIGHT
+            } else {
+                app.below_bars(s)
+            };
+        let quiet: Vec<Bounds<Pixels>> = if gala {
+            Vec::new()
+        } else if home {
             app.quiet_home()
         } else {
             let width = COLUMN.get().map(|width| (width + 24.) * s.text_factor());
@@ -343,15 +457,19 @@ impl Render for Shell {
             if stage.city.size != [w, h] {
                 stage.city = City::new(w, h);
             }
+            if stage.year != eve.year {
+                stage.year = eve.year;
+                stage.drones = Drones::new(eve.year);
+            }
             stage.lit = lit;
             stage.show.no_flashes = !s.party_flashes;
-            let live = in_front(window) && untouched_for() < REST_AFTER;
+            let live = in_front(window) && (gala || untouched_for() < REST_AFTER);
             // Behind the other programs nothing goes on, not even to its end.
             if !in_front(window) {
                 stage.show.clear();
                 stage.pace = 0.;
             }
-            if stage.step(m, live, home, side) {
+            if stage.step(m, live, home, side, &wish) {
                 self.ask(window, cx);
             }
         }
@@ -373,10 +491,6 @@ impl Render for Shell {
                 .into_any_element()
         };
         let over = stage.clone();
-        let time = {
-            use chrono::Timelike as _;
-            (today.hour() as f32, today.minute() as f32)
-        };
         let this = cx.weak_entity();
         div()
             .size_full()
@@ -387,12 +501,14 @@ impl Render for Shell {
                     |_, _, _| {},
                     move |_, _, window, _| {
                         listen(this, window);
+                        let start = Instant::now();
                         let stage = stage.borrow();
                         let brush = &mut Brush { window, p };
-                        stage.paint_sky(brush, home, area, side, bars, time);
+                        stage.paint_sky(brush, home, area, side, bars);
                         for part in quiet {
                             veil(brush, part, home);
                         }
+                        count_sky(start, stage.show.sparks.len());
                     },
                 )
                 .absolute()
@@ -407,6 +523,9 @@ impl Render for Shell {
                         let brush = &mut Brush { window, p };
                         brush.lights(&stage.show.glows, &stage.show.heads, Layer::Over);
                         brush.sparks(&stage.show.sparks, Layer::Over);
+                        if let Some(gala) = &stage.gala {
+                            gala.paint(brush);
+                        }
                     },
                 )
                 .absolute()
@@ -414,6 +533,26 @@ impl Render for Shell {
             )
             .into_any_element()
     }
+}
+
+/// Development builds only (AFLA_DEV_FPS=1): prints how many times a second
+/// the sky was drawn, how long each took and its sparks.
+fn count_sky(start: Instant, sparks: usize) {
+    if dev_env("AFLA_DEV_FPS").is_none() {
+        return;
+    }
+    thread_local! {
+        static COUNT: Cell<(Option<Instant>, u32, Duration)> =
+            const { Cell::new((None, 0, Duration::ZERO)) };
+    }
+    let (since, frames, spent) = COUNT.get();
+    let (since, frames, spent) = (since.unwrap_or(start), frames + 1, spent + start.elapsed());
+    if since.elapsed() < Duration::from_secs(1) {
+        return COUNT.set((Some(since), frames, spent));
+    }
+    let each = spent.as_secs_f32() * 1000. / frames as f32;
+    eprintln!("sky/s: {frames}, {each:.2} ms each, {sparks} sparks");
+    COUNT.set((None, 0, Duration::ZERO));
 }
 
 /// The column of the page, or all of it.
@@ -446,17 +585,9 @@ fn veil(brush: &mut Brush, part: Bounds<Pixels>, home: bool) {
 }
 
 impl Stage {
-    fn paint_sky(
-        &self,
-        brush: &mut Brush,
-        home: bool,
-        area: Bounds<Pixels>,
-        side: f32,
-        bars: f32,
-        time: (f32, f32),
-    ) {
+    fn paint_sky(&self, brush: &mut Brush, home: bool, area: Bounds<Pixels>, side: f32, bars: f32) {
         self.city.sky(brush, self.clock, self.pace);
-        if side >= SIDE {
+        if side >= SIDE && self.gala.is_none() {
             let (left, wide) = (f32::from(area.origin.x), f32::from(area.size.width));
             let middle = if home {
                 left + wide - side / 2.
@@ -469,13 +600,15 @@ impl Stage {
         }
         brush.lights(&self.show.glows, &self.show.heads, Layer::Sky);
         brush.sparks(&self.show.sparks, Layer::Sky);
+        // Midnight is zero on the clock of the tower.
+        let minutes = (-self.to_midnight()).rem_euclid(86_400_000) as f32 / 60_000.;
         let now = Now {
             clock: self.clock,
             lit: &self.lit,
             reveal: self.reveal,
-            dark: 0.,
-            all: false,
-            time,
+            dark: self.gala.as_ref().map_or(0., Gala::dark),
+            all: self.gala.as_ref().is_some_and(Gala::midnight),
+            time: (minutes / 60., minutes % 60.),
         };
         self.city.paint(brush, &now, &self.show.glows);
         city::string_of_lights(

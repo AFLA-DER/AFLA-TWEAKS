@@ -37,7 +37,7 @@ pub const TO_YEAR: Both = ["al {year}", "to {year}"];
 /// Days, after their number.
 pub const DAY: Both = ["g", "d"];
 pub const OPEN_COUNTDOWN: Both = ["Apri il conto alla rovescia", "Open the countdown"];
-pub const OPEN: Both = ["Apri", "Open"];
+pub const BACK: Both = ["Torna all'app", "Back to the app"];
 /// "{year}".
 pub const HAPPY: Both = ["Buon {year}", "Happy {year}"];
 pub const AGAIN: Both = ["Rivedi la mezzanotte", "See midnight again"];

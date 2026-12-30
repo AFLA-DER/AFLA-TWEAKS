@@ -2188,7 +2188,9 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        if keys.key == "escape" && crate::party::options::close(cx) {
+        if keys.key == "escape"
+            && (crate::party::options::close(cx) || crate::party::gala::close(cx))
+        {
             cx.stop_propagation();
             return;
         }
@@ -3209,8 +3211,10 @@ impl Render for AflaApp {
         };
 
         crate::party::column(None);
+        let countdown = crate::party::gala::is_open(cx);
         let body = {
             let content = match self.page {
+                _ if countdown => crate::party::gala::page(&ui, s, cx),
                 _ if self.catalog.open => catalog::render(self, &ui, tr, window, cx),
                 Page::Dashboard => {
                     // A pressed button follows the clock; while it moves, ask for frames.
@@ -3289,7 +3293,9 @@ impl Render for AflaApp {
                     .child(content),
                 id2(
                     "page",
-                    if self.catalog.open {
+                    if countdown {
+                        "countdown"
+                    } else if self.catalog.open {
                         "catalog"
                     } else {
                         self.page.id()
@@ -3298,7 +3304,12 @@ impl Render for AflaApp {
                 m,
             );
             self.measure_menu_fit(s, tr, window);
-            let body = self.render_body(content, &ui, tr, s, cx).into_any_element();
+            // The countdown has the whole window, without the menu.
+            let body = if countdown {
+                content.into_any_element()
+            } else {
+                self.render_body(content, &ui, tr, s, cx).into_any_element()
+            };
             match self.text_drag {
                 Some(drag) if !drag.from_menu => {
                     crate::widgets::with_rem(drag.rem(), body).into_any_element()

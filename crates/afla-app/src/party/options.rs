@@ -1,7 +1,7 @@
 //! The New Year theme in Settings › Appearance, the warning before its first
 //! flash, and its place on the Home.
 
-use afla_core::party::{Left, eve, in_season};
+use afla_core::party::{Eve, Left, eve, in_season};
 use afla_core::settings::Settings;
 use chrono::{Datelike as _, Local, TimeZone as _};
 use gpui_kit::assets::IconName;
@@ -143,15 +143,18 @@ pub fn dialog(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyElem
     ))
 }
 
-/// The time left to the new year, now.
-pub fn left() -> Left {
+/// The new year that comes, or that has just come.
+pub fn eve_now() -> Eve {
     let now = Local::now();
-    let year = eve(now.year(), now.month(), now.day()).year;
-    let ms = Local
+    eve(now.year(), now.month(), now.day())
+}
+
+/// Milliseconds from now to the first of `year`.
+pub fn to_midnight(year: i32) -> i64 {
+    Local
         .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
         .earliest()
-        .map_or(0, |midnight| (midnight - now).num_milliseconds());
-    Left::of(ms)
+        .map_or(0, |midnight| (midnight - Local::now()).num_milliseconds())
 }
 
 /// Under the greeting: how long is left, or the offer of the theme in its days.
@@ -159,7 +162,7 @@ pub fn on_home(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyEle
     let at = s.language as usize;
     let p = ui.p;
     let today = Local::now();
-    let eve = eve(today.year(), today.month(), today.day());
+    let eve = eve_now();
     let pill = h_flex()
         .mt_3()
         .py_1()
@@ -206,7 +209,11 @@ pub fn on_home(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyEle
     let (words, act) = if eve.here {
         (text::HAPPY[at].replace("{year}", &year), text::AGAIN)
     } else {
-        let left = left().words(text::DAY[at], ui.m.full());
+        let ms = cx.try_global::<super::Party>().map_or_else(
+            || to_midnight(eve.year),
+            |party| party.0.borrow().to_midnight(),
+        );
+        let left = Left::of(ms).words(text::DAY[at], ui.m.full());
         let to = text::TO_YEAR[at].replace("{year}", &year);
         (format!("{left} {to}"), text::OPEN_COUNTDOWN)
     };
@@ -222,7 +229,7 @@ pub fn on_home(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyEle
             act[at],
             None,
             ButtonKind::Link,
-            cx.listener(|_, _: &ClickEvent, _, _| {}),
+            cx.listener(|_, _: &ClickEvent, _, cx| super::gala::open(cx)),
             ui,
             cx,
         ))
