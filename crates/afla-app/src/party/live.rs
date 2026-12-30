@@ -165,9 +165,13 @@ pub fn rim() -> Option<Spot> {
 
 /// The tab of the menu whose lights stay on: from where to where.
 pub fn here() -> Option<[f32; 2]> {
+    lit_tab().map(|[x, _, w, _]| [x, x + w])
+}
+
+fn lit_tab() -> Option<[f32; 4]> {
     SEEN.with_borrow(|seen| {
         let tab = seen.iter().rev().find(|live| live.what == What::Here)?;
-        Some([tab.area.left(), tab.area.right()].map(f32::from))
+        Some(boxed(&tab.area))
     })
 }
 
@@ -179,6 +183,8 @@ pub struct Goes {
     card: Option<[i32; 3]>,
     ran: f32,
     dialog: Option<&'static str>,
+    /// Where the tab with the lights on begins.
+    tab: Option<i32>,
     /// How full the glass is, and whether it is being emptied.
     cup: f32,
     /// Since the page came.
@@ -303,6 +309,21 @@ impl Stage {
                 };
                 show.pop(0.82, Layer::Over, [x + w / 2., y + h], pop);
             }
+        }
+        // Another tab opens: sparks fall from the lights over it.
+        let lit = lit_tab();
+        let tab = lit.map(|[x, ..]| x as i32);
+        if tab != goes.tab {
+            if let (Some([x, y, w, h]), Some(_)) = (lit, goes.tab) {
+                let pop = Pop {
+                    count: 12,
+                    speed: 90.,
+                    life: 0.5,
+                    tints: [Tint::Gold, Tint::Red],
+                };
+                show.pop(0., Layer::Over, [x + w / 2., y + h + 8.], pop);
+            }
+            goes.tab = tab;
         }
         if let Some((goal, empties)) = cup {
             // It is filled at once and emptied slowly.

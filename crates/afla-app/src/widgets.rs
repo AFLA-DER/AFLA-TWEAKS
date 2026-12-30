@@ -2794,6 +2794,7 @@ pub fn loading_balls(since: Instant, p: &Palette, m: Motion) -> Div {
         .w(size_px(3. * BALL + 2. * GAP + 2. * SIDE))
         .h(size_px(JUMP + BALL))
         .child(canvas(|_, _, _| (), paint).size_full())
+        .children(p.party.then(|| live::mark(What::Sparkler)))
 }
 
 /// GitHub's own yellow for a star, and the ink on it: the same in both themes.
