@@ -141,6 +141,22 @@ pub struct HomeMeasures {
     search: Cell<Option<Bounds<Pixels>>>,
 }
 
+impl HomeMeasures {
+    /// The words that stand on the page itself, without a card.
+    pub fn quiet(&self) -> Vec<Bounds<Pixels>> {
+        // The date stands over the greeting, the link to the profile under it.
+        let around = px(46.);
+        self.title
+            .get()
+            .map(|title| Bounds {
+                origin: point(title.origin.x, title.origin.y - around),
+                size: size(title.size.width, title.size.height + around * 2.),
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
 /// Space kept between a corner widget and the greeting under it.
 const CORNER_CLEARANCE: f32 = 16.;
 

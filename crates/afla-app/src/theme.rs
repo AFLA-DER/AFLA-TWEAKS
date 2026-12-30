@@ -19,6 +19,8 @@ use gpui_kit::{App, BoxShadow, Global, Hsla, point, px, rgb};
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub is_dark: bool,
+    /// The New Year theme is on: its sky stands behind the pages.
+    pub party: bool,
     pub background: Hsla,
     pub surface: Hsla,
     pub raised: Hsla,
@@ -304,6 +306,7 @@ impl Palette {
             }),
             ThemeChoice::Light => Self {
                 is_dark: false,
+                party: false,
                 background: color(0xF2F2F3),
                 surface: color(0xFFFFFF),
                 raised: color(0xF2F2F3),
@@ -366,6 +369,7 @@ impl Palette {
     fn dark(layers: DarkLayers) -> Self {
         Self {
             is_dark: true,
+            party: false,
             background: color(layers.background),
             surface: color(layers.surface),
             raised: color(layers.raised),
@@ -432,6 +436,12 @@ impl Palette {
         }
     }
 
+    /// What a page or a bar as wide as the window has behind it: nothing with
+    /// the New Year theme, which shows its sky there.
+    pub fn ground(&self) -> Hsla {
+        self.background.opacity(if self.party { 0. } else { 1. })
+    }
+
     /// Panels and cards: top edge plus a soft drop shadow.
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         vec![
@@ -494,6 +504,7 @@ pub fn apply(settings: &Settings, cx: &mut App) {
     let mut p = Palette::with_accent(settings.theme, settings.accent);
     p.glow_factor = settings.glow_factor();
     p.compact = settings.compact_rows;
+    p.party = settings.party;
     cx.set_global(p);
     let level = settings
         .animations

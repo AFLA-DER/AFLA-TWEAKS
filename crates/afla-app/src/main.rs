@@ -43,6 +43,7 @@ mod notifications;
 mod optimize_page;
 mod page_options;
 mod pages;
+mod party;
 mod personalize_page;
 mod power_page;
 mod processes;
@@ -896,7 +897,8 @@ fn show_main_window(cx: &mut App, start: WindowStart) {
     };
 
     let (window, _) = first_frame::open_window(options, start.minimized, cx, |window, cx| {
-        cx.new(|cx| app::AflaApp::new(window, cx))
+        let app = cx.new(|cx| app::AflaApp::new(window, cx));
+        cx.new(|cx| party::Shell::new(app, window, cx))
     })
     .expect("failed to open the main window");
     cx.set_global(MainWindow(window.window_id()));

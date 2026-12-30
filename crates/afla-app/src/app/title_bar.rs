@@ -144,7 +144,7 @@ impl AflaApp {
             .flex_shrink_0()
             .items_center()
             .px(size_px(MENU_MARGIN))
-            .bg(p.background)
+            .bg(p.ground())
             // The line under the bar, when the user wants one (Settings ›
             // Appearance); inside the bar's height, so nothing moves.
             .map(|bar| match s.title_line {

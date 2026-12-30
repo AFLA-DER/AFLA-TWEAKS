@@ -573,6 +573,7 @@ pub fn page(
     blocks: Vec<AnyElement>,
     scroll: &ScrollHandle,
 ) -> AnyElement {
+    crate::party::column(max_width);
     let mut column = v_flex()
         .id(id)
         .size_full()

@@ -1943,6 +1943,11 @@ impl AflaApp {
         .detach();
     }
 
+    /// Where the Home has words with nothing behind them.
+    pub(crate) fn quiet_home(&self) -> Vec<Bounds<Pixels>> {
+        self.home_measures.quiet()
+    }
+
     pub fn tweak_states(&self) -> Vec<(TweakId, Result<bool, String>)> {
         self.tweaks.clone()
     }
@@ -3199,6 +3204,7 @@ impl Render for AflaApp {
             scroll: self.page_scroll.clone(),
         };
 
+        crate::party::column(None);
         let body = {
             let content = match self.page {
                 _ if self.catalog.open => catalog::render(self, &ui, tr, window, cx),
@@ -3273,7 +3279,10 @@ impl Render for AflaApp {
                 Page::Roadmap => crate::roadmap_page::render(&ui, cx),
             };
             let content = reveal(
-                div().size_full().child(content),
+                div()
+                    .size_full()
+                    .when(p.party, |page| page.child(crate::party::page_area()))
+                    .child(content),
                 id2(
                     "page",
                     if self.catalog.open {
@@ -3441,7 +3450,7 @@ impl Render for AflaApp {
             .id("app-root")
             .size_full()
             .relative()
-            .bg(p.background)
+            .bg(p.ground())
             .text_color(p.text)
             .font_family(s.font.family())
             .text_size(crate::widgets::text_px(crate::theme::TEXT_PX))
@@ -3656,7 +3665,7 @@ impl AflaApp {
 
     /// Where the title bar ends, and the menu when it is a bar at the top (new
     /// users' layout).
-    fn below_bars(&self, s: Settings) -> f32 {
+    pub(crate) fn below_bars(&self, s: Settings) -> f32 {
         let top_bar = s.menu_position == MenuPosition::Top
             && s.sidebar != SidebarMode::Floating
             && self.welcome.is_none();
