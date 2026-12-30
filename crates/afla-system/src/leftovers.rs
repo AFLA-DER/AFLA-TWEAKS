@@ -675,6 +675,21 @@ mod scan {
                 }
             }
         }
+        // What the program opened, links of the web ("sgnl:") and kinds of file:
+        // with it gone, they open nothing.
+        for (root, hive, admin) in [
+            (HKEY_CURRENT_USER, "HKCU", false),
+            (HKEY_LOCAL_MACHINE, "HKLM", true),
+        ] {
+            for name in subkeys(root, r"Software\Classes") {
+                let opened = format!(r"Software\Classes\{name}");
+                let program = string(root, &format!(r"{opened}\shell\open\command"), "")
+                    .and_then(|command| program_in(&command));
+                if program.is_some_and(|exe| !exe.exists() && search.was_its_program(&exe)) {
+                    found.push(key(Kind::RegistryKey, format!(r"{hive}\{opened}"), admin));
+                }
+            }
+        }
         // "ARP\Machine\X64\<key>": the entry stays when an uninstaller forgets it.
         let parts: Vec<&str> = search.arp_id.split('\\').collect();
         if let ["ARP", scope, arch, name @ ..] = parts.as_slice()
@@ -1386,7 +1401,7 @@ mod probe {
     #[ignore = "makes and removes a folder, a registry key, a start-up entry and a task"]
     fn a_made_up_program_s_traces_are_found_and_removed() {
         const NAME: &str = "Zzqx Probe";
-        let missing = r"C:\Zzqx Probe Missing\zzqx.exe";
+        let missing = r"C:\Zzqx Probe Missing\Zzqx Probe.exe";
         let folder = env_path("APPDATA").expect("APPDATA").join(NAME);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("settings.json"), b"{}").unwrap();
@@ -1415,6 +1430,17 @@ mod probe {
             ],
         );
         run(
+            "reg.exe",
+            &[
+                "add",
+                r"HKCU\Software\Classes\zzqxlink\shell\open\command",
+                "/ve",
+                "/d",
+                &format!("\"{missing}\" \"%1\""),
+                "/f",
+            ],
+        );
+        run(
             "schtasks.exe",
             &[
                 "/Create", "/SC", "ONCE", "/ST", "23:59", "/TN", NAME, "/TR", missing, "/F",
@@ -1432,7 +1458,9 @@ mod probe {
         ] {
             assert!(kinds.contains(&kind), "{kind:?} found");
         }
-        assert_eq!(found.len(), 4, "nothing else");
+        let link = r"HKCU\Software\Classes\zzqxlink";
+        assert!(found.iter().any(|item| item.target == link));
+        assert_eq!(found.len(), 5, "nothing else");
 
         let backup = std::env::temp_dir().join("afla-probe-backup");
         let _ = std::fs::remove_dir_all(&backup);
@@ -1461,7 +1489,7 @@ mod probe {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         eprintln!("copies: {copies:?}");
-        assert_eq!(copies.len(), 3, "key, start-up entry and task saved");
+        assert_eq!(copies.len(), 4, "keys, start-up entry and task saved");
         let _ = std::fs::remove_dir_all(&backup);
     }
 }
