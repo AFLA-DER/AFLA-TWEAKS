@@ -14,7 +14,7 @@ use gpui_kit::*;
 use crate::app::AflaApp;
 use crate::core_temps::{Work, answer, pawnio};
 use crate::i18n::monitor as text;
-use crate::resident_link::{self, TweakError};
+use crate::resident_link;
 use crate::settings_store::{self, settings};
 use crate::widgets::{ButtonKind, Tone, Ui, badge, small_button};
 
@@ -138,7 +138,7 @@ pub fn line(
 
 fn press(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     if !resident_link::ready(cx) {
-        let error = resident_link::error_text(cx, TweakError::NoResident);
+        let error = crate::i18n::monitor::NEEDS_RIGHTS[crate::i18n::at(cx)];
         settings_store::set_failure_in(cx, LogTag::App, error);
         return;
     }

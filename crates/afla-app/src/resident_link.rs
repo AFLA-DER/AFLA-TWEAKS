@@ -1143,8 +1143,11 @@ fn connect(
 ) -> Status {
     // Development builds only: AFLA_DEV_NO_RESIDENT shows the window as if
     // the resident were there, without starting it: no request of Windows
-    // and no console on the user's screen.
-    if crate::app::dev_env("AFLA_DEV_NO_RESIDENT").is_some() {
+    // and no console on the user's screen. A number over 1 is how many
+    // seconds it takes to start.
+    if let Some(wait) = crate::app::dev_env("AFLA_DEV_NO_RESIDENT") {
+        let wait = wait.parse().unwrap_or(1).max(1) - 1;
+        std::thread::sleep(Duration::from_secs(wait));
         return Status::Ready;
     }
     let pro = mode == UiMode::Pro;
@@ -1574,10 +1577,14 @@ pub fn dialog(
     Some(crate::app::modal("pro-admin-backdrop", panel, |_, _, _| {}))
 }
 
+/// How the link to the resident is, for the current mode.
+pub fn status(cx: &App) -> Option<&Status> {
+    cx.try_global::<ResidentLink>().map(|link| &link.status)
+}
+
 /// A resident is connected for the current mode.
 pub fn ready(cx: &App) -> bool {
-    cx.try_global::<ResidentLink>()
-        .is_some_and(|link| link.status == Status::Ready)
+    status(cx) == Some(&Status::Ready)
 }
 
 /// Whether the window holds a connection to its resident, of any mode: the

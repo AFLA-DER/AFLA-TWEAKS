@@ -105,6 +105,11 @@ pub const CORE_TEMPS_TEXT: Both = [
     "Windows doesn't give it to programs. The app reads it with PawnIO, a free and open driver installed only after your yes, and shows it in Live monitor.",
 ];
 pub const CORE_PRO: Both = ["Serve la modalità Pro", "It needs Pro mode"];
+/// Asked without the resident that has the administrator's rights.
+pub const NEEDS_RIGHTS: Both = [
+    "serve la modalità Pro con i permessi di amministratore.",
+    "it needs Pro mode with administrator rights.",
+];
 /// While it turns on, step by step.
 pub const CORE_WORK: [Both; 4] = [
     ["Installo PawnIO…", "Installing PawnIO…"],
@@ -124,6 +129,11 @@ pub const PAWNIO_TEXT: Both = [
 pub const PAWNIO_SETUP: Both = [
     "Obbligatorio per leggere le temperature di ogni core. Andando avanti l'app installa PawnIO, un driver gratuito, e accetti la sua licenza.\nWindows ti chiederà i diritti di amministratore. PawnIO è firmato, ha il codice aperto e lavora dentro Windows con i diritti più alti; l'app lo usa solo per leggere. Arriva con WinGet, e i suoi moduli firmati da GitHub: Microsoft e GitHub ricevono l'indirizzo IP del PC. Senza PawnIO il resto dell'app funziona. Lo disinstalli quando vuoi da Impostazioni › Permessi.",
     "Required to read the temperature of each core. Going on, the app installs PawnIO, a free driver, and you accept its license.\nWindows will ask for administrator rights. PawnIO is signed, has open source code and works inside Windows with the highest rights; the app only uses it to read. It comes with WinGet, and its signed modules from GitHub: Microsoft and GitHub receive the PC's IP address. Without PawnIO the rest of the app works. Uninstall it any time in Settings › Permissions.",
+];
+/// The same line in Base, where the setup installs nothing.
+pub const PAWNIO_SETUP_BASE: Both = [
+    "Obbligatorio per leggere le temperature di ogni core. È un driver gratuito e aperto, e funziona solo in modalità Pro: se passi a Pro, lo installi da Monitor live.",
+    "Required to read the temperature of each core. It is a free and open driver and works only in Pro mode: if you switch to Pro, install it from Live monitor.",
 ];
 /// What the temperatures still need, in the order of `Missing`.
 pub const PAWNIO_NEEDED: [Both; 3] = [

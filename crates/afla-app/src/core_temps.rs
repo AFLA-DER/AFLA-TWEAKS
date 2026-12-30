@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::app::AflaApp;
 use crate::i18n::monitor as text;
-use crate::resident_link::{self, TweakError};
+use crate::resident_link::{self, ResidentLink, Status, TweakError};
 use crate::settings_page::row;
 use crate::settings_store::{self, settings};
 use crate::switch::switch;
@@ -191,10 +191,32 @@ fn turn_on(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
 fn has_rights(cx: &mut App) -> bool {
     let ready = resident_link::ready(cx);
     if !ready {
-        let error = resident_link::error_text(cx, TweakError::NoResident);
+        let error = text::NEEDS_RIGHTS[crate::i18n::at(cx)];
         settings_store::set_failure_in(cx, LogTag::App, error);
     }
     ready
+}
+
+/// What the first setup's choice asks for once the user goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Go {
+    Nothing,
+    TurnOff,
+    Install,
+    /// The resident is still starting: Pro was chosen a moment ago.
+    Wait,
+    /// Pro without its resident: the app says why.
+    NoRights,
+}
+
+fn go(on: bool, reads: bool, link: Option<&Status>) -> Go {
+    match link {
+        _ if !on && reads => Go::TurnOff,
+        _ if !on || reads => Go::Nothing,
+        Some(Status::Ready) => Go::Install,
+        Some(Status::Starting) => Go::Wait,
+        _ => Go::NoRights,
+    }
 }
 
 /// The first setup went on with the temperatures on or off: its line says what
@@ -204,15 +226,30 @@ pub fn accept(app: &mut AflaApp, on: bool, cx: &mut Context<AflaApp>) {
     if s.mode != UiMode::Pro {
         return;
     }
-    if !on {
-        if s.core_temps {
+    // Off needs only the setting; on needs PawnIO and its modules too.
+    let reads = s.core_temps && (!on || lacking() == Missing::Nothing);
+    app.settings_state.core_waits = None;
+    match go(on, reads, resident_link::status(cx)) {
+        Go::Nothing => {}
+        Go::TurnOff => {
             settings_store::update(cx, |s| s.core_temps = false);
         }
-        return;
-    }
-    let read = s.core_temps && lacking() == Missing::Nothing;
-    if !read && has_rights(cx) {
-        start(app, cx);
+        Go::Install => start(app, cx),
+        Go::Wait => {
+            let link = cx.observe_global::<ResidentLink>(|app, cx| {
+                match resident_link::status(cx) {
+                    Some(Status::Starting) => return,
+                    Some(Status::Ready) => start(app, cx),
+                    // Refused or failed: the link says so by itself.
+                    _ => {}
+                }
+                app.settings_state.core_waits = None;
+            });
+            app.settings_state.core_waits = Some(link);
+        }
+        Go::NoRights => {
+            has_rights(cx);
+        }
     }
 }
 
@@ -332,11 +369,34 @@ pub(crate) async fn answer(
 ) -> Result<serde_json::Value, String> {
     let job = cx.update(|cx| ask(cx));
     let result = job.answer.await.unwrap_or(Err(TweakError::NoResident));
-    result.map_err(|error| cx.update(|cx| resident_link::error_text(cx, error)))
+    result.map_err(|error| {
+        cx.update(|cx| match error {
+            TweakError::NoResident => text::NEEDS_RIGHTS[crate::i18n::at(cx)].to_string(),
+            error => resident_link::error_text(cx, error),
+        })
+    })
 }
 
 /// One reading of the cores, through the resident.
 pub async fn read(cx: &mut AsyncApp) -> Result<CoreTemps, String> {
     let reply = answer(resident_link::core_temps, cx).await?;
     serde_json::from_value(reply["temps"].clone()).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Go, go};
+    use crate::resident_link::{Blocked, Status};
+
+    #[test]
+    fn the_setup_installs_pawnio_once_the_resident_is_there() {
+        assert_eq!(go(true, false, Some(&Status::Ready)), Go::Install);
+        assert_eq!(go(true, false, Some(&Status::Starting)), Go::Wait);
+        let refused = Status::ProBlocked(Blocked::Cancelled);
+        assert_eq!(go(true, false, Some(&refused)), Go::NoRights);
+        // Already read, or turned off in the setup: nothing to install.
+        assert_eq!(go(true, true, Some(&Status::Ready)), Go::Nothing);
+        assert_eq!(go(false, true, Some(&Status::Ready)), Go::TurnOff);
+        assert_eq!(go(false, false, Some(&Status::Starting)), Go::Nothing);
+    }
 }

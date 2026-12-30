@@ -667,7 +667,10 @@ fn permissions_step(
         "perm-pawnio",
         IconName::Thermometer,
         monitor::PAWNIO[at],
-        monitor::PAWNIO_SETUP[at],
+        match s.mode {
+            UiMode::Pro => monitor::PAWNIO_SETUP[at],
+            UiMode::Base => monitor::PAWNIO_SETUP_BASE[at],
+        },
     );
     let control = match app.settings_state.core_work {
         Some(work) => body_text(monitor::CORE_WORK[work as usize][at], &p).into_any_element(),

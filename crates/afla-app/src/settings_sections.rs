@@ -47,6 +47,8 @@ pub struct SettingsState {
     pub core_work: Option<crate::core_temps::Work>,
     /// How that, or PawnIO's uninstall, went.
     pub core_said: Option<SharedString>,
+    /// Chosen in the first setup while the resident was still starting.
+    pub core_waits: Option<Subscription>,
 }
 
 impl SettingsState {
@@ -66,6 +68,7 @@ impl SettingsState {
             cleanup_sync: None,
             core_work: None,
             core_said: None,
+            core_waits: None,
         }
     }
 
