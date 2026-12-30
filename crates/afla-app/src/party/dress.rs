@@ -62,6 +62,10 @@ impl Switched {
 }
 
 impl Stage {
+    fn is_in(&self, window: &Window) -> bool {
+        self.window == Some(window.window_handle().window_id())
+    }
+
     /// A switch was drawn: when it is not as it was, its firework leaves.
     fn switch(&mut self, key: &SharedString, on: bool, area: Bounds<Pixels>, seen: bool) -> bool {
         let before = self.switched.drawn.insert(key.clone(), on);
@@ -150,6 +154,7 @@ pub fn switch(key: SharedString, on: bool, knob: f32, p: Palette) -> impl IntoEl
             let middle = area.center();
             let seen = window.content_mask().bounds.contains(&middle);
             if let Some(party) = cx.try_global::<Party>()
+                && party.0.borrow().is_in(window)
                 && party.0.borrow_mut().switch(&key, on, area, seen)
             {
                 super::wake(window);
@@ -247,7 +252,7 @@ pub fn pressed(event: &ClickEvent, window: &Window, cx: &App) {
         return;
     };
     let mut stage = party.0.borrow_mut();
-    if stage.moving {
+    if stage.moving && stage.is_in(window) {
         let at = event.position();
         let at = [f32::from(at.x), f32::from(at.y)];
         stage.show.pop(0., Layer::Over, at, Pop::default());

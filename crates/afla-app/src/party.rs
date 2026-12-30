@@ -76,6 +76,8 @@ pub struct Stage {
     switched: dress::Switched,
     /// What the user does sets off something: all the animations, in front.
     moving: bool,
+    /// The main window: only what is done there sets off something.
+    window: Option<WindowId>,
 }
 
 impl Stage {
@@ -103,6 +105,7 @@ impl Stage {
             tweaks: Vec::new(),
             switched: Default::default(),
             moving: false,
+            window: None,
         }
     }
 
@@ -483,6 +486,7 @@ impl Render for Shell {
             stage.switched.hold(&mut stage.lit);
             stage.switched.on_page(page);
             stage.moving = m.full() && in_front(window);
+            stage.window = Some(window.window_handle().window_id());
             stage.show.no_flashes = !s.party_flashes;
             let live = in_front(window) && (gala || untouched_for() < REST_AFTER);
             // Behind the other programs nothing goes on, not even to its end.
