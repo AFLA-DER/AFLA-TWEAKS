@@ -454,7 +454,12 @@ pub fn switch_over(
         }));
     let paint = move |track: Stateful<Div>, glow: f32| paint(track, frame, sink, glow, &p);
     let glow = cx.global::<Switches>().hover.level(&key);
-    paint(track, glow).into_any_element()
+    paint(track, glow)
+        .when(p.party, |track| {
+            let knob = (PAD + TRAVEL + KNOB / 2.) / WIDTH;
+            track.child(crate::party::dress::switch(key, on, knob, p))
+        })
+        .into_any_element()
 }
 
 /// Draws the switch at one moment; `glow` is the hover glow, 0-1.

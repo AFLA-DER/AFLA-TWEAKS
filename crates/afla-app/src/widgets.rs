@@ -1152,6 +1152,7 @@ pub fn page_header(
                 .font_weight(FontWeight::BOLD)
                 .child(title.into()),
         )
+        .when(p.party, |head| head.child(crate::party::dress::streamer(p)))
         .child(div().text_sm().text_color(p.muted).child(subtitle.into()))
 }
 
@@ -1186,6 +1187,7 @@ pub fn card(p: &Palette) -> Div {
         .border_1()
         .border_color(p.border)
         .shadow(p.card_shadow())
+        .when(p.party, |card| card.child(crate::party::dress::corner(p)))
 }
 
 /// The title of a panel.
@@ -1479,7 +1481,12 @@ pub fn usage_bar(percent: f32, color: Hsla, height: f32, p: &Palette) -> Div {
                     90.,
                     linear_color_stop(color.opacity(0.55), 0.),
                     linear_color_stop(color, 1.),
-                )),
+                ))
+                // A fuse that burns up to here.
+                .when(p.party, |bar| {
+                    let end = div().size(size_px(height)).rounded_full().bg(p.warm());
+                    bar.flex().justify_end().child(end)
+                }),
         )
 }
 
@@ -1584,7 +1591,7 @@ fn sized_button<T: HoverHost>(
         ButtonKind::Primary => (
             Rest {
                 bg: p.accent_fill,
-                border: p.accent_fill,
+                border: if p.party { p.warm() } else { p.accent_fill },
                 shadow: Vec::new(),
             },
             p.on_accent,
@@ -1629,7 +1636,12 @@ fn sized_button<T: HoverHost>(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
         .cursor_pointer()
-        .on_click(on_click)
+        .on_click(move |event, window, cx| {
+            if kind == ButtonKind::Primary {
+                crate::party::dress::pressed(event, window, cx);
+            }
+            on_click(event, window, cx);
+        })
         .map(|button| {
             if small {
                 button

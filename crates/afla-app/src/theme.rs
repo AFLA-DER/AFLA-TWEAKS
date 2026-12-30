@@ -442,6 +442,11 @@ impl Palette {
         self.background.opacity(if self.party { 0. } else { 1. })
     }
 
+    /// The gold of the New Year theme.
+    pub fn warm(&self) -> Hsla {
+        color(if self.is_dark { 0xF2C14E } else { 0xA97400 })
+    }
+
     /// Panels and cards: top edge plus a soft drop shadow.
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         vec![

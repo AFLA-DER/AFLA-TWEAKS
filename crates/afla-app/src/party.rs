@@ -8,6 +8,7 @@
 //! is not drawn again: its last picture is used.
 
 mod city;
+pub mod dress;
 pub mod gala;
 pub mod options;
 mod paint;
@@ -70,6 +71,11 @@ pub struct Stage {
     skip: bool,
     /// Milliseconds to midnight at the last step.
     before: i64,
+    /// The tweaks in the order of their windows.
+    tweaks: Vec<&'static str>,
+    switched: dress::Switched,
+    /// What the user does sets off something: all the animations, in front.
+    moving: bool,
 }
 
 impl Stage {
@@ -94,6 +100,9 @@ impl Stage {
                 .map(|seconds| Instant::now() + Duration::from_secs(seconds)),
             skip: false,
             before: 0,
+            tweaks: Vec::new(),
+            switched: Default::default(),
+            moving: false,
         }
     }
 
@@ -343,6 +352,12 @@ fn alarm(cx: &mut Context<Shell>) -> Task<()> {
     })
 }
 
+/// Something was set off while the app was being drawn.
+fn wake(window: &Window) {
+    touch();
+    crate::widgets::redraw_after(window);
+}
+
 fn touch() {
     TOUCHED.set(Some(Instant::now()));
 }
@@ -447,11 +462,12 @@ impl Render for Shell {
                 .first()
                 .map_or(0., |column| f32::from(column.origin.x - area.origin.x))
         };
-        let lit = app
+        let (tweaks, lit) = app
             .tweak_states()
             .into_iter()
-            .map(|(_, state)| state == Ok(true))
-            .collect();
+            .map(|(id, state)| (id.key(), state == Ok(true)))
+            .unzip();
+        let page = SharedString::from(app.page.id());
         {
             let mut stage = stage.borrow_mut();
             if stage.city.size != [w, h] {
@@ -462,6 +478,11 @@ impl Render for Shell {
                 stage.drones = Drones::new(eve.year);
             }
             stage.lit = lit;
+            stage.tweaks = tweaks;
+            let stage = &mut *stage;
+            stage.switched.hold(&mut stage.lit);
+            stage.switched.on_page(page);
+            stage.moving = m.full() && in_front(window);
             stage.show.no_flashes = !s.party_flashes;
             let live = in_front(window) && (gala || untouched_for() < REST_AFTER);
             // Behind the other programs nothing goes on, not even to its end.

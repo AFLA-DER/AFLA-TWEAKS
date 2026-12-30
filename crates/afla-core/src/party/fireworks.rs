@@ -361,8 +361,8 @@ impl Fireworks {
         self.plan(delay, 0., Act::Paper(at, count, up));
     }
 
-    pub fn fuse(&mut self, line: Vec<Point>, length: f32) {
-        self.plan(0., length, Act::Fuse(line));
+    pub fn fuse_after(&mut self, delay: f32, line: Vec<Point>, length: f32) {
+        self.plan(delay, length, Act::Fuse(line));
     }
 
     pub fn edge(&mut self, corner: Point, size: Point, length: f32) {

@@ -433,6 +433,7 @@ pub fn set_notice_in(cx: &mut App, tag: LogTag, text: impl Into<SharedString>, o
     let text: SharedString = text.into();
     if ok {
         crate::logs::info(cx, tag, text.to_string());
+        crate::party::dress::cheer(cx);
     } else {
         crate::logs::error(cx, tag, text.to_string());
     }
