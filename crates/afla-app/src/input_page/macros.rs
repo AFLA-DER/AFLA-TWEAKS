@@ -1,12 +1,12 @@
-//! The Macros page: recording, changing and the
+//! The Macros page: making a macro, changing it and the
 //! list. `afla_system::macro_player` plays them.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use afla_core::macros::{
-    Act, Button, MOST_NOTCHES, MOST_TIMES, Macros, Repeat, SHORTEST_HOLD_MS, STARTING_BUTTONS,
-    Target, Trigger, Way, finds,
+    Act, Button, MOST_NOTCHES, MOST_TIMES, Macros, Problem, Repeat, SHORTEST_HOLD_MS,
+    STARTING_BUTTONS, Target, Trigger, Way, finds,
 };
 use gpui_kit::component::input::{InputEvent, InputState as Field};
 
@@ -96,6 +96,13 @@ pub fn hear(
             }
             None => false,
         },
+        Hearing::Stop => match Trigger::pressed(key, held) {
+            Some(stop) => {
+                change(app, |one| one.stop = Some(stop), cx);
+                true
+            }
+            None => false,
+        },
         Hearing::Step => {
             put_in(app, |one, after| one.insert(key, after), cx);
             true
@@ -167,8 +174,9 @@ pub fn put_draft(app: &mut AflaApp, one: Macro, cx: &mut Context<AflaApp>) {
     cx.notify();
 }
 
-pub fn recorded(app: &mut AflaApp, strokes: Vec<Stroke>, cx: &mut Context<AflaApp>) {
-    change(app, |one| one.strokes = strokes, cx);
+/// What was recorded goes where a new step would.
+pub fn recorded(app: &mut AflaApp, strokes: &[Stroke], cx: &mut Context<AflaApp>) {
+    put_in(app, |one, after| one.insert_all(strokes, after), cx);
     if let Some(draft) = &mut app.input.draft {
         draft.chosen.clear();
     }
@@ -334,7 +342,8 @@ fn save(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     };
     let language = crate::i18n::at(cx);
     if let Some(problem) = app.input.macros.problem(draft.at, &draft.one) {
-        settings_store::show_notice(cx, text::problem(problem)[language].into(), false);
+        let words = why(&app.input, problem, language);
+        settings_store::show_notice(cx, words.into(), false);
         return;
     }
     let log = format!(
@@ -363,6 +372,15 @@ fn trigger(state: &InputState, trigger: Trigger, at: usize) -> String {
         return text::starting_button(button)[at].into();
     }
     state.letters.trigger(trigger, at)
+}
+
+/// Why a macro can't be saved, or doesn't play.
+fn why(state: &InputState, problem: Problem, at: usize) -> String {
+    let words = text::problem(problem)[at];
+    match problem {
+        Problem::Used(other) => words.replace("{name}", &title(state, other, at)),
+        _ => words.into(),
+    }
 }
 
 /// The name of a macro; without one, the keys that start it.
@@ -476,20 +494,12 @@ fn follow(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
     }));
 }
 
-/// The two ways to make a macro.
+/// The button that opens the editor.
 fn maker(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
     let p = ui.p;
     if state.macros.is_full() {
         return card(&p).child(body_text(text::FULL[at], &p));
     }
-    let new = |this: &mut AflaApp, window: &mut Window, cx: &mut Context<AflaApp>| {
-        let one = Macro {
-            trigger: this.input.macros.free(),
-            ..Default::default()
-        };
-        this.input.draft = Some(Draft::new(None, one, window, cx));
-        cx.notify();
-    };
     card(&p)
         .child(headline(
             IconName::Plus,
@@ -497,32 +507,22 @@ fn maker(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> D
             text::PASSWORDS[at],
             &p,
         ))
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_3()
-                .child(button(
-                    "input-record",
-                    text::RECORD[at],
-                    Some(IconName::Keyboard),
-                    ButtonKind::Primary,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        new(this, window, cx);
-                        start(this, Hearing::Macro, window, cx);
-                    }),
-                    ui,
-                    cx,
-                ))
-                .child(button(
-                    "input-compose",
-                    text::COMPOSE[at],
-                    Some(IconName::Pencil),
-                    ButtonKind::Secondary,
-                    cx.listener(move |this, _: &ClickEvent, window, cx| new(this, window, cx)),
-                    ui,
-                    cx,
-                )),
-        )
+        .child(h_flex().child(button(
+            "input-create",
+            text::CREATE[at],
+            Some(IconName::Plus),
+            ButtonKind::Primary,
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                let one = Macro {
+                    trigger: this.input.macros.free(),
+                    ..Default::default()
+                };
+                this.input.draft = Some(Draft::new(None, one, window, cx));
+                cx.notify();
+            }),
+            ui,
+            cx,
+        )))
 }
 
 /// The keys pressed so far, as they are pressed.
@@ -540,7 +540,12 @@ fn recording(state: &InputState, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) 
         .iter()
         .map(|key| badge(state.letters.name(*key, at), Tone::Neutral, &p));
     let none = pressed.is_empty();
-    card(&p)
+    v_flex()
+        .gap_4()
+        .p_4()
+        .rounded(px(R_INNER))
+        .bg(p.background)
+        .border_1()
         .border_color(p.accent)
         .child(
             h_flex()
@@ -580,9 +585,6 @@ fn editor(
 ) -> Div {
     let p = ui.p;
     let state = &app.input;
-    if state.hearing == Some(Hearing::Macro) {
-        return recording(state, ui, at, cx);
-    }
     let one = &draft.one;
     let problem = state.macros.problem(draft.at, one);
     let title = if draft.at.is_some() {
@@ -604,11 +606,13 @@ fn editor(
                 )
                 .child(text_field(text::NAME[at], &draft.name, window, &p, cx).w(size_px(260.))),
         )
-        .child(starts(state, one, ui, at, cx))
+        .child(shortcut(state, one, false, ui, at, cx))
+        // While its key is down it plays, and stops with it.
+        .children((one.repeat != Repeat::Held).then(|| shortcut(state, one, true, ui, at, cx)))
         .child(whereabouts(app, one, ui, at, window, cx))
         .child(steps(state, draft, ui, at, window, cx))
         .child(repeats(one, ui, at, window, cx))
-        .children(problem.map(|problem| attention(text::problem(problem)[at], &p)))
+        .children(problem.map(|problem| attention(why(state, problem, at), &p)))
         .child(
             h_flex()
                 .gap_3()
@@ -634,51 +638,79 @@ fn editor(
         )
 }
 
-/// What starts it: a key, or a button of the mouse.
-fn starts(state: &InputState, one: &Macro, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> Div {
-    let choosing = state.hearing == Some(Hearing::Trigger);
-    let button_now = one.trigger.button();
-    let kinds = std::iter::once((None, text::A_KEY[at].into()))
-        .chain(STARTING_BUTTONS.map(|(_, one)| (Some(one), text::starting_button(one)[at].into())))
+/// What starts it, or what stops it: a key, or a button of the mouse. What
+/// stops it can be what starts it, as it is until the user chooses.
+fn shortcut(
+    state: &InputState,
+    one: &Macro,
+    stops: bool,
+    ui: &Ui,
+    at: usize,
+    cx: &mut Context<AflaApp>,
+) -> Div {
+    let hearing = if stops {
+        Hearing::Stop
+    } else {
+        Hearing::Trigger
+    };
+    let choosing = state.hearing == Some(hearing);
+    let now = if stops { one.stop } else { Some(one.trigger) };
+    // `None`: the same that starts it. `Some(None)`: a key.
+    let kind = now.map(|now| now.button());
+    let kinds = (stops.then(|| (None, text::SAME_KEY[at].into())).into_iter())
+        .chain([(Some(None), text::A_KEY[at].into())])
+        .chain(
+            STARTING_BUTTONS
+                .map(|(_, one)| (Some(Some(one)), text::starting_button(one)[at].into())),
+        )
         .collect();
     let this = cx.entity();
-    let kinds = segmented(
-        "macro-starts",
-        kinds,
-        button_now,
-        ui,
-        cx,
-        move |button, cx| {
-            this.update(cx, |this, cx| {
-                let trigger = match button {
-                    Some(button) => Trigger::of_button(button).unwrap_or_default(),
-                    None => this.input.macros.free(),
-                };
-                change(this, |one| one.trigger = trigger, cx);
+    let name = if stops { "macro-stops" } else { "macro-starts" };
+    let kinds = segmented(name, kinds, kind, ui, cx, move |kind, cx| {
+        this.update(cx, |this, cx| {
+            let all = &this.input.macros;
+            let taken = this.input.draft.as_ref().map(|draft| {
+                let one = &draft.one;
+                if stops { Some(one.trigger) } else { one.stop }.unwrap_or_default()
             });
-        },
-    );
-    let key = button_now.is_none().then(|| {
+            let new = kind.map(|button| match button {
+                Some(button) => Trigger::of_button(button).unwrap_or_default(),
+                None => all.free_beside(taken.unwrap_or_default()),
+            });
+            let put = |one: &mut Macro| match new {
+                _ if stops => one.stop = new,
+                Some(new) => one.trigger = new,
+                None => {}
+            };
+            change(this, put, cx);
+        });
+    });
+    let key = now.filter(|_| kind == Some(None)).map(|now| {
         if choosing {
             stop_button(ui, at, cx)
         } else {
             small_button(
-                "input-trigger",
-                trigger(state, one.trigger, at),
+                if stops {
+                    "input-stops"
+                } else {
+                    "input-trigger"
+                },
+                trigger(state, now, at),
                 Some(IconName::Keyboard),
                 ButtonKind::Secondary,
-                cx.listener(|this, _: &ClickEvent, window, cx| {
-                    start(this, Hearing::Trigger, window, cx);
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    start(this, hearing, window, cx);
                 }),
                 ui,
                 cx,
             )
         }
     });
-    let words = match (choosing, button_now) {
+    let words = match (choosing, kind) {
+        (true, _) if stops => text::STOP_KEY_TEXT[at],
         (true, _) => text::TRIGGER_TEXT[at],
-        (false, Some(_)) => text::BUTTON_TEXT[at],
-        (false, None) => "",
+        (false, Some(Some(_))) => text::BUTTON_TEXT[at],
+        _ => "",
     };
     let side = h_flex()
         .flex_wrap()
@@ -686,8 +718,12 @@ fn starts(state: &InputState, one: &Macro, ui: &Ui, at: usize, cx: &mut Context<
         .items_center()
         .children(key)
         .child(kinds);
-    let name = text::STARTS_WITH[at];
-    setting_row(IconName::Play, name, words, side.into_any_element(), &ui.p)
+    let (icon, name) = if stops {
+        (IconName::Square, text::STOPS_WITH[at])
+    } else {
+        (IconName::Play, text::STARTS_WITH[at])
+    };
+    setting_row_beside(icon, name, words, 110., side.into_any_element(), &ui.p)
 }
 
 /// Everywhere, only with a program in front, or in its window.
@@ -950,7 +986,7 @@ fn steps(
         .into_iter()
         .map(|(place, icon, words)| {
             let shown = shown.clone();
-            small_button(
+            let chip = small_button(
                 format!("input-stroke-{place}"),
                 format!("{}. {words}", place + 1),
                 Some(icon),
@@ -964,7 +1000,21 @@ fn steps(
                 }),
                 ui,
                 cx,
-            )
+            );
+            div()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(draft) = &mut this.input.draft {
+                            draft.chosen.clear();
+                            draft.replacing = false;
+                        }
+                        change(this, |one| one.remove(place), cx);
+                    }),
+                )
+                .child(chip)
+                .into_any_element()
         })
         .collect();
     let has = !draft.one.strokes.is_empty();
@@ -1027,7 +1077,9 @@ fn steps(
         Some(Hearing::Rekey) => Some(text::REKEYING),
         _ => None,
     };
-    let buttons = if let Some(words) = asking {
+    let buttons = if state.hearing == Some(Hearing::Macro) {
+        recording(state, ui, at, cx)
+    } else if let Some(words) = asking {
         h_flex()
             .flex_wrap()
             .gap_3()
@@ -1454,7 +1506,8 @@ fn chosen(
 fn is_searched(state: &InputState, which: usize, one: &Macro, query: &str, at: usize) -> bool {
     let program = one.target.as_ref().map_or("", |target| &target.name);
     let start = trigger(state, one.trigger, at);
-    let about = format!("{} {program} {start}", title(state, which, at));
+    let stop = (one.own_stop()).map_or(String::new(), |stop| trigger(state, stop, at));
+    let about = format!("{} {program} {start} {stop}", title(state, which, at));
     let step = |stroke: &Stroke| finds(&step_words(state, stroke.act, at).1, query);
     finds(&about, query) || one.strokes.iter().any(step)
 }
@@ -1481,6 +1534,11 @@ fn list(state: &InputState, ui: &Ui, at: usize, window: &Window, cx: &mut Contex
         .filter(|(place, one)| is_searched(state, *place, one, &query, at))
         .map(|(place, one)| {
             let keys = trigger(state, one.trigger, at);
+            let stop = one.own_stop().map(|stop| {
+                let words = text::STOPS_AT[at].replace("{key}", &trigger(state, stop, at));
+                badge(words, Tone::Neutral, &p)
+            });
+            let rests = state.macros.rests(place);
             let mut words = format!("{} · {}", repeat(one.repeat, at), length(one, at));
             let picture = match &one.target {
                 Some(target) => {
@@ -1491,28 +1549,29 @@ fn list(state: &InputState, ui: &Ui, at: usize, window: &Window, cx: &mut Contex
             };
             let doing = state.doing.get(place).cloned().unwrap_or_default();
             // Without a program it would play on the app itself.
-            let press =
-                (doing.playing || state.player.is_some() && one.target.is_some()).then(|| {
-                    let (label, icon) = if doing.playing {
-                        (text::STOP, IconName::Square)
-                    } else {
-                        (text::START_IT, IconName::Play)
-                    };
-                    small_button(
-                        format!("input-press-{place}"),
-                        label[at],
-                        Some(icon),
-                        ButtonKind::Secondary,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some(player) = &this.input.player {
-                                player.press(place);
-                                cx.notify();
-                            }
-                        }),
-                        ui,
-                        cx,
-                    )
-                });
+            let press = (doing.playing
+                || state.player.is_some() && one.target.is_some() && rests.is_none())
+            .then(|| {
+                let (label, icon) = if doing.playing {
+                    (text::STOP, IconName::Square)
+                } else {
+                    (text::START_IT, IconName::Play)
+                };
+                small_button(
+                    format!("input-press-{place}"),
+                    label[at],
+                    Some(icon),
+                    ButtonKind::Secondary,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if let Some(player) = &this.input.player {
+                            player.press(place);
+                            cx.notify();
+                        }
+                    }),
+                    ui,
+                    cx,
+                )
+            });
             v_flex()
                 .gap_2()
                 .child(
@@ -1531,7 +1590,9 @@ fn list(state: &InputState, ui: &Ui, at: usize, window: &Window, cx: &mut Contex
                                 .playing
                                 .then(|| badge(text::PLAYS[at], Tone::Success, &p)),
                         )
+                        .children(rests.map(|_| badge(text::RESTS[at], Tone::Accent, &p)))
                         .child(badge(keys, Tone::Neutral, &p))
+                        .children(stop)
                         .children(press)
                         .child(small_button(
                             format!("input-change-{place}"),
@@ -1562,7 +1623,11 @@ fn list(state: &InputState, ui: &Ui, at: usize, window: &Window, cx: &mut Contex
                             cx,
                         )),
                 )
+                .children(rests.map(|problem| attention(why(state, problem, at), &p)))
                 .when(doing.taken, |row| row.child(attention(text::TAKEN[at], &p)))
+                .when(doing.stop_taken, |row| {
+                    row.child(attention(text::STOP_TAKEN[at], &p))
+                })
                 .children(
                     doing
                         .trouble

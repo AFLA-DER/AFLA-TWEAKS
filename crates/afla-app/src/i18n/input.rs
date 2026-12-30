@@ -23,8 +23,8 @@ pub const KEYBOARD_SUBTITLE: [Both; 3] = [
         "Change the keys one by one, set the lights and find the broken or worn ones.",
     ],
     [
-        "Tasti cambiati con WH_KEYBOARD_LL o dentro la tastiera via VIA; prova con Raw Input, solo a finestra attiva.",
-        "Keys changed with WH_KEYBOARD_LL or inside the keyboard over VIA; test with Raw Input, only while the window is active.",
+        "Tasti cambiati con WH_KEYBOARD_LL o dentro la tastiera via VIA; la prova usa lo stesso hook, solo a finestra attiva.",
+        "Keys changed with WH_KEYBOARD_LL or inside the keyboard over VIA; the test uses the same hook, only while the window is active.",
     ],
 ];
 pub const MOUSE_SUBTITLE: [Both; 3] = [
@@ -580,8 +580,8 @@ pub const KEYS_TEXT: Both = [
     "Press the keys one at a time: the ones that work light up. The test listens only while it runs and only while the app's window is in front. Nothing is saved.",
 ];
 pub const KEYS_ON: Both = [
-    "Ti ascolto. Le scorciatoie dell'app sono ferme. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Il tasto Win apre Start e ferma la prova. Qui i tasti cambiati e quelli opposti fanno il loro lavoro di sempre.",
-    "Listening. The app's shortcuts are resting. To leave press Stop, or hold Esc for a second and a half. The Win key opens Start and stops the test. Here changed keys and opposite keys do their usual work.",
+    "Ti ascolto. Finché questa finestra è davanti nessun tasto esce da qui: né Win, né Alt + Tab, né i tasti multimediali, né le scorciatoie di altri programmi. Solo Ctrl + Alt + Canc resta a Windows. Per uscire premi Ferma o tieni premuto Esc per un secondo e mezzo. Qui i tasti cambiati e quelli opposti fanno il loro lavoro di sempre.",
+    "Listening. While this window is in front no key leaves it: not Win, Alt + Tab, the media keys or other programs' shortcuts. Only Ctrl + Alt + Del still belongs to Windows. To leave press Stop, or hold Esc for a second and a half. Here changed keys and opposite keys do their usual work.",
 ];
 pub const FN_TEXT: Both = [
     "Fn si colora solo se la tastiera lo dice al PC, come fanno i portatili ASUS. Molte lo usano solo al loro interno: se resta spento, non è rotto.",
@@ -738,14 +738,11 @@ pub const PASSWORDS: Both = [
 pub const NEW: Both = ["Nuova macro", "New macro"];
 pub const CHANGE: Both = ["Modifica macro", "Change macro"];
 pub const RECORD: Both = ["Registra i tasti", "Record the keys"];
-pub const COMPOSE: Both = [
-    "Mouse e tasti, passo per passo",
-    "Mouse and keys, step by step",
-];
+pub const CREATE: Both = ["Crea macro", "Create a macro"];
 pub const RECORDING: Both = ["Registro i tasti…", "Recording the keys…"];
 pub const RECORDING_TEXT: Both = [
-    "Scrivi quello che la macro deve ripetere. Per finire premi Ferma o tieni premuto Esc per un secondo e mezzo.",
-    "Type what the macro must repeat. To finish press Stop, or hold Esc for a second and a half.",
+    "Scrivi quello che la macro deve ripetere. Per finire premi Ferma, clicca un campo o tieni premuto Esc per un secondo e mezzo.",
+    "Type what the macro must repeat. To finish press Stop, click a field, or hold Esc for a second and a half.",
 ];
 pub const NOTHING_YET: Both = ["Ancora nessun tasto.", "No keys yet."];
 /// "{n}" steps, "{time}" seconds.
@@ -757,6 +754,15 @@ pub const TRIGGER_TEXT: Both = [
     "Premi il tasto o la combinazione che deve farla partire. Esc annulla.",
     "Press the key or the shortcut that must start it. Esc cancels.",
 ];
+pub const STOPS_WITH: Both = ["Si ferma con", "Stops with"];
+/// What stops it is what starts it.
+pub const SAME_KEY: Both = ["Lo stesso", "The same"];
+pub const STOP_KEY_TEXT: Both = [
+    "Premi il tasto o la combinazione che deve fermarla. Esc annulla.",
+    "Press the key or the shortcut that must stop it. Esc cancels.",
+];
+/// "{key}": the shortcut that only stops it, in the list.
+pub const STOPS_AT: Both = ["Ferma: {key}", "Stop: {key}"];
 pub const HOW_OFTEN: Both = ["Quante volte", "How many times"];
 /// Once, a number of times, held, loop.
 pub const REPEAT: [Both; 4] = [
@@ -779,8 +785,8 @@ pub const REPEAT_TEXT: [Both; 4] = [
         "It repeats while you hold the key. It needs a key alone, without Ctrl, Alt or Shift.",
     ],
     [
-        "Si ripete senza fine: premi di nuovo il tasto per fermarla.",
-        "It repeats without end: press the key again to stop it.",
+        "Si ripete senza fine, finché non la fermi.",
+        "It repeats without end, until you stop it.",
     ],
 ];
 /// "{n}".
@@ -826,8 +832,8 @@ pub fn button(which: Button) -> Both {
 pub fn starting_button(which: Button) -> Both {
     match which {
         Button::Middle => ["Rotella premuta", "Wheel button"],
-        Button::Back => ["Laterale indietro", "Side button, back"],
-        Button::Forward => ["Laterale avanti", "Side button, forward"],
+        Button::Back => ["Laterale indietro", "Back button"],
+        Button::Forward => ["Laterale avanti", "Forward button"],
         other => button(other),
     }
 }
@@ -857,12 +863,12 @@ pub const PROGRAM_CHOOSE: Both = ["Scegli il programma", "Choose the program"];
 pub const OTHER_PROGRAM: Both = ["Cambia", "Change"];
 pub const STEPS_OF_MACRO: Both = ["Passi", "Steps"];
 pub const STEPS_NONE: Both = [
-    "Aggiungi il primo: scegli i punti su un'immagine, oppure usa un pulsante.",
-    "Add the first one: choose the places on a picture, or use a button.",
+    "Aggiungi il primo: scegli i punti su un'immagine, usa un pulsante o registra i tasti.",
+    "Add the first one: choose the places on a picture, use a button or record the keys.",
 ];
 pub const STEPS_LEGEND: Both = [
-    "Clicca un passo per cambiarlo; con Ctrl o Maiusc ne scegli più di uno. I nuovi vanno dopo quello scelto, oppure in fondo. ↓ tasto premuto, ↑ lasciato.",
-    "Click a step to change it; with Ctrl or Shift you choose more than one. New ones go after the chosen one, or at the end. ↓ key pressed, ↑ let go.",
+    "Clicca un passo per cambiarlo; con Ctrl o Maiusc ne scegli più di uno. Clic destro per eliminarlo. I nuovi vanno dopo quello scelto, oppure in fondo. ↓ tasto premuto, ↑ lasciato.",
+    "Click a step to change it; with Ctrl or Shift you choose more than one. Right click to delete it. New ones go after the chosen one, or at the end. ↓ key pressed, ↑ let go.",
 ];
 pub const STEP_SEARCH: Both = [
     "Cerca un tasto, un clic o una posizione (420, 310)",
@@ -914,8 +920,8 @@ pub const MINIMIZED: Both = [
     "The window is minimized: open it again, it can stay behind the others.",
 ];
 pub const AS_ADMIN: Both = [
-    "Quel programma è avviato come amministratore e non accetta clic da AFLA TWEAKS.",
-    "That program runs as administrator and doesn't take clicks from AFLA TWEAKS.",
+    "Quel programma è avviato come amministratore e non accetta tasti e clic da AFLA TWEAKS.",
+    "That program runs as administrator and doesn't take keys and clicks from AFLA TWEAKS.",
 ];
 pub const EARLIER: Both = ["Prima", "Earlier"];
 pub const LATER: Both = ["Dopo", "Later"];
@@ -936,8 +942,8 @@ pub fn problem(which: Problem) -> Both {
             "Choose the key that starts it.",
         ],
         Problem::Reserved => [
-            "F12 ed Esc non si possono usare per farla partire: scegli un altro tasto.",
-            "F12 and Esc can't be used to start it: choose another key.",
+            "F12 ed Esc non si possono usare: scegli un altro tasto.",
+            "F12 and Esc can't be used: choose another key.",
         ],
         Problem::NeedsMore => [
             "Questo tasto serve per scrivere e smetterebbe di funzionare negli altri programmi. Aggiungi Ctrl o Alt, oppure usa un tasto da F1 a F11, il tastierino, Ins, Bloc Scorr o Pausa.",
@@ -951,9 +957,18 @@ pub fn problem(which: Problem) -> Both {
             "Il tasto che la fa partire è anche dentro la macro: si riavvierebbe da sola.",
             "The key that starts it is also inside the macro: it would start itself again.",
         ],
-        Problem::Used => [
-            "Un'altra macro parte già con questo tasto.",
-            "Another macro already starts with this key.",
+        Problem::NoStop => [
+            "Scegli il tasto che la ferma.",
+            "Choose the key that stops it.",
+        ],
+        Problem::StopsItself => [
+            "Il tasto che la ferma è anche dentro la macro: si fermerebbe da sola.",
+            "The key that stops it is also inside the macro: it would stop itself.",
+        ],
+        // "{name}": the other macro.
+        Problem::Used(_) => [
+            "La macro «{name}» usa già questa scorciatoia: scegli un altro tasto.",
+            "The macro \"{name}\" already uses this shortcut: choose another key.",
         ],
         Problem::NoProgram => ["Scegli il programma.", "Choose the program."],
         Problem::NoPlace => [
@@ -980,9 +995,15 @@ pub const TAKEN: Both = [
     "Un altro programma usa già questo tasto: qui non funziona.",
     "Another program already uses this key: it doesn't work here.",
 ];
+pub const STOP_TAKEN: Both = [
+    "Un altro programma usa già il tasto che la ferma: per ora la fermi con quello che la avvia.",
+    "Another program already uses the key that stops it: for now the one that starts it stops it.",
+];
+/// Kept in the list, but it doesn't play.
+pub const RESTS: Both = ["Spenta", "Off"];
 pub const HOW_TO_STOP: Both = [
-    "Per fermare una macro premi di nuovo il suo tasto, oppure Ferma. Mentre le macro sono attive quel tasto non arriva agli altri programmi; i pulsanti del mouse sì. Le macro non funzionano nei programmi avviati come amministratore.",
-    "To stop a macro press its key again, or Stop. While macros are on that key doesn't reach other programs; mouse buttons do. Macros don't work in programs run as administrator.",
+    "Per fermare una macro premi il tasto scelto per fermarla, di base lo stesso che la avvia, oppure Ferma. Mentre le macro sono attive i loro tasti non arrivano agli altri programmi; i pulsanti del mouse sì. Nei programmi avviati come amministratore non funzionano. Se un gioco, o il suo anti-cheat, rifiuta i tasti mandati da un programma, lì una macro non può funzionare: AFLA TWEAKS non aggira gli anti-cheat.",
+    "To stop a macro press the key chosen to stop it, the same that starts it unless you change it, or Stop. While macros are on their keys don't reach other programs; mouse buttons do. They don't work in programs run as administrator. If a game, or its anti-cheat, refuses the keys a program sends, a macro can't work there: AFLA TWEAKS doesn't get around anti-cheats.",
 ];
 
 /// "{what}": the last thing changed.

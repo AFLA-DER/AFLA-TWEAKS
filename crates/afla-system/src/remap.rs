@@ -441,7 +441,7 @@ fn key(one: &KBDLLHOOKSTRUCT, down: bool) -> bool {
 }
 
 /// Which key it is, as the rest of the app knows it.
-fn place(code: u32, extended: bool, virtual_key: u32) -> Option<Key> {
+pub(crate) fn place(code: u32, extended: bool, virtual_key: u32) -> Option<Key> {
     match VIRTUAL_KEY(virtual_key as u16) {
         VK_PAUSE | VK_CANCEL => return Some(PAUSE),
         VK_NUMLOCK => return Some(0x45),
@@ -528,7 +528,9 @@ fn front_is_elevated() -> bool {
     front_elevation().unwrap_or_else(is_elevated)
 }
 
-fn front_elevation() -> Option<bool> {
+/// Whether the program in front runs as administrator; `None` when Windows
+/// doesn't say.
+pub(crate) fn front_elevation() -> Option<bool> {
     let mut id = 0;
     // SAFETY: the output lives until the call returns.
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut id)) };

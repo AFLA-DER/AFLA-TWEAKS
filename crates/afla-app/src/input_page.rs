@@ -84,6 +84,8 @@ pub enum Hearing {
     Macro,
     /// The key that starts one.
     Trigger,
+    /// The key that stops one, when it is another.
+    Stop,
     /// A key to add to one.
     Step,
     /// The key in place of the chosen ones of a macro.
@@ -201,7 +203,7 @@ impl InputState {
         self.player = None;
         self.doing.clear();
         if self.mode == Some(UiMode::Pro) && self.macros.on && !self.macros.list.is_empty() {
-            self.player = Player::start(self.macros.list.clone());
+            self.player = Player::start(&self.macros);
         }
     }
 }
@@ -370,8 +372,9 @@ fn restore(of_keys: bool, cx: &mut Context<AflaApp>) {
     in_background(job, Some(done.clone()), done, open, cx);
 }
 
-/// Starts to listen, until the user stops or another window comes in front.
-pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Context<AflaApp>) {
+/// Starts to listen, until the user stops, clicks a field to write in it, or
+/// another window comes in front.
+pub fn start(app: &mut AflaApp, hearing: Hearing, window: &mut Window, cx: &mut Context<AflaApp>) {
     let Some(handle) = crate::tray_menu::hwnd(window) else {
         return;
     };
@@ -387,6 +390,10 @@ pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Cont
     let state = &mut app.input;
     state.hearing = Some(hearing);
     state.rest = afla_system::remap::Rest::start();
+    if to == Listen::Keyboard {
+        // No field hears the keys now.
+        window.focus(&app.focus, cx);
+    }
     state.lost = false;
     state.keys.new_clock();
     state.mouse.new_clock();
@@ -403,11 +410,21 @@ pub fn start(app: &mut AflaApp, hearing: Hearing, window: &Window, cx: &mut Cont
         state.keys = KeyTest::default();
     }
     cx.notify();
-    cx.spawn(async move |this, cx| {
+    cx.spawn_in(window, async move |this, cx| {
         loop {
             cx.background_executor().timer(TICK).await;
-            let goes_on = this.update(cx, |this, cx| {
-                this.input.turn == turn && this.input.hearing.is_some() && follow_test(this, cx)
+            let goes_on = this.update_in(cx, |this, window, cx| {
+                if this.input.turn != turn || this.input.hearing.is_none() {
+                    return false;
+                }
+                let goes_on = follow_test(this, cx);
+                // A field was clicked: it wants the keys back.
+                if goes_on && to == Listen::Keyboard && !this.focus.is_focused(window) {
+                    // Without a notice, if nothing was heard yet.
+                    finish(this, false, cx);
+                    return false;
+                }
+                goes_on
             });
             if !goes_on.unwrap_or(false) {
                 break;
@@ -439,8 +456,11 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
                 if let Some(
-                    hearing
-                    @ (Hearing::Trigger | Hearing::Step | Hearing::Rekey | Hearing::Measure),
+                    hearing @ (Hearing::Trigger
+                    | Hearing::Stop
+                    | Hearing::Step
+                    | Hearing::Rekey
+                    | Hearing::Measure),
                 ) = state.hearing
                 {
                     // Esc leaves without choosing.
@@ -475,6 +495,11 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
 }
 
 fn stop(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+    finish(app, true, cx);
+}
+
+/// The test or the recording ends; `says`: also when nothing was recorded.
+fn finish(app: &mut AflaApp, says: bool, cx: &mut Context<AflaApp>) {
     let state = &mut app.input;
     if !matches!(state.hearing, Some(Hearing::Keys | Hearing::Mouse)) {
         // What was typed stays only in the macro to confirm.
@@ -482,11 +507,11 @@ fn stop(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
         state.keys = KeyTest::default();
         state.last_key = None;
         if state.hearing == Some(Hearing::Macro) {
-            if made.is_empty() {
+            if !made.is_empty() {
+                macros::recorded(app, &made, cx);
+            } else if says {
                 let text = text::NO_KEYS[crate::i18n::at(cx)];
                 settings_store::show_notice(cx, text.into(), false);
-            } else {
-                macros::recorded(app, made, cx);
             }
         }
     }
@@ -1144,6 +1169,18 @@ fn setting_row(
     side: AnyElement,
     p: &Palette,
 ) -> Div {
+    setting_row_beside(icon, name, words, 220., side, p)
+}
+
+/// The same, with a `side` so wide that the words can have as little as `least`.
+fn setting_row_beside(
+    icon: IconName,
+    name: &'static str,
+    words: &'static str,
+    least: f32,
+    side: AnyElement,
+    p: &Palette,
+) -> Div {
     v_flex().gap_2().child(
         h_flex()
             .flex_wrap()
@@ -1153,7 +1190,7 @@ fn setting_row(
             .child(
                 v_flex()
                     .flex_1()
-                    .min_w(size_px(220.))
+                    .min_w(size_px(least))
                     .gap_1()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                     .when(!words.is_empty(), |text| text.child(body_text(words, p))),

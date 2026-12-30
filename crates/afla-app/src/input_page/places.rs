@@ -15,7 +15,9 @@ use super::*;
 /// A press that moves less than this is a click, not a drag.
 const STILL: f32 = 6.;
 const DRAG_MS: u32 = 300;
-const HOLD_MS: u32 = 30;
+/// A game can look at the mouse only once a frame: this is three of them at 60 a
+/// second.
+const HOLD_MS: u32 = 50;
 const TALLEST: f32 = 520.;
 
 /// A picture, and what is being done on it.

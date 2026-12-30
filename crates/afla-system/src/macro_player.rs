@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 use afla_core::input::{EXTENDED, Key, PAUSE};
 use afla_core::macros::{
-    AROUND_DRAG_MS, Act, BETWEEN_CLICKS_MS, BETWEEN_NOTCHES_MS, Button, Macro, Point, Repeat,
-    STARTING_BUTTONS, Trigger, Way,
+    AROUND_DRAG_MS, Act, BETWEEN_CLICKS_MS, BETWEEN_NOTCHES_MS, Button, Macro, Macros, Point,
+    Repeat, STARTING_BUTTONS, Trigger, Way,
 };
 use afla_core::mouse_profiles::is_program;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -33,8 +33,11 @@ const SLICE: Duration = Duration::from_millis(20);
 const BUTTONS_MS: u32 = 15;
 /// The pointer takes a new place this often while it drags.
 const GLIDE_MS: u32 = 8;
-/// After the pointer arrives, before it clicks.
-const ARRIVED: Duration = Duration::from_millis(10);
+/// After the pointer arrives, before it clicks. A game sees where the pointer is
+/// once a frame, and clicks what it saw under it: this is two frames at 60 a
+/// second. A window reads its messages in a row.
+const ARRIVED: Duration = Duration::from_millis(35);
+const ARRIVED_APART: Duration = Duration::from_millis(10);
 /// Another window is in front.
 const FRONT_CHANGED: u32 = WM_APP + 1;
 
@@ -48,6 +51,8 @@ pub struct Player {
 
 struct Stage {
     macros: Vec<Macro>,
+    /// Kept in the list, but they don't play (`Macros::rests`).
+    rests: Vec<bool>,
     seats: Vec<Seat>,
     /// Everything ends.
     over: AtomicBool,
@@ -60,6 +65,8 @@ struct Seat {
     stop: AtomicBool,
     /// Another program already uses its shortcut.
     taken: AtomicBool,
+    /// The same, for the one that stops it: the other does it in its place.
+    stop_taken: AtomicBool,
     trouble: Mutex<Option<Trouble>>,
     running: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -69,13 +76,18 @@ struct Seat {
 pub struct Doing {
     pub playing: bool,
     pub taken: bool,
+    pub stop_taken: bool,
     pub trouble: Option<Trouble>,
 }
 
 impl Player {
-    pub fn start(macros: Vec<Macro>) -> Option<Self> {
+    pub fn start(all: &Macros) -> Option<Self> {
+        let macros = all.list.clone();
         let stage = Arc::new(Stage {
             seats: macros.iter().map(|_| Seat::default()).collect(),
+            rests: (0..macros.len())
+                .map(|at| all.rests(at).is_some())
+                .collect(),
             macros,
             over: AtomicBool::new(false),
         });
@@ -100,6 +112,7 @@ impl Player {
             .map(|seat| Doing {
                 playing: seat.playing.load(Ordering::Relaxed),
                 taken: seat.taken.load(Ordering::Relaxed),
+                stop_taken: seat.stop_taken.load(Ordering::Relaxed),
                 trouble: seat.trouble.lock().ok().and_then(|one| one.clone()),
             })
             .collect()
@@ -107,7 +120,7 @@ impl Player {
 
     /// Starts a macro without its key, or stops it.
     pub fn press(&self, at: usize) {
-        press(&self.stage, at, false);
+        press(&self.stage, at, By::Page);
     }
 }
 
@@ -129,20 +142,44 @@ impl Drop for Player {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// The shortcut that starts it, or its button of the mouse.
+    Start,
+    /// The one that only stops it.
+    Stop,
+    /// Its button on the page.
+    Page,
+}
+
 /// The trigger of a macro, or its button on the page: it starts, or it stops
 /// if it was playing. One that uses the real mouse stops the other that does.
-fn press(stage: &Arc<Stage>, at: usize, by_key: bool) {
+/// A macro with a shortcut of its own to stop leaves that work to it.
+fn press(stage: &Arc<Stage>, at: usize, by: By) {
     let (Some(seat), Some(one)) = (stage.seats.get(at), stage.macros.get(at)) else {
         return;
     };
+    if by == By::Stop {
+        if seat.playing.load(Ordering::Relaxed) {
+            seat.stop.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
     let busy = (stage.seats.iter().zip(&stage.macros))
         .enumerate()
         .find(|(other, (seat, has))| {
             let same = *other == at || !has.is_apart() && !one.is_apart();
             same && seat.playing.load(Ordering::Relaxed)
         });
-    if let Some((_, (busy, _))) = busy {
-        busy.stop.store(true, Ordering::Relaxed);
+    if let Some((_, (busy, has))) = busy {
+        let only_its_own =
+            has.own_stop().is_some() && !busy.stop_taken.load(Ordering::Relaxed) && by == By::Start;
+        if !only_its_own {
+            busy.stop.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
+    if stage.rests[at] {
         return;
     }
     seat.stop.store(false, Ordering::Relaxed);
@@ -150,7 +187,7 @@ fn press(stage: &Arc<Stage>, at: usize, by_key: bool) {
     let running = std::thread::Builder::new().name("macro".into()).spawn({
         let stage = stage.clone();
         move || {
-            let trouble = play(&stage, at, by_key).err();
+            let trouble = play(&stage, at, by == By::Start).err();
             if let Ok(mut place) = stage.seats[at].trouble.lock() {
                 *place = trouble;
             }
@@ -187,23 +224,65 @@ fn is_for_front(one: &Macro) -> bool {
     (one.target.as_ref()).is_some_and(|target| target.way == Way::Front)
 }
 
-/// The macros that answer to their trigger while this program is in front.
-fn live(macros: &[Macro], front: Option<&Path>) -> BTreeSet<usize> {
+/// A shortcut of the macro in a place: the one that starts it, or the one that
+/// only stops it. Windows knows it by a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Shortcut {
+    at: usize,
+    stops: bool,
+}
+
+impl Shortcut {
+    fn number(self) -> usize {
+        self.at * 2 + usize::from(self.stops)
+    }
+
+    fn of_number(number: usize) -> Self {
+        Self {
+            at: number / 2,
+            stops: number % 2 == 1,
+        }
+    }
+
+    fn trigger(self, macros: &[Macro]) -> Trigger {
+        let one = &macros[self.at];
+        if self.stops {
+            one.own_stop().unwrap_or_default()
+        } else {
+            one.trigger
+        }
+    }
+
+    fn press(self, stage: &Arc<Stage>) {
+        press(
+            stage,
+            self.at,
+            if self.stops { By::Stop } else { By::Start },
+        );
+    }
+}
+
+/// The shortcuts that answer while this program is in front.
+fn live(macros: &[Macro], rests: &[bool], front: Option<&Path>) -> BTreeSet<Shortcut> {
     let is_live = |one: &Macro| match &one.target {
         Some(target) if target.way == Way::Front => {
             front.is_some_and(|front| is_program(front, &target.file, target.folder))
         }
         _ => true,
     };
-    let all = macros.iter().enumerate();
-    all.filter(|(_, one)| is_live(one))
-        .map(|(at, _)| at)
+    let all = macros.iter().zip(rests).enumerate();
+    all.filter(|(_, (one, rests))| !**rests && is_live(one))
+        .flat_map(|(at, (one, _))| {
+            let stop = one.own_stop().map(|_| Shortcut { at, stops: true });
+            [Some(Shortcut { at, stops: false }), stop]
+        })
+        .flatten()
         .collect()
 }
 
 fn wait_for_triggers(stage: &Arc<Stage>, say: &mpsc::Sender<u32>) {
     let macros = &stage.macros;
-    let by_button = |at: &usize| macros[*at].trigger.button().is_some();
+    let by_button = |one: &Shortcut| one.trigger(macros).button().is_some();
     let mut ready = BTreeSet::new();
     let mut message = MSG::default();
     let mut down = [false; STARTING_BUTTONS.len()];
@@ -227,14 +306,19 @@ fn wait_for_triggers(stage: &Arc<Stage>, say: &mpsc::Sender<u32>) {
         loop {
             if std::mem::take(&mut look) {
                 let front = hook.is_some().then(in_front).flatten();
-                let now = live(macros, front.as_deref());
-                // The old ones first: two programs can have the same key.
-                for at in ready.difference(&now).filter(|at| !by_button(at)) {
-                    let _ = UnregisterHotKey(None, *at as i32);
+                let now = live(macros, &stage.rests, front.as_deref());
+                for one in ready.difference(&now).filter(|one| !by_button(one)) {
+                    let _ = UnregisterHotKey(None, one.number() as i32);
                 }
-                for at in now.difference(&ready).filter(|at| !by_button(at)) {
-                    let refused = !register(*at, macros[*at].trigger);
-                    stage.seats[*at].taken.store(refused, Ordering::Relaxed);
+                for one in now.difference(&ready).filter(|one| !by_button(one)) {
+                    let refused = !register(one.number(), one.trigger(macros));
+                    let seat = &stage.seats[one.at];
+                    let taken = if one.stops {
+                        &seat.stop_taken
+                    } else {
+                        &seat.taken
+                    };
+                    taken.store(refused, Ordering::Relaxed);
                 }
                 ready = now;
             }
@@ -251,8 +335,8 @@ fn wait_for_triggers(stage: &Arc<Stage>, say: &mpsc::Sender<u32>) {
                     *was = state < 0;
                     if pressed {
                         (ready.iter())
-                            .filter(|at| macros[**at].trigger == trigger)
-                            .for_each(|at| press(stage, *at, true));
+                            .filter(|one| one.trigger(macros) == trigger)
+                            .for_each(|one| one.press(stage));
                     }
                 }
                 if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -264,7 +348,7 @@ fn wait_for_triggers(stage: &Arc<Stage>, say: &mpsc::Sender<u32>) {
             match message.message {
                 WM_QUIT => break,
                 WM_HOTKEY if !stage.over.load(Ordering::Relaxed) => {
-                    press(stage, message.wParam.0, true);
+                    Shortcut::of_number(message.wParam.0).press(stage);
                 }
                 FRONT_CHANGED => look = true,
                 _ => {}
@@ -362,6 +446,14 @@ fn play(stage: &Stage, at: usize, by_key: bool) -> Result<(), Trouble> {
         while !window.is_front() && Instant::now() < limit {
             std::thread::sleep(SLICE);
         }
+    }
+    // Windows drops what is sent to a program run as administrator, and says
+    // that all went well.
+    if matches!(hands, Hands::Real(_))
+        && !crate::processes::is_elevated()
+        && crate::remap::front_elevation() == Some(true)
+    {
+        return Err(Trouble::Refused);
     }
     // Waits; false when the macro has to end.
     let wait = |time: Duration| {
@@ -470,11 +562,10 @@ fn act(
             hold_ms,
             at,
         } => {
-            if let Some(at) = at {
-                hands.go(at, None)?;
-                if !wait(ARRIVED) {
-                    return Ok(false);
-                }
+            if let Some(at) = at
+                && !arrive(at, hands, wait)?
+            {
+                return Ok(false);
             }
             let place = at.unwrap_or_else(|| hands.here());
             for time in 0..times {
@@ -496,8 +587,7 @@ fn act(
             to,
             ms: time,
         } => {
-            hands.go(from, None)?;
-            if !wait(ARRIVED) {
+            if !arrive(from, hands, wait)? {
                 return Ok(false);
             }
             held.button = Some((drag, from));
@@ -527,6 +617,21 @@ fn act(
         }
     }
     Ok(true)
+}
+
+/// The pointer goes to a place and rests there long enough to be seen.
+fn arrive(at: Point, hands: &Hands, wait: &dyn Fn(Duration) -> bool) -> Result<bool, Trouble> {
+    hands.go(at, None)?;
+    if let Hands::Real(_) = hands {
+        // Some games count only how far the mouse moves, and a jump has no
+        // length: one step away and back, then the very place again.
+        for input in nudge() {
+            send(input)?;
+        }
+        hands.go(at, None)?;
+        return Ok(wait(ARRIVED));
+    }
+    Ok(wait(ARRIVED_APART))
 }
 
 /// Who presses. Places are counted as the macro counts them.
@@ -656,6 +761,17 @@ fn moved(place: Point, (corner, (width, height)): (Point, (i32, i32))) -> INPUT 
         dy: part(place.y - corner.y, height),
         dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
         ..Default::default()
+    })
+}
+
+/// The smallest movement of a mouse, and back.
+fn nudge() -> [INPUT; 2] {
+    [1, -1].map(|dx| {
+        mouse(MOUSEINPUT {
+            dx,
+            dwFlags: MOUSEEVENTF_MOVE,
+            ..Default::default()
+        })
     })
 }
 
@@ -883,10 +999,84 @@ mod tests {
             aimed(r"C:\a\two.exe", Way::Front),
             aimed(r"C:\a\two.exe", Way::Window),
         ];
-        let now = |front: &str| Vec::from_iter(live(&all, Some(Path::new(front))));
-        assert_eq!(now(r"D:\other\ONE.exe"), [0, 1, 3]);
-        assert_eq!(now(r"C:\a\two.exe"), [0, 2, 3]);
-        assert_eq!(Vec::from_iter(live(&all, None)), [0, 3]);
+        let places = |front: Option<&str>| -> Vec<usize> {
+            let live = live(&all, &[false; 4], front.map(Path::new));
+            live.into_iter().map(|one| one.at).collect()
+        };
+        assert_eq!(places(Some(r"D:\other\ONE.exe")), [0, 1, 3]);
+        assert_eq!(places(Some(r"C:\a\two.exe")), [0, 2, 3]);
+        assert_eq!(places(None), [0, 3]);
+    }
+
+    #[test]
+    fn a_shortcut_that_stops_has_a_number_of_its_own() {
+        let f = |key| Trigger {
+            key,
+            ..Default::default()
+        };
+        let mut all = vec![Macro::default(); 3];
+        for (at, one) in all.iter_mut().enumerate() {
+            one.trigger = f(0x3b + at as Key);
+        }
+        all[1].stop = Some(f(0x44));
+        let one = |at, stops| Shortcut { at, stops };
+        // The third one rests: neither of its shortcuts is asked for.
+        let live = Vec::from_iter(live(&all, &[false, false, true], None));
+        assert_eq!(live, [one(0, false), one(1, false), one(1, true)]);
+        let numbers: Vec<usize> = live.iter().map(|one| one.number()).collect();
+        assert_eq!(numbers, [0, 2, 3]);
+        for one in live {
+            assert_eq!(Shortcut::of_number(one.number()), one);
+        }
+        assert_eq!(one(1, true).trigger(&all), f(0x44));
+        assert_eq!(one(1, false).trigger(&all), f(0x3c));
+    }
+
+    /// Without shortcuts or hands: only who stops whom.
+    #[test]
+    fn a_macro_with_its_own_stop_is_stopped_only_by_it() {
+        let stage = |stop| {
+            let mut one = Macro {
+                stop,
+                ..Default::default()
+            };
+            one.trigger.key = 0x3b;
+            let stage = Stage {
+                macros: vec![one],
+                rests: vec![false],
+                seats: vec![Seat::default()],
+                over: AtomicBool::new(false),
+            };
+            stage.seats[0].playing.store(true, Ordering::Relaxed);
+            Arc::new(stage)
+        };
+        let stops = |stage: &Arc<Stage>, by| {
+            stage.seats[0].stop.store(false, Ordering::Relaxed);
+            press(stage, 0, by);
+            stage.seats[0].stop.load(Ordering::Relaxed)
+        };
+        let same = stage(None);
+        assert!(stops(&same, By::Start) && stops(&same, By::Page));
+        let own = stage(Some(Trigger {
+            key: 0x3c,
+            ..Default::default()
+        }));
+        assert!(!stops(&own, By::Start));
+        assert!(stops(&own, By::Stop) && stops(&own, By::Page));
+        // Another program has that shortcut: there must be a way to stop.
+        own.seats[0].stop_taken.store(true, Ordering::Relaxed);
+        assert!(stops(&own, By::Start));
+    }
+
+    #[test]
+    fn the_pointer_moves_a_little_and_comes_back() {
+        let moves = nudge().map(|input| {
+            // SAFETY: `nudge` fills this side of the union.
+            let mi = unsafe { input.Anonymous.mi };
+            assert_eq!(mi.dwFlags, MOUSEEVENTF_MOVE);
+            (mi.dx, mi.dy)
+        });
+        assert_eq!(moves, [(1, 0), (-1, 0)]);
     }
 
     #[test]
@@ -932,7 +1122,7 @@ mod tests {
     /// With no macro, so that no shortcut is taken and nothing is played.
     #[test]
     fn the_player_ends_when_it_is_dropped() {
-        let player = Player::start(Vec::new()).unwrap();
+        let player = Player::start(&Macros::default()).unwrap();
         assert!(player.doing().is_empty());
         drop(player);
     }
@@ -946,7 +1136,12 @@ mod tests {
             file: r"C:\no\such.exe".into(),
             ..Default::default()
         });
-        let player = Player::start(vec![one]).unwrap();
+        one.trigger.key = 0x3b;
+        let all = Macros {
+            on: true,
+            list: vec![one],
+        };
+        let player = Player::start(&all).unwrap();
         player.press(0);
         let limit = Instant::now() + Duration::from_secs(5);
         while player.doing()[0].trouble.is_none() && Instant::now() < limit {

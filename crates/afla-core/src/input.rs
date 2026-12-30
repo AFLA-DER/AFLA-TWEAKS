@@ -69,6 +69,56 @@ pub struct Event {
     pub what: What,
 }
 
+/// Which keys a test keeps for itself: while the app is in front, every one
+/// that goes down. Nothing outside may be left with a key that never comes up,
+/// so a release is kept only when its press was. `K`: how the keys are told
+/// apart.
+#[derive(Clone, Debug)]
+pub struct Gate<K> {
+    kept: BTreeSet<K>,
+    closing: bool,
+}
+
+impl<K: Ord> Gate<K> {
+    pub fn new() -> Self {
+        Self {
+            kept: BTreeSet::new(),
+            closing: false,
+        }
+    }
+
+    /// Whether this key stops here.
+    pub fn keeps(&mut self, key: K, down: bool, in_front: bool) -> bool {
+        if !down {
+            return self.kept.remove(&key);
+        }
+        if !in_front {
+            // Another window has the keys now, the release of this one too.
+            self.kept.remove(&key);
+            return false;
+        }
+        if self.closing {
+            // It repeats, under a finger that is still there.
+            return self.kept.contains(&key);
+        }
+        self.kept.insert(key);
+        true
+    }
+
+    /// The test is over: only the keys already kept still are, until they come
+    /// up. False when there is none.
+    pub fn close(&mut self) -> bool {
+        self.closing = true;
+        !self.kept.is_empty()
+    }
+}
+
+impl<K: Ord> Default for Gate<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Presses and releases of one switch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Switch {
@@ -562,6 +612,37 @@ pub enum MouseGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_keeps_every_key_and_leaves_none_down_outside() {
+        let mut gate = Gate::new();
+        // Held since before the test: its release is for who saw it go down.
+        assert!(!gate.keeps(1, false, true));
+        assert!(gate.keeps(1, true, true));
+        assert!(gate.keeps(1, true, true)); // it repeats
+        assert!(gate.keeps(1, false, true));
+        // Another window comes in front with a key down: the next one goes by,
+        // and what the other window sees go down it sees come up.
+        assert!(gate.keeps(2, true, true));
+        assert!(!gate.keeps(2, true, false));
+        assert!(!gate.keeps(2, false, false));
+        // Without repeating, its release is of no use to anyone.
+        assert!(gate.keeps(3, true, true));
+        assert!(gate.keeps(3, false, false));
+    }
+
+    #[test]
+    fn a_test_that_ends_keeps_only_what_is_still_down() {
+        let mut gate = Gate::new();
+        assert!(gate.keeps(1, true, true));
+        assert!(gate.close());
+        assert!(gate.keeps(1, true, true));
+        assert!(!gate.keeps(2, true, true));
+        assert!(!gate.keeps(2, false, true));
+        assert!(gate.keeps(1, false, true));
+        assert!(!gate.close());
+        assert!(!gate.keeps(1, true, true));
+    }
 
     /// The second test starts from zero, before the times of the first one.
     #[test]

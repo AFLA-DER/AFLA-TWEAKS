@@ -313,6 +313,13 @@ pub(crate) fn file_of(pid: u32) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&path[..len as usize]).into())
 }
 
+/// The name alone, for a program that lets nobody look at it.
+pub(crate) fn name_of(pid: u32) -> Option<PathBuf> {
+    let mut open = Programs::default();
+    open.look();
+    open.by_number().remove(&pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

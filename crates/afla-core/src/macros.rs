@@ -269,6 +269,20 @@ impl Trigger {
         !(self.ctrl || self.alt || self.shift)
     }
 
+    /// Whether Windows would take the two for the same shortcut: it can't tell
+    /// one Enter from the other.
+    pub fn is_same(&self, other: &Self) -> bool {
+        const ENTER: Key = 0x1c;
+        let known = |one: &Self| Self {
+            key: match one.key {
+                key if key == ENTER | EXTENDED => ENTER,
+                key => key,
+            },
+            ..*one
+        };
+        known(self) == known(other)
+    }
+
     /// Windows takes the key away from every program: alone, only one the PC
     /// can be used without.
     fn is_spare(&self) -> bool {
@@ -328,6 +342,9 @@ pub enum Repeat {
 pub struct Macro {
     pub name: String,
     pub trigger: Trigger,
+    /// What stops it; `None`: `trigger` again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Trigger>,
     pub repeat: Repeat,
     /// The wait between one time and the next.
     pub gap_ms: u32,
@@ -353,8 +370,12 @@ pub enum Problem {
     HeldAlone,
     /// It would start itself again: Num 7 without NumLock is Home.
     Itself,
-    /// Another macro starts with it.
-    Used,
+    /// What stops it was not chosen.
+    NoStop,
+    /// It plays the key that stops it.
+    StopsItself,
+    /// The macro in this place starts or stops with it.
+    Used(usize),
     /// It waits for a program that was not chosen.
     NoProgram,
     /// In a window of its own it can't click where the pointer is.
@@ -362,6 +383,18 @@ pub enum Problem {
 }
 
 impl Macro {
+    /// The shortcut that stops it, when it isn't the one that starts it. One
+    /// that plays while its key is down stops with that key.
+    pub fn own_stop(&self) -> Option<Trigger> {
+        (self.stop).filter(|stop| self.repeat != Repeat::Held && !stop.is_same(&self.trigger))
+    }
+
+    /// Whether one of its shortcuts is one of `other`.
+    fn meets(&self, other: &Self) -> bool {
+        let all = |one: &Self| [Some(one.trigger), one.own_stop()].into_iter().flatten();
+        all(self).any(|one| all(other).any(|other| one.is_same(&other)))
+    }
+
     /// Keys pressed and mouse steps.
     pub fn steps(&self) -> usize {
         let counts = |one: &&Stroke| !matches!(one.act, Act::Key { down: false, .. });
@@ -405,21 +438,34 @@ impl Macro {
     /// Alone, before looking at the other macros.
     fn problem(&self) -> Option<Problem> {
         let trigger = self.trigger;
-        let itself = |one: &Stroke| match one.act {
-            Act::Key { key, .. } => trigger.button().is_none() && (key ^ trigger.key) & 0x7f == 0,
-            Act::Click { click: button, .. } | Act::Drag { drag: button, .. } => {
-                trigger.button() == Some(button)
-            }
-            _ => false,
+        let stop = self.own_stop();
+        let plays = |trigger: Trigger| {
+            let is_it = |one: &Stroke| match one.act {
+                Act::Key { key, .. } => {
+                    trigger.button().is_none() && (key ^ trigger.key) & 0x7f == 0
+                }
+                Act::Click { click: button, .. } | Act::Drag { drag: button, .. } => {
+                    trigger.button() == Some(button)
+                }
+                _ => false,
+            };
+            !self.is_apart() && self.strokes.iter().any(is_it)
         };
         if self.steps() == 0 {
             Some(Problem::NoKeys)
         } else if let Some(problem) = trigger.problem() {
             Some(problem)
+        } else if let Some(problem) = stop.and_then(|stop| stop.problem()) {
+            Some(match problem {
+                Problem::NoTrigger => Problem::NoStop,
+                problem => problem,
+            })
         } else if self.repeat == Repeat::Held && !trigger.alone() {
             Some(Problem::HeldAlone)
-        } else if !self.is_apart() && self.strokes.iter().any(itself) {
+        } else if plays(trigger) {
             Some(Problem::Itself)
+        } else if stop.is_some_and(plays) {
+            Some(Problem::StopsItself)
         } else if (self.target.as_ref()).is_some_and(|one| one.file.as_os_str().is_empty()) {
             Some(Problem::NoProgram)
         } else if self.is_apart()
@@ -434,6 +480,7 @@ impl Macro {
     /// Every key that goes down comes up, and nothing is out of its limits.
     fn made_safe(mut self) -> Self {
         self.strokes = balanced(self.strokes);
+        self.stop = self.own_stop();
         if let Repeat::Times(times) = &mut self.repeat {
             *times = (*times).clamp(2, MOST_TIMES);
         }
@@ -453,6 +500,11 @@ impl Macro {
     pub fn insert_act(&mut self, act: Act, after: Option<usize>) -> usize {
         let wait_ms = TAP_MS;
         self.put(&[Stroke { act, wait_ms }], after)
+    }
+
+    /// Adds the steps `new`, as they are. Where the first one is.
+    pub fn insert_all(&mut self, new: &[Stroke], after: Option<usize>) -> usize {
+        self.put(new, after)
     }
 
     fn put(&mut self, new: &[Stroke], after: Option<usize>) -> usize {
@@ -634,33 +686,32 @@ pub struct Macros {
     pub list: Vec<Macro>,
 }
 
-/// Whether two macros can have the same key: each only with its own program in
-/// front, and only one program is.
-fn apart(one: &Macro, other: &Macro) -> bool {
-    match (&one.target, &other.target) {
-        (Some(one), Some(other)) => {
-            one.way == Way::Front && other.way == Way::Front && one.file != other.file
-        }
-        _ => false,
-    }
-}
-
 impl Macros {
-    /// A file changed by hand can't leave a key down or play what the page
-    /// would not save.
+    /// A file changed by hand can't leave a key down. What the page would not
+    /// save is kept, but it doesn't play: `rests` says why. Until 0.5.0 two
+    /// macros for different programs could have the same key.
     pub fn from_json(text: &str) -> Self {
-        let read: Self = serde_json::from_str(text).unwrap_or_default();
-        let mut all = Self {
-            on: read.on,
-            list: Vec::new(),
-        };
-        for mut one in read.list {
+        let mut all: Self = serde_json::from_str(text).unwrap_or_default();
+        all.list.truncate(MOST_MACROS);
+        for one in &mut all.list {
             if let Some(trigger) = one.slot.take().and_then(Trigger::from_slot) {
                 one.trigger = trigger;
             }
-            let _ = all.save(None, one);
+            *one = std::mem::take(one).made_safe();
         }
         all
+    }
+
+    /// Why the macro in this place doesn't play: something is missing, or one
+    /// before it has the same shortcut.
+    pub fn rests(&self, at: usize) -> Option<Problem> {
+        let one = self.list.get(at)?;
+        one.problem().or_else(|| {
+            let mut before = self.list.iter().enumerate().take(at);
+            before
+                .find(|(place, has)| has.meets(one) && self.rests(*place).is_none())
+                .map(|(place, _)| Problem::Used(place))
+        })
     }
 
     /// Why `one` can't take the place `at`, or a new one.
@@ -668,10 +719,8 @@ impl Macros {
         one.problem().or_else(|| {
             let mut others = self.list.iter().enumerate();
             others
-                .any(|(other, has)| {
-                    Some(other) != at && has.trigger == one.trigger && !apart(has, one)
-                })
-                .then_some(Problem::Used)
+                .find(|(other, has)| Some(*other) != at && has.meets(one))
+                .map(|(other, _)| Problem::Used(other))
         })
     }
 
@@ -694,9 +743,15 @@ impl Macros {
 
     /// The first of Ctrl + Alt + F1 … F11 without a macro.
     pub fn free(&self) -> Trigger {
+        self.free_beside(Trigger::default())
+    }
+
+    /// The same, for a macro that has already `taken`.
+    pub fn free_beside(&self, taken: Trigger) -> Trigger {
+        let has = |one: &Macro, free| one.trigger == free || one.own_stop() == Some(free);
         (1..=11)
             .filter_map(Trigger::from_slot)
-            .find(|free| self.list.iter().all(|one| one.trigger != *free))
+            .find(|free| *free != taken && !self.list.iter().any(|one| has(one, *free)))
             .unwrap_or_default()
     }
 }
@@ -776,7 +831,19 @@ mod tests {
              "strokes":[{"key":31,"down":true,"wait_ms":0}]},
             {"slot":3,"strokes":[]}]}"#;
         let read = Macros::from_json(text);
-        assert_eq!(read.list.len(), 2);
+        // All six are still there; the ones the page would not save rest.
+        let why: Vec<_> = (0..6).map(|at| read.rests(at)).collect();
+        assert_eq!(
+            why,
+            [
+                None,
+                Some(Problem::Used(0)),
+                Some(Problem::NoTrigger),
+                Some(Problem::NeedsMore),
+                None,
+                Some(Problem::NoKeys)
+            ]
+        );
         // The first version's file becomes Ctrl + Alt + F2.
         let first = &read.list[0];
         assert_eq!(
@@ -786,7 +853,7 @@ mod tests {
         assert_eq!(first.repeat, Repeat::Once);
         assert_eq!(first.strokes.len(), 2);
         assert!(first.lasts() < Duration::from_secs(10));
-        assert_eq!(read.list[1].repeat, Repeat::Times(MOST_TIMES));
+        assert_eq!(read.list[4].repeat, Repeat::Times(MOST_TIMES));
         assert_eq!(Some(read.free()), Trigger::from_slot(1));
         assert_eq!(Macros::from_json("no"), Macros::default());
         assert!(!Macros::default().on);
@@ -827,7 +894,7 @@ mod tests {
         let mut all = Macros::default();
         let first = tapping(A, all.free());
         all.save(None, first.clone()).unwrap();
-        assert_eq!(all.save(None, first.clone()), Err(Problem::Used));
+        assert_eq!(all.save(None, first.clone()), Err(Problem::Used(0)));
         assert_eq!(all.save(Some(0), tapping(B, first.trigger)), Ok(()));
         assert_eq!(all.list.len(), 1);
         assert_eq!(all.list[0].strokes[0], Stroke::key(B, true, TAP_MS));
@@ -997,21 +1064,101 @@ mod tests {
     }
 
     #[test]
-    fn one_key_can_start_a_macro_in_each_program() {
+    fn two_programs_cannot_share_a_key_either() {
         let mut all = Macros::default();
         let with = |target| Macro {
             target,
             ..tapping(A, Macros::default().free())
         };
         all.save(None, with(aimed(Way::Front, "one.exe"))).unwrap();
-        all.save(None, with(aimed(Way::Front, "two.exe"))).unwrap();
         for target in [
-            aimed(Way::Front, "one.exe"),
+            aimed(Way::Front, "two.exe"),
             aimed(Way::Window, "three.exe"),
             None,
         ] {
-            assert_eq!(all.problem(None, &with(target)), Some(Problem::Used));
+            assert_eq!(all.problem(None, &with(target)), Some(Problem::Used(0)));
         }
+    }
+
+    /// Written by 0.5.0, where the first two could share Ctrl + Alt + F1.
+    #[test]
+    fn a_file_of_0_5_0_loses_no_macro() {
+        let read = Macros::from_json(include_str!("../tests/data/macros-0.5.0.json"));
+        let names: Vec<&str> = read.list.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["Farm", "Combo", "Email"]);
+        assert!(read.on);
+        assert!(read.list.iter().all(|one| one.own_stop().is_none()));
+        let why: Vec<_> = (0..3).map(|at| read.rests(at)).collect();
+        assert_eq!(why, [None, Some(Problem::Used(0)), None]);
+        // Written again and read again, it still rests and still is there.
+        let written = serde_json::to_string(&read).unwrap();
+        assert_eq!(Macros::from_json(&written), read);
+        // Another key, and it plays.
+        let mut all = read;
+        let mut combo = all.list[1].clone();
+        assert_eq!(all.save(Some(1), combo.clone()), Err(Problem::Used(0)));
+        combo.trigger = all.free();
+        all.save(Some(1), combo).unwrap();
+        assert_eq!(all.rests(1), None);
+    }
+
+    #[test]
+    fn a_macro_can_stop_with_a_key_of_its_own() {
+        let slot = |slot| Trigger::from_slot(slot).unwrap();
+        let mut all = Macros::default();
+        let mut one = tapping(A, slot(1));
+        one.stop = Some(slot(2));
+        all.save(None, one.clone()).unwrap();
+        assert_eq!(all.list[0].own_stop(), Some(slot(2)));
+        assert_eq!(all.free(), slot(3));
+        assert_eq!(all.free_beside(slot(3)), slot(4));
+        // Neither of its two is for another macro, to start or to stop.
+        for taken in [slot(1), slot(2)] {
+            let starts = tapping(B, taken);
+            assert_eq!(all.problem(None, &starts), Some(Problem::Used(0)));
+            let mut stops = tapping(B, slot(5));
+            stops.stop = Some(taken);
+            assert_eq!(all.problem(None, &stops), Some(Problem::Used(0)));
+            // One that plays while its key is down has no other key.
+            stops.trigger = Trigger {
+                key: 0x40,
+                ..Default::default()
+            };
+            stops.repeat = Repeat::Held;
+            assert_eq!(all.problem(None, &stops), None);
+            assert_eq!(stops.made_safe().stop, None);
+        }
+        // The same key for both is no key of its own.
+        one.stop = Some(one.trigger);
+        assert_eq!(one.clone().made_safe().stop, None);
+        // What can't start one can't stop it either.
+        let mut why = |stop| {
+            one.stop = Some(stop);
+            Macros::default().problem(None, &one)
+        };
+        assert_eq!(why(Trigger::default()), Some(Problem::NoStop));
+        let alone = |key| Trigger {
+            key,
+            ..Default::default()
+        };
+        assert_eq!(why(alone(B)), Some(Problem::NeedsMore));
+        let own = Trigger { key: A, ..slot(1) };
+        assert_eq!(why(own), Some(Problem::StopsItself));
+    }
+
+    #[test]
+    fn the_two_enters_are_one_shortcut() {
+        let with = |key| Trigger {
+            key,
+            ctrl: true,
+            ..Default::default()
+        };
+        let mut all = Macros::default();
+        all.save(None, tapping(A, with(0x1c))).unwrap();
+        let other = tapping(A, with(0x1c | EXTENDED));
+        assert_eq!(all.problem(None, &other), Some(Problem::Used(0)));
+        // Home and the 7 at the side are two keys.
+        assert!(!with(0x47).is_same(&with(0x147)));
     }
 
     #[test]

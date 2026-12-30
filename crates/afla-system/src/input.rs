@@ -1,6 +1,7 @@
 //! Keyboard and mouse: hearing them during a test, and their settings in
-//! Windows. A test hears only what is typed while the app's window is in front
-//! (raw input, no hooks). `macro_player` plays the macros.
+//! Windows. A test hears only what is typed while the app's window is in front:
+//! the keys through `key_ear`, which keeps them from the rest of the PC, the
+//! mouse through raw input. `macro_player` plays the macros.
 
 use std::cell::RefCell;
 use std::mem::offset_of;
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use afla_core::board::FN;
-use afla_core::input::{EXTENDED, Event, Key, PAUSE, Setting, What, asus_fn};
+use afla_core::input::{Event, Setting, What, asus_fn};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
@@ -18,8 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// `KEYBOARD_OVERRUN_MAKE_CODE`: more keys at once than the keyboard can say.
-const OVERRUN: u16 = 0xff;
+use crate::key_ear::KeyEar;
 
 /// What a test listens to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,12 @@ struct Listening {
     heard: Vec<Event>,
     /// Fn is down, for the keyboards that say it.
     fn_down: bool,
-    ear: Option<Ear>,
+    ear: Option<AnyEar>,
+}
+
+enum AnyEar {
+    Keys(KeyEar),
+    Mouse(Ear),
 }
 
 thread_local! {
@@ -47,19 +52,20 @@ thread_local! {
 }
 
 /// Starts to listen on the app's window. Call on the window's thread; while
-/// the keyboard is heard, the app's own shortcuts rest.
+/// the keyboard is heard, no key reaches the app's fields, Windows or another
+/// program.
 pub fn listen(window: isize, to: Listen) -> Result<(), String> {
     hush();
     let window = HWND(window as *mut _);
     let since = Instant::now();
     let ear = match to {
         Listen::Keyboard => {
-            register(KEYBOARD, Some(window)).map_err(|error| error.message())?;
+            let ear = KeyEar::open(window.0 as isize, since)?;
             // Only for Fn: without it the test still works.
             let _ = register(ASUS, Some(window));
-            None
+            AnyEar::Keys(ear)
         }
-        Listen::Mouse => Some(Ear::open(window.0 as isize, since)?),
+        Listen::Mouse => AnyEar::Mouse(Ear::open(window.0 as isize, since)?),
     };
     // SAFETY: a window of this thread, and `procedure` lives as long as the
     // program; `hush` puts the old one back.
@@ -67,7 +73,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
     if own == 0 {
         let error = windows::core::Error::from_thread();
         if to == Listen::Keyboard {
-            leave_keyboard();
+            let _ = register(ASUS, None);
         }
         return Err(error.message());
     }
@@ -78,7 +84,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
         since,
         heard: Vec::new(),
         fn_down: false,
-        ear,
+        ear: Some(ear),
     }));
     Ok(())
 }
@@ -87,7 +93,7 @@ pub fn listen(window: isize, to: Listen) -> Result<(), String> {
 pub fn hush() {
     if let Some(now) = NOW.take() {
         if now.to == Listen::Keyboard {
-            leave_keyboard();
+            let _ = register(ASUS, None);
         }
         // SAFETY: the same window and the procedure it had; a window that is
         // gone only makes the call fail.
@@ -105,7 +111,11 @@ pub fn listening() -> bool {
 pub fn heard() -> Option<(Vec<Event>, Duration)> {
     NOW.with_borrow_mut(|now| {
         let now = now.as_mut()?;
-        let mut heard = (now.ear.as_ref()).map_or_else(Vec::new, Ear::heard);
+        let mut heard = match &now.ear {
+            Some(AnyEar::Keys(ear)) => ear.heard(),
+            Some(AnyEar::Mouse(ear)) => ear.heard(),
+            None => Vec::new(),
+        };
         heard.append(&mut now.heard);
         Some((heard, now.since.elapsed()))
     })
@@ -213,21 +223,10 @@ fn listen_to_mouse(
 
 /// The page and the usage of a kind of device.
 type Usage = (u16, u16, RAWINPUTDEVICE_FLAGS);
-/// Without the usual messages: a key tested must not do anything here.
-const KEYBOARD: Usage = (
-    1,
-    6,
-    RAWINPUTDEVICE_FLAGS(RIDEV_NOLEGACY.0 | RIDEV_NOHOTKEYS.0),
-);
 /// To a window that is never in front: `Ear` looks at which one is.
 const MOUSE: Usage = (1, 2, RIDEV_INPUTSINK);
 /// Everything the keyboards of ASUS say in their own way.
 const ASUS: Usage = (0xff31, 0, RIDEV_PAGEONLY);
-
-fn leave_keyboard() {
-    let _ = register(KEYBOARD, None);
-    let _ = register(ASUS, None);
-}
 
 /// With no window: Windows stops sending.
 fn register((page, usage, flags): Usage, window: Option<HWND>) -> windows::core::Result<()> {
@@ -274,9 +273,14 @@ unsafe extern "system" fn procedure(
                 }
             }
             WM_KILLFOCUS => {
-                match now.to {
-                    Listen::Keyboard => leave_keyboard(),
-                    Listen::Mouse => now.ear = None,
+                if now.to == Listen::Keyboard {
+                    let _ = register(ASUS, None);
+                }
+                // What was heard until now comes first.
+                match now.ear.take() {
+                    Some(AnyEar::Keys(ear)) => now.heard.append(&mut ear.heard()),
+                    Some(AnyEar::Mouse(ear)) => now.heard.append(&mut ear.heard()),
+                    None => {}
                 }
                 let what = What::Lost;
                 now.heard.push(Event { at, what });
@@ -357,14 +361,8 @@ fn raw(handle: HRAWINPUT) -> Option<Input> {
 }
 
 fn each(input: &RAWINPUT, mut hear: impl FnMut(What)) {
-    if input.header.dwType == RIM_TYPEKEYBOARD.0 {
-        // SAFETY: the type says which part Windows filled.
-        let board = unsafe { input.data.keyboard };
-        if let Some((key, down)) = key(&board) {
-            hear(What::Key { key, down });
-        }
-    } else if input.header.dwType == RIM_TYPEMOUSE.0 {
-        // SAFETY: as above; both sides of the union are plain numbers.
+    if input.header.dwType == RIM_TYPEMOUSE.0 {
+        // SAFETY: the type says which part Windows filled; both sides of the union are plain numbers.
         let (mouse, buttons) = unsafe {
             let mouse = input.data.mouse;
             (mouse, mouse.Anonymous.Anonymous)
@@ -388,31 +386,6 @@ fn each(input: &RAWINPUT, mut hear: impl FnMut(What)) {
             hear(What::Wheel(buttons.usButtonData as i16));
         }
     }
-}
-
-/// The key of a message, and whether it went down.
-fn key(board: &RAWKEYBOARD) -> Option<(Key, bool)> {
-    let flags = u32::from(board.Flags);
-    // Too many keys at once, or a code that is only half of a key.
-    if board.MakeCode == OVERRUN || board.VKey >= 0xff {
-        return None;
-    }
-    let mut key = board.MakeCode & 0x7f;
-    if key == 0 {
-        // Some media keys come without a place: Windows knows it.
-        // SAFETY: plain numbers.
-        let code = unsafe { MapVirtualKeyW(board.VKey.into(), MAPVK_VK_TO_VSC_EX) };
-        key = (code & 0x7f) as u16;
-        if code & 0xff00 == 0xe000 {
-            key |= EXTENDED;
-        }
-    }
-    if flags & RI_KEY_E1 != 0 {
-        key = PAUSE;
-    } else if flags & RI_KEY_E0 != 0 {
-        key |= EXTENDED;
-    }
-    (key & 0x7f != 0).then_some((key, flags & RI_KEY_BREAK == 0))
 }
 
 pub fn read(setting: Setting) -> Result<u32, String> {
@@ -464,27 +437,6 @@ pub fn write(setting: Setting, value: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn board(code: u16, flags: u32, virtual_key: u16) -> RAWKEYBOARD {
-        RAWKEYBOARD {
-            MakeCode: code,
-            Flags: flags as u16,
-            VKey: virtual_key,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn keys_are_known_by_their_place() {
-        assert_eq!(key(&board(0x1e, 0, 0x41)), Some((0x1e, true)));
-        assert_eq!(key(&board(0x1e, RI_KEY_BREAK, 0x41)), Some((0x1e, false)));
-        // The Enter of the numbers, and Pause.
-        assert_eq!(key(&board(0x1c, RI_KEY_E0, 0x0d)), Some((0x11c, true)));
-        assert_eq!(key(&board(0x1d, RI_KEY_E1, 0x13)), Some((PAUSE, true)));
-        // Half a key, and too many at once.
-        assert_eq!(key(&board(0x2a, RI_KEY_E0, 0xff)), None);
-        assert_eq!(key(&board(0xff, 0, 0x41)), None);
-    }
 
     #[test]
     fn a_mouse_message_can_hold_more_than_one_thing() {

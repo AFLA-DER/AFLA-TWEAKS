@@ -41,10 +41,52 @@ fn pid_of(window: HWND) -> u32 {
     pid
 }
 
+/// The program a window belongs to. The frame around some programs of the
+/// Microsoft Store is Windows': the program is the one inside it.
+fn owner_of(window: HWND) -> u32 {
+    let own = pid_of(window);
+    if class_of(window) != "ApplicationFrameWindow" {
+        return own;
+    }
+    let mut inside = own;
+    // SAFETY: the number outlives the call.
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(window),
+            Some(find_inside),
+            LPARAM(&raw mut inside as isize),
+        );
+    }
+    inside
+}
+
+unsafe extern "system" fn find_inside(window: HWND, inside: LPARAM) -> BOOL {
+    let found = class_of(window) == "Windows.UI.Core.CoreWindow";
+    if found {
+        // SAFETY: `inside` is the number passed to EnumChildWindows above,
+        // alive for the call.
+        unsafe { *(inside.0 as *mut u32) = pid_of(window) };
+    }
+    BOOL::from(!found)
+}
+
+fn class_of(window: HWND) -> String {
+    let mut name = [0u16; 64];
+    // SAFETY: writes no more than the buffer holds.
+    let len = unsafe { GetClassNameW(window, &mut name) };
+    String::from_utf16_lossy(&name[..len.max(0) as usize])
+}
+
+/// The file of a program; only its name for the games that let nobody look at
+/// them.
+fn program_of(pid: u32) -> Option<PathBuf> {
+    crate::mouse_watch::file_of(pid).or_else(|| crate::mouse_watch::name_of(pid))
+}
+
 /// The file of the program in front.
 pub fn in_front() -> Option<PathBuf> {
     // SAFETY: only asks which window it is.
-    crate::mouse_watch::file_of(pid_of(unsafe { GetForegroundWindow() }))
+    program_of(owner_of(unsafe { GetForegroundWindow() }))
 }
 
 unsafe extern "system" fn collect(window: HWND, found: LPARAM) -> BOOL {
@@ -79,11 +121,10 @@ impl Window {
         (all.into_iter())
             .map(|window| Self {
                 handle: window.0 as isize,
-                pid: pid_of(window),
+                pid: owner_of(window),
             })
             .find(|window| {
-                crate::mouse_watch::file_of(window.pid)
-                    .is_some_and(|program| is_program(&program, file, folder))
+                program_of(window.pid).is_some_and(|program| is_program(&program, file, folder))
             })
             .ok_or(Trouble::NotOpen)
     }
@@ -102,13 +143,13 @@ impl Window {
 
     /// Still there, and still of the same program.
     pub fn is_open(self) -> bool {
-        pid_of(self.hwnd()) == self.pid && self.pid != 0
+        owner_of(self.hwnd()) == self.pid && self.pid != 0
     }
 
     /// Any window of the program is in front.
     pub fn is_front(self) -> bool {
         // SAFETY: only asks which window it is.
-        pid_of(unsafe { GetForegroundWindow() }) == self.pid
+        owner_of(unsafe { GetForegroundWindow() }) == self.pid
     }
 
     pub fn bring_to_front(self) {
