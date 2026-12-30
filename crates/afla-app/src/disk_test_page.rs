@@ -156,7 +156,7 @@ fn made_up(state: &mut DiskTestState, what: &str) {
             at: 16,
             measure: Some(Measure::SingleWrite),
             filled: 100,
-            now: 112.6,
+            now: (!what.contains("rests")).then_some(112.6),
             speeds: [4190., 1602., 2196., 1540., 388.1, 288.4, 51.3, 0.],
             rounds: [3, 1, 3, 1, 3, 1, 3, 0],
         });
@@ -474,8 +474,8 @@ struct Shown<'a> {
     /// The drive, the file and the rounds.
     about: String,
     speeds: Speeds,
-    /// The measure being taken and its speed of the moment.
-    now: Option<(usize, f32)>,
+    /// The measure being taken and its speed of the moment, once there is one.
+    now: Option<(usize, Option<f32>)>,
     /// The rounds finished of every measure, and how many there will be.
     rounds: Option<([u8; 8], u8)>,
     report: Option<&'a Report>,
@@ -518,7 +518,7 @@ impl<'a> Shown<'a> {
     /// The speed to show: the one of the moment while it is measured.
     fn speed(&self, which: usize) -> Option<f32> {
         match self.now {
-            Some((now, speed)) if now == which => Some(speed),
+            Some((now, Some(speed))) if now == which => Some(speed),
             _ => Some(self.speeds[which]).filter(|speed| *speed > 0.),
         }
     }
@@ -534,13 +534,26 @@ impl<'a> Shown<'a> {
         self.now.is_some_and(|(now, _)| now == which)
     }
 
+    /// Its number is the one of the moment, not the best so far.
+    fn moves(&self, which: usize) -> bool {
+        matches!(self.now, Some((now, Some(_))) if now == which)
+    }
+
+    /// "Now", or that the drive is having a rest before it.
+    fn state(&self, which: usize, at: usize, p: &Palette) -> Option<Div> {
+        self.measures(which).then(|| match self.moves(which) {
+            true => badge(text::NOW[at], Tone::Accent, p),
+            false => badge(text::RESTS[at], Tone::Neutral, p),
+        })
+    }
+
     fn number(&self, which: usize, size: f32, p: &Palette) -> Div {
         let speed = self.speed(which);
         div()
             .text_size(text_px(size))
             .line_height(text_px(size * 1.25))
             .font_weight(FontWeight::BOLD)
-            .text_color(if self.measures(which) {
+            .text_color(if self.moves(which) {
                 p.accent_text
             } else if speed.is_some() {
                 p.text
@@ -566,7 +579,7 @@ fn results(one: &Shown, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
     let p = ui.p;
     let at = s.language as usize;
     let mut grid = fitting_grid("disk-test-results", 2, 250., cx).gap_4();
-    for (which, measure) in Measure::ALL.into_iter().enumerate() {
+    for (which, measure) in Measure::shown() {
         let (name, what) = text::MEASURES[which];
         let blocks = one
             .speed(which)
@@ -586,10 +599,7 @@ fn results(one: &Shown, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Div 
                         .items_center()
                         .child(arrow(measure, &p))
                         .child(div().flex_1().min_w_0().child(name[at]))
-                        .children(
-                            one.measures(which)
-                                .then(|| badge(text::NOW[at], Tone::Accent, &p)),
-                        )
+                        .children(one.state(which, at, &p))
                         .children(
                             (one.unfinished(which, at))
                                 .map(|round| badge(round, Tone::Neutral, &p)),
@@ -715,10 +725,10 @@ fn compared(one: &Shown, other: &Shown, ui: &Ui, s: Settings, cx: &mut Context<A
     };
     // What the first test gives more or less than the other one.
     let difference = |which: usize| {
-        let (now, before) = one.speed(which).zip(other.speed(which))?;
-        if one.measures(which) {
-            return Some(badge(text::NOW[at], Tone::Accent, &p));
+        if let Some(state) = one.state(which, at, &p) {
+            return Some(state);
         }
+        let (now, before) = one.speed(which).zip(other.speed(which))?;
         let change = change(now, before)?;
         let tone = if change > SAME {
             Tone::Success
@@ -732,7 +742,7 @@ fn compared(one: &Shown, other: &Shown, ui: &Ui, s: Settings, cx: &mut Context<A
     let panel = card(&p).gap_5().child(head).child(names).children(unlike);
     if s.disk_test.across {
         // The reads in the first row, the writes under them.
-        let order = [0, 2, 4, 6, 1, 3, 5, 7];
+        let order = Measure::READS.into_iter().chain(Measure::WRITES);
         let mut grid = fitting_grid("disk-test-across", 4, 190., cx).gap_4();
         for which in order {
             grid = grid.child(
@@ -764,41 +774,38 @@ fn compared(one: &Shown, other: &Shown, ui: &Ui, s: Settings, cx: &mut Context<A
         }
         return panel.child(grid);
     }
-    let rows = Measure::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(which, measure)| {
-            h_flex()
-                .py_3()
-                .gap_5()
-                .items_center()
-                .border_t_1()
-                .border_color(p.border)
-                .child(
-                    h_flex()
-                        .w(relative(0.32))
-                        .flex_shrink_0()
-                        .gap_3()
-                        .items_center()
-                        .child(arrow(measure, &p))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .child(text::MEASURES[which].0[at]),
-                        ),
-                )
-                .child(value(one, which, colors[0], 18.))
-                .child(value(other, which, colors[1], 18.))
-                .child(
-                    h_flex()
-                        .w(size_px(76.))
-                        .flex_shrink_0()
-                        .justify_end()
-                        .children(difference(which)),
-                )
-        });
+    let rows = Measure::shown().map(|(which, measure)| {
+        h_flex()
+            .py_3()
+            .gap_5()
+            .items_center()
+            .border_t_1()
+            .border_color(p.border)
+            .child(
+                h_flex()
+                    .w(relative(0.32))
+                    .flex_shrink_0()
+                    .gap_3()
+                    .items_center()
+                    .child(arrow(measure, &p))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .child(text::MEASURES[which].0[at]),
+                    ),
+            )
+            .child(value(one, which, colors[0], 18.))
+            .child(value(other, which, colors[1], 18.))
+            .child(
+                h_flex()
+                    .w(size_px(76.))
+                    .flex_shrink_0()
+                    .justify_end()
+                    .children(difference(which)),
+            )
+    });
     let rows: Vec<Div> = rows.collect();
     panel.child(v_flex().children(rows))
 }

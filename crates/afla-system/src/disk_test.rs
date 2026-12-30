@@ -77,8 +77,8 @@ pub struct Step {
     pub measure: Option<Measure>,
     /// How much of the file is written, in percent.
     pub filled: u8,
-    /// MB/s of the moment.
-    pub now: f32,
+    /// MB/s of the moment; none while the drive rests before a measure.
+    pub now: Option<f32>,
     /// The rounds finished of every measure.
     pub rounds: [u8; 8],
     /// The best rounds so far, 0 for what wasn't measured yet.
@@ -134,7 +134,7 @@ fn test(
                 at: 0,
                 measure: None,
                 filled: (filled * 100 / size) as u8,
-                now,
+                now: Some(now),
                 rounds,
                 speeds,
             });
@@ -166,7 +166,7 @@ fn test(
                 speeds,
             });
         };
-        tell(0.);
+        tell(None);
         if wait.is_some_and(|wait| !rest(wait, stop)) {
             return Ok(None);
         }
@@ -182,7 +182,7 @@ fn test(
         let meter = Meter::new();
         let moved = |done| {
             if let Some(now) = meter.read(done) {
-                tell(now);
+                tell(Some(now));
             }
         };
         let Some(speed) = file.measure(&memory, &job, stop, moved)? else {
@@ -516,7 +516,7 @@ mod tests {
                         step.measure
                     );
                 }
-                print!(" {:.0}", step.now);
+                print!(" {:.0}", step.now.unwrap_or(0.));
             },
         );
         println!("\n{found:?}");

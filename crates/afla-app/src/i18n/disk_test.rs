@@ -221,6 +221,8 @@ pub const OTHER_FILE: Both = [
 /// The test that is running.
 pub const THIS: Both = ["Questa prova", "This test"];
 pub const NOW: Both = ["Adesso", "Now"];
+/// The drive is given a moment before the next measure.
+pub const RESTS: Both = ["Pausa per il disco", "The drive is resting"];
 pub const ROUND: Both = ["Giro {n} di {of}", "Round {n} of {of}"];
 /// "{speed}": the slowest round, of a read and of a write.
 pub const PAUSE: [Both; 2] = [

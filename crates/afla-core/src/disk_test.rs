@@ -117,16 +117,28 @@ impl Measure {
         Measure::SingleWrite,
     ];
 
-    /// Every round in the order it is taken, by its place in `ALL`. After many
+    /// The reads and the writes, each by its place in `ALL`: as they are taken
+    /// and, one column beside the other, as the page shows them. After many
     /// writes an SSD tidies up and also reads slowly, so all the reads come
     /// first. The writes of big blocks end its quick memory, of about 1 GB when
     /// it is almost full, and then it writes twenty times slower: the ones of
     /// small blocks go between them and give it the time to empty it.
+    pub const READS: [usize; 4] = [0, 4, 2, 6];
+    pub const WRITES: [usize; 4] = [1, 5, 3, 7];
+
+    /// Every round in the order it is taken, by its place in `ALL`.
     pub fn in_turn(rounds: usize) -> Vec<usize> {
-        let reads = [0, 2, 4, 6].into_iter();
+        let reads = Self::READS.into_iter();
         let reads = reads.flat_map(|at| std::iter::repeat_n(at, rounds));
-        let writes = (0..rounds).flat_map(|_| [1, 5, 3, 7]);
+        let writes = (0..rounds).flat_map(|_| Self::WRITES);
         reads.chain(writes).collect()
+    }
+
+    /// By its place in `ALL`, row after row: a read and the write like it.
+    pub fn shown() -> impl Iterator<Item = (usize, Measure)> {
+        let pairs = Self::READS.into_iter().zip(Self::WRITES);
+        let all = pairs.flat_map(|(read, write)| [read, write]);
+        all.map(|at| (at, Self::ALL[at]))
     }
 
     /// A measure slower than the same one with a single request at a time: more
@@ -307,9 +319,23 @@ mod tests {
 
     #[test]
     fn all_the_reads_come_first_and_the_writes_take_turns() {
-        assert_eq!(Measure::in_turn(1), [0, 2, 4, 6, 1, 5, 3, 7]);
-        let twice = [0, 0, 2, 2, 4, 4, 6, 6, 1, 5, 3, 7, 1, 5, 3, 7];
+        assert_eq!(Measure::in_turn(1), [0, 4, 2, 6, 1, 5, 3, 7]);
+        let twice = [0, 0, 4, 4, 2, 2, 6, 6, 1, 5, 3, 7, 1, 5, 3, 7];
         assert_eq!(Measure::in_turn(2), twice);
+    }
+
+    #[test]
+    fn the_test_goes_down_the_page() {
+        let shown: Vec<usize> = Measure::shown().map(|(at, _)| at).collect();
+        let column = |first| shown.iter().skip(first).step_by(2).copied();
+        let down: Vec<usize> = column(0).chain(column(1)).collect();
+        assert_eq!(Measure::in_turn(1), down);
+        // On each row the same measure, read and written.
+        for pair in shown.chunks(2) {
+            let [read, write] = [pair[0], pair[1]].map(|at| Measure::ALL[at]);
+            assert!(!read.writes() && write.writes());
+            assert_eq!((read.block(), read.depth()), (write.block(), write.depth()));
+        }
     }
 
     #[test]
