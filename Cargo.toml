@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.5.0"
@@ -15,6 +16,10 @@ afla-system = { path = "crates/afla-system" }
 # gpui-kit pins the matching GPUI snapshot; upgrade only between releases.
 gpui-kit = "=0.11.0"
 sysinfo = "0.40"
+
+# A minimized window is not woken at each refresh of the screen (vendor/README.md).
+[patch.crates-io]
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 # Development builds: full debug info only for our own crates. Dependencies
 # (gpui, windows, ...) carry none, which keeps target/debug several GB smaller.
