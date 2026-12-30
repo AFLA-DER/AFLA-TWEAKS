@@ -611,7 +611,9 @@ fn veil(brush: &mut Brush, part: Bounds<Pixels>, home: bool) {
 
 impl Stage {
     fn paint_sky(&self, brush: &mut Brush, home: bool, area: Bounds<Pixels>, side: f32, bars: f32) {
-        self.city.sky(brush, self.clock, self.pace);
+        // The fireworks that stand still would be behind the numbers.
+        let pace = if self.gala.is_some() { 1. } else { self.pace };
+        self.city.sky(brush, self.clock, pace);
         if side >= SIDE && self.gala.is_none() {
             let (left, wide) = (f32::from(area.origin.x), f32::from(area.size.width));
             let middle = if home {

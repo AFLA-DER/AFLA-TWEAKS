@@ -384,7 +384,7 @@ impl Stage {
         gala.plain = name.filter(|_| written.is_none()).map(str::to_string);
         let mut line = |text: &str, high: f32, tall: f32, wait: f32, gap: f32, tint, part: f32| {
             let size = letters::fit(text, w * 0.84, sky * tall);
-            let wait = if still { 0. } else { wait };
+            let (wait, gap) = if still { (0., 0.) } else { (wait, gap) };
             let style = Style {
                 tints: vec![tint],
                 wait,
