@@ -588,6 +588,10 @@ pub const FN_TEXT: Both = [
     "Fn si colora solo se la tastiera lo dice al PC, come fanno i portatili ASUS. Molte lo usano solo al loro interno: se resta spento, non è rotto.",
     "Fn lights up only if the keyboard tells the PC, as ASUS laptops do. Many use it only inside themselves: if it stays dark, it isn't broken.",
 ];
+pub const FN_CHOSEN: Both = [
+    "Fn lavora dentro la tastiera e Windows non lo sente: da qui il suo compito non si può cambiare.",
+    "Fn works inside the keyboard and Windows never hears it: what it does can't be changed from here.",
+];
 pub const LOST: Both = [
     "Prova fermata: un'altra finestra è passata davanti. Quello che hai provato è ancora qui.",
     "Test stopped: another window came to the front. What you tried is still here.",

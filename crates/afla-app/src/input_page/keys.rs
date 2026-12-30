@@ -53,6 +53,10 @@ impl Keys {
     }
 }
 
+/// It works inside the keyboard: it can be chosen, but Windows never hears it,
+/// so nothing is written for it.
+const FN_KEY: Of = Of::Key(afla_core::board::FN);
+
 /// Chooses a key or a button, or leaves the one chosen; `adds` keeps the
 /// others.
 pub fn choose(app: &mut AflaApp, of: Of, adds: bool, cx: &mut Context<AflaApp>) {
@@ -178,7 +182,11 @@ fn set(
 /// The same for all the chosen ones, at the moment that shows.
 fn set_chosen(app: &mut AflaApp, does: Option<Does>, cx: &mut Context<AflaApp>) {
     let keys = &app.input.keys_of;
-    let (these, when) = (keys.chosen.clone(), keys.when);
+    let (mut these, when) = (keys.chosen.clone(), keys.when);
+    these.remove(&FN_KEY);
+    if these.is_empty() {
+        return;
+    }
     set(app, &these, when, does, cx);
 }
 
@@ -274,7 +282,7 @@ pub fn set_hold(app: &mut AflaApp, ms: u32, cx: &mut Context<AflaApp>) {
 pub fn opposite(app: &AflaApp, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) -> AnyElement {
     let state = &app.input;
     let chosen = state.keys_of.chosen.iter().filter_map(|of| match of {
-        Of::Key(key) => Some(*key),
+        Of::Key(key) if *key != afla_core::board::FN => Some(*key),
         _ => None,
     });
     opposites::card_of(
@@ -422,7 +430,14 @@ pub fn panel(
     let state = &app.input;
     let letters = &state.letters;
     let chosen = &state.keys_of.chosen;
-    let of = *chosen.first()?;
+    let of = *(chosen.iter().find(|of| **of != FN_KEY)).or(chosen.first())?;
+    let fn_note = chosen
+        .contains(&FN_KEY)
+        .then(|| body_text(text::FN_CHOSEN[at], &p));
+    if of == FN_KEY {
+        let head = v_flex().gap_1().child(section_title(title(state, at)));
+        return Some(head.children(fn_note));
+    }
     // Only Windows tells a tap from a key held down.
     let is_key = matches!(of, Of::Key(_));
     let when = if is_key {
@@ -437,7 +452,7 @@ pub fn panel(
     };
     let inside = inside_of(&of);
     let each = |one: &Of| (inside_of(one), state.keys_of.does(*one, when));
-    let mixed = chosen.iter().any(|one| each(one) != each(&of));
+    let mixed = (chosen.iter().filter(|one| **one != FN_KEY)).any(|one| each(one) != each(&of));
     let does = match inside {
         Some((Means::Does(does), false)) => Some(does),
         Some(_) => None,
@@ -499,7 +514,8 @@ pub fn panel(
             .gap_1()
             .child(section_title(title))
             .child(body_text(words, &p))
-            .children(sees.map(|sees| body_text(sees, &p))),
+            .children(sees.map(|sees| body_text(sees, &p)))
+            .children(fn_note),
     );
     // The moment comes before what is done then.
     let whole = v_flex().gap_4();

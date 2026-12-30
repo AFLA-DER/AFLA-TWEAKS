@@ -106,10 +106,6 @@ fn keys(
     let rows = state.letters.rows(s.board);
     let on = state.keys_of.all.on;
     let drawing = board::draw(&state.letters, &rows, window, at, &p, cx, |key, cx| {
-        // It works inside the keyboard: Windows never hears it.
-        if key == afla_core::board::FN {
-            return Skin::away(&p);
-        }
         let of = Of::Key(key);
         // What it does pressed or, after some dots, held or let go of.
         let notes = When::ALL.into_iter().filter(|_| on).find_map(|when| {
@@ -124,7 +120,8 @@ fn keys(
                     keys::choose(this, of, board::adds(event.modifiers()), cx);
                 },
             ))),
-            on_right: Some(keys::right_click(of, cx)),
+            // Nothing of its menu can be done with Fn.
+            on_right: (key != afla_core::board::FN).then(|| keys::right_click(of, cx)),
             ..Skin::plain(key, &p)
         };
         if state.keys_of.chosen.contains(&of) {
@@ -151,8 +148,7 @@ fn keys(
 
 /// The keys of a rectangle on the drawing.
 fn sweep(app: &mut AflaApp, keys: Vec<Key>, adds: bool, cx: &mut Context<AflaApp>) {
-    let keys = keys.into_iter().filter(|key| *key != afla_core::board::FN);
-    keys::choose_many(app, keys.map(Of::Key), adds, cx);
+    keys::choose_many(app, keys.into_iter().map(Of::Key), adds, cx);
 }
 
 /// The names the keyboards give themselves, except the one of a laptop.
