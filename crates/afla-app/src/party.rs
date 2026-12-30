@@ -43,14 +43,16 @@ const QUICK_FRAME: Duration = Duration::from_millis(15);
 /// Of the countdown, without the animations.
 const STILL_FRAME: Duration = Duration::from_millis(200);
 /// Without the focus the countdown goes on, a little lighter.
-const BESIDE_FRAME: Duration = Duration::from_millis(40);
+const BESIDE_FRAME: Duration = Duration::from_millis(30);
 /// The same where the graphics driver holds back the programs without the
 /// focus: NVIDIA's can stop at 20 frames a second, and it waits by running in
 /// circles inside our own thread, half a core for nothing. Asked for a little
 /// less than that, it never has to wait.
 const HELD_FRAME: Duration = Duration::from_millis(52);
-/// A frame that takes this long to get on the screen was held back.
+/// A frame that takes this long to be handed over was held back; after this
+/// many in a row it is the driver, not a moment of work elsewhere.
 const HELD: Duration = Duration::from_millis(25);
+const HELD_TIMES: u8 = 3;
 /// The app's own picture is drawn again at least this often.
 const APP_FRAME: Duration = Duration::from_millis(300);
 /// And at every frame for this long after the user touched something.
@@ -71,8 +73,8 @@ pub struct Stage {
     /// The lights go on one after the other from here (seconds).
     reveal: f32,
     last: Option<Instant>,
-    /// When a frame was painted, until it is on the screen.
-    painted: Cell<Option<Instant>>,
+    /// How many frames in a row were held back.
+    late: Cell<u8>,
     /// Seconds to the next rocket, and how many left.
     next: f32,
     turn: usize,
@@ -111,7 +113,7 @@ impl Stage {
             pace: 0.,
             reveal: 0.,
             last: None,
-            painted: Cell::new(None),
+            late: Cell::new(0),
             next: 0.5,
             turn: 0,
             year,
@@ -354,6 +356,21 @@ impl Shell {
             return;
         }
         self.asked = true;
+        if in_front(window) {
+            self.held = false;
+        } else if self.held && Motion::of(cx).full() {
+            // GPUI offers the frames of a window without the focus every
+            // 33 ms: a timer comes closer to what the driver allows.
+            cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(HELD_FRAME).await;
+                let _ = shell.update(cx, |shell, cx| {
+                    (shell.asked, shell.only_sky) = (false, true);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |shell, cx| {
@@ -363,14 +380,11 @@ impl Shell {
                 };
                 let stage = stage.borrow();
                 let front = in_front(window);
-                // The first call after a frame: it is on the screen now.
-                if let Some(painted) = stage.painted.take() {
-                    shell.held |= !front && painted.elapsed() > HELD;
-                }
+                shell.held = !front && stage.late.get() >= HELD_TIMES;
                 let gap = if !Motion::of(cx).full() {
                     STILL_FRAME
                 } else if !front {
-                    if shell.held { HELD_FRAME } else { BESIDE_FRAME }
+                    BESIDE_FRAME
                 } else if stage.show.sparks.iter().any(|spark| !spark.ambient) {
                     QUICK_FRAME
                 } else {
@@ -412,6 +426,22 @@ fn alarm(window: &Window, cx: &mut Context<Shell>) -> Task<()> {
             cx.background_executor().timer(wait).await;
         }
     })
+}
+
+/// How long the frame being painted takes to be handed over: this runs right
+/// after it, when the thread is free again.
+fn time_frame(stage: Rc<RefCell<Stage>>, cx: &App) {
+    let painted = Instant::now();
+    cx.spawn(async move |_| {
+        let took = painted.elapsed();
+        if dev_env("AFLA_DEV_FPS").is_some() {
+            eprintln!("handed over in {:.1} ms", took.as_secs_f32() * 1000.);
+        }
+        let stage = stage.borrow();
+        let late = if took > HELD { stage.late.get() + 1 } else { 0 };
+        stage.late.set(late.min(HELD_TIMES));
+    })
+    .detach();
 }
 
 /// Something was set off while the app was being drawn.
@@ -707,7 +737,7 @@ impl Render for Shell {
             .child(
                 canvas(
                     |_, _, _| {},
-                    move |_, _, window, _| {
+                    move |_, _, window, cx| {
                         let stage = over.borrow();
                         let brush = &mut Brush { window, p };
                         if stage.gala.is_none() {
@@ -721,7 +751,9 @@ impl Render for Shell {
                         if let Some(gala) = &stage.gala {
                             gala.paint(brush);
                         }
-                        stage.painted.set(Some(Instant::now()));
+                        if stage.live && !in_front(window) {
+                            time_frame(over.clone(), cx);
+                        }
                     },
                 )
                 .absolute()
