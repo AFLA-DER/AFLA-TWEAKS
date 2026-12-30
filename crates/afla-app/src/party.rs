@@ -44,6 +44,13 @@ const QUICK_FRAME: Duration = Duration::from_millis(15);
 const STILL_FRAME: Duration = Duration::from_millis(200);
 /// Without the focus the countdown goes on, a little lighter.
 const BESIDE_FRAME: Duration = Duration::from_millis(40);
+/// The same where the graphics driver holds back the programs without the
+/// focus: NVIDIA's can stop at 20 frames a second, and it waits by running in
+/// circles inside our own thread, half a core for nothing. Asked for a little
+/// less than that, it never has to wait.
+const HELD_FRAME: Duration = Duration::from_millis(52);
+/// A frame that takes this long to get on the screen was held back.
+const HELD: Duration = Duration::from_millis(25);
 /// The app's own picture is drawn again at least this often.
 const APP_FRAME: Duration = Duration::from_millis(300);
 /// And at every frame for this long after the user touched something.
@@ -64,6 +71,8 @@ pub struct Stage {
     /// The lights go on one after the other from here (seconds).
     reveal: f32,
     last: Option<Instant>,
+    /// When a frame was painted, until it is on the screen.
+    painted: Cell<Option<Instant>>,
     /// Seconds to the next rocket, and how many left.
     next: f32,
     turn: usize,
@@ -102,6 +111,7 @@ impl Stage {
             pace: 0.,
             reveal: 0.,
             last: None,
+            painted: Cell::new(None),
             next: 0.5,
             turn: 0,
             year,
@@ -277,6 +287,8 @@ pub struct Shell {
     /// A frame is on its way.
     asked: bool,
     app_drawn: Instant,
+    /// The driver holds back the frames without the focus.
+    held: bool,
     /// Turns each time the page has to be drawn again.
     turned: bool,
     /// The seconds the page shows.
@@ -299,6 +311,7 @@ impl Shell {
             only_sky: false,
             asked: false,
             app_drawn: Instant::now(),
+            held: false,
             turned: false,
             second: 0,
             wide: false,
@@ -349,10 +362,15 @@ impl Shell {
                     return;
                 };
                 let stage = stage.borrow();
+                let front = in_front(window);
+                // The first call after a frame: it is on the screen now.
+                if let Some(painted) = stage.painted.take() {
+                    shell.held |= !front && painted.elapsed() > HELD;
+                }
                 let gap = if !Motion::of(cx).full() {
                     STILL_FRAME
-                } else if !in_front(window) {
-                    BESIDE_FRAME
+                } else if !front {
+                    if shell.held { HELD_FRAME } else { BESIDE_FRAME }
                 } else if stage.show.sparks.iter().any(|spark| !spark.ambient) {
                     QUICK_FRAME
                 } else {
@@ -703,6 +721,7 @@ impl Render for Shell {
                         if let Some(gala) = &stage.gala {
                             gala.paint(brush);
                         }
+                        stage.painted.set(Some(Instant::now()));
                     },
                 )
                 .absolute()
