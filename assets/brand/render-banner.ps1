@@ -1,4 +1,5 @@
-# Renders assets/brand/banner.xaml to assets/banner.png at 2x (2560x1280) using WPF, built into Windows.
+# Renders assets/brand/banner.xaml to assets/banner.png, and in Italian to assets/banner-it.png, at 2x (2560x1280)
+# using WPF, built into Windows. With -Language only that one, in -OutFile.
 # Numbers and lines come from assets/brand/stats.json (see update-stats.ps1).
 # The chart has two lines, downloads in red and stars in yellow, with one point per day: the totals, so that they
 # grow day by day. Each line has its own scale, because the downloads are many more than the stars.
@@ -8,7 +9,8 @@
 param(
     [string]$Fonts = (Join-Path $env:TEMP "afla-brand-fonts"),
     [string]$StatsFile = "",  # default: assets/brand/stats.json
-    [string]$OutFile = ""    # default: assets/banner.png
+    [string]$OutFile = "",   # default: assets/banner.png; the Italian one stands beside it, as banner-it.png
+    [string]$Language = ""   # en or it; default: both
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,14 +20,38 @@ $assetsDir = Split-Path -Parent $brandDir
 if (-not $StatsFile) { $StatsFile = Join-Path $brandDir "stats.json" }
 if (-not $OutFile) { $OutFile = Join-Path $assetsDir "banner.png" }
 
+if (-not $Language) {
+    & $PSCommandPath -Language en -Fonts $Fonts -StatsFile $StatsFile -OutFile $OutFile
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    & $PSCommandPath -Language it -Fonts $Fonts -StatsFile $StatsFile -OutFile ($OutFile -replace "\.png$", "-it.png")
+    exit $LASTEXITCODE
+}
+
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne "STA") {
-    powershell -NoProfile -STA -File $MyInvocation.MyCommand.Path -Fonts $Fonts -StatsFile $StatsFile -OutFile $OutFile
+    powershell -NoProfile -STA -File $PSCommandPath -Language $Language -Fonts $Fonts -StatsFile $StatsFile -OutFile $OutFile
     exit $LASTEXITCODE
 }
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
 $inv = [Globalization.CultureInfo]::InvariantCulture
-$en = [Globalization.CultureInfo]::GetCultureInfo("en-US")
+
+# --- Words, and how each language writes numbers and days ---
+$words = @{
+    en = @{
+        Culture = "en-US"; Day = "MMM d"
+        Tagline = "Monitor, clean and optimize Windows&#160;11."
+        Free = "Free"; Open = "Open source"; Account = "No account"
+        Downloads = "DOWNLOADS"; Stars = "STARS"
+    }
+    it = @{
+        Culture = "it-IT"; Day = "d MMM"
+        Tagline = "Monitora, pulisci e ottimizza Windows&#160;11."
+        Free = "Gratuito"; Open = "Open source"; Account = "Senza account"
+        Downloads = "DOWNLOAD"; Stars = "STELLE"
+    }
+}[$Language]
+if (-not $words) { throw "No words for the language $Language" }
+$culture = [Globalization.CultureInfo]::GetCultureInfo($words.Culture)
 
 # --- Fonts: static instances, file name -> Google Fonts css2 family spec ---
 $fontSpecs = [ordered]@{
@@ -61,11 +87,11 @@ $stars = $days[$last.ToString("yyyy-MM-dd")].stars
 # Always cut, never rounded up.
 function Format-Count($number, [double]$whole = 10000, [double]$decimal = 100) {
     $size = [double]$number
-    if ($size -lt $whole) { return $size.ToString("N0", $en) }
+    if ($size -lt $whole) { return $size.ToString("N0", $culture) }
     $unit = 0
     while ($size -ge 1000) { $size /= 1000; $unit++ }
     $digits = if ($size -lt $decimal) { [math]::Floor($size * 10) / 10 } else { [math]::Floor($size) }
-    $digits.ToString("0.#", $en) + @("", "K", "M", "B")[$unit]
+    $digits.ToString("0.#", $culture) + @("", "K", "M", "B")[$unit]
 }
 
 function Get-NiceMax([double]$max) {
@@ -125,7 +151,7 @@ if ($last -gt $first) { $marks += @{ Day = $span; Align = "Right"; Shift = 90 } 
 if ($span -ge 2) { $marks += @{ Day = $half; Align = "Center"; Shift = 45 } }
 foreach ($mark in $marks) {
     [void]$sb.Append([string]::Format($inv, '<TextBlock Canvas.Left="{0:F2}" Canvas.Top="{1}" Width="90" TextAlignment="{2}" Text="{3}" FontFamily="{{StaticResource Mono}}" FontWeight="Medium" FontSize="19" Foreground="{{StaticResource Dim}}"/>',
-        ($side + $mark.Day * $plotWidth / $span - $mark.Shift), ($h + 16), $mark.Align, $first.AddDays($mark.Day).ToString("MMM d", $en).ToUpper()))
+        ($side + $mark.Day * $plotWidth / $span - $mark.Shift), ($h + 16), $mark.Align, $first.AddDays($mark.Day).ToString($words.Day, $culture).ToUpper()))
 }
 
 # The two totals share one row: same size for both, smaller when together they are too long for it.
@@ -137,11 +163,17 @@ $numberSize = [math]::Min(84, [math]::Floor(84 * 404 / (66 * ($downloadsText.Len
 $fontsUri = ([Uri]((Resolve-Path $Fonts).Path + "\")).AbsoluteUri
 $xaml = [IO.File]::ReadAllText((Join-Path $brandDir "banner.xaml"), [Text.Encoding]::UTF8)
 $values = [ordered]@{
-    "@FONTS@"     = $fontsUri
-    "@DOWNLOADS@" = $downloadsText
-    "@STARS@"     = $starsText
-    "@NUMBER@"    = $numberSize
-    "@CHART@"     = $sb.ToString()
+    "@FONTS@"           = $fontsUri
+    "@TAGLINE@"         = $words.Tagline
+    "@FREE@"            = $words.Free
+    "@OPEN@"            = $words.Open
+    "@ACCOUNT@"         = $words.Account
+    "@DOWNLOADS-LABEL@" = $words.Downloads
+    "@STARS-LABEL@"     = $words.Stars
+    "@DOWNLOADS@"       = $downloadsText
+    "@STARS@"           = $starsText
+    "@NUMBER@"          = $numberSize
+    "@CHART@"           = $sb.ToString()
 }
 foreach ($key in $values.Keys) { $xaml = $xaml.Replace($key, $values[$key]) }
 
