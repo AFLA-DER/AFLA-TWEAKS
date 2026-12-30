@@ -66,6 +66,7 @@ pub mod ksnake;
 pub mod leftovers;
 pub mod light;
 pub mod linux;
+pub mod linux_keys;
 pub mod log;
 pub mod logitech;
 pub mod logitech_keys;

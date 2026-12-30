@@ -154,6 +154,20 @@ pub const LEAVE_FULL_SCREEN: Both = [
     "Per uscire dallo schermo intero premi Ctrl + Alt + Invio",
     "Press Ctrl + Alt + Enter to leave the full screen",
 ];
+/// The window's button that gives Linux Windows' own keys too.
+pub const KEYBOARD: Both = [
+    "Schermo intero con tutta la tastiera, anche il tasto Windows e Alt + Tab",
+    "Full screen with the whole keyboard, the Windows key and Alt + Tab too",
+];
+pub const LEAVE_KEYBOARD: Both = [
+    "Tutta la tastiera va a Linux. Per uscire premi Ctrl + Alt + Invio",
+    "The whole keyboard goes to Linux. Press Ctrl + Alt + Enter to leave",
+];
+/// The window was left open by an app that is closed now.
+pub const KEYBOARD_ALONE: Both = [
+    "Per dare a Linux tutta la tastiera apri AFLA TWEAKS e premi Apri in finestra",
+    "To give Linux the whole keyboard open AFLA TWEAKS and press Open desktop",
+];
 pub const TERMINAL: Both = ["Terminale", "Terminal"];
 pub const HAS_DESKTOP: Both = ["Con la scrivania", "With a desktop"];
 pub const HAS_TERMINAL: Both = ["Solo terminale", "Terminal only"];

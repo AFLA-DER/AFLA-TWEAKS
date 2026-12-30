@@ -17,6 +17,9 @@ use afla_core::linux::{
     valid_name, valid_user, weights,
 };
 
+#[cfg(windows)]
+mod keys;
+
 /// The list `wsl --list --online` reads.
 const LIST: &str =
     "https://raw.githubusercontent.com/microsoft/WSL/master/distributions/DistributionInfo.json";
@@ -125,6 +128,11 @@ pub struct Look<'a> {
     /// What its window says of the full screen, and of how to leave it.
     pub full: &'a str,
     pub leave: &'a str,
+    /// And of the whole keyboard for Linux: the button, how to leave it, and
+    /// why it can't without the app.
+    pub keys: &'a str,
+    pub keys_leave: &'a str,
+    pub keys_alone: &'a str,
 }
 
 /// Why the desktop did not open.
@@ -342,6 +350,21 @@ fn script(
     words: &[(&str, &str)],
     script: &str,
 ) -> Result<(std::process::Child, std::sync::mpsc::Receiver<String>), String> {
+    // Its input closes here: the script has it all.
+    let (child, _, lines) = begin(name, root, words, script)?;
+    Ok((child, lines))
+}
+
+#[cfg(windows)]
+type Begun = (
+    std::process::Child,
+    std::process::ChildStdin,
+    std::sync::mpsc::Receiver<String>,
+);
+
+/// The same, with its input still open.
+#[cfg(windows)]
+fn begin(name: &str, root: bool, words: &[(&str, &str)], script: &str) -> Result<Begun, String> {
     use std::io::{BufRead as _, Write as _};
     if !valid_name(name) {
         return Err(name.to_string());
@@ -363,9 +386,7 @@ fn script(
     let text = text.replace('\r', "");
     let mut input = child.stdin.take().ok_or("stdin")?;
     let output = child.stdout.take().ok_or("stdout")?;
-    // Closed right after: the script has it all.
     let written = input.write_all(text.as_bytes());
-    drop(input);
     let (send, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(output).split(b'\n') {
@@ -382,7 +403,7 @@ fn script(
     {
         return Err(error.to_string());
     }
-    Ok((child, lines))
+    Ok((child, input, lines))
 }
 
 /// Whether a program that installs packages says there what went wrong.
@@ -622,6 +643,9 @@ pub fn open_desktop(
             ("areas", &areas),
             ("full", look.full),
             ("leave", look.leave),
+            ("keys", look.keys),
+            ("keys_leave", look.keys_leave),
+            ("keys_alone", look.keys_alone),
             ("window", include_str!("linux/window.py")),
             ("anyway", anyway),
         ];
@@ -642,7 +666,9 @@ pub fn open_desktop(
         };
         match said.as_str() {
             "afla:open" | "afla:already" => {
-                raise(&format!("{} ({name})", look.title));
+                let title = format!("{} ({name})", look.title);
+                raise(&title);
+                keys::follow(name, title);
                 return Ok(());
             }
             "afla:windowless" => return Err(Shut::Windowless),
@@ -798,6 +824,9 @@ mod tests {
             logo: include_str!("../../../assets/icons/ubuntu.svg"),
             full: "Full screen",
             leave: "Ctrl + Alt + Enter to leave",
+            keys: "Whole keyboard for Linux",
+            keys_leave: "Ctrl + Alt + Enter to leave",
+            keys_alone: "Open it from the app",
         };
         println!("{} | {:?}", areas(), whole());
         println!("before: {:?}", running());

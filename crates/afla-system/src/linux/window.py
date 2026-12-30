@@ -1,7 +1,9 @@
 # The window the desktop lives in: a title bar of today around a screen.
 # WSL's own bar is from another time, and the screen alone would wear it.
 import ctypes
+import os
 import signal
+import socket
 import subprocess
 import sys
 
@@ -13,6 +15,7 @@ gi.require_version("GdkX11", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GdkX11, GLib, Gtk
 
 name, size, number, dark, areas, logo, full_words, leave_words = sys.argv[1:9]
+keys_words, keys_leave_words, keys_alone_words = sys.argv[9:12]
 back, text = ("#1b1b1e", "#f4f4f5") if dark == "yes" else ("#f1f1f2", "#18181a")
 CSS = """
 * { font-family: "Inter", "Noto Sans", sans-serif; }
@@ -42,6 +45,25 @@ x11.XDefaultRootWindow.restype = ctypes.c_ulong
 x11.XVisualIDFromVisual.restype = ctypes.c_ulong
 host = pointer(x11.XOpenDisplay(None))
 
+# The whole keyboard, Windows' own keys too: the app holds it while this window
+# is in front and says here each key that goes down or up.
+try:
+    xtst = ctypes.CDLL("libXtst.so.6")
+except OSError:
+    xtst = None
+typist = pointer(x11.XOpenDisplay(None))
+# The app, what it said so far of a word, and whether it holds the keyboard.
+app, rest, keys = None, b"", False
+# The keys down, and whether the Windows key is down and nothing else was.
+held, alone, SUPER = set(), False, (125, 126)
+# As on Windows, that key opens the menu; unless the person gave it something
+# else to do.
+MENU = """
+export DISPLAY=":$0" DBUS_SESSION_BUS_ADDRESS="$(cat ~/.cache/afla-desktop.bus)"
+xfconf-query -c xfce4-keyboard-shortcuts -p /commands/custom/Super_L >/dev/null ||
+    xfce4-popup-whiskermenu || xfce4-popup-applicationsmenu
+"""
+
 style = Gtk.CssProvider()
 style.load_from_data(CSS.replace("BACK", back).replace("TEXT", text).encode())
 Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, 900)
@@ -62,7 +84,7 @@ screen.set_visual(GdkX11.X11Screen.lookup_visual(Gdk.Screen.get_default(), plain
 # Not a window of its own, which would take the keys.
 hint = Gtk.EventBox(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=24)
 hint.get_style_context().add_class("hint")
-hint.add(Gtk.Label(label=leave_words, visible=True))
+hint.add(Gtk.Label(visible=True))
 hint.set_no_show_all(True)
 over = Gtk.Overlay()
 over.add(screen)
@@ -130,6 +152,15 @@ def whole(on):
     largest.set_image(symbol("window-restore" if on else "window-maximize"))
 
 
+def say(words):
+    hint.get_child().set_text(words)
+    hint.show()
+    # Over the screen inside, which is a window of the display's.
+    hint.get_window().ensure_native()
+    hint.get_window().raise_()
+    GLib.timeout_add(3500, hint.hide)
+
+
 def full_screen():
     """Only the desktop, over Windows' taskbar too; the second time, as it was."""
     global before, was_whole, full
@@ -143,12 +174,9 @@ def full_screen():
         window.move(rect.x, rect.y)
         window.resize(rect.width, rect.height)
         window.set_keep_above(True)
-        hint.show()
-        # Over the screen inside, which is a window of the display's.
-        hint.get_window().ensure_native()
-        hint.get_window().raise_()
-        GLib.timeout_add(3500, hint.hide)
+        say(keys_leave_words if keys else leave_words)
     else:
+        tell_app("leave")
         hint.hide()
         window.set_keep_above(False)
         bar.show()
@@ -171,6 +199,8 @@ button("window-close", window.close)
 largest = button("window-maximize", lambda: whole(before is None))
 button("window-minimize", window.iconify)
 button("view-fullscreen", full_screen).set_tooltip_text(full_words)
+if xtst:
+    button("input-keyboard", lambda: ask_keyboard()).set_tooltip_text(keys_words)
 
 # Ctrl + Alt + Enter: the keys go to the screen inside, so it is asked to the
 # display. With Num and Caps Lock on it is another shortcut for it.
@@ -194,6 +224,109 @@ def shortcut(*_):
         if ctypes.cast(event, ctypes.POINTER(ctypes.c_int))[0] == 2:
             full_screen()
     return True
+
+
+def wait_for_app():
+    """The app comes here once the desktop is open; a new one takes the place."""
+    file = os.path.expanduser("~/.cache/afla-desktop.sock")
+    if os.path.lexists(file):
+        os.unlink(file)
+    door = socket.socket(socket.AF_UNIX)
+    door.bind(file)
+    door.listen()
+
+    def comes(*_):
+        global app, rest
+        if app:
+            app.shutdown(socket.SHUT_RDWR)
+            leave_app()
+        app, rest = door.accept()[0], b""
+        app.setblocking(False)
+        GLib.io_add_watch(app.fileno(), GLib.IO_IN | GLib.IO_HUP, app_says, app)
+        return True
+
+    GLib.io_add_watch(door.fileno(), GLib.IO_IN, comes)
+
+
+def leave_app():
+    global app
+    app = None
+    whole_keyboard(False)
+
+
+def tell_app(word):
+    if app:
+        try:
+            app.send(word.encode() + b"\n")
+        except OSError:
+            pass
+
+
+def app_says(_, __, one):
+    """A key down (+30) or up (-30), all of them up, the whole keyboard on, off."""
+    global rest
+    if one is not app:
+        one.close()
+        return False
+    try:
+        said = app.recv(4096)
+    except BlockingIOError:
+        return True
+    except OSError:
+        said = b""
+    if not said:
+        one.close()
+        leave_app()
+        return False
+    *words, rest = (rest + said).split(b"\n")
+    for word in words:
+        if word[:1] in (b"+", b"-"):
+            press(int(word[1:]), word[:1] == b"+")
+            # Answered once the display has it.
+            tell_app("ok")
+        elif word == b"up":
+            let_go()
+        else:
+            whole_keyboard(word == b"on")
+    return True
+
+
+def ask_keyboard():
+    if app:
+        tell_app("enter")
+    else:
+        say(keys_alone_words)
+
+
+def whole_keyboard(on):
+    global keys
+    let_go()
+    if keys != on:
+        keys = on
+        if full != on:
+            full_screen()
+
+
+def press(code, down):
+    global alone
+    if down:
+        held.add(code)
+        alone = code in SUPER and len(held) == 1
+    else:
+        held.discard(code)
+    # As if it was typed: the mouse knows of Ctrl and Shift too.
+    xtst.XTestFakeKeyEvent(typist, code + 8, down, ctypes.c_ulong(0))
+    x11.XSync(typist, 1)
+    if alone and not down:
+        alone = False
+        subprocess.Popen(["sh", "-c", MENU, number], stderr=subprocess.DEVNULL)
+
+
+def let_go():
+    global alone
+    alone = False
+    for code in list(held):
+        press(code, False)
 
 
 def pressed(_, event):
@@ -261,6 +394,8 @@ def focus(*_):
     if window.is_active() and (one := inside()):
         x11.XSetInputFocus(host, one, 2, ctypes.c_ulong(0))
         x11.XFlush(host)
+        if keys:
+            say(keys_leave_words)
     return False
 
 
@@ -271,10 +406,10 @@ Gdk.Display.get_default().sync()
 scale = screen.get_scale_factor()
 wide, high = screen.get_allocated_width() * scale, screen.get_allocated_height() * scale
 # Without `-noreset` it would forget the keyboard's layout as soon as the
-# program that sets it ends, being the only one there. `-parent` counts for
-# the `-screen` after it.
+# program that sets it ends, being the only one there. Ctrl + Shift would keep
+# the mouse inside. `-parent` counts for the `-screen` after it.
 server = subprocess.Popen(
-    ["Xephyr", ":" + number, "-noreset", "-resizeable"]
+    ["Xephyr", ":" + number, "-noreset", "-resizeable", "-no-host-grab"]
     + ["-parent", hex(screen.get_window().get_xid()), "-screen", "%dx%d" % (wide, high)]
 )
 screen.connect("size-allocate", sized)
@@ -284,6 +419,7 @@ window.connect("button-press-event", pressed)
 window.connect("destroy", lambda *_: server.terminate())
 GLib.timeout_add(500, focus)
 take_shortcut()
+wait_for_app()
 GLib.child_watch_add(GLib.PRIORITY_DEFAULT, server.pid, lambda *_: Gtk.main_quit())
 signal.signal(signal.SIGTERM, lambda *_: server.terminate())
 GLib.timeout_add(500, lambda: True)

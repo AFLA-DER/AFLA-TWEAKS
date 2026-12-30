@@ -538,6 +538,9 @@ fn show(app: &mut AflaApp, what: Opening, close_all: bool, cx: &mut Context<Afla
             logo: &family.map(distribution_logo).unwrap_or_default(),
             full: text::FULL_SCREEN[at],
             leave: text::LEAVE_FULL_SCREEN[at],
+            keys: text::KEYBOARD[at],
+            keys_leave: text::LEAVE_KEYBOARD[at],
+            keys_alone: text::KEYBOARD_ALONE[at],
         };
         let _ = send.send(linux::open_desktop(&one.name, &look, limits, close_all));
     });

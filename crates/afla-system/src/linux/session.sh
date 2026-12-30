@@ -1,7 +1,8 @@
 # The desktop in a window: a screen inside a window, and XFCE on it.
 # Before it: look.sh and its words; window (window.py), title, size, areas,
 # layout, locale, drawing (the logo), full and leave (what it says of the full
-# screen), and anyway: no more restarts.
+# screen), keys, keys_leave and keys_alone (of the whole keyboard), and anyway:
+# no more restarts.
 log=~/.cache/afla-desktop.log
 one=~/.cache/afla-desktop.pid
 
@@ -68,8 +69,11 @@ main() {
         { [ -e "/tmp/.X$number-lock" ] && kill -0 $(cat "/tmp/.X$number-lock") 2>/dev/null; }; do
         number=$((number + 1))
     done
+    # The app types on this keyboard, the display's fifth thing: for the mouse
+    # AltGr must be what it is on the others.
+    DISPLAY="$host" setxkbmap -device 5 -layout "$layout" >>"$log" 2>&1
     GDK_BACKEND=x11 python3 -c "$window" "$title" "$size" "$number" "$dark" "$areas" "$logo" \
-        "$full" "$leave" >>"$log" 2>&1 &
+        "$full" "$leave" "$keys" "$keys_leave" "$keys_alone" >>"$log" 2>&1 &
     screen=$!
     echo "$screen" >"$one"
     # Without this, some programs would open among Windows' own.
@@ -95,7 +99,9 @@ main() {
     done
     share_clipboard >/dev/null 2>&1 &
     echo afla:open
-    dbus-run-session -- startxfce4 >>"$log" 2>&1
+    # The window opens the menu from outside: it has to know where to ask.
+    dbus-run-session -- sh -c 'echo "$DBUS_SESSION_BUS_ADDRESS" >"$0"; exec startxfce4' \
+        ~/.cache/afla-desktop.bus >>"$log" 2>&1
     kill "$screen" 2>/dev/null
     # What the desktop leaves behind would keep Linux on for nothing: it is now
     # a child of what started this script.
