@@ -10,8 +10,10 @@
 mod city;
 pub mod dress;
 pub mod gala;
+pub mod live;
 pub mod options;
-mod paint;
+pub mod paint;
+pub mod small;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -40,6 +42,8 @@ const CALM_FRAME: Duration = Duration::from_millis(30);
 const QUICK_FRAME: Duration = Duration::from_millis(15);
 /// Of the countdown, without the animations.
 const STILL_FRAME: Duration = Duration::from_millis(200);
+/// Without the focus the countdown goes on, a little lighter.
+const BESIDE_FRAME: Duration = Duration::from_millis(40);
 /// The app's own picture is drawn again at least this often.
 const APP_FRAME: Duration = Duration::from_millis(300);
 /// And at every frame for this long after the user touched something.
@@ -74,6 +78,12 @@ pub struct Stage {
     /// The tweaks in the order of their windows.
     tweaks: Vec<&'static str>,
     switched: dress::Switched,
+    goes: live::Goes,
+    /// Letters written over the page, typed on the keyboard being tried.
+    typed: Vec<afla_core::party::signs::Sign>,
+    marks: Vec<afla_core::party::signs::Mark>,
+    /// The sky moves: somebody uses the app, or watches the countdown.
+    live: bool,
     /// What the user does sets off something: all the animations, in front.
     moving: bool,
     /// The main window: only what is done there sets off something.
@@ -104,6 +114,10 @@ impl Stage {
             before: 0,
             tweaks: Vec::new(),
             switched: Default::default(),
+            goes: Default::default(),
+            typed: Vec::new(),
+            marks: Vec::new(),
+            live: false,
             moving: false,
             window: None,
         }
@@ -263,7 +277,13 @@ pub struct Shell {
     /// A frame is on its way.
     asked: bool,
     app_drawn: Instant,
-    /// Wakes the window for the last minute.
+    /// Turns each time the page has to be drawn again.
+    turned: bool,
+    /// The seconds the page shows.
+    second: u64,
+    /// The countdown asked for the whole screen.
+    wide: bool,
+    /// Wakes the window for the time left it shows, and for the last minute.
     alarm: Option<Task<()>>,
     _active: Subscription,
 }
@@ -279,6 +299,9 @@ impl Shell {
             only_sky: false,
             asked: false,
             app_drawn: Instant::now(),
+            turned: false,
+            second: 0,
+            wide: false,
             alarm: None,
             _active: active,
         }
@@ -298,8 +321,18 @@ impl Shell {
             .is_some_and(|gate| gate.modal_open);
         let working = crate::settings_sections::working(self.app.read(cx), cx);
         if !stage.skip && !asking && !working && in_front(window) {
-            stage.open_gala();
+            stage.open_gala(false);
         }
+    }
+
+    /// The whole screen while the countdown wants it, then the window as it
+    /// was. A window already full, from the Disk space page, stays so.
+    fn full_screen(&mut self, wide: bool, window: &mut Window, cx: &mut App) {
+        if wide == self.wide || (wide && window.is_fullscreen()) {
+            return;
+        }
+        self.wide = wide;
+        window.defer(cx, |window, _| window.toggle_fullscreen());
     }
 
     /// Asks for the next frame of the sky, not sooner than it is needed.
@@ -318,6 +351,8 @@ impl Shell {
                 let stage = stage.borrow();
                 let gap = if !Motion::of(cx).full() {
                     STILL_FRAME
+                } else if !in_front(window) {
+                    BESIDE_FRAME
                 } else if stage.show.sparks.iter().any(|spark| !spark.ambient) {
                     QUICK_FRAME
                 } else {
@@ -335,17 +370,23 @@ impl Shell {
     }
 }
 
-/// Wakes the window a minute before midnight, and through that minute.
-fn alarm(cx: &mut Context<Shell>) -> Task<()> {
-    cx.spawn(async move |shell, cx| {
+/// Wakes the window when the time left it shows changes: each minute, and each
+/// second of the last hour. Not while it is minimized.
+fn alarm(window: &Window, cx: &mut Context<Shell>) -> Task<()> {
+    cx.spawn_in(window, async move |shell, cx| {
         loop {
-            let wait = shell.update(cx, |_, cx| {
+            let wait = shell.update_in(cx, |_, window, cx| {
                 let left = cx.try_global::<Party>()?.0.borrow().to_midnight();
-                if left <= 61_000 {
+                let hidden = is_minimized(window);
+                if !hidden {
                     cx.notify();
                 }
-                let soon = if left > 0 { left - 60_000 } else { i64::MAX };
-                Some(Duration::from_millis(soon.clamp(1_000, 600_000) as u64))
+                let every = match left {
+                    ..=0 if !hidden => 600_000,
+                    1..=3_661_000 if !hidden => 1_000,
+                    _ => 60_000,
+                };
+                Some(Duration::from_millis((left.rem_euclid(every) + 15) as u64))
             });
             let Ok(Some(wait)) = wait else {
                 return;
@@ -373,6 +414,61 @@ fn untouched_for() -> Duration {
 /// AFLA_DEV_PARTY_FRONT=1 says so for a window tried on the other screen.
 fn in_front(window: &Window) -> bool {
     window.is_window_active() || dev_env("AFLA_DEV_PARTY_FRONT").is_some()
+}
+
+/// Minimized, nothing of the party goes on.
+fn is_minimized(window: &Window) -> bool {
+    crate::tray_menu::hwnd(window).is_some_and(afla_system::desktop::is_minimized)
+}
+
+/// Over the free sky the pointer leaves sparks, and a click sends up a
+/// firework: the longer it is held, the bigger. `taken`: what is not the sky.
+fn play(area: Bounds<Pixels>, taken: Vec<Bounds<Pixels>>, window: &mut Window) {
+    thread_local! {
+        static HELD: Cell<Option<Instant>> = const { Cell::new(None) };
+        static SPARKED: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    const APART: Duration = Duration::from_millis(45);
+    let free = Rc::new(move |at: Point<Pixels>, cx: &App| {
+        let asks = cx
+            .try_global::<crate::widgets::TooltipGate>()
+            .is_some_and(|gate| gate.modal_open);
+        let on_page = area.contains(&at) && !taken.iter().any(|part| part.contains(&at));
+        let stage = cx.try_global::<Party>().map(|party| party.0.clone());
+        stage.filter(|stage| {
+            let stage = stage.borrow();
+            on_page && !asks && stage.moving && stage.gala.is_none() && !live::is_taken(at)
+        })
+    });
+    let spot = |at: Point<Pixels>| [f32::from(at.x), f32::from(at.y)];
+    let sky = free.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase.bubble()
+            && SPARKED.get().is_none_or(|then| then.elapsed() > APART)
+            && let Some(stage) = sky(event.position, cx)
+        {
+            SPARKED.set(Some(Instant::now()));
+            let show = &mut stage.borrow_mut().show;
+            show.spit(Layer::Over, spot(event.position), 1, 0.4);
+        }
+    });
+    let sky = free.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+        if phase.bubble() && event.button == MouseButton::Left {
+            HELD.set(sky(event.position, cx).map(|_| Instant::now()));
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase.bubble()
+            && event.button == MouseButton::Left
+            && let Some(held) = HELD.take()
+            && let Some(stage) = free(event.position, cx)
+        {
+            let power = 0.75 + held.elapsed().as_secs_f32().min(1.2) * 0.7;
+            let to = spot(event.position);
+            stage.borrow_mut().go_up(to, Opens::of(power), 0.);
+        }
+    });
 }
 
 /// Hears the mouse and the keyboard before the app does: they wake the sky.
@@ -417,13 +513,14 @@ impl Render for Shell {
             if cx.has_global::<Party>() {
                 cx.remove_global::<Party>();
                 self.alarm = None;
+                self.full_screen(false, window, cx);
             }
             return self.app.clone().into_any_element();
         }
         let eve = options::eve_now();
         if !cx.has_global::<Party>() {
             cx.set_global(Party(Rc::new(RefCell::new(Stage::new(eve.year)))));
-            self.alarm = Some(alarm(cx));
+            self.alarm = Some(alarm(window, cx));
             touch();
         }
         let stage = cx.global::<Party>().0.clone();
@@ -442,12 +539,15 @@ impl Render for Shell {
         };
         self.open_last_minute(&stage, window, cx);
         let app = self.app.read(cx);
-        let gala = stage.borrow().gala.is_some();
+        let (gala, wide, notice) = match &stage.borrow().gala {
+            Some(gala) => (true, gala.wide, gala.notice_moves()),
+            None => (false, false, false),
+        };
         let bars = s.text_factor()
-            * if gala {
-                crate::app::TITLE_BAR_HEIGHT
-            } else {
-                app.below_bars(s)
+            * match gala {
+                true if wide || app.storage.full => 0.,
+                true => crate::app::TITLE_BAR_HEIGHT,
+                false => app.below_bars(s),
             };
         let quiet: Vec<Bounds<Pixels>> = if gala {
             Vec::new()
@@ -458,6 +558,11 @@ impl Render for Shell {
             vec![column_of(AREA.get(), width)]
         };
         let area = AREA.get();
+        let taken = if home {
+            app.taken_home()
+        } else {
+            quiet.clone()
+        };
         let side = if home {
             (f32::from(area.size.width) - 580. * s.text_factor()) / 2.
         } else {
@@ -471,50 +576,88 @@ impl Render for Shell {
             .map(|(id, state)| (id.key(), state == Ok(true)))
             .unzip();
         let page = SharedString::from(app.page.id());
+        self.full_screen(wide, window, cx);
+        let front = in_front(window);
+        let mut second_changed = false;
         {
             let mut stage = stage.borrow_mut();
             if stage.city.size != [w, h] {
                 stage.city = City::new(w, h);
+                stage.resized();
             }
             if stage.year != eve.year {
                 stage.year = eve.year;
                 stage.drones = Drones::new(eve.year);
             }
+            stage.moving = m.full() && front;
             stage.lit = lit;
             stage.tweaks = tweaks;
             let stage = &mut *stage;
             stage.switched.hold(&mut stage.lit);
-            stage.switched.on_page(page);
-            stage.moving = m.full() && in_front(window);
+            if stage.switched.on_page(page) {
+                stage.goes.since = 0.;
+                if stage.moving && !gala {
+                    let count = if home { 5 } else { 2 };
+                    for index in 0..count {
+                        stage.launch(home, side, 0.3 + index as f32 * 0.26);
+                    }
+                }
+            }
             stage.window = Some(window.window_handle().window_id());
             stage.show.no_flashes = !s.party_flashes;
-            let live = in_front(window) && (gala || untouched_for() < REST_AFTER);
-            // Behind the other programs nothing goes on, not even to its end.
-            if !in_front(window) {
+            let hidden = is_minimized(window);
+            // The countdown goes on wherever it is seen: also beside the
+            // program in use, on another screen.
+            stage.live = !hidden && (gala || (front && untouched_for() < REST_AFTER));
+            // Of the rest, behind the other programs nothing goes on, not even
+            // to its end.
+            if !front && !gala {
                 stage.show.clear();
-                stage.pace = 0.;
+                (stage.pace, stage.reveal) = (0., 99.);
             }
-            if stage.step(m, live, home, side, &wish) {
-                self.ask(window, cx);
+            if hidden {
+                stage.last = None;
+            } else {
+                if !m.full() {
+                    stage.settle_live();
+                }
+                let before = stage.last;
+                if stage.step(m, stage.live, home, side, &wish) {
+                    self.ask(window, cx);
+                }
+                if m.full() && !gala && stage.live {
+                    let gone = before.map_or(0., |last| last.elapsed().as_secs_f32().min(0.05));
+                    let asks = cx
+                        .try_global::<crate::widgets::TooltipGate>()
+                        .is_some_and(|gate| gate.modal_open);
+                    stage.step_live(gone * m.speed, window.mouse_position(), asks);
+                    stage.step_typed(gone * m.speed);
+                }
+            }
+            if stage.live && m.full() {
+                let second = afla_core::party::Left::of(stage.to_midnight()).all;
+                second_changed = second != std::mem::replace(&mut self.second, second);
             }
         }
         // While the user does something, and now and then, all of it is drawn.
-        let whole = !only_sky || untouched_for() < HANDS_ON || self.app_drawn.elapsed() > APP_FRAME;
+        let whole = !only_sky
+            || notice
+            || second_changed
+            || untouched_for() < HANDS_ON
+            || self.app_drawn.elapsed() > APP_FRAME;
         if whole {
             self.app_drawn = Instant::now();
+            self.turned = !self.turned;
         }
-        let app = if whole {
-            div().size_full().child(self.app.clone()).into_any_element()
-        } else {
-            div()
-                .size_full()
-                .child(
-                    self.app
-                        .clone()
-                        .cached(StyleRefinement::default().size_full()),
-                )
-                .into_any_element()
-        };
+        // GPUI keeps the picture of a view until the text style around it changes:
+        // one that nobody sees, since the app sets its own. Drawn without the
+        // picture, the page would be drawn once more in the frame after.
+        let style = p.text.opacity(if self.turned { 1. } else { 0.99 });
+        let picture = StyleRefinement::default().size_full();
+        let app = div()
+            .size_full()
+            .text_color(style)
+            .child(self.app.clone().cached(picture));
         let over = stage.clone();
         let this = cx.weak_entity();
         div()
@@ -526,6 +669,7 @@ impl Render for Shell {
                     |_, _, _| {},
                     move |_, _, window, _| {
                         listen(this, window);
+                        play(area, taken, window);
                         let start = Instant::now();
                         let stage = stage.borrow();
                         let brush = &mut Brush { window, p };
@@ -548,6 +692,10 @@ impl Render for Shell {
                     move |_, _, window, _| {
                         let stage = over.borrow();
                         let brush = &mut Brush { window, p };
+                        if stage.gala.is_none() {
+                            stage.paint_live(brush);
+                            brush.layer(|brush| brush.marks(&stage.marks));
+                        }
                         brush.layer(|brush| {
                             brush.lights(&stage.show.glows, &stage.show.heads, Layer::Over)
                         });
@@ -650,6 +798,7 @@ impl Stage {
                 self.clock,
                 self.pace,
                 self.reveal,
+                live::here().filter(|_| self.gala.is_none()),
             )
         });
     }

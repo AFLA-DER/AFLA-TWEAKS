@@ -27,6 +27,7 @@ use crate::downloads::{self, DownloadState};
 use crate::i18n::Tr;
 use crate::notifications;
 use crate::pages::Page;
+use crate::party::live::{self, What};
 use crate::profile::{self, AvatarLook, ProfileError};
 use crate::settings_store::{self, settings};
 use crate::switch::switch;
@@ -197,6 +198,13 @@ impl AflaApp {
                     .h_full()
                     .items_center()
                     .child(drag("title-drag-right"))
+                    .when(
+                        p.party && !setup && !self.is_slim() && self.page != Page::Dashboard,
+                        |side| {
+                            side.child(crate::party::options::on_bar(ui, s, cx))
+                                .child(div().w(size_px(8.)))
+                        },
+                    )
                     .child(h_flex().gap_1().items_center().children(right))
                     .child(div().w(size_px(8.)))
                     .child(window_buttons(window, ui, cx)),
@@ -2702,6 +2710,7 @@ fn modal_layout(backdrop_id: &'static str, panel: Stateful<Div>, on_close: Click
                 .occlude()
                 .on_click(on_close),
         )
+        .child(live::mark(What::Below))
         .child(
             v_flex()
                 .absolute()
@@ -2715,7 +2724,8 @@ fn modal_layout(backdrop_id: &'static str, panel: Stateful<Div>, on_close: Click
                 // reachable. These come after the caller's own caps and replace them.
                 .child(super::scroll_area(
                     backdrop_id,
-                    panel.max_w(relative(0.92)).max_h(relative(0.9)),
+                    (panel.max_w(relative(0.92)).max_h(relative(0.9)))
+                        .child(live::mark(What::Dialog(backdrop_id))),
                 )),
         )
 }

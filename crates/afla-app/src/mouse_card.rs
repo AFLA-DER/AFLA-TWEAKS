@@ -109,7 +109,8 @@ impl Facts {
         ]
     }
 
-    pub fn render(&self, p: &Palette, language: Language) -> AnyElement {
+    /// `clock`: of the New Year theme, when it is on.
+    pub fn render(&self, p: &Palette, language: Language, clock: Option<f32>) -> AnyElement {
         let at = language as usize;
         let Battery { percent, charging } = self.battery;
         let color = match percent <= EMPTY_ENOUGH && !charging {
@@ -159,7 +160,9 @@ impl Facts {
                         .h_full()
                         .w(relative(f32::from(percent.min(100)) / 100.))
                         .rounded_full()
-                        .bg(color),
+                        .bg(color)
+                        .relative()
+                        .children(clock.map(|clock| crate::party::small::bubbles(clock, p))),
                 ),
         );
         let lines = self.lines(language).map(|(name, value)| {

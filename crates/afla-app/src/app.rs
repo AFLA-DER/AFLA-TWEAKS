@@ -1480,8 +1480,10 @@ impl AflaApp {
             }
             _ => {}
         }
-        if dev_env("AFLA_DEV_CLEANUP").is_some() {
-            app.cleanup.example();
+        match dev_env("AFLA_DEV_CLEANUP").as_deref() {
+            Some("pour") => crate::cleanup_page::Cleanup::pretend(&mut app, cx),
+            Some(_) => app.cleanup.example(),
+            None => {}
         }
         // The regular update check and the put-off installs (schedule.rs).
         crate::schedule::start(cx);
@@ -1948,6 +1950,10 @@ impl AflaApp {
         self.home_measures.quiet()
     }
 
+    pub(crate) fn taken_home(&self) -> Vec<Bounds<Pixels>> {
+        self.home_measures.all()
+    }
+
     pub fn tweak_states(&self) -> Vec<(TweakId, Result<bool, String>)> {
         self.tweaks.clone()
     }
@@ -2101,7 +2107,9 @@ impl AflaApp {
 
     /// Keys that aren't shortcuts: Esc closes what is open.
     fn other_keys(&mut self, keys: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
-        if keys.key == "escape" && crate::color_picker::close(self, cx) {
+        if keys.key == "escape"
+            && (crate::party::gala::close(cx) || crate::color_picker::close(self, cx))
+        {
             cx.stop_propagation();
             return;
         }
@@ -2188,9 +2196,7 @@ impl AflaApp {
             cx.stop_propagation();
             return;
         }
-        if keys.key == "escape"
-            && (crate::party::options::close(cx) || crate::party::gala::close(cx))
-        {
+        if keys.key == "escape" && crate::party::options::close(cx) {
             cx.stop_propagation();
             return;
         }
@@ -3214,7 +3220,10 @@ impl Render for AflaApp {
         let countdown = crate::party::gala::is_open(cx);
         let body = {
             let content = match self.page {
-                _ if countdown => crate::party::gala::page(&ui, s, cx),
+                _ if countdown => {
+                    let bar = !self.storage.full && !crate::party::gala::is_wide(cx);
+                    crate::party::gala::page(bar, &ui, s, cx)
+                }
                 _ if self.catalog.open => catalog::render(self, &ui, tr, window, cx),
                 Page::Dashboard => {
                     // A pressed button follows the clock; while it moves, ask for frames.
@@ -3319,7 +3328,7 @@ impl Render for AflaApp {
         };
 
         // The whole screen is the page's; a panel opened over it keeps the bar away.
-        let full = self.storage.full;
+        let full = self.storage.full || crate::party::gala::is_wide(cx);
         // After the opening animation the title bar fades in instead of popping up.
         let title_bar = self
             .render_title_bar(window, &ui, tr, s, cx)
@@ -3471,6 +3480,7 @@ impl Render for AflaApp {
             .text_color(p.text)
             .font_family(s.font.family())
             .text_size(crate::widgets::text_px(crate::theme::TEXT_PX))
+            .when(p.party, |root| root.child(crate::party::live::begin()))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.key_down(event, window, cx)

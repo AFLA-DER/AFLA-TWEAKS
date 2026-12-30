@@ -24,6 +24,7 @@ use crate::i18n::Tr;
 use crate::i18n::details as full;
 use crate::i18n::settings::{LEFT_GO, LEFT_SET, LEFT_WHY};
 use crate::pages::Page;
+use crate::party::live;
 use crate::resident_link::TweakError;
 use crate::settings_store;
 use crate::theme::Palette;
@@ -46,6 +47,11 @@ pub struct Cleanup {
     busy: bool,
     /// The cleanup itself is going on (the Windows items, app open).
     cleaning: bool,
+    /// The files themselves, not the devices: the glass of the New Year theme
+    /// empties.
+    pouring: bool,
+    /// The most that was found while the app is open: the full glass.
+    most: std::cell::Cell<u64>,
     /// The user pressed "Clean" and the page asks to confirm.
     confirm: bool,
     /// The mode the last scan was for: Pro adds Windows' items.
@@ -79,6 +85,43 @@ impl Cleanup {
     /// left some of the app's own files.
     pub fn example(&mut self) {
         self.left = vec![CleanupItem::UserTemp];
+    }
+
+    /// Development builds only: AFLA_DEV_CLEANUP=pour, a cleanup of made-up
+    /// files that deletes nothing.
+    pub fn pretend(app: &mut AflaApp, cx: &mut Context<AflaApp>) {
+        let found = |mb: u64| {
+            let free = afla_core::cleanup::Tally {
+                files: 100,
+                bytes: mb << 20,
+            };
+            let held = Default::default();
+            [Some(Sweep { free, held }); CleanupItem::ALL.len()]
+        };
+        app.cleanup.scan = Some(found(420));
+        app.cleanup.mode = Some(settings_store::settings(cx).mode);
+        app.cleanup.resident = true;
+        cx.spawn(async move |this, cx| {
+            for (after, step) in [(4, 0), (5, 1), (1, 2)] {
+                let wait = std::time::Duration::from_secs(after);
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| {
+                    let cleanup = &mut this.cleanup;
+                    cleanup.pouring = step == 0;
+                    (cleanup.busy, cleanup.cleaning) = (step < 2, step == 0);
+                    match step {
+                        0 => {}
+                        1 => {
+                            cleanup.scan = None;
+                            crate::party::dress::uncork(cx);
+                        }
+                        _ => cleanup.scan = Some(found(12)),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Something is being deleted now.
@@ -277,6 +320,7 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
     }
     app.cleanup.busy = true;
     app.cleanup.cleaning = true;
+    app.cleanup.pouring = true;
     app.cleanup.left.clear();
     cx.notify();
     let rules = crate::cleanup_plan::rules(crate::schedule::file(cx), false);
@@ -318,8 +362,12 @@ fn run(app: &mut AflaApp, s: Settings, cx: &mut Context<AflaApp>) {
         let _ = this.update(cx, |this, cx| {
             this.cleanup.cleaning = false;
             this.cleanup.busy = false;
+            this.cleanup.pouring = false;
             this.cleanup.working_on = None;
             this.cleanup.left = left;
+            if report.freed.bytes > 0 {
+                crate::party::dress::uncork(cx);
+            }
             announce(this, report, cx);
             this.cleanup.scan = None;
             cx.notify();
@@ -998,6 +1046,23 @@ fn summary_bar(
                 ))
             });
     }
+    let most = app.cleanup.most.get().max(sum.found);
+    app.cleanup.most.set(most);
+    let glass = p.party.then(|| {
+        // Against the most there was: what is left after a cleanup is little.
+        let full = match app.cleanup.pouring {
+            false if most > 0 => sum.total as f32 / most as f32,
+            _ => 0.,
+        };
+        let what = live::What::Glass(full, app.cleanup.pouring);
+        let [wide, high] = live::GLASS;
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w(size_px(wide * 0.72))
+            .h(size_px(high * 0.72))
+            .child(live::mark(what))
+    });
     let percent = if sum.found > 0 && !busy {
         sum.total as f32 * 100. / sum.found as f32
     } else {
@@ -1010,6 +1075,7 @@ fn summary_bar(
                 .gap_4()
                 .items_center()
                 .flex_wrap()
+                .children(glass)
                 .child(
                     v_flex()
                         .flex_1()

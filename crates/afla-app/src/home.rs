@@ -142,6 +142,13 @@ pub struct HomeMeasures {
 }
 
 impl HomeMeasures {
+    /// Everything that is not the sky.
+    pub fn all(&self) -> Vec<Bounds<Pixels>> {
+        let more = [&self.logo, &self.search, &self.left, &self.notifications];
+        let more = more.into_iter().filter_map(Cell::get);
+        self.quiet().into_iter().chain(more).collect()
+    }
+
     /// The words that stand on the page itself, without a card.
     pub fn quiet(&self) -> Vec<Bounds<Pixels>> {
         // The date stands over the greeting, the link to the profile under it.
@@ -345,6 +352,7 @@ pub fn render(
             .border_1()
             .border_color(p.border)
             .shadow(p.card_shadow())
+            .children(crate::party::dress::on_card(p))
     });
     // The logo goes in what is left of the space above the greeting (in the
     // flow, so it never ends up under the text), keeping clear of the corner
@@ -1134,6 +1142,7 @@ fn corner_card(p: &Palette) -> Div {
         .border_1()
         .border_color(p.border)
         .shadow(p.card_shadow())
+        .children(crate::party::dress::on_card(p))
 }
 
 /// The buttons at the bottom, each with the page it opens.

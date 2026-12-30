@@ -32,12 +32,30 @@ pub const OFFER: Both = ["C'è il tema di Capodanno", "There is a New Year theme
 pub const TRY: Both = ["Provalo", "Try it"];
 pub const NO_THANKS: Both = ["Non mostrarlo più", "Don't show it again"];
 
-/// "{year}".
-pub const TO_YEAR: Both = ["al {year}", "to {year}"];
 /// Days, after their number.
 pub const DAY: Both = ["g", "d"];
 pub const OPEN_COUNTDOWN: Both = ["Apri il conto alla rovescia", "Open the countdown"];
-pub const BACK: Both = ["Torna all'app", "Back to the app"];
+/// The notice of the countdown.
+pub const PRESS_ESC: Both = [
+    "Premi Esc per tornare all'app",
+    "Press Esc to go back to the app",
+];
+pub const GOES_ON: Both = [
+    "Il conto continua, con tutte le animazioni, anche mentre usi un'altra finestra o un altro schermo.",
+    "The countdown goes on, with all its animations, also while you use another window or another screen.",
+];
+/// Before the time left, on the Home.
+pub const LEFT_FOR: Both = ["Al {year} mancano", "Left until {year}"];
+pub const OPEN: Both = ["Apri", "Open"];
+/// Of the city: "{n}".
+pub const WINDOWS: Both = [
+    "{n} finestre accese nella città: una per ogni tweak attivo",
+    "{n} lit windows in the city: one for each active tweak",
+];
+pub const ONE_WINDOW: Both = [
+    "1 finestra accesa nella città: una per ogni tweak attivo",
+    "1 lit window in the city: one for each active tweak",
+];
 /// "{year}".
 pub const HAPPY: Both = ["Buon {year}", "Happy {year}"];
 pub const AGAIN: Both = ["Rivedi la mezzanotte", "See midnight again"];
@@ -60,7 +78,7 @@ mod tests {
 
     #[test]
     fn both_languages_name_the_year() {
-        for [it, en] in [TO_YEAR, HAPPY, LEFT_TO] {
+        for [it, en] in [LEFT_FOR, HAPPY, LEFT_TO] {
             assert!(it.contains("{year}") && en.contains("{year}"));
         }
     }

@@ -27,6 +27,7 @@ use crate::home::CornerButton;
 use crate::i18n::Tr;
 use crate::links;
 use crate::pages::{Page, Section};
+use crate::party::live::{self, What};
 use crate::settings_store;
 use crate::theme::{PANEL_GLOW, Palette};
 use crate::widgets::{
@@ -836,6 +837,9 @@ impl AflaApp {
         };
         let tab = glow(tab, key, GlowKind::Control, rest, ui, cx);
         let mut wrapper = div().relative().min_w_0().flex_shrink(1.).child(tab);
+        if p.party && (open || active && self.top_open.is_none()) {
+            wrapper = wrapper.child(live::mark(What::Here));
+        }
         if open {
             let list = self.top_dropdown(section, pages, ui, tr, s, cx);
             wrapper = wrapper.child(deferred(list).with_priority(1));

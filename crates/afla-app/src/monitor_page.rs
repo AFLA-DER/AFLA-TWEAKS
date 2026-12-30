@@ -27,6 +27,7 @@ use crate::i18n::app_measure as while_text;
 use crate::i18n::monitor as text;
 use crate::monitor::Monitor;
 use crate::pages::Page;
+use crate::party::live::{self, What};
 use crate::settings_store;
 use crate::theme::Palette;
 use crate::widgets::*;
@@ -711,6 +712,11 @@ fn core_bars(cores: &[f64], color: Hsla, p: &Palette) -> Div {
         .h(size_px(26.))
         .gap_1()
         .items_end()
+        .when(p.party, |bars| {
+            let busy = cores.iter().map(|usage| *usage as f32 / 100.);
+            bars.relative()
+                .child(live::mark(What::Cores(busy.collect())))
+        })
         .children(cores.iter().map(|usage| {
             div()
                 .flex_1()
@@ -743,7 +749,7 @@ fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) 
         .child(
             canvas(
                 |_, _, _| {},
-                move |area, _, window, _| {
+                move |area, _, window, cx| {
                     let (width, height) = (area.size.width, area.size.height);
                     for quarter in 1..4 {
                         let y = area.top() + height * (quarter as f32 / 4.);
@@ -786,6 +792,10 @@ fn graph(lines: Vec<Vec<(f32, f32)>>, top: f32, colors: [Hsla; 2], p: &Palette) 
                         if let Ok(path) = stroke.build() {
                             window.paint_path(path, colors[at.min(1)]);
                         }
+                        // A star writes the line.
+                        let [tip, dot] = [place(*last), point(px(2.), px(2.))];
+                        let tip = Bounds::from_corners(tip - dot, tip + dot);
+                        live::note(tip, What::Tip, window, cx);
                     }
                 },
             )

@@ -159,7 +159,7 @@ pub fn render(
         let color = lights::shade(shade(color));
         let skin = Skin {
             on_click: Some(toggle(place, cx)),
-            ..Skin::plain(key, &p).lit(color, &p)
+            ..Skin::bare(key, &p).lit(color, &p)
         };
         if each.chosen.contains(&place) {
             // Its color still shows, around the key.

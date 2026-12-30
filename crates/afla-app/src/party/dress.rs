@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 
 use afla_core::party::Tint;
 use afla_core::party::fireworks::{Glow, Layer, Pop, Rocket, Shape, Shell as Opens};
-use afla_core::party::letters::Point as Spot;
+use afla_core::party::letters::{self, Point as Spot};
+use afla_core::party::signs::{Leave, Moves, Sign, Style};
 use gpui_kit::*;
 
+use super::live::{self, What};
 use super::paint::Brush;
 use super::{Party, Stage};
 use crate::theme::Palette;
@@ -20,6 +22,8 @@ const CLIMB: f32 = 0.45;
 /// Many switches that go on together leave one after the other, up to these.
 const APART: f32 = 0.09;
 const TOGETHER: usize = 14;
+/// So many typed signs in the sky at once.
+const TYPED: usize = 8;
 /// Shapes that read well from the size of a switch's firework, and leave no
 /// trails that fall.
 const SHAPES: [Shape; 6] = [
@@ -43,11 +47,14 @@ pub struct Switched {
 }
 
 impl Switched {
-    pub fn on_page(&mut self, page: SharedString) {
-        if self.page.as_ref() != Some(&page) {
+    /// True when it is another page than before.
+    pub fn on_page(&mut self, page: SharedString) -> bool {
+        let new = self.page.as_ref() != Some(&page);
+        if new {
             self.page = Some(page);
             self.drawn.clear();
         }
+        new
     }
 
     /// The windows whose firework has not opened yet stay dark.
@@ -62,7 +69,7 @@ impl Switched {
 }
 
 impl Stage {
-    fn is_in(&self, window: &Window) -> bool {
+    pub(super) fn is_in(&self, window: &Window) -> bool {
         self.window == Some(window.window_handle().window_id())
     }
 
@@ -185,34 +192,29 @@ pub fn switch(key: SharedString, on: bool, knob: f32, p: Palette) -> impl IntoEl
     .size_full()
 }
 
-/// Under the title of a page.
-pub fn streamer(p: &Palette) -> impl IntoElement + use<> {
-    let p = *p;
-    canvas(
-        |_, _, _| {},
-        move |area, _, window, _| {
-            let brush = &mut Brush { window, p };
-            let [x, y] = [area.origin.x, area.origin.y].map(f32::from);
-            brush.layer(|brush| {
-                for index in 0..42 {
-                    let i = index as f32;
-                    let tint = [Tint::Red, Tint::Gold][index / 3 % 2];
-                    let color = brush.color(tint).opacity(1. - i / 60.);
-                    brush.dot(
-                        [x + 2. + i * 3.4, y + 4. + (i * 0.62).sin() * 2.6],
-                        2.6,
-                        color,
-                    );
-                }
-            });
-        },
-    )
-    .h(px(9.))
-    .w(px(150.))
+/// Under the title of a page: a spark writes it when the page comes.
+pub fn streamer() -> impl IntoElement {
+    div()
+        .relative()
+        .h(px(9.))
+        .w(px(150.))
+        .child(live::mark(What::Streamer))
+}
+
+/// What a panel has with the theme: a firework in its corner, and the spark
+/// that runs around it under the mouse.
+pub fn on_card(p: &Palette) -> Vec<AnyElement> {
+    if !p.party {
+        return Vec::new();
+    }
+    vec![
+        corner(p).into_any_element(),
+        live::mark(What::Card).into_any_element(),
+    ]
 }
 
 /// In the corner of a panel: a firework, half of it out of sight.
-pub fn corner(p: &Palette) -> impl IntoElement + use<> {
+fn corner(p: &Palette) -> impl IntoElement + use<> {
     let p = *p;
     canvas(
         |_, _, _| {},
@@ -238,8 +240,9 @@ pub fn corner(p: &Palette) -> impl IntoElement + use<> {
     .size(px(44.))
 }
 
-/// A main button was pressed: sparks from under the mouse.
-pub fn pressed(event: &ClickEvent, window: &Window, cx: &App) {
+/// A button was pressed: a main one throws sparks and paper from under the
+/// mouse, the others a little paper.
+pub fn pressed(main: bool, event: &ClickEvent, window: &Window, cx: &App) {
     let Some(party) = cx.try_global::<Party>() else {
         return;
     };
@@ -247,8 +250,87 @@ pub fn pressed(event: &ClickEvent, window: &Window, cx: &App) {
     if stage.moving && stage.is_in(window) {
         let at = event.position();
         let at = [f32::from(at.x), f32::from(at.y)];
-        stage.show.pop(0., Layer::Over, at, Pop::default());
+        if main {
+            stage.show.pop(0., Layer::Over, at, Pop::default());
+        }
+        let count = if main { 16 } else { 7 };
+        stage.show.paper(0., at, count, 300.);
         super::wake(window);
+    }
+}
+
+/// A key was pressed in the test: its sign goes up from it, written by a
+/// firework.
+pub fn typed(key: u16, sign: &str, cx: &App) {
+    let Some(party) = cx.try_global::<Party>() else {
+        return;
+    };
+    let mut stage = party.0.borrow_mut();
+    let stage = &mut *stage;
+    let Some(at) = live::key(key).filter(|_| stage.moving) else {
+        return;
+    };
+    let pop = Pop {
+        count: 14,
+        speed: 120.,
+        life: 0.5,
+        ..Pop::default()
+    };
+    stage.show.pop(0., Layer::Over, at, pop);
+    let Some(sign) = letters::written(sign).filter(|_| stage.typed.len() < TYPED) else {
+        return;
+    };
+    let chance = &mut stage.show.chance;
+    let tint = chance.pick(&[Tint::Red, Tint::Gold, Tint::Green, Tint::Blue]);
+    let to = [
+        at[0] + chance.around(60.),
+        (at[1] - chance.between(150., 230.)).max(120.),
+    ];
+    let style = Style {
+        tints: vec![tint],
+        wait: 0.,
+        gap: 0.05,
+        pace: 0.25,
+        hold: 0.5,
+        leave: Leave::Fall,
+        rockets_from: Some(at[1]),
+        step: 7.,
+    };
+    let size = letters::fit(&sign, 260., 54.);
+    let sign = Sign::new(&sign, to, size, style, &mut stage.show);
+    stage.typed.push(sign);
+}
+
+impl Stage {
+    pub(super) fn step_typed(&mut self, dt: f32) {
+        self.marks.clear();
+        for sign in &mut self.typed {
+            sign.step(dt, Moves::All, &mut self.show, &mut self.marks);
+        }
+        self.typed.retain(|sign| !sign.over());
+    }
+}
+
+/// The cleanup is done: the cork flies from the glass and the sky answers.
+pub fn uncork(cx: &App) {
+    let Some(party) = cx.try_global::<Party>() else {
+        return;
+    };
+    let mut stage = party.0.borrow_mut();
+    let Some(at) = live::rim().filter(|_| stage.moving && stage.gala.is_none()) else {
+        return;
+    };
+    let pop = Pop {
+        count: 46,
+        speed: 250.,
+        life: 0.9,
+        tints: [Tint::Gold, Tint::Ivory],
+    };
+    stage.show.pop(0., Layer::Over, at, pop);
+    stage.show.paper(0.05, at, 40, 460.);
+    for index in 0..4 {
+        let side = stage.city.size[0] * 0.2;
+        stage.launch(true, side, 0.2 + index as f32 * 0.25);
     }
 }
 

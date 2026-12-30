@@ -11,8 +11,7 @@ use afla_core::party::letters::{self, Point as Spot};
 use afla_core::party::signs::{Digits, Leave, Mark, Moves, Sign, Style};
 use afla_core::party::{FINAL, LAST, Left, Tint};
 use afla_core::settings::{AnimationLevel, Settings};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::city::HEIGHT as CITY;
@@ -20,12 +19,16 @@ use super::paint::Brush;
 use super::{Party, Stage};
 use crate::app::AflaApp;
 use crate::i18n::party as text;
-use crate::widgets::{ButtonKind, Ui, button, size_px, text_px};
+use crate::widgets::{MONO, R_PANEL, Ui, size_px, text_px};
 
 /// How long the scene after midnight lasts, with all the animations and
 /// without (seconds).
 const AFTER: f32 = 18.6;
 const AFTER_STILL: f32 = 9.6;
+/// How the way back is told: how long, and how long it takes to come and go
+/// (seconds).
+const NOTICE: f32 = 7.;
+const NOTICE_FADE: f32 = 0.4;
 /// The dots of the fuse.
 const FUSE: usize = 180;
 
@@ -37,6 +40,9 @@ pub struct Wish {
 }
 
 pub struct Gala {
+    /// It has the whole screen: the user opened it.
+    pub wide: bool,
+    opened: Instant,
     digits: Digits,
     /// The number now, then the wishes.
     signs: Vec<Sign>,
@@ -58,8 +64,10 @@ pub struct Gala {
 }
 
 impl Gala {
-    fn new() -> Self {
+    fn new(wide: bool) -> Self {
         Self {
+            wide,
+            opened: Instant::now(),
             digits: Digits::default(),
             signs: Vec::new(),
             marks: Vec::new(),
@@ -85,6 +93,18 @@ impl Gala {
 
     pub fn midnight(&self) -> bool {
         self.since.is_some()
+    }
+
+    /// How much of the notice shows (0-1).
+    fn notice(&self) -> f32 {
+        let gone = self.opened.elapsed().as_secs_f32();
+        (gone.min(NOTICE - gone) / NOTICE_FADE).clamp(0., 1.)
+    }
+
+    /// The notice comes or goes now.
+    pub fn notice_moves(&self) -> bool {
+        let gone = self.opened.elapsed().as_secs_f32();
+        gone < NOTICE_FADE || (NOTICE - NOTICE_FADE..NOTICE + 0.2).contains(&gone)
     }
 
     /// The last minute writes over the middle of the sky: no rockets there.
@@ -127,10 +147,22 @@ fn burning([x, y]: Spot, r: f32, left: f32) -> Spot {
 }
 
 impl Stage {
-    pub fn open_gala(&mut self) {
+    /// `wide`: in the whole screen.
+    pub fn open_gala(&mut self, wide: bool) {
         if self.gala.is_none() {
             self.show.clear();
-            self.gala = Some(Gala::new());
+            self.gala = Some(Gala::new(wide));
+        }
+    }
+
+    /// The window has another size: what is written is written again in its
+    /// place.
+    pub fn resized(&mut self) {
+        if let Some(gala) = self.gala.as_mut().filter(|gala| gala.since.is_none()) {
+            gala.digits = Digits::default();
+            gala.signs.clear();
+            gala.units.clear();
+            (gala.said, gala.fuse) = (None, None);
         }
     }
 
@@ -445,15 +477,23 @@ impl Stage {
     }
 }
 
-/// Opens the countdown.
-pub fn open(cx: &mut App) {
+/// Opens the countdown, in the whole screen.
+pub fn open(app: &AflaApp, window: &mut Window, cx: &mut App) {
     if let Some(party) = cx.try_global::<Party>() {
         let mut stage = party.0.borrow_mut();
         stage.replay();
-        stage.open_gala();
+        stage.open_gala(true);
     }
+    // From a field that goes away with its page: Esc has to be heard.
+    window.focus(&app.focus, cx);
     super::touch();
     cx.refresh_windows();
+}
+
+/// It has the whole screen, without the title bar.
+pub fn is_wide(cx: &App) -> bool {
+    cx.try_global::<Party>()
+        .is_some_and(|party| party.0.borrow().gala.as_ref().is_some_and(|gala| gala.wide))
 }
 
 pub fn is_open(cx: &App) -> bool {
@@ -471,12 +511,17 @@ pub fn close(cx: &mut App) -> bool {
     open
 }
 
-/// What stands over the sky during the countdown: the words, and the way back.
-pub fn page(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
+/// What stands over the sky during the countdown: the words and, for a moment,
+/// how to go back. `bar`: the title bar is over it.
+pub fn page(bar: bool, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
     let at = s.language as usize;
     let p = ui.p;
     let f = s.text_factor();
-    let up = crate::app::TITLE_BAR_HEIGHT * f;
+    let up = if bar {
+        crate::app::TITLE_BAR_HEIGHT * f
+    } else {
+        0.
+    };
     let stage = cx.global::<Party>().0.clone();
     let stage = stage.borrow();
     let mut words: Vec<AnyElement> = Vec::new();
@@ -488,7 +533,12 @@ pub fn page(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
             .w_full()
             .text_center()
     };
+    let mut told = 0.;
     if let Some(gala) = &stage.gala {
+        told = gala.notice();
+        if !ui.m.full() {
+            told = told.ceil();
+        }
         let (y, size) = gala.row;
         if !gala.units.is_empty() {
             let title = text::LEFT_TO[at].replace("{year}", &stage.year.to_string());
@@ -558,24 +608,51 @@ pub fn page(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> AnyElement {
             }),
         )
         .children(words)
-        .child(
+        .children((told > 0.).then(|| {
             h_flex()
                 .absolute()
-                .bottom(size_px(20.))
+                .bottom(size_px(28.))
                 .left_0()
                 .w_full()
                 .justify_center()
-                .child(button(
-                    "party-back",
-                    text::BACK[at],
-                    Some(IconName::ArrowLeft),
-                    ButtonKind::Secondary,
-                    cx.listener(|_, _: &ClickEvent, _, cx| {
-                        close(cx);
-                    }),
-                    ui,
-                    cx,
-                )),
-        )
+                .opacity(told)
+                .child(
+                    h_flex()
+                        .max_w(relative(0.92))
+                        .px_5()
+                        .py_3()
+                        .gap_4()
+                        .items_center()
+                        .rounded(px(R_PANEL))
+                        .bg(p.surface)
+                        .border_1()
+                        .border_color(p.warm())
+                        .shadow(p.card_shadow())
+                        .child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(p.border_strong)
+                                .bg(p.raised)
+                                .font_family(MONO)
+                                .text_sm()
+                                .child("Esc"),
+                        )
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(text::PRESS_ESC[at]),
+                                )
+                                .child(
+                                    div().text_sm().text_color(p.muted).child(text::GOES_ON[at]),
+                                ),
+                        ),
+                )
+        }))
         .into_any_element()
 }

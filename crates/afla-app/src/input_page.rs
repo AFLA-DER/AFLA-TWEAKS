@@ -455,6 +455,9 @@ fn follow_test(app: &mut AflaApp, cx: &mut Context<AflaApp>) -> bool {
         } else {
             if let What::Key { key, down: true } = event.what {
                 state.last_key = Some(key);
+                if state.hearing == Some(Hearing::Keys) {
+                    crate::party::dress::typed(key, &state.letters.label(key), cx);
+                }
                 if let Some(
                     hearing @ (Hearing::Trigger
                     | Hearing::Stop

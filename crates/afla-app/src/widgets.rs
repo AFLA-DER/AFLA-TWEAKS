@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::motion::{Motion, ease_out};
+use crate::party::live::{self, What};
 use crate::theme::Palette;
 
 pub const MONO: &str = "JetBrains Mono";
@@ -1152,7 +1153,7 @@ pub fn page_header(
                 .font_weight(FontWeight::BOLD)
                 .child(title.into()),
         )
-        .when(p.party, |head| head.child(crate::party::dress::streamer(p)))
+        .when(p.party, |head| head.child(crate::party::dress::streamer()))
         .child(div().text_sm().text_color(p.muted).child(subtitle.into()))
 }
 
@@ -1187,7 +1188,7 @@ pub fn card(p: &Palette) -> Div {
         .border_1()
         .border_color(p.border)
         .shadow(p.card_shadow())
-        .when(p.party, |card| card.child(crate::party::dress::corner(p)))
+        .children(crate::party::dress::on_card(p))
 }
 
 /// The title of a panel.
@@ -1482,12 +1483,16 @@ pub fn usage_bar(percent: f32, color: Hsla, height: f32, p: &Palette) -> Div {
                     linear_color_stop(color.opacity(0.55), 0.),
                     linear_color_stop(color, 1.),
                 ))
-                // A fuse that burns up to here.
+                // A fuse that burns up to here; the bubbles are in `live`.
                 .when(p.party, |bar| {
                     let end = div().size(size_px(height)).rounded_full().bg(p.warm());
                     bar.flex().justify_end().child(end)
                 }),
         )
+        .when(p.party, |bar| {
+            bar.relative()
+                .child(live::mark(What::Bar((percent / 100.).clamp(0., 1.))))
+        })
 }
 
 /// The same bar while nobody knows how much is left: a piece goes along it, or
@@ -1499,7 +1504,10 @@ pub fn moving_bar(id: &'static str, color: Hsla, height: f32, ui: &Ui) -> AnyEle
         .w_full()
         .rounded_full()
         .overflow_hidden()
-        .bg(ui.p.track);
+        .bg(ui.p.track)
+        .when(ui.p.party, |bar| {
+            bar.relative().child(live::mark(What::Sparkler))
+        });
     let piece = div().h_full().rounded_full().bg(color);
     if !ui.m.full() {
         return bar
@@ -1637,8 +1645,9 @@ fn sized_button<T: HoverHost>(
         .text_color(fg)
         .cursor_pointer()
         .on_click(move |event, window, cx| {
-            if kind == ButtonKind::Primary {
-                crate::party::dress::pressed(event, window, cx);
+            if kind != ButtonKind::Danger {
+                let main = kind == ButtonKind::Primary;
+                crate::party::dress::pressed(main, event, window, cx);
             }
             on_click(event, window, cx);
         })
@@ -1660,7 +1669,12 @@ fn sized_button<T: HoverHost>(
                     .text_color(icon_color),
             )
         })
-        .child(label.into());
+        .child(label.into())
+        .when(p.party, |button| match kind {
+            ButtonKind::Primary => button.relative().child(live::mark(What::Wick)),
+            ButtonKind::Danger => button.relative().child(live::mark(What::Danger)),
+            _ => button,
+        });
     let glow_kind = if kind == ButtonKind::Primary {
         GlowKind::Fill
     } else {
@@ -2294,6 +2308,7 @@ pub fn floating_panel(p: &Palette) -> Div {
         .border_1()
         .border_color(p.border_strong)
         .shadow(shadow)
+        .when(p.party, |panel| panel.child(live::mark(What::Cover)))
 }
 
 /// The dropdown that is open, by its key.

@@ -499,7 +499,16 @@ fn still_burst(brush: &mut Brush, [x, y]: Spot, r: f32, tint: Tint, strength: f3
 }
 
 /// The string of lights under the menu.
-pub fn string_of_lights(brush: &mut Brush, y: f32, w: f32, clock: f32, pace: f32, reveal: f32) {
+/// `here`: from where to where its lights stay on, over the tab in use.
+pub fn string_of_lights(
+    brush: &mut Brush,
+    y: f32,
+    w: f32,
+    clock: f32,
+    pace: f32,
+    reveal: f32,
+    here: Option<[f32; 2]>,
+) {
     let light = brush.light();
     let count = (w / 150.).round().max(3.) as usize;
     let step = w / count as f32;
@@ -532,14 +541,21 @@ pub fn string_of_lights(brush: &mut Brush, y: f32, w: f32, clock: f32, pace: f32
         let color = brush.color(tint);
         let up = bulb as f32 * 0.018 < reveal;
         let run = bulb % 6 == (clock * 2.5) as usize % 6;
-        if up && run && pace > 0. {
+        let stays = here.is_some_and(|[from, to]| (from..=to).contains(&at[0]));
+        if up && (stays || run && pace > 0.) {
             brush.glow(at, 13., color, if light { 0.4 } else { 0.6 });
         }
         let strength = match (up, pace > 0.) {
             (false, _) => 0.12,
-            (true, false) => 0.75,
+            (true, false) => {
+                if stays {
+                    1.
+                } else {
+                    0.75
+                }
+            }
             (true, true) => {
-                if run {
+                if run || stays {
                     1.
                 } else {
                     0.5

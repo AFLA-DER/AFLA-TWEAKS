@@ -11,6 +11,7 @@ use afla_system::layouts::{self, Layout};
 use gpui_kit::component::input::InputState as Field;
 
 use super::*;
+use crate::party::live::{self, What};
 
 /// The American layout: its signs are also on keyboards that write in a
 /// script the drawing has no letters for.
@@ -273,6 +274,8 @@ pub struct Skin {
     pub note: Option<(String, Hsla)>,
     /// A bar at its foot, this part of it full.
     pub level: Option<(f32, Hsla)>,
+    /// The light of the New Year theme goes under it.
+    pub feast: bool,
     /// What it says with the mouse over it.
     pub tip: Option<SharedString>,
     pub on_click: Option<OnClick>,
@@ -280,8 +283,31 @@ pub struct Skin {
 }
 
 impl Skin {
-    /// A key at rest: the ones that write are lighter than the others.
+    /// A key at rest; with the New Year theme, in its colors.
     pub fn plain(key: Key, p: &Palette) -> Self {
+        let skin = Self::bare(key, p);
+        if !p.party {
+            return skin;
+        }
+        // Esc, Enter, the space and the arrows; then the others that don't write.
+        let gold = matches!(key, 0x01 | 0x1c | 0x39 | 0x148 | 0x14b | 0x14d | 0x150);
+        let writes = sign(key).is_none_or(|sign| sign.len() < 2) && key != FN;
+        let (color, part) = match (gold, writes) {
+            (true, _) => (p.warm(), 0.3),
+            (_, false) => (p.accent, 0.24),
+            _ => (p.warm(), 0.05),
+        };
+        Self {
+            top: skin.top.blend(color.opacity(part)),
+            side: skin.side.blend(color.opacity(part + 0.25)),
+            sign: if gold || !writes { p.text } else { skin.sign },
+            feast: true,
+            ..skin
+        }
+    }
+
+    /// The ones that write are lighter than the others.
+    pub fn bare(key: Key, p: &Palette) -> Self {
         let writes = sign(key).is_none_or(|sign| sign.len() < 2) && key != FN;
         let light = if p.is_dark { p.selected } else { p.surface };
         Self {
@@ -290,6 +316,7 @@ impl Skin {
             sign: if writes { p.text } else { p.muted },
             note: None,
             level: None,
+            feast: false,
             tip: None,
             on_click: None,
             on_right: None,
@@ -304,6 +331,7 @@ impl Skin {
             sign: p.muted.opacity(0.45),
             note: None,
             level: None,
+            feast: false,
             tip: None,
             on_click: None,
             on_right: None,
@@ -325,6 +353,7 @@ impl Skin {
             top: p.accent_fill,
             side: p.accent,
             sign: p.on_accent,
+            feast: false,
             note: self.note.map(|(note, _)| (note, p.on_accent)),
             level: self.level.map(|(level, _)| (level, p.on_accent)),
             ..self
@@ -588,7 +617,14 @@ fn one(
                     })
                 })
         });
+    let foot = p.party.then(|| {
+        // The Enter of two pieces: under the lower one.
+        place(pieces[pieces.len() - 1])
+            .p_0()
+            .child(live::mark(What::Key(key, skin.feast)))
+    });
     cell.group(group.clone())
+        .children(foot)
         .children(pieces.iter().copied().map(side))
         .children(pieces.iter().copied().map(top))
         .child(words)
@@ -620,6 +656,7 @@ pub fn tried(test: &KeyTest, p: Palette) -> impl Fn(Key, &mut Context<AflaApp>) 
                 top,
                 side,
                 sign,
+                feast: false,
                 ..skin
             },
             None => skin,

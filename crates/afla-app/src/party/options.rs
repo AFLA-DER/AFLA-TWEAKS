@@ -5,16 +5,16 @@ use afla_core::party::{Eve, Left, eve, in_season};
 use afla_core::settings::Settings;
 use chrono::{Datelike as _, Local, TimeZone as _};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 
+use super::live::{self, What};
 use crate::app::AflaApp;
 use crate::i18n::{Both, party as text};
+use crate::motion::Motion;
 use crate::settings_store;
 use crate::switch::switch;
-use crate::widgets::{
-    ButtonKind, R_PANEL, Ui, button, card, icon_badge, icon_button, section_title, size_px,
-};
+use crate::widgets::*;
 
 /// The warning is open.
 struct Ask;
@@ -206,33 +206,147 @@ pub fn on_home(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Option<AnyEle
         );
     }
     let year = eve.year.to_string();
-    let (words, act) = if eve.here {
-        (text::HAPPY[at].replace("{year}", &year), text::AGAIN)
-    } else {
-        let ms = cx.try_global::<super::Party>().map_or_else(
-            || to_midnight(eve.year),
-            |party| party.0.borrow().to_midnight(),
-        );
-        let left = Left::of(ms).words(text::DAY[at], ui.m.full());
-        let to = text::TO_YEAR[at].replace("{year}", &year);
-        (format!("{left} {to}"), text::OPEN_COUNTDOWN)
-    };
-    Some(
-        pill.child(
-            div()
-                .font_family(crate::widgets::MONO)
-                .text_sm()
-                .child(words),
-        )
-        .child(button(
-            "party-countdown",
-            act[at],
+    let (small, big, act) = if eve.here {
+        (
             None,
-            ButtonKind::Link,
-            cx.listener(|_, _: &ClickEvent, _, cx| super::gala::open(cx)),
-            ui,
-            cx,
-        ))
-        .into_any_element(),
+            text::HAPPY[at].replace("{year}", &year),
+            text::AGAIN[at],
+        )
+    } else {
+        let small = text::LEFT_FOR[at].replace("{year}", &year);
+        (Some(small), till(at, cx), text::OPEN[at])
+    };
+    let lit = cx.try_global::<super::Party>().map(|party| {
+        let stage = party.0.borrow();
+        stage.lit.iter().filter(|lit| **lit).count()
+    });
+    let key = "party-countdown";
+    let dial = (!eve.here).then(|| {
+        div()
+            .relative()
+            .size(size_px(50.))
+            .flex_shrink_0()
+            .child(live::mark(What::Dial))
+    });
+    let open = h_flex()
+        .id(key)
+        .role(Role::Button)
+        .aria_label(text::OPEN_COUNTDOWN[at])
+        .mt_3()
+        .py_2()
+        .pl_3()
+        .pr_4()
+        .gap_3()
+        .items_center()
+        .rounded(px(R_PANEL))
+        .border_1()
+        .cursor_pointer()
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            super::gala::open(this, window, cx);
+        }))
+        .children(dial)
+        .child(
+            v_flex()
+                .children(small.map(|small| div().text_xs().text_color(p.muted).child(small)))
+                .child(
+                    div()
+                        .font_family(crate::widgets::MONO)
+                        .text_size(text_px(22.))
+                        .line_height(text_px(26.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(big),
+                ),
+        )
+        .child(
+            h_flex()
+                .pl_3()
+                .gap_1()
+                .items_center()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.warm())
+                .child(act)
+                .child(Icon::new(IconName::ArrowRight).size(size_px(14.))),
+        );
+    let rest = Rest {
+        bg: p.surface,
+        border: p.warm().opacity(0.6),
+        shadow: p.card_shadow(),
+    };
+    let open = glow(open, key, GlowKind::Control, rest, ui, cx);
+    let windows = lit.filter(|lit| *lit > 0).map(|lit| {
+        let words = if lit == 1 {
+            text::ONE_WINDOW[at].to_string()
+        } else {
+            text::WINDOWS[at].replace("{n}", &lit.to_string())
+        };
+        div().pt_1().text_xs().text_color(p.muted).child(words)
+    });
+    Some(
+        v_flex()
+            .items_center()
+            .child(open)
+            .children(windows)
+            .into_any_element(),
     )
+}
+
+/// How long is left: with the seconds while the sky moves and in the last hour.
+fn till(at: usize, cx: &App) -> String {
+    let (ms, live) = match cx.try_global::<super::Party>() {
+        Some(party) => {
+            let stage = party.0.borrow();
+            (stage.to_midnight(), stage.live)
+        }
+        None => (to_midnight(eve_now().year), false),
+    };
+    let moves = Motion::of(cx).full();
+    Left::of(ms).words(text::DAY[at], live && moves)
+}
+
+/// In the title bar, on every page but the Home: the same, smaller.
+pub fn on_bar(ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Stateful<Div> {
+    let at = s.language as usize;
+    let p = ui.p;
+    let eve = eve_now();
+    let words = if eve.here {
+        eve.year.to_string()
+    } else {
+        till(at, cx)
+    };
+    let tip = SharedString::from(if eve.here {
+        text::AGAIN[at]
+    } else {
+        text::OPEN_COUNTDOWN[at]
+    });
+    h_flex()
+        .id("title-countdown")
+        .role(Role::Button)
+        .aria_label(tip.clone())
+        .safe_tooltip(cx, move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+        .h(size_px(26.))
+        .px_2p5()
+        .gap_1p5()
+        .flex_shrink_0()
+        .items_center()
+        .rounded_full()
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.warm().opacity(0.6))
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .font_family(crate::widgets::MONO)
+        .cursor_pointer()
+        .hover(|style| style.border_color(p.warm()).bg(p.raised))
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            super::gala::open(this, window, cx);
+        }))
+        .child(
+            Icon::new(IconName::Sparkles)
+                .size(size_px(14.))
+                .text_color(p.warm()),
+        )
+        .child(words)
 }

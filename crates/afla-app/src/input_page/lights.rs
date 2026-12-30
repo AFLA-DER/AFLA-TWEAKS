@@ -210,7 +210,7 @@ pub fn render(
         let letters = &app.input.letters;
         let rows = letters.rows(s.board);
         shown = shown.child(board::draw(letters, &rows, window, at, &p, cx, |key, _| {
-            let skin = board::Skin::plain(key, &p);
+            let skin = board::Skin::bare(key, &p);
             match color {
                 Some(color) => skin.lit(color, &p),
                 None => skin,

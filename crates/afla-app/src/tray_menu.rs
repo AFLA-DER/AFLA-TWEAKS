@@ -19,6 +19,7 @@
 //! It logs on standard error how long it took to show from the click
 //! (`tray-menu visible <ms> ms <cold|warm|spare>`), read by `tools\measure.ps1`.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -30,6 +31,8 @@ use gpui_kit::*;
 use crate::i18n::input as text;
 use crate::motion::Motion;
 use crate::mouse_card::{self, Facts};
+use crate::party::paint::Brush;
+use crate::party::small::{self, Small};
 use crate::theme::{Palette, REM_PX, TEXT_PX};
 use crate::widgets::{Hover, HoverHost, Ui, size_px, text_px};
 
@@ -102,6 +105,10 @@ pub struct TrayMenu {
     /// Holds the keyboard, for Esc.
     focus: FocusHandle,
     hover: Hover,
+    /// The New Year theme, when it is on.
+    small: Option<Rc<RefCell<Small>>>,
+    /// The row under the mouse.
+    on: Option<&'static str>,
     scroll: ScrollHandle,
     _activation: Subscription,
 }
@@ -138,8 +145,12 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
         (true, true) => "spare",
         (true, false) => "cold",
     };
-    let text_factor = crate::settings_store::settings(cx).text_factor();
-    let panel = panel_size(content.size(), text_factor);
+    let settings = crate::settings_store::settings(cx);
+    let (width, mut height) = content.size();
+    if settings.party {
+        height += small::SKY;
+    }
+    let panel = panel_size((width, height), settings.text_factor());
     let placed = afla_system::tray::monitor_at(anchor.0, anchor.1).and_then(|monitor| {
         // GPUI names each display by its HMONITOR, as monitor_at names the
         // monitor (gpui-pre-windows display.rs: display_id_for_monitor).
@@ -209,6 +220,9 @@ fn open_with(cx: &mut App, anchor: (i32, i32), at_us: u64, content: Content) {
                 activated: false,
                 focus,
                 hover: Hover::default(),
+                small: (settings.party)
+                    .then(|| Rc::new(RefCell::new(Small::new(settings.party_flashes)))),
+                on: None,
                 scroll: ScrollHandle::new(),
                 _activation: activation,
             }
@@ -256,7 +270,8 @@ fn in_front(window: &Window) -> bool {
 /// Uncovers the menu, now that it is in its place, in the frame of a menu.
 fn show(window: &Window, cx: &App) {
     if let Some(hwnd) = hwnd(window) {
-        let edge = cx.global::<Palette>().border_strong;
+        let p = cx.global::<Palette>();
+        let edge = if p.party { p.warm() } else { p.border_strong };
         afla_system::tray::like_a_menu(hwnd, rgb_of(edge));
     }
     uncover(window);
@@ -419,7 +434,10 @@ fn row(
         .cursor_pointer()
         .text_sm()
         .text_color(lit_color(p.text, p.accent, lit))
-        .on_hover(cx.listener(move |menu, hovered: &bool, _, cx| {
+        .on_hover(cx.listener(move |menu, hovered: &bool, window, cx| {
+            if *hovered && menu.on.replace(key) != Some(key) {
+                menu.sparkle(window, cx);
+            }
             if menu.hover.set(key.into(), *hovered) {
                 cx.notify();
             }
@@ -455,6 +473,18 @@ fn release(menu: &mut TrayMenu, _: &MouseUpEvent, _: &mut Window, cx: &mut Conte
 }
 
 impl TrayMenu {
+    /// Sparks from the icon of the row the mouse came on.
+    fn sparkle(&self, window: &Window, cx: &App) {
+        if let Some(small) = &self.small
+            && Motion::of(cx).full()
+        {
+            // The icon: the panel's padding, the row's, half of its 16 px.
+            let x = f32::from(window.rem_size()) / REM_PX * (PANEL_PADDING + 12. + 8.);
+            let y = f32::from(window.mouse_position().y);
+            small.borrow_mut().lights([x, y]);
+        }
+    }
+
     /// The menu is drawn: it shows.
     fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         show(window, cx);
@@ -541,14 +571,56 @@ impl Render for TrayMenu {
                 let at = crate::i18n::at(cx);
                 let name = text::CARD_PAGE[at];
                 let page = row("tray-mouse", IconName::Mouse, name, page, &ui, cx);
-                vec![facts.render(&p, settings.language), page]
+                let clock = self.small.as_ref().map(|small| small.borrow().clock());
+                vec![facts.render(&p, settings.language, clock), page]
             }
         };
+        let factor = settings.text_factor();
+        let sky = self.small.clone().map(|small| {
+            let high = small::SKY * factor;
+            let size = [f32::from(window.viewport_size().width), high];
+            if small.borrow_mut().step(m, size) {
+                window.request_animation_frame();
+            }
+            let over = small.clone();
+            let sky = div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .h(px(high))
+                .overflow_hidden()
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            small.borrow().paint_sky(&mut Brush { window, p }, size);
+                        },
+                    )
+                    .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(relative(0.31))
+                        .left_0()
+                        .w_full()
+                        .text_center()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .child(small::words(crate::i18n::at(cx))),
+                );
+            let over = canvas(
+                |_, _, _| {},
+                move |_, _, window, _| over.borrow().paint_over(&mut Brush { window, p }),
+            );
+            (sky, over.absolute().size_full())
+        });
+        let (sky, over) = sky.unzip();
         // As `floating_panel`, inside the frame Windows draws.
+        let rows = v_flex().flex_1().p_1().gap_0p5().children(rows);
         v_flex()
+            .relative()
             .size_full()
-            .p_1()
-            .gap_0p5()
             .bg(p.surface)
             .track_focus(&self.focus)
             .on_key_down(|event: &KeyDownEvent, window, _| {
@@ -559,7 +631,9 @@ impl Render for TrayMenu {
             .text_color(p.text)
             .font_family(settings.font.family())
             .text_size(text_px(TEXT_PX))
-            .children(rows)
+            .children(sky)
+            .child(rows)
+            .children(over)
     }
 }
 
