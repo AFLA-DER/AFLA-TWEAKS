@@ -164,6 +164,7 @@ pub fn dialog(
         cx.notify();
     };
     let head = h_flex()
+        .flex_shrink_0()
         .gap_3()
         .items_center()
         .child(icon_badge(options.icon(), p.accent, 40., &p))
@@ -186,7 +187,7 @@ pub fn dialog(
         ));
     let list = v_flex()
         .id("page-options-list")
-        .max_h(size_px(540.))
+        .size_full()
         .gap_4()
         .pr(size_px(10.))
         .overflow_y_scroll()
@@ -198,7 +199,14 @@ pub fn dialog(
         .w(size_px(800.))
         .occlude()
         .child(head)
-        .child(scroll_frame("page-options-list", list, &app.options_scroll));
+        // Only the list scrolls: in what the window leaves under the title.
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .max_h(size_px(540.))
+                .child(scroll_frame("page-options-list", list, &app.options_scroll)),
+        );
     Some(crate::app::modal(
         "page-options-backdrop",
         panel,
