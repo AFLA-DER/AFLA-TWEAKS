@@ -24,6 +24,7 @@ use afla_core::winget::{
 };
 use afla_system::advice;
 use afla_system::installed::SteamRemoval;
+use afla_system::launch::{Launch, Start, StartMenu};
 use afla_system::maker_apps::MakerApp;
 use afla_system::msi::Product;
 use afla_system::profile_inspector;
@@ -115,6 +116,10 @@ pub struct Programs {
     pub(crate) chosen_installed: ChosenList,
     /// The space each installed program takes, when Windows knows (by lowercase id).
     sizes: HashMap<String, u64>,
+    /// How each installed program starts and where it is (by lowercase id).
+    launches: HashMap<String, Launch>,
+    /// The menu of a right click: where, and the program's id and name.
+    menu: Option<(Point<Pixels>, String, String)>,
     /// The filter list under its button is open.
     pub(crate) filter_open: bool,
     /// Wheel movement over the filter button, turned into steps.
@@ -195,15 +200,17 @@ impl Programs {
         self.chosen_installed.clear();
         self.filter_open = false;
         self.popup = None;
+        self.menu = None;
         self.with_installer.clear();
     }
 
     /// Closes the filter list and what is open over the page; says whether
     /// something was.
     pub fn close_popups(&mut self) -> bool {
-        let open = self.filter_open || self.popup.is_some();
+        let open = self.filter_open || self.popup.is_some() || self.menu.is_some();
         self.filter_open = false;
         self.popup = None;
+        self.menu = None;
         open
     }
 
@@ -247,11 +254,116 @@ impl Programs {
         self.terms_for.take().is_some() | self.consent_for.take().is_some()
     }
 
+    /// The installed program that is `id` of the catalog: Windows can list it
+    /// with an id of its own.
+    fn installed_as(&self, id: &str, name: &str) -> Option<&InstalledPackage> {
+        let list = &self.installed_list;
+        (list.iter().find(|one| one.id.eq_ignore_ascii_case(id)))
+            .or_else(|| list.iter().find(|one| same_name(name, &one.name)))
+    }
+
     fn is_installed(&self, id: &str, name: &str) -> bool {
         self.installed
             .as_ref()
             .is_some_and(|index| index.contains(id, name))
     }
+}
+
+/// The same name once versions and brackets are left out.
+fn same_name(a: &str, b: &str) -> bool {
+    let key = |name| afla_core::leftovers::keys(name, None).full;
+    afla_core::winget::same_program(a, b) || !key(a).is_empty() && key(a) == key(b)
+}
+
+/// A right click on an installed program opens its menu.
+fn with_menu(row: Stateful<Div>, id: &str, name: &str, cx: &mut Context<AflaApp>) -> Stateful<Div> {
+    let (id, name) = (id.to_string(), name.to_string());
+    row.on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+            this.programs.menu = Some((event.position, id.clone(), name.clone()));
+            cx.stop_propagation();
+            cx.notify();
+        }),
+    )
+}
+
+/// The menu of a right click on an installed program.
+pub(crate) fn program_menu(
+    app: &AflaApp,
+    window: &Window,
+    ui: &Ui,
+    tr: &'static Tr,
+    cx: &mut Context<AflaApp>,
+) -> Option<AnyElement> {
+    let (position, id, name) = app.programs.menu.clone()?;
+    let launch = (app.programs.launches.get(&id.to_lowercase())).cloned();
+    let Launch { start, place } = launch.unwrap_or_default();
+    // Not while its files change, nor what only other programs use.
+    let still = !downloads::is_active(cx, &id) && !app.programs.is_system(&id);
+    let mut rows = Vec::new();
+    if let Some(start) = start.filter(|_| still) {
+        rows.push(crate::widgets::menu_row(
+            "program-menu-start",
+            IconName::Play,
+            tr.programs_start,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.programs.menu = None;
+                if let Start::Address(address) = &start {
+                    cx.open_url(address);
+                } else {
+                    let start = start.clone();
+                    in_background(move || afla_system::launch::start(&start), cx);
+                }
+                cx.notify();
+            }),
+            ui,
+            cx,
+        ));
+    }
+    if let Some(place) = place {
+        rows.push(crate::widgets::menu_row(
+            "program-menu-place",
+            IconName::FolderOpen,
+            tr.process_open_location,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.programs.menu = None;
+                let place = place.clone();
+                in_background(move || afla_system::launch::show(&place), cx);
+                cx.notify();
+            }),
+            ui,
+            cx,
+        ));
+    }
+    if rows.is_empty() {
+        let words = div().px_3().py_2().text_sm().text_color(ui.p.muted);
+        rows.push(words.child(tr.programs_no_place).into_any_element());
+    }
+    Some(crate::widgets::context_menu(
+        position,
+        250.,
+        Some(name.into()),
+        rows,
+        |this: &mut AflaApp| this.programs.menu = None,
+        window,
+        &ui.p,
+        cx,
+    ))
+}
+
+/// Does it off the window's thread and tells only what went wrong.
+fn in_background(
+    work: impl FnOnce() -> Result<(), String> + Send + 'static,
+    cx: &mut Context<AflaApp>,
+) {
+    let done = cx.background_executor().spawn(async move { work() });
+    cx.spawn(async move |_, cx| {
+        if let Err(error) = done.await {
+            cx.update(|cx| settings_store::set_failure_in(cx, LogTag::Install, error));
+        }
+    })
+    .detach();
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -2492,7 +2604,10 @@ fn result_row(
         );
     if installed {
         // Nothing to pick: it is already there.
+        let own = app.programs.installed_as(&package.id, &package.name);
+        let own = own.map(|own| (own.id.clone(), own.name.clone()));
         return row
+            .when_some(own, |row, (id, name)| with_menu(row, &id, &name, cx))
             .bg(p.surface)
             .border_color(p.surface)
             .child(badge(tr.programs_installed, Tone::Success, &p))
@@ -2619,6 +2734,7 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
     // package.
     let task = cx.background_executor().spawn(async move {
         let apps = afla_system::installed::every_entry();
+        let menu = StartMenu::read();
         wanted
             .into_iter()
             .filter_map(|(id, name)| {
@@ -2626,18 +2742,23 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
                     let png = afla_system::installed::package_logo(full_name)
                         .and_then(|file| std::fs::read(file).ok());
                     let folder = afla_system::installed::package_folder(full_name);
-                    return Some((id.to_lowercase(), png, None, folder));
+                    let launch = menu.package(full_name, &name);
+                    return Some((id.to_lowercase(), png, None, folder, launch));
                 }
                 let app = if id.starts_with("ARP\\") || id.starts_with(afla_system::epic::ID) {
                     apps.iter().find(|app| app.arp_id.eq_ignore_ascii_case(&id))
                 } else {
                     crate::leftovers::entry_for(&name, &apps)
-                }?;
+                };
+                let Some(app) = app else {
+                    return Some((id.to_lowercase(), None, None, None, menu.named(&name)));
+                };
                 let png = app
                     .icon_file()
                     .and_then(|(file, index)| afla_system::exe_info::icon_png_at(&file, index));
                 let folder = afla_system::installed::program_folder(app);
-                Some((id.to_lowercase(), png, app.size, folder))
+                let launch = menu.program(app, folder.as_deref());
+                Some((id.to_lowercase(), png, app.size, folder, launch))
             })
             .collect::<Vec<_>>()
     });
@@ -2648,7 +2769,8 @@ fn load_local_icons(list: &[InstalledPackage], cx: &mut Context<AflaApp>) {
         let cache = sizes::load();
         let mut folders: Vec<(String, PathBuf)> = Vec::new();
         let opened = this.update(cx, |this, cx| {
-            for (id, png, size, folder) in found {
+            for (id, png, size, folder, launch) in found {
+                this.programs.launches.insert(id.clone(), launch);
                 let measured = folder
                     .as_ref()
                     .and_then(|folder| cache.get(&sizes::key(folder)).copied());
@@ -3242,6 +3364,7 @@ fn installed_item(
             )
             .child(div().w(size_px(22.)).children(mark)),
     };
+    let item = with_menu(item, &package.id, &package.name, cx);
     // Side by side, each needs its outline; in the list they sit on the panel.
     let outline = if layout == ViewLayout::List {
         p.surface
@@ -3421,7 +3544,11 @@ fn tile(
         );
     if installed || busy {
         // Already there: not clickable, so no glow.
+        let own = (app.programs.installed_as(id, recommended.name))
+            .filter(|_| installed)
+            .map(|own| (own.id.clone(), own.name.clone()));
         return content
+            .when_some(own, |tile, (id, name)| with_menu(tile, &id, &name, cx))
             .rounded(px(R_TILE))
             .border_1()
             .bg(p.surface)
@@ -3516,6 +3643,14 @@ fn select_all_button(
 #[cfg(test)]
 mod tests {
     use super::{HashMap, InstalledPackage, still_leaving};
+
+    #[test]
+    fn a_program_of_the_catalog_is_found_with_its_version() {
+        assert!(super::same_name("7-Zip", "7-Zip 24.09 (x64)"));
+        assert!(super::same_name("Visual Studio Code", "visual studio code"));
+        assert!(!super::same_name("Notion", "Notion Calendar"));
+        assert!(!super::same_name("()", "[]"));
+    }
 
     #[test]
     fn an_uninstalled_program_stays_out_while_windows_still_names_it() {

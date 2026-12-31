@@ -3372,7 +3372,8 @@ impl Render for AflaApp {
         let title_menu = self
             .title_menu
             .map(|position| self.title_context_menu(position, window, &ui, tr, cx));
-        let home_menu = home::section_menu(self, window, &ui, tr, cx);
+        let home_menu = home::section_menu(self, window, &ui, tr, cx)
+            .or_else(|| crate::programs_page::program_menu(self, window, &ui, tr, cx));
         let key_menu = crate::input_page::key_menu(self, window, &ui, cx);
         let process_menu = self.process_context_menu(window, &ui, tr, cx);
         let columns_menu = self.columns_context_menu(window, &ui, tr, cx);

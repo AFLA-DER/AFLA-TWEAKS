@@ -44,6 +44,7 @@ pub mod key_lights;
 #[cfg(windows)]
 pub mod key_show;
 pub mod keyboard_device;
+pub mod launch;
 pub mod layouts;
 pub mod leftovers;
 pub mod linux;

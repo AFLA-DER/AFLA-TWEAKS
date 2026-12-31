@@ -1590,6 +1590,15 @@ pub(crate) fn launch_as_admin(parameters: &str) -> Result<(), StartError> {
     imp::launch(parameters, true).map(|_| ())
 }
 
+/// Opens a program or a shortcut through Explorer, so without this process's
+/// administrator rights. On a short thread of its own, as below.
+pub fn start_through_shell(file: &Path) -> Result<(), String> {
+    let file = file.to_path_buf();
+    std::thread::spawn(move || imp::launch_through_shell(&file, ""))
+        .join()
+        .map_err(|_| "the launching thread failed".to_string())?
+}
+
 /// Starts `exe` with `parameters` as the desktop shell's user, so never with
 /// this process's administrator rights: as a child of this process, which
 /// keeps the app's processes together in Task Manager, or, when Windows
