@@ -128,14 +128,23 @@ impl AflaApp {
             .filter(|item| !setup && !self.shown_on_home(*item, s))
             .map(|item| self.title_item(item, true, ui, tr, s, cx))
             .collect();
-        // The free part of a side moves the window.
-        let drag = |id: &'static str| {
+        // The free part of a side moves the window; a button dropped there goes
+        // to that end of it.
+        let drag = |id: &'static str, right: bool| {
             div()
                 .id(id)
                 .flex_1()
                 .min_w(size_px(24.))
                 .h_full()
                 .window_control_area(WindowControlArea::Drag)
+                .child(crate::party::control(WindowControlArea::Drag))
+                .drag_over::<DraggedTitleItem>(move |style, _, _, _| style.bg(p.accent_wash(0.1)))
+                .on_drop(move |dragged: &DraggedTitleItem, _, cx| {
+                    let item = dragged.item;
+                    settings_store::update(cx, |s| {
+                        s.title_bar.move_beside_search(item, right);
+                    });
+                })
         };
 
         h_flex()
@@ -185,7 +194,7 @@ impl AflaApp {
                         side.flex_auto().min_w_0().overflow_hidden()
                     })
                     .child(h_flex().gap_1().items_center().children(left))
-                    .child(drag("title-drag")),
+                    .child(drag("title-drag", false)),
             )
             // On the home page the search box sits in the middle of the page instead.
             .when(
@@ -197,14 +206,7 @@ impl AflaApp {
                     .flex_1()
                     .h_full()
                     .items_center()
-                    .child(drag("title-drag-right"))
-                    .when(
-                        p.party && !setup && !self.is_slim() && self.page != Page::Dashboard,
-                        |side| {
-                            side.child(crate::party::options::on_bar(ui, s, cx))
-                                .child(div().w(size_px(8.)))
-                        },
-                    )
+                    .child(drag("title-drag-right", true))
                     .child(h_flex().gap_1().items_center().children(right))
                     .child(div().w(size_px(8.)))
                     .child(window_buttons(window, ui, cx)),
@@ -287,6 +289,17 @@ impl AflaApp {
             },
             // Drawn in the middle by `render_title_bar`.
             TitleItem::Search => div().into_any_element(),
+            // With the theme, and room for it; the Home has its own.
+            TitleItem::Countdown
+                if ui.p.party && !self.is_slim() && self.page != Page::Dashboard =>
+            {
+                let pill = crate::party::options::on_bar(ui, s, cx);
+                h_flex()
+                    .mx_1()
+                    .child(self.draggable(pill, item, IconName::Sparkles, &ui.p, cx))
+                    .into_any_element()
+            }
+            TitleItem::Countdown => div().into_any_element(),
             // They step aside on the home page; back elsewhere, they fade in.
             TitleItem::Notifications => fade_in(
                 "title-notifications-in",
@@ -315,6 +328,7 @@ impl AflaApp {
                 .w(size_px(SPACE_WIDTH))
                 .h(size_px(TITLE_BAR_HEIGHT))
                 .window_control_area(WindowControlArea::Drag)
+                .child(crate::party::control(WindowControlArea::Drag))
                 .into_any_element(),
         }
     }
@@ -379,7 +393,7 @@ impl AflaApp {
 
     /// What a click on a title-bar button does (also when GPUI took it for a
     /// tiny drag onto the button itself).
-    fn title_item_click(&mut self, item: TitleItem, _window: &mut Window, cx: &mut Context<Self>) {
+    fn title_item_click(&mut self, item: TitleItem, window: &mut Window, cx: &mut Context<Self>) {
         match item {
             TitleItem::Menu => self.toggle_menu(cx),
             TitleItem::Back => self.go_back(cx),
@@ -388,6 +402,7 @@ impl AflaApp {
             TitleItem::Downloads => self.toggle_title_panel(TitlePanel::Downloads, cx),
             TitleItem::Profile => self.toggle_title_panel(TitlePanel::Profile, cx),
             TitleItem::Version => self.update_pill_click(cx),
+            TitleItem::Countdown => crate::party::gala::open(self, window, cx),
             _ => {}
         }
         cx.notify();
@@ -2182,7 +2197,7 @@ impl AflaApp {
     ) -> AnyElement {
         let p = ui.p;
         let layout = s.title_bar;
-        let listed = layout.listed();
+        let listed = layout.listed(p.party);
         let count = listed.len();
         let mut list = v_flex()
             .rounded(px(R_PANEL))
@@ -2389,10 +2404,11 @@ impl AflaApp {
         } else {
             (IconName::ArrowDown, tr.move_right)
         };
+        let party = ui.p.party;
         let action: Option<ClickHandler> = enabled.then(|| {
             Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 settings_store::update(cx, |s| {
-                    s.title_bar.move_by(item, delta);
+                    s.title_bar.move_by(item, delta, party);
                 })
             }) as ClickHandler
         });
@@ -2417,6 +2433,7 @@ fn item_look(item: TitleItem, tr: &'static Tr) -> (IconName, &'static str) {
         TitleItem::Forward => (IconName::ArrowRight, tr.title_item_forward),
         TitleItem::Version => (IconName::Download, tr.title_item_version),
         TitleItem::Search => (IconName::Search, tr.title_item_search),
+        TitleItem::Countdown => (IconName::Sparkles, tr.title_item_countdown),
         TitleItem::Notifications => (IconName::Bell, tr.notifications_tooltip),
         TitleItem::Downloads => (IconName::Download, tr.downloads_tooltip),
         TitleItem::Profile => (IconName::CircleUser, tr.profile_tooltip),
@@ -2448,7 +2465,9 @@ pub(crate) fn window_buttons<T: crate::widgets::HoverHost>(
         .gap_1()
         .items_center()
         .children(buttons.map(|(id, icon, area)| {
-            let button = title_square(id, icon, ui.hover.is(id), &p).window_control_area(area);
+            let button = title_square(id, icon, ui.hover.is(id), &p)
+                .window_control_area(area)
+                .child(crate::party::control(area));
             let rest = Rest::on(p.background);
             glow(button, id, GlowKind::Control, rest, ui, cx)
         }))

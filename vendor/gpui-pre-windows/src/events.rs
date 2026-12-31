@@ -1014,7 +1014,12 @@ impl WindowsWindowInner {
         };
 
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+        // AFLA TWEAKS: a button that reaches into the strip that resizes the window keeps its click.
+        let on_button = [HTCLOSE, HTMAXBUTTON, HTMINBUTTON]
+            .iter()
+            .any(|button| drag_area == Some(*button as isize));
         if self.is_resizable
+            && !on_button
             && !self.state.is_maximized()
             && 0 <= cursor_point.y
             && cursor_point.y <= frame_y

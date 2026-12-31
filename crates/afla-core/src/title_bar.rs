@@ -18,6 +18,8 @@ pub enum TitleItem {
     /// The version badge.
     Version,
     Search,
+    /// The time left to midnight, while the New Year theme is on.
+    Countdown,
     Notifications,
     Downloads,
     /// The profile, with its menu: edit profile, backup, downloads.
@@ -33,7 +35,7 @@ pub enum TitleItem {
 
 /// How many entries the bar has, spaces included.
 /// (A Home button existed until 26/11/2026; saved "home" entries are dropped.)
-pub const TITLE_ITEMS: usize = 13;
+pub const TITLE_ITEMS: usize = 14;
 
 impl TitleItem {
     pub const ALL: [TitleItem; TITLE_ITEMS] = [
@@ -42,6 +44,7 @@ impl TitleItem {
         TitleItem::Forward,
         TitleItem::Version,
         TitleItem::Search,
+        TitleItem::Countdown,
         TitleItem::Notifications,
         TitleItem::Downloads,
         TitleItem::Profile,
@@ -78,6 +81,7 @@ impl TitleItem {
             TitleItem::Forward => "forward",
             TitleItem::Version => "version",
             TitleItem::Search => "search",
+            TitleItem::Countdown => "countdown",
             TitleItem::Notifications => "notifications",
             TitleItem::Downloads => "downloads",
             TitleItem::Profile => "profile",
@@ -133,8 +137,9 @@ impl Default for TitleBarLayout {
 
 /// Repairs what was edited by hand or saved by another version: unknown and
 /// repeated entries are dropped, missing ones come back near their usual place
-/// (Settings right after the profile, wherever that is), and the profile is
-/// always visible.
+/// (Settings right after the profile, wherever that is, and the countdown at the
+/// start of the right side, where it stood before it could move), and the
+/// profile is always visible.
 impl From<Vec<TitleSlotJson>> for TitleBarLayout {
     fn from(list: Vec<TitleSlotJson>) -> Self {
         let mut slots: Vec<TitleSlot> = Vec::new();
@@ -150,12 +155,14 @@ impl From<Vec<TitleSlotJson>> for TitleBarLayout {
         }
         for (index, item) in TitleItem::ALL.into_iter().enumerate() {
             if !slots.iter().any(|slot| slot.item == item) {
-                let after_profile = slots
-                    .iter()
-                    .position(|slot| slot.item == TitleItem::Profile)
-                    .filter(|_| item == TitleItem::Settings);
+                let after = match item {
+                    TitleItem::Settings => Some(TitleItem::Profile),
+                    TitleItem::Countdown => Some(TitleItem::Search),
+                    _ => None,
+                };
+                let place = slots.iter().position(|slot| Some(slot.item) == after);
                 slots.insert(
-                    after_profile.map_or(index.min(slots.len()), |profile| profile + 1),
+                    place.map_or(index.min(slots.len()), |place| place + 1),
                     TitleSlot {
                         item,
                         visible: item.visible_by_default(),
@@ -188,11 +195,13 @@ impl TitleBarLayout {
     }
 
     /// The entries the customizer lists: every button, and the spaces in use.
-    pub fn listed(&self) -> Vec<TitleSlot> {
+    /// `party`: the New Year theme is on, and the countdown with it.
+    pub fn listed(&self, party: bool) -> Vec<TitleSlot> {
         self.slots
             .iter()
             .copied()
             .filter(|slot| !slot.item.is_space() || slot.visible)
+            .filter(|slot| slot.item != TitleItem::Countdown || party)
             .collect()
     }
 
@@ -237,8 +246,8 @@ impl TitleBarLayout {
 
     /// Moves an entry one listed place left (`-1`) or right (`1`), skipping the
     /// spaces not in use. Returns false at the ends.
-    pub fn move_by(&mut self, item: TitleItem, delta: isize) -> bool {
-        let listed = self.listed();
+    pub fn move_by(&mut self, item: TitleItem, delta: isize, party: bool) -> bool {
+        let listed = self.listed(party);
         let Some(position) = listed.iter().position(|slot| slot.item == item) else {
             return false;
         };
@@ -275,6 +284,21 @@ impl TitleBarLayout {
         true
     }
 
+    /// Puts `item` just before the search box, or just after it (`right`).
+    /// Returns false when it is there already.
+    pub fn move_beside_search(&mut self, item: TitleItem, right: bool) -> bool {
+        let (Some(from), search) = (self.index_of(item), self.search_index()) else {
+            return false;
+        };
+        // Leaving its place shifts what is between by one.
+        let to = match (from < search, right) {
+            (true, false) => search - 1,
+            (false, true) => search + 1,
+            _ => search,
+        };
+        (self.slots.get(to).map(|slot| slot.item)).is_some_and(|target| self.move_to(item, target))
+    }
+
     /// Adds a space just before the search box. Returns false when all four are in use.
     pub fn add_space(&mut self) -> bool {
         let Some(space) = self
@@ -286,13 +310,7 @@ impl TitleBarLayout {
             return false;
         };
         self.set_visible(space, true);
-        if let (Some(from), Some(search)) = (self.index_of(space), self.index_of(TitleItem::Search))
-        {
-            // Just before the search box, wherever the space was waiting.
-            let to = if from < search { search - 1 } else { search };
-            let target = self.slots[to].item;
-            self.move_to(space, target);
-        }
+        self.move_beside_search(space, false);
         true
     }
 }
@@ -316,12 +334,37 @@ mod tests {
         assert_eq!(
             layout.right(),
             vec![
+                TitleItem::Countdown,
                 TitleItem::Notifications,
                 TitleItem::Downloads,
                 TitleItem::Profile,
                 TitleItem::Settings
             ]
         );
+    }
+
+    /// A bar saved before the countdown could move: it stays where it stood.
+    #[test]
+    fn the_countdown_arrives_after_the_search_and_goes_anywhere() {
+        let saved = ["menu", "profile", "search", "downloads", "notifications"];
+        let saved = saved.map(|item| TitleSlotJson {
+            item: item.into(),
+            visible: true,
+        });
+        let mut layout = TitleBarLayout::from(saved.to_vec());
+        assert_eq!(layout.right()[0], TitleItem::Countdown);
+        assert!(layout.move_to(TitleItem::Countdown, TitleItem::Menu));
+        let json = serde_json::to_string(&layout).unwrap();
+        let again: TitleBarLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.left()[..2], [TitleItem::Countdown, TitleItem::Menu]);
+        // Without the theme it is not in the list, nor in the way.
+        assert!(
+            again
+                .listed(false)
+                .iter()
+                .all(|slot| slot.item != TitleItem::Countdown)
+        );
+        assert!(!again.clone().move_by(TitleItem::Menu, -1, false));
     }
 
     /// A bar saved before 0.3.0, with the profile first and a space in use.
@@ -359,7 +402,11 @@ mod tests {
         );
         assert_eq!(
             layout.right(),
-            [TitleItem::Notifications, TitleItem::Downloads]
+            [
+                TitleItem::Countdown,
+                TitleItem::Notifications,
+                TitleItem::Downloads
+            ]
         );
     }
 
@@ -367,7 +414,7 @@ mod tests {
     fn round_trips_through_json() {
         let mut layout = TitleBarLayout::default();
         layout.set_visible(TitleItem::Version, false);
-        layout.move_by(TitleItem::Profile, -4);
+        layout.move_by(TitleItem::Profile, -4, true);
         layout.add_space();
         let json = serde_json::to_string(&layout).unwrap();
         assert_eq!(
@@ -409,13 +456,13 @@ mod tests {
     #[test]
     fn moving_stops_at_the_ends_and_skips_unused_spaces() {
         let mut layout = TitleBarLayout::default();
-        assert!(!layout.move_by(TitleItem::Menu, -1));
+        assert!(!layout.move_by(TitleItem::Menu, -1, false));
         // Settings is the last listed entry: the hidden spaces after it don't count.
-        assert!(!layout.move_by(TitleItem::Settings, 1));
-        assert!(layout.move_by(TitleItem::Settings, -1));
+        assert!(!layout.move_by(TitleItem::Settings, 1, false));
+        assert!(layout.move_by(TitleItem::Settings, -1, false));
         assert_eq!(layout.right().last(), Some(&TitleItem::Profile));
         // Moving a button across the search box sends it to the other side.
-        assert!(layout.move_by(TitleItem::Notifications, -1));
+        assert!(layout.move_by(TitleItem::Notifications, -1, false));
         assert!(layout.left().contains(&TitleItem::Notifications));
     }
 
@@ -429,6 +476,7 @@ mod tests {
         assert_eq!(
             layout.right(),
             vec![
+                TitleItem::Countdown,
                 TitleItem::Notifications,
                 TitleItem::Downloads,
                 TitleItem::Menu,
@@ -436,6 +484,18 @@ mod tests {
             ]
         );
         assert!(!layout.move_to(TitleItem::Version, TitleItem::Version));
+    }
+
+    #[test]
+    fn dropped_on_the_empty_bar_a_button_goes_beside_the_search() {
+        let mut layout = TitleBarLayout::default();
+        for item in [TitleItem::Countdown, TitleItem::Menu, TitleItem::Settings] {
+            layout.move_beside_search(item, false);
+            assert_eq!(layout.left().last(), Some(&item));
+            assert!(!layout.move_beside_search(item, false));
+            assert!(layout.move_beside_search(item, true));
+            assert_eq!(layout.right().first(), Some(&item));
+        }
     }
 
     #[test]
@@ -447,8 +507,8 @@ mod tests {
         assert!(layout.add_space());
         assert!(layout.add_space());
         assert!(!layout.add_space());
-        assert_eq!(layout.listed().len(), TITLE_ITEMS);
+        assert_eq!(layout.listed(true).len(), TITLE_ITEMS);
         layout.set_visible(TitleItem::Space2, false);
-        assert_eq!(layout.listed().len(), TITLE_ITEMS - 1);
+        assert_eq!(layout.listed(true).len(), TITLE_ITEMS - 1);
     }
 }

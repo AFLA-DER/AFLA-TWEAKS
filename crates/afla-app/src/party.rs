@@ -33,8 +33,12 @@ use city::{City, Drones, Now};
 use gala::{Gala, Wish};
 use paint::Brush;
 
-/// Without the mouse or the keyboard for this long, the sky stands still.
+/// Without the mouse or the keyboard for this long, in any program, the sky
+/// stands still.
 const REST_AFTER: Duration = Duration::from_secs(60);
+/// How often it is asked whether the window is seen, and whether the user is
+/// back.
+const LOOK: Duration = Duration::from_secs(1);
 /// How long the sky takes to stop, or to start again (seconds).
 const SLOWS: f32 = 0.8;
 /// Between two frames of the background, and of what the user set off.
@@ -42,7 +46,7 @@ const CALM_FRAME: Duration = Duration::from_millis(30);
 const QUICK_FRAME: Duration = Duration::from_millis(15);
 /// Of the countdown, without the animations.
 const STILL_FRAME: Duration = Duration::from_millis(200);
-/// Without the focus the countdown goes on, a little lighter.
+/// Without the focus all goes on, a little lighter.
 const BESIDE_FRAME: Duration = Duration::from_millis(30);
 /// The same where the graphics driver holds back the programs without the
 /// focus: NVIDIA's can stop at 20 frames a second, and it waits by running in
@@ -59,6 +63,36 @@ const APP_FRAME: Duration = Duration::from_millis(300);
 const HANDS_ON: Duration = Duration::from_millis(150);
 /// Free room at a side of the page, from which it has fireworks of its own.
 const SIDE: f32 = 84.;
+
+/// Goes inside what is a control of the window (`window_control_area`), to
+/// remember its place for `keep_controls`.
+pub fn control(area: WindowControlArea) -> impl IntoElement {
+    let there = move |bounds, _: &mut Window, _: &mut App| {
+        CONTROLS.with_borrow_mut(|all| {
+            if !all.contains(&(area, bounds)) {
+                all.push((area, bounds));
+            }
+        });
+    };
+    canvas(there, |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// A frame that uses the app's last picture loses its controls: GPUI doesn't
+/// keep them with the picture, and a click on one would do nothing. They stand
+/// here again, beneath the app, so what covers one still covers it.
+fn keep_controls(drawn: bool, window: &mut Window) -> Vec<(WindowControlArea, Hitbox)> {
+    if drawn {
+        CONTROLS.with_borrow_mut(Vec::clear);
+    }
+    let all = CONTROLS.with_borrow(Vec::clone);
+    (all.into_iter())
+        .map(|(area, bounds)| (area, window.insert_hitbox(bounds, HitboxBehavior::Normal)))
+        .collect()
+}
 
 /// Everything that moves in the party.
 pub struct Stage {
@@ -93,9 +127,10 @@ pub struct Stage {
     /// Letters written over the page, typed on the keyboard being tried.
     typed: Vec<afla_core::party::signs::Sign>,
     marks: Vec<afla_core::party::signs::Mark>,
-    /// The sky moves: somebody uses the app, or watches the countdown.
+    /// The sky moves: the window is seen and somebody uses the PC, or watches
+    /// the countdown.
     live: bool,
-    /// What the user does sets off something: all the animations, in front.
+    /// What the user does sets off something: all the animations, in sight.
     moving: bool,
     /// The main window: only what is done there sets off something.
     window: Option<WindowId>,
@@ -265,6 +300,9 @@ thread_local! {
         size: Size { width: px(0.), height: px(0.) },
     }) };
     static COLUMN: Cell<Option<f32>> = const { Cell::new(None) };
+    /// The window's buttons and what moves it, where the app last drew them.
+    static CONTROLS: RefCell<Vec<(WindowControlArea, Bounds<Pixels>)>> =
+        const { RefCell::new(Vec::new()) };
     /// When the user last moved the mouse or pressed something.
     static TOUCHED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -403,22 +441,34 @@ impl Shell {
 }
 
 /// Wakes the window when the time left it shows changes: each minute, and each
-/// second of the last hour. Not while it is minimized.
+/// second of the last hour. While the sky stands still it also looks if it can
+/// go on: the user came back, or the window is seen again. Not while minimized.
 fn alarm(window: &Window, cx: &mut Context<Shell>) -> Task<()> {
     cx.spawn_in(window, async move |shell, cx| {
+        let mut shown = None;
         loop {
             let wait = shell.update_in(cx, |_, window, cx| {
-                let left = cx.try_global::<Party>()?.0.borrow().to_midnight();
-                let hidden = is_minimized(window);
-                if !hidden {
-                    cx.notify();
+                let stage = cx.try_global::<Party>()?.0.clone();
+                let left = stage.borrow().to_midnight();
+                if is_minimized(window) {
+                    shown = None;
+                    return Some(Duration::from_millis((left.rem_euclid(60_000) + 15) as u64));
                 }
                 let every = match left {
-                    ..=0 if !hidden => 600_000,
-                    1..=3_661_000 if !hidden => 1_000,
+                    ..=0 => 600_000,
+                    1..=3_661_000 => 1_000,
                     _ => 60_000,
                 };
-                Some(Duration::from_millis((left.rem_euclid(every) + 15) as u64))
+                let time = Some((every, left.div_euclid(every)));
+                let seen = is_seen(window);
+                let still = !stage.borrow().live;
+                let goes_on = still && Motion::of(cx).full() && is_used();
+                if seen && (time != shown || goes_on) {
+                    shown = time;
+                    cx.notify();
+                }
+                let next = Duration::from_millis((left.rem_euclid(every) + 15) as u64);
+                Some(if still { next.min(LOOK) } else { next })
             });
             let Ok(Some(wait)) = wait else {
                 return;
@@ -467,6 +517,35 @@ fn in_front(window: &Window) -> bool {
 /// Minimized, nothing of the party goes on.
 fn is_minimized(window: &Window) -> bool {
     crate::tray_menu::hwnd(window).is_some_and(afla_system::desktop::is_minimized)
+}
+
+/// Whether something of the window can be seen: also beside the program in
+/// use, or on another screen. Behind one that hides all of it, as a game,
+/// nothing of the party goes on.
+fn is_seen(window: &Window) -> bool {
+    thread_local! {
+        static COVERED: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
+    }
+    if is_minimized(window) {
+        return false;
+    }
+    if in_front(window) {
+        COVERED.set(None);
+        return true;
+    }
+    if let Some((then, covered)) = COVERED.get()
+        && then.elapsed() < LOOK - Duration::from_millis(50)
+    {
+        return !covered;
+    }
+    let covered = crate::tray_menu::hwnd(window).is_some_and(afla_system::desktop::is_covered);
+    COVERED.set(Some((Instant::now(), covered)));
+    !covered
+}
+
+/// Somebody uses the PC, whatever the program.
+fn is_used() -> bool {
+    afla_system::desktop::idle_for() < REST_AFTER
 }
 
 /// Over the free sky the pointer leaves sparks, and a click sends up a
@@ -625,7 +704,7 @@ impl Render for Shell {
             .unzip();
         let page = SharedString::from(app.page.id());
         self.full_screen(wide, window, cx);
-        let front = in_front(window);
+        let seen = is_seen(window);
         let mut second_changed = false;
         {
             let mut stage = stage.borrow_mut();
@@ -637,7 +716,7 @@ impl Render for Shell {
                 stage.year = eve.year;
                 stage.drones = Drones::new(eve.year);
             }
-            stage.moving = m.full() && front;
+            stage.moving = m.full() && seen;
             stage.lit = lit;
             stage.tweaks = tweaks;
             let stage = &mut *stage;
@@ -653,17 +732,13 @@ impl Render for Shell {
             }
             stage.window = Some(window.window_handle().window_id());
             stage.show.no_flashes = !s.party_flashes;
-            let hidden = is_minimized(window);
-            // The countdown goes on wherever it is seen: also beside the
-            // program in use, on another screen.
-            stage.live = !hidden && (gala || (front && untouched_for() < REST_AFTER));
-            // Of the rest, behind the other programs nothing goes on, not even
-            // to its end.
-            if !front && !gala {
-                stage.show.clear();
-                (stage.pace, stage.reveal) = (0., 99.);
-            }
-            if hidden {
+            stage.live = seen && (gala || is_used());
+            if !seen {
+                // Nothing goes on, not even to its end.
+                if !gala {
+                    stage.show.clear();
+                    (stage.pace, stage.reveal) = (0., 99.);
+                }
                 stage.last = None;
             } else {
                 if !m.full() {
@@ -714,8 +789,11 @@ impl Render for Shell {
             .bg(p.background)
             .child(
                 canvas(
-                    |_, _, _| {},
-                    move |_, _, window, _| {
+                    move |_, window, _| keep_controls(whole, window),
+                    move |_, controls, window, _| {
+                        for (area, hitbox) in controls {
+                            window.insert_window_control_hitbox(area, hitbox);
+                        }
                         listen(this, window);
                         play(area, taken, window);
                         let start = Instant::now();
