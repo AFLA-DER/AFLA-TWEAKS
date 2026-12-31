@@ -172,15 +172,15 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 ### VirusTotal scan
 
 <p align="center">
-  <a href="https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of AFLA TWEAKS 0.5.0: 0 detections out of 69."></a>
+  <a href="https://www.virustotal.com/gui/file/716763f8e24e48f5d8ba9833fcb7840cc4620ed15c7427a055bbfb4871f4e5cf"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of AFLA TWEAKS 0.5.1: 0 detections out of 66."></a>
 </p>
 
 | Version | 0.5.1 |
 |---|---|
-| **Scanned on** | 30 December 2026 |
-| **Result** | 0 detections out of 69 |
-| **SHA-256** | `50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848` |
-| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848) |
+| **Scanned on** | 31 December 2026 |
+| **Result** | 0 detections out of 66 |
+| **SHA-256** | `716763f8e24e48f5d8ba9833fcb7840cc4620ed15c7427a055bbfb4871f4e5cf` |
+| **Report** | [Open it on VirusTotal](https://www.virustotal.com/gui/file/716763f8e24e48f5d8ba9833fcb7840cc4620ed15c7427a055bbfb4871f4e5cf) |
 
 A scan says what those antivirus engines found that day. It doesn't prove that a file is safe, and a later one can give a different result.
 
