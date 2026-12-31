@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe"><img src="assets/readme/it-download.png" width="300" alt="Scarica AFLA TWEAKS per Windows 11"></a>
+  <a href="../../releases/download/v0.5.1/AFLA-TWEAKS-0.5.1-setup.exe"><img src="assets/readme/it-download.png" width="300" alt="Scarica AFLA TWEAKS per Windows 11"></a>
   <br>
   Il pulsante scarica l'ultima versione. <a href="../../releases">Tutte le versioni e le loro note</a>
 </p>
@@ -156,7 +156,7 @@ Scegli la prima volta che apri l'app, e puoi cambiare dopo in Impostazioni › A
 
 Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
 
-1. **[Scarica AFLA-TWEAKS-0.5.0-setup.exe](../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe)**, sempre l'ultima versione. Quelle precedenti sono nella [pagina delle release](../../releases).
+1. **[Scarica AFLA-TWEAKS-0.5.1-setup.exe](../../releases/download/v0.5.1/AFLA-TWEAKS-0.5.1-setup.exe)**, sempre l'ultima versione. Quelle precedenti sono nella [pagina delle release](../../releases).
 2. [Controlla il file](#controlla-il-file-scaricato): basta un comando.
 3. Aprilo. Il file non è firmato, quindi Windows può mostrare "Windows ha protetto il PC": scegli "Ulteriori informazioni" e poi "Esegui comunque", ma solo se il controllo è andato bene.
 4. Leggi l'avviso legale, scegli la cartella e premi Installa.
@@ -175,7 +175,7 @@ Serve Windows 11 x64, build 26100 o successiva, con processore AMD o Intel.
   <a href="https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848"><img src="assets/readme/virustotal.png" width="700" alt="Rapporto di VirusTotal su AFLA TWEAKS 0.5.0: 0 segnalazioni su 69."></a>
 </p>
 
-| Versione | 0.5.0 |
+| Versione | 0.5.1 |
 |---|---|
 | **Data della scansione** | 30 dicembre 2026 |
 | **Risultato** | 0 segnalazioni su 69 |
@@ -189,7 +189,7 @@ Una scansione dice cosa hanno trovato quegli antivirus quel giorno. Non dimostra
 Apri PowerShell e lancia questo comando, cambiando la cartella se hai salvato il file altrove:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.0-setup.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.1-setup.exe" -Algorithm SHA256
 ```
 
 Il codice lungo sotto "Hash" deve essere uguale allo SHA-256 in fondo all'[ultima release](../../releases/latest); le maiuscole non contano. Se è diverso, elimina il file e non aprirlo.

@@ -75,6 +75,84 @@ const fn new(icon: IconName, color: usize, title: Text, text: Text) -> Change {
 /// Every version, newest first.
 pub const HISTORY: &[Release] = &[
     Release {
+        version: "0.5.1",
+        changes: &[
+            new(
+                IconName::Sparkles,
+                0,
+                t("Tema di Capodanno", "New Year theme"),
+                t(
+                    "Fuochi d'artificio, città e lanterne dietro ogni pagina, e il conto alla rovescia nella barra del titolo. Si accende da Impostazioni.",
+                    "Fireworks, a city and lanterns behind every page, and the countdown in the title bar. Turn it on in Settings.",
+                ),
+            ),
+            new(
+                IconName::Package,
+                1,
+                t(
+                    "Programmi dal tasto destro",
+                    "Programs from the right click",
+                ),
+                t(
+                    "Su un programma installato, il tasto destro lo avvia o apre la cartella del suo file.",
+                    "On an installed program, a right click starts it or opens the folder of its file.",
+                ),
+            ),
+            Change {
+                kind: Kind::Improved,
+                icon: IconName::Keyboard,
+                color: 2,
+                title: t("Miglioramenti", "Improvements"),
+                text: t(
+                    "Tastiera, macro, energia e temperature.",
+                    "Keyboard, macros, power and temperatures.",
+                ),
+                points: &[
+                    t(
+                        "Otto effetti in più per le luci della tastiera.",
+                        "Eight more keyboard light effects.",
+                    ),
+                    t(
+                        "Un solo pulsante per creare una macro e un tasto per fermarla.",
+                        "One button to make a macro and a key to stop it.",
+                    ),
+                    t(
+                        "I piani AFLA già presenti si riusano o si ripristinano.",
+                        "AFLA plans already on the PC are used again or restored.",
+                    ),
+                    t(
+                        "PawnIO si installa anche dalla prima configurazione.",
+                        "PawnIO can be installed from the first setup too.",
+                    ),
+                ],
+            },
+            Change {
+                kind: Kind::Fixed,
+                icon: IconName::CheckCheck,
+                color: 3,
+                title: t("Correzioni", "Fixes"),
+                text: t(
+                    "Finestra, disinstallazione e Linux.",
+                    "Window, uninstalling and Linux.",
+                ),
+                points: &[
+                    t(
+                        "Riduci, ingrandisci e chiudi rispondono sempre al clic.",
+                        "Minimize, maximize and close always take the click.",
+                    ),
+                    t(
+                        "La disinstallazione trova collegamenti e tipi di file rimasti.",
+                        "Uninstalling finds the shortcuts and file types left.",
+                    ),
+                    t(
+                        "Linux: Arch crea il suo account e Stamp funziona.",
+                        "Linux: Arch creates its account and Print Screen works.",
+                    ),
+                ],
+            },
+        ],
+    },
+    Release {
         version: "0.5.0",
         changes: &[
             new(

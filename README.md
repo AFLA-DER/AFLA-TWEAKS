@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
+  <a href="../../releases/download/v0.5.1/AFLA-TWEAKS-0.5.1-setup.exe"><img src="assets/readme/en-download.png" width="300" alt="Download AFLA TWEAKS for Windows 11"></a>
   <br>
   The button downloads the latest version. <a href="../../releases">All versions and their notes</a>
 </p>
@@ -156,7 +156,7 @@ You choose the first time you open the app, and you can switch later in Settings
 
 You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
 
-1. **[Download AFLA-TWEAKS-0.5.0-setup.exe](../../releases/download/v0.5.0/AFLA-TWEAKS-0.5.0-setup.exe)**, always the latest version. Older ones are on the [releases page](../../releases).
+1. **[Download AFLA-TWEAKS-0.5.1-setup.exe](../../releases/download/v0.5.1/AFLA-TWEAKS-0.5.1-setup.exe)**, always the latest version. Older ones are on the [releases page](../../releases).
 2. [Check the file](#check-the-file-you-downloaded): it takes one command.
 3. Open it. The file isn't signed, so Windows may say "Windows protected your PC": choose "More info" and then "Run anyway", but only if the check went well.
 4. Read the legal notice, pick a folder and press Install.
@@ -175,7 +175,7 @@ You need Windows 11 x64, build 26100 or later, on an AMD or Intel processor.
   <a href="https://www.virustotal.com/gui/file/50ef2c4fb6fa2bb9be312476850547679d8ae508b32a7dc1470c799717d3b848"><img src="assets/readme/virustotal.png" width="700" alt="VirusTotal report of AFLA TWEAKS 0.5.0: 0 detections out of 69."></a>
 </p>
 
-| Version | 0.5.0 |
+| Version | 0.5.1 |
 |---|---|
 | **Scanned on** | 30 December 2026 |
 | **Result** | 0 detections out of 69 |
@@ -189,7 +189,7 @@ A scan says what those antivirus engines found that day. It doesn't prove that a
 Open PowerShell and run this, changing the folder if you saved the file elsewhere:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.0-setup.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\AFLA-TWEAKS-0.5.1-setup.exe" -Algorithm SHA256
 ```
 
 The long code under "Hash" must be the same as the SHA-256 at the bottom of the [latest release](../../releases/latest); capital letters make no difference. If it isn't, delete the file and don't open it.

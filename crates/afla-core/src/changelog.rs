@@ -41,6 +41,36 @@ pub struct Release {
 /// Every version, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.5.1",
+        date: Some("2026-12-31"),
+        title: text(
+            "Tema di Capodanno e tante correzioni",
+            "New Year theme and many fixes",
+        ),
+        changes: &[
+            text(
+                "Il tema di Capodanno, con il conto alla rovescia nella barra del titolo e a tutto schermo.",
+                "The New Year theme, with the countdown in the title bar and on the whole screen.",
+            ),
+            text(
+                "Tasto destro su un programma installato: Avvia app e Apri percorso file.",
+                "Right click an installed program: Start app and Open file location.",
+            ),
+            text(
+                "Otto effetti in più per le luci della tastiera e macro più semplici.",
+                "Eight more keyboard light effects and simpler macros.",
+            ),
+            text(
+                "PawnIO per le temperature si installa anche dalla prima configurazione.",
+                "PawnIO for the temperatures can be installed from the first setup too.",
+            ),
+            text(
+                "I pulsanti della finestra rispondono sempre al clic.",
+                "The window's buttons always take the click.",
+            ),
+        ],
+    },
+    Release {
         version: "0.5.0",
         date: Some("2026-12-30"),
         title: text(
@@ -468,9 +498,9 @@ mod tests {
         }
         assert_eq!(
             latest().title.get(Language::En),
-            "Advice in Home, Linux with a desktop, keyboard and mouse, measuring while you play"
+            "New Year theme and many fixes"
         );
-        assert_eq!(older().len(), 6);
+        assert_eq!(older().len(), 7);
     }
 
     /// The release workflow runs the tests from the version's tag: without
