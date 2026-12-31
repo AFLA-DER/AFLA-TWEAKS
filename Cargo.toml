@@ -27,6 +27,8 @@ gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 debug = false
 
 [profile.release]
+# The libraries for size too: the file is 45 MB instead of 52.
+opt-level = "s"
 codegen-units = 1
 lto = "thin"
 strip = true
