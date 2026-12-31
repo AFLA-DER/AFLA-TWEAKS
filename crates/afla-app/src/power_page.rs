@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use afla_core::log::LogTag;
 use afla_core::originals::{Original, Originals};
 use afla_core::power::{
-    self, FIRST, Group, OwnPlans, PROCESSOR, PROCESSOR_MAX, PROCESSOR_MIN, Plan, Setting,
-    Suggested, Supply, Values,
+    self, FIRST, Group, OwnPlans, PROCESSOR_MAX, PROCESSOR_MIN, Plan, Setting, Suggested, Supply,
+    Values,
 };
 use afla_core::settings::{ExplainLevel, Settings};
 use gpui_kit::assets::IconName;
@@ -36,6 +36,8 @@ struct Read {
     groups: Vec<Group>,
     battery: bool,
     own: OwnPlans,
+    /// The suggested plans that are no longer as the app makes them.
+    changed: Vec<Suggested>,
     originals: Originals,
 }
 
@@ -172,8 +174,11 @@ pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
             .ok_or("no active power plan")?;
         let mut own = own_plans();
         own.keep_only(&plans);
+        own.adopt(&plans);
+        let groups = afla_system::power::groups(&shown)?;
         Ok::<_, String>(Read {
-            groups: afla_system::power::groups(&shown)?,
+            changed: changed_plans(&plans, &own, &groups)?,
+            groups,
             battery: afla_system::power::has_battery(),
             originals: settings_store::originals(),
             plans,
@@ -197,6 +202,35 @@ pub(crate) fn reload(app: &AflaApp, cx: &mut Context<AflaApp>) {
         });
     })
     .detach();
+}
+
+/// Which of the suggested plans on this PC were changed.
+fn changed_plans(
+    plans: &[Plan],
+    own: &OwnPlans,
+    groups: &[Group],
+) -> Result<Vec<Suggested>, String> {
+    let made = |which| (plans.iter()).find(|plan| own.made(which) == Some(plan.id.as_str()));
+    let there: Vec<Plan> = Suggested::ALL
+        .into_iter()
+        .filter_map(made)
+        .cloned()
+        .collect();
+    if there.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values: HashMap<_, _> = (afla_system::power::values(&there)?.into_iter())
+        .map(|(plan, group, setting, now)| ((plan, group, setting), now))
+        .collect();
+    let settings: Vec<_> = groups.iter().flat_map(|group| &group.settings).collect();
+    let changed = |which: &Suggested| {
+        own.made(*which).is_some_and(|plan| {
+            which.changed(&settings, |group, setting| {
+                (values.get(&(plan.into(), group.into(), setting.into()))).copied()
+            })
+        })
+    };
+    Ok(Suggested::ALL.into_iter().filter(changed).collect())
 }
 
 /// Does `job` off the window's thread, tells how it went and reads again.
@@ -459,6 +493,19 @@ fn create(app: &mut AflaApp, which: Suggested, cx: &mut Context<AflaApp>) {
         make().inspect_err(|_| {
             let _ = afla_system::power::delete(&new);
         })
+    };
+    change(app, job, Some(done), log, cx);
+}
+
+/// Gives a suggested plan its values again and uses it.
+fn renew(app: &mut AflaApp, plan: &Plan, which: Suggested, cx: &mut Context<AflaApp>) {
+    let done = format!("{}: {}", text::DONE_RENEW[crate::i18n::at(cx)], plan.name);
+    let id = plan.id.clone();
+    app.power.picked = None;
+    let log = done.clone();
+    let job = move || {
+        afla_system::power::fill(&id, which)?;
+        afla_system::power::use_plan(&id)
     };
     change(app, job, Some(done), log, cx);
 }
@@ -735,15 +782,9 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
     let p = ui.p;
     let mut grid = fitting_grid("power-suggested", 3, 270., cx).gap_4();
     for which in Suggested::ALL {
-        let made = match which {
-            Suggested::Performance => &read.own.performance,
-            Suggested::Balanced => &read.own.balanced,
-            Suggested::Eco => &read.own.eco,
-        };
-        let plan = read
-            .plans
-            .iter()
-            .find(|plan| Some(&plan.id) == made.as_ref());
+        let made = read.own.made(which);
+        let plan = (read.plans.iter()).find(|plan| Some(plan.id.as_str()) == made);
+        let changed = read.changed.contains(&which);
         let advised = which == Suggested::Performance;
         let battery = read
             .battery
@@ -776,6 +817,23 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                 )
             }
         };
+        // Changed since the app made it: used as it is, or as it was.
+        let renews = plan.filter(|_| changed).map(|plan| {
+            let words = match plan.active {
+                true => text::RENEW[at],
+                false => text::RENEW_AND_USE[at],
+            };
+            let plan = plan.clone();
+            button(
+                format!("power-renew-{}", which as usize),
+                words,
+                Some(IconName::RotateCcw),
+                ButtonKind::Secondary,
+                cx.listener(move |this, _: &ClickEvent, _, cx| renew(this, &plan, which, cx)),
+                ui,
+                cx,
+            )
+        });
         let icon = match which {
             Suggested::Performance => IconName::Flame,
             Suggested::Balanced => IconName::Gauge,
@@ -794,9 +852,16 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                         .items_center()
                         .justify_between()
                         .child(icon_badge(icon, p.accent, 36., &p))
-                        .when(advised, |row| {
-                            row.child(badge(text::ADVISED[at], Tone::Accent, &p))
-                        }),
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .when(changed, |row| {
+                                    row.child(badge(text::PLAN_CHANGED[at], Tone::Neutral, &p))
+                                })
+                                .when(advised, |row| {
+                                    row.child(badge(text::ADVISED[at], Tone::Accent, &p))
+                                }),
+                        ),
                 )
                 .child(
                     v_flex()
@@ -809,7 +874,11 @@ fn suggested_card(read: &Read, ui: &Ui, at: usize, cx: &mut Context<AflaApp>) ->
                         .chain(battery)
                         .map(|fact| feature_line(fact[at], &p)),
                 )
-                .child(h_flex().mt_auto().child(action)),
+                .child(
+                    (h_flex().mt_auto().flex_wrap().gap_2().items_center())
+                        .child(action)
+                        .children(renews),
+                ),
         );
     }
     card(&p)
@@ -864,12 +933,14 @@ fn section_card(
     let p = ui.p;
     let at = s.language as usize;
     let group = read.groups.iter().find(|group| group.id == id)?;
-    let shown = |setting: &&Setting| {
-        let first = (FIRST.iter()).any(|(_, id)| *id == setting.id);
-        let slid = [PROCESSOR_MAX, PROCESSOR_MIN].contains(&setting.id.as_str());
-        (first || !setting.hidden) && !slid
-    };
-    let settings: Vec<&Setting> = group.settings.iter().filter(shown).collect();
+    let shown =
+        |setting: &&Setting| (FIRST.iter()).any(|(_, id)| *id == setting.id) || !setting.hidden;
+    let mut settings: Vec<&Setting> = group.settings.iter().filter(shown).collect();
+    // The processor's highest and lowest level come before the rest.
+    settings.sort_by_key(|setting| {
+        let levels = [PROCESSOR_MAX, PROCESSOR_MIN];
+        (levels.iter().position(|id| *id == setting.id)).unwrap_or(levels.len())
+    });
     if settings.is_empty() {
         return None;
     }
@@ -888,9 +959,6 @@ fn section_card(
     };
     let [name, note] = text::section(id).map(|words| words[at]);
     let mut panel = card(&p).child(headline(icon, name, note, &p));
-    if id == PROCESSOR {
-        panel = panel.children(processor_levels(read, ui, s, cx));
-    }
     for setting in settings {
         let ids = (setting.group.clone(), setting.id.clone());
         let words = v_flex()
@@ -960,79 +1028,6 @@ fn section_card(
         panel = panel.child(row);
     }
     Some(panel)
-}
-
-/// The processor's highest and lowest level, a click each.
-fn processor_levels(read: &Read, ui: &Ui, s: Settings, cx: &mut Context<AflaApp>) -> Vec<Div> {
-    let p = ui.p;
-    let at = s.language as usize;
-    let mut rows = Vec::new();
-    for (id, name, offered, keys) in [
-        (
-            PROCESSOR_MAX,
-            text::MAXIMUM,
-            [50, 75, 90, 99, 100],
-            ["power-max-ac", "power-max-dc"],
-        ),
-        (
-            PROCESSOR_MIN,
-            text::MINIMUM,
-            [0, 5, 25, 50, 100],
-            ["power-min-ac", "power-min-dc"],
-        ),
-    ] {
-        let Some(setting) = read.setting(PROCESSOR, id) else {
-            continue;
-        };
-        rows.push(
-            v_flex()
-                .gap_1()
-                .pt_3()
-                .border_t_1()
-                .border_color(p.border)
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(name[at]))
-                .children(explained_line(setting, s, &p)),
-        );
-        for supply in read.supplies() {
-            let now = setting.now[*supply as usize];
-            let mut values = offered.to_vec();
-            if !values.contains(&now) {
-                values.push(now);
-                values.sort_unstable();
-            }
-            let app = cx.entity().downgrade();
-            let (setting, supply) = (setting.clone(), *supply);
-            rows.push(
-                h_flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(size_px(150.))
-                            .text_sm()
-                            .text_color(p.dim)
-                            .child(text::SUPPLY[supply as usize][at]),
-                    )
-                    .child(segmented(
-                        keys[supply as usize],
-                        values
-                            .into_iter()
-                            .map(|value| (value, format!("{value}%").into()))
-                            .collect(),
-                        now,
-                        ui,
-                        cx,
-                        move |value, cx| {
-                            let _ =
-                                app.update(cx, |this, cx| set(this, &setting, supply, value, cx));
-                        },
-                    )),
-            );
-        }
-    }
-    rows
 }
 
 /// A card's title over the names of the value columns.

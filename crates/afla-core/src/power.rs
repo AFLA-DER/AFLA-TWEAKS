@@ -330,6 +330,23 @@ impl Suggested {
         };
         AWAKE.iter().chain(own).copied()
     }
+
+    /// Whether a plan is no longer as the app makes it. `settings`: those this
+    /// PC has, whose choices are the same in every plan; `now`: the values of
+    /// that plan, by group and setting.
+    pub fn changed(
+        self,
+        settings: &[&Setting],
+        now: impl Fn(&str, &str) -> Option<[u32; 2]>,
+    ) -> bool {
+        self.wanted().any(|(group, id, values)| {
+            let there = (settings.iter()).find(|one| one.group == group && one.id == id);
+            (there.zip(now(group, id))).is_some_and(|(setting, now)| {
+                (values.into_iter().zip(now))
+                    .any(|(value, now)| setting.allows(value) && value != now)
+            })
+        })
+    }
 }
 
 /// The plans the app made: only these can be renamed and deleted.
@@ -361,6 +378,32 @@ impl OwnPlans {
 
     pub fn owns(&self, id: &str) -> bool {
         self.ids.iter().any(|own| own == id)
+    }
+
+    pub fn made(&self, which: Suggested) -> Option<&str> {
+        match which {
+            Suggested::Performance => self.performance.as_deref(),
+            Suggested::Balanced => self.balanced.as_deref(),
+            Suggested::Eco => self.eco.as_deref(),
+        }
+    }
+
+    /// A plan with the name of a suggested one is that one, also when the app
+    /// doesn't remember making it: installed again, or another account did. The
+    /// one in use first.
+    pub fn adopt(&mut self, plans: &[Plan]) {
+        for which in Suggested::ALL {
+            let mut same: Vec<_> = (plans.iter())
+                .filter(|plan| plan.name.trim().eq_ignore_ascii_case(which.name()))
+                .collect();
+            same.sort_by_key(|plan| !plan.active);
+            if let (None, Some(plan)) = (self.made(which), same.first()) {
+                *self.suggested(which) = Some(plan.id.clone());
+                if !self.owns(&plan.id) {
+                    self.ids.push(plan.id.clone());
+                }
+            }
+        }
     }
 
     /// Those deleted outside the app go.
@@ -427,6 +470,53 @@ mod tests {
         assert_eq!(choices.typed(2), None);
         assert!(choices.allows(2) && !choices.allows(1));
         assert_eq!(choices.offered(), [0, 2]);
+    }
+
+    #[test]
+    fn a_plan_with_the_name_of_ours_is_ours() {
+        let plan = |id: &str, name: &str, active| Plan {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            active,
+        };
+        let plans = [
+            plan("a", "AFLA-ECO", false),
+            plan("b", "afla-eco ", true),
+            plan("c", "AFLA-BALANCED (copia)", false),
+            plan("d", "AFLA-PERFORMANCE", false),
+            plan("e", "Renamed", false),
+        ];
+        let mut own = OwnPlans {
+            ids: vec!["e".into()],
+            performance: Some("e".into()),
+            ..OwnPlans::default()
+        };
+        own.adopt(&plans);
+        assert_eq!(own.made(Suggested::Eco), Some("b"));
+        assert_eq!(own.made(Suggested::Balanced), None);
+        // The one the app made stays, whatever its name.
+        assert_eq!(own.made(Suggested::Performance), Some("e"));
+        assert_eq!(own.ids, ["e", "b"]);
+    }
+
+    #[test]
+    fn a_plan_changed_is_told_by_what_this_pc_has() {
+        let maximum = range(100, "%", [0, 0]);
+        let mut boost = range(0, "", [0, 0]);
+        boost.id = PROCESSOR_BOOST.into();
+        // Without "aggressive", which the plan asks for.
+        boost.values = Values::Choices(vec![(0, "Off".into()), (1, "On".into())]);
+        let settings = [&maximum, &boost];
+        let changed = |maximum: [u32; 2]| {
+            Suggested::Performance.changed(&settings, |_, id| match id {
+                PROCESSOR_MAX => Some(maximum),
+                PROCESSOR_BOOST => Some([1, 1]),
+                _ => None,
+            })
+        };
+        assert!(!changed([100, 100]));
+        assert!(changed([100, 99]));
     }
 
     #[test]

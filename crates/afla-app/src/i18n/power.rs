@@ -106,6 +106,10 @@ pub const SUGGESTED_BATTERY: [Both; 3] = [
     ],
 ];
 pub const CREATE: Both = ["Crea e usa", "Create and use"];
+pub const RENEW: Both = ["Ripristina", "Restore"];
+pub const RENEW_AND_USE: Both = ["Ripristina e usa", "Restore and use"];
+pub const PLAN_CHANGED: Both = ["Modificato", "Changed"];
+pub const DONE_RENEW: Both = ["Piano ripristinato e in uso", "Plan restored and in use"];
 pub const SETTINGS_OF: Both = ["Impostazioni di \"{name}\"", "Settings of \"{name}\""];
 /// A group of the plan: its name, and what it is good for.
 pub fn section(id: &str) -> [Both; 2] {
@@ -504,8 +508,6 @@ pub fn about(id: &str) -> Option<[Both; 2]> {
     })
 }
 
-pub const MAXIMUM: Both = ["Massimo", "Maximum"];
-pub const MINIMUM: Both = ["Minimo", "Minimum"];
 /// Plugged in, then on battery.
 pub const SUPPLY: [Both; 2] = [["Collegato", "Plugged in"], ["A batteria", "On battery"]];
 
